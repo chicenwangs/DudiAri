@@ -1,0 +1,459 @@
+// Regression tests for PR 879: #698, #724, #703, #716, #753, #847.
+import { beforeEach, describe, expect, it } from 'vitest';
+import { freshDb } from './helpers';
+import { handle } from '../../src/lib/server/db';
+import * as usersRepo from '../../src/lib/server/repo/users';
+import * as itemsRepo from '../../src/lib/server/repo/items';
+import * as reminders from '../../src/lib/server/reminders';
+import { buildIcs } from '../../src/lib/server/ics';
+import { importIcs, parseIcs } from '../../src/lib/server/ics-import';
+import { expandRRule } from '../../src/lib/rrule';
+import { addDays, localToUtc, utcToLocal } from '../../src/lib/time';
+import type { ItemDTO } from '../../src/lib/types';
+
+const KL = 'Asia/Kuala_Lumpur';
+const NY = 'America/New_York';
+const BERLIN = 'Europe/Berlin';
+const NOW = Date.parse('2026-12-21T00:00:00Z');
+
+const ics = (body: string[]) =>
+	['BEGIN:VCALENDAR', 'VERSION:2.0', ...body, 'END:VCALENDAR'].join('\r\n') + '\r\n';
+const ev = (lines: string[]) => ['BEGIN:VEVENT', ...lines, 'END:VEVENT'];
+const unfold = (raw: string) => raw.replace(/\r\n /g, '').split('\r\n');
+
+const dto = (over: Partial<ItemDTO> = {}): ItemDTO => ({
+	id: 'itm_1',
+	title: 'Series',
+	type: null,
+	status: 'todo',
+	date: '2027-01-31',
+	time: '09:00',
+	endDate: null,
+	parentId: null,
+	private: false,
+	stepsDone: 0,
+	stepsTotal: 0,
+	editable: true,
+	...over,
+});
+
+/** Expand a minimal UTC VEVENT (DTSTART, RRULE FREQ=DAILY|MONTHLY|YEARLY, RDATE, EXDATE) per RFC 5545 */
+function expandFeedDates(raw: string, tz: string): string[] {
+	const lines = unfold(raw);
+	const dtLine = lines.find((l) => l.startsWith('DTSTART'))!;
+	const allDay = dtLine.includes('VALUE=DATE:');
+	const dtVal = dtLine.slice(dtLine.indexOf(':') + 1);
+	const ruleLine = lines.find((l) => l.startsWith('RRULE:'))?.slice(6) ?? '';
+	const parts = Object.fromEntries(
+		ruleLine
+			.split(';')
+			.filter(Boolean)
+			.map((p) => p.split('=')),
+	);
+
+	const toMs = (v: string) =>
+		Date.UTC(
+			+v.slice(0, 4),
+			+v.slice(4, 6) - 1,
+			+v.slice(6, 8),
+			allDay ? 0 : +v.slice(9, 11),
+			allDay ? 0 : +v.slice(11, 13),
+			allDay ? 0 : +v.slice(13, 15),
+		);
+	const toDate = (ms: number) =>
+		allDay
+			? new Date(ms).toISOString().slice(0, 10)
+			: utcToLocal(new Date(ms).toISOString().slice(0, 19) + 'Z', tz).date;
+
+	const startMs = toMs(dtVal);
+	const untilMs = parts.UNTIL ? toMs(parts.UNTIL) : null;
+	const maxCount = parts.COUNT ? Number(parts.COUNT) : 200;
+	const interval = parts.INTERVAL ? Number(parts.INTERVAL) : 1;
+	const byMonthDay = parts.BYMONTHDAY ? Number(parts.BYMONTHDAY) : null;
+	const ex = new Set(
+		lines.filter((l) => l.startsWith('EXDATE')).map((l) => toDate(toMs(l.slice(l.indexOf(':') + 1)))),
+	);
+	const rdates = lines
+		.filter((l) => l.startsWith('RDATE'))
+		.map((l) => toDate(toMs(l.slice(l.indexOf(':') + 1))));
+
+	const out = new Set<string>();
+	let generated = 0;
+	if (parts.FREQ === 'DAILY') {
+		for (let i = 0; i < 200 && generated < maxCount; i++) {
+			const ms = startMs + i * interval * 86_400_000;
+			if (untilMs !== null && ms > untilMs) break;
+			generated++;
+			const d = toDate(ms);
+			if (!ex.has(d)) out.add(d);
+		}
+	} else if (parts.FREQ === 'MONTHLY') {
+		const s = new Date(startMs);
+		const target = byMonthDay ?? s.getUTCDate();
+		for (let i = 0; i < 120 && generated < maxCount; i++) {
+			const tot = s.getUTCFullYear() * 12 + s.getUTCMonth() + i * interval;
+			const y = Math.floor(tot / 12);
+			const m = tot % 12;
+			const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+			if (target > last) continue; // RFC 5545 skips months without that day
+			const ms = Date.UTC(y, m, target, s.getUTCHours(), s.getUTCMinutes(), s.getUTCSeconds());
+			if (untilMs !== null && ms > untilMs) break;
+			generated++;
+			const d = toDate(ms);
+			if (!ex.has(d)) out.add(d);
+		}
+	} else if (parts.FREQ === 'YEARLY') {
+		const s = new Date(startMs);
+		for (let i = 0; i < 20 && generated < maxCount; i++) {
+			const y = s.getUTCFullYear() + i * interval;
+			const m = s.getUTCMonth();
+			const day = s.getUTCDate();
+			const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+			if (day > last) continue; // RFC 5545 skips Feb 29 in non-leap years
+			const ms = Date.UTC(y, m, day, s.getUTCHours(), s.getUTCMinutes(), s.getUTCSeconds());
+			if (untilMs !== null && ms > untilMs) break;
+			generated++;
+			const d = toDate(ms);
+			if (!ex.has(d)) out.add(d);
+		}
+	}
+	for (const d of rdates) if (!ex.has(d)) out.add(d);
+	return [...out].sort();
+}
+
+describe('#698 ICS import shifts repeat rule when DTSTART crosses midnight', () => {
+	it('shifts weekly BYDAY forward for Berlin Tue 23:00 -> KL Wed 05:00', () => {
+		const file = ics(
+			ev([
+				'UID:berlin-late',
+				'SUMMARY:Berlin late',
+				'DTSTART;TZID=Europe/Berlin:20260714T230000',
+				'RRULE:FREQ=WEEKLY;BYDAY=TU',
+			]),
+		);
+		const p = parseIcs(file, KL);
+		expect(p.skipped).toEqual([]);
+		const e = p.events[0]!;
+		expect(e).toMatchObject({ date: '2026-07-15', time: '05:00', rrule: 'FREQ=WEEKLY;BYDAY=WE' });
+		expect(expandRRule(e.date, e.rrule!, [], '2026-07-01', '2026-08-15')).toEqual([
+			'2026-07-15',
+			'2026-07-22',
+			'2026-07-29',
+			'2026-08-05',
+			'2026-08-12',
+		]);
+	});
+
+	it('shifts weekly BYDAY backward for KL Wed 05:00 -> Berlin Tue 23:00', () => {
+		const file = ics(
+			ev([
+				'UID:kl-early',
+				'SUMMARY:KL early',
+				'DTSTART;TZID=Asia/Kuala_Lumpur:20260715T050000',
+				'RRULE:FREQ=WEEKLY;BYDAY=WE',
+			]),
+		);
+		const e = parseIcs(file, BERLIN).events[0]!;
+		expect(e).toMatchObject({ date: '2026-07-14', time: '23:00', rrule: 'FREQ=WEEKLY;BYDAY=TU' });
+	});
+
+	it('shifts UTC Z multi-day BYDAY and wraps Sunday -> Monday', () => {
+		const file = ics([
+			...ev([
+				'UID:utc-multi',
+				'SUMMARY:UTC multi',
+				'DTSTART:20260714T220000Z',
+				'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,FR',
+			]),
+			...ev(['UID:utc-sun', 'SUMMARY:UTC sun', 'DTSTART:20260719T220000Z', 'RRULE:FREQ=WEEKLY;BYDAY=SU']),
+		]);
+		const p = parseIcs(file, KL);
+		expect(p.events[0]).toMatchObject({
+			date: '2026-07-15',
+			time: '06:00',
+			rrule: 'FREQ=WEEKLY;BYDAY=TU,WE,SA',
+		});
+		expect(p.events[1]).toMatchObject({ date: '2026-07-20', time: '06:00', rrule: 'FREQ=WEEKLY;BYDAY=MO' });
+	});
+
+	it('shifts monthly BYMONTHDAY, nth-weekday, and date-only UNTIL when crossing midnight', () => {
+		const file = ics([
+			...ev([
+				'UID:m-31',
+				'SUMMARY:Month end',
+				'DTSTART;TZID=Europe/Berlin:20260131T230000',
+				'RRULE:FREQ=MONTHLY;BYMONTHDAY=31',
+			]),
+			...ev([
+				'UID:m-14',
+				'SUMMARY:Month 14',
+				'DTSTART;TZID=Europe/Berlin:20260714T230000',
+				'RRULE:FREQ=MONTHLY;BYMONTHDAY=14',
+			]),
+			...ev([
+				'UID:m-nth',
+				'SUMMARY:Nth Tue',
+				'DTSTART;TZID=Europe/Berlin:20260707T230000',
+				'RRULE:FREQ=MONTHLY;BYDAY=1TU',
+			]),
+			...ev([
+				'UID:date-until',
+				'SUMMARY:Single via UNTIL',
+				'DTSTART;TZID=Europe/Berlin:20260714T230000',
+				'RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20260714',
+			]),
+		]);
+		const p = parseIcs(file, KL);
+		expect(p.skipped).toEqual([]);
+		expect(p.events[0]).toMatchObject({ date: '2026-02-01', rrule: 'FREQ=MONTHLY;BYMONTHDAY=1' });
+		expect(p.events[1]).toMatchObject({ date: '2026-07-15', rrule: 'FREQ=MONTHLY;BYMONTHDAY=15' });
+		expect(p.events[2]).toMatchObject({ date: '2026-07-08', rrule: 'FREQ=MONTHLY;BYDAY=2WE' });
+		expect(p.events[3]).toMatchObject({ date: '2026-07-15', rrule: 'FREQ=WEEKLY;BYDAY=WE;UNTIL=2026-07-15' });
+	});
+
+	it('leaves floating local events unchanged', () => {
+		const file = ics(
+			ev(['UID:float-1', 'SUMMARY:Floating', 'DTSTART:20260714T230000', 'RRULE:FREQ=WEEKLY;BYDAY=TU']),
+		);
+		expect(parseIcs(file, KL).events[0]).toMatchObject({
+			date: '2026-07-14',
+			time: '23:00',
+			rrule: 'FREQ=WEEKLY;BYDAY=TU',
+		});
+	});
+});
+
+describe('#724 calendar feed includes clamped month-end and leap-day occurrences', () => {
+	it('emits RDATE for Feb 28 and Apr 30 on a timed monthly-31st series', () => {
+		const rrule = 'FREQ=MONTHLY;BYMONTHDAY=31;UNTIL=2027-05-31';
+		const raw = buildIcs(
+			{
+				timezone: KL,
+				rows: [dto({ id: 'itm_m@2027-01-31', seriesId: 'itm_m', seriesDate: '2027-01-31', rrule })],
+				notes: new Map(),
+			},
+			NOW,
+		);
+		const expected = expandRRule('2027-01-31', rrule, [], '2027-01-01', '2027-06-01');
+		expect(expected).toEqual(['2027-01-31', '2027-02-28', '2027-03-31', '2027-04-30', '2027-05-31']);
+		expect(expandFeedDates(raw, KL)).toEqual(expected);
+	});
+
+	it('emits RDATE;VALUE=DATE for all-day monthly-31st and respects EXDATE', () => {
+		const rrule = 'FREQ=MONTHLY;BYMONTHDAY=31;UNTIL=2027-05-31';
+		const raw = buildIcs(
+			{
+				timezone: KL,
+				rows: [
+					dto({
+						id: 'itm_a@2027-01-31',
+						seriesId: 'itm_a',
+						seriesDate: '2027-01-31',
+						time: null,
+						rrule,
+						exdates: ['2027-02-28'],
+					}),
+				],
+				notes: new Map(),
+			},
+			NOW,
+		);
+		const lines = unfold(raw);
+		expect(lines).not.toContain('RDATE;VALUE=DATE:20270228');
+		expect(lines).toContain('RDATE;VALUE=DATE:20270430');
+		expect(expandFeedDates(raw, KL)).toEqual(['2027-01-31', '2027-03-31', '2027-04-30', '2027-05-31']);
+	});
+
+	it('handles COUNT series without adding extra occurrences', () => {
+		const rrule = 'FREQ=MONTHLY;BYMONTHDAY=31;COUNT=3';
+		const raw = buildIcs(
+			{
+				timezone: KL,
+				rows: [dto({ id: 'itm_c@2027-01-31', seriesId: 'itm_c', seriesDate: '2027-01-31', rrule })],
+				notes: new Map(),
+			},
+			NOW,
+		);
+		expect(expandFeedDates(raw, KL)).toEqual(['2027-01-31', '2027-02-28', '2027-03-31']);
+	});
+
+	it('handles yearly Feb 29 clamping in non-leap years', () => {
+		const rrule = 'FREQ=YEARLY;UNTIL=2030-03-01';
+		const raw = buildIcs(
+			{
+				timezone: KL,
+				rows: [
+					dto({
+						id: 'itm_y@2028-02-29',
+						seriesId: 'itm_y',
+						date: '2028-02-29',
+						seriesDate: '2028-02-29',
+						time: null,
+						rrule,
+					}),
+				],
+				notes: new Map(),
+			},
+			NOW,
+		);
+		expect(expandFeedDates(raw, KL)).toEqual(['2028-02-29', '2029-02-28', '2030-02-28']);
+	});
+});
+
+describe('#716 calendar feed keeps last occurrence across spring-forward', () => {
+	it('includes 2027-03-16 for America/New_York daily repeat crossing spring-forward', () => {
+		const rrule = 'FREQ=DAILY;UNTIL=2027-03-16';
+		const raw = buildIcs(
+			{
+				timezone: NY,
+				rows: [
+					dto({
+						id: 'itm_dst@2027-03-13',
+						seriesId: 'itm_dst',
+						date: '2027-03-13',
+						seriesDate: '2027-03-13',
+						time: '09:00',
+						rrule,
+					}),
+				],
+				notes: new Map(),
+			},
+			NOW,
+		);
+		expect(unfold(raw)).toContain('RRULE:FREQ=DAILY;UNTIL=20270316T140000Z');
+		expect(expandFeedDates(raw, NY)).toEqual(['2027-03-13', '2027-03-14', '2027-03-15', '2027-03-16']);
+	});
+
+	it('includes the last occurrence for an evening event crossing UTC midnight and spring-forward', () => {
+		const rrule = 'FREQ=DAILY;UNTIL=2027-03-16';
+		const raw = buildIcs(
+			{
+				timezone: NY,
+				rows: [
+					dto({
+						id: 'itm_eve@2027-03-13',
+						seriesId: 'itm_eve',
+						date: '2027-03-13',
+						seriesDate: '2027-03-13',
+						time: '19:30',
+						rrule,
+					}),
+				],
+				notes: new Map(),
+			},
+			NOW,
+		);
+		expect(unfold(raw)).toContain('RRULE:FREQ=DAILY;UNTIL=20270317T003000Z');
+		expect(expandFeedDates(raw, NY)).toEqual(['2027-03-13', '2027-03-14', '2027-03-15', '2027-03-16']);
+	});
+});
+
+describe('#703 truncated VEVENT does not swallow the next event', () => {
+	it('skips a truncated VEVENT with a reason and imports the complete one after it', () => {
+		const file = ics([
+			'BEGIN:VEVENT',
+			'UID:cut-1',
+			'SUMMARY:Truncated first',
+			'DTSTART:20260701T090000',
+			// missing END:VEVENT
+			...ev(['UID:ok-2', 'SUMMARY:Complete second', 'DTSTART:20260702T100000']),
+		]);
+		const p = parseIcs(file, KL);
+		expect(p.total).toBe(2);
+		expect(p.events.length + p.skipped.length).toBe(p.total);
+		expect(p.events).toHaveLength(1);
+		expect(p.events[0]).toMatchObject({
+			uid: 'ok-2',
+			title: 'Complete second',
+			date: '2026-07-02',
+			time: '10:00',
+		});
+		expect(p.skipped).toEqual([{ title: 'Truncated first', reason: 'missing END:VEVENT' }]);
+	});
+
+	it('handles unclosed VALARM inside a truncated VEVENT and at EOF', () => {
+		const file = ics([
+			'BEGIN:VEVENT',
+			'UID:cut-alarm',
+			'SUMMARY:Cut inside alarm',
+			'DTSTART:20260701T090000',
+			'BEGIN:VALARM',
+			'ACTION:DISPLAY',
+			...ev(['UID:ok-3', 'SUMMARY:After alarm cut', 'DTSTART:20260703T110000']),
+			'BEGIN:VEVENT',
+			'UID:cut-eof',
+			'SUMMARY:Cut at EOF',
+			'DTSTART:20260704T120000',
+		]);
+		const p = parseIcs(file, KL);
+		expect(p.total).toBe(3);
+		expect(p.events.length + p.skipped.length).toBe(p.total);
+		expect(p.events.map((e) => e.uid)).toEqual(['ok-3']);
+		expect(p.skipped).toEqual([
+			{ title: 'Cut inside alarm', reason: 'missing END:VEVENT' },
+			{ title: 'Cut at EOF', reason: 'missing END:VEVENT' },
+		]);
+	});
+});
+
+describe('#753 and #847 re-import preserves invariants and updates reminders', () => {
+	let user: App.SafeUser;
+
+	beforeEach(() => {
+		freshDb({ JOBS_ENABLED: 'false' });
+		user = usersRepo.safe(
+			usersRepo.createWithCalendar({
+				username: 'jeremy',
+				displayName: 'Jeremy',
+				passwordHash: 'x',
+				role: 'admin',
+			}),
+		);
+	});
+
+	it('#753 re-importing after unscheduling keeps date, time, rrule and exdates null', () => {
+		const file = ics(
+			ev([
+				'UID:unsched-1',
+				'SUMMARY:Daily standup',
+				'DTSTART:20261225T170000',
+				'RRULE:FREQ=DAILY;COUNT=5',
+				'EXDATE:20261226T170000',
+			]),
+		);
+		importIcs(user, parseIcs(file, KL), null);
+		const row1 = handle().sqlite.prepare('SELECT id FROM items WHERE ics_uid = ?').get('unsched-1') as {
+			id: string;
+		};
+		itemsRepo.patch(user.id, row1.id, { date: null, rrule: null });
+
+		importIcs(user, parseIcs(file, KL), null);
+		const after = handle()
+			.sqlite.prepare('SELECT date, time, rrule, exdates FROM items WHERE id = ?')
+			.get(row1.id) as {
+			date: string | null;
+			time: string | null;
+			rrule: string | null;
+			exdates: string | null;
+		};
+		expect(after).toEqual({ date: null, time: null, rrule: null, exdates: null });
+	});
+
+	it('#847 re-importing with a new time recalculates relative reminders', () => {
+		const date = addDays('2026-12-21', 5);
+		const compact = date.replace(/-/g, '');
+		const file1 = ics(ev(['UID:rem-move', 'SUMMARY:Dentist', `DTSTART:${compact}T100000`]));
+		importIcs(user, parseIcs(file1, KL), null);
+		const row = handle().sqlite.prepare('SELECT id FROM items WHERE ics_uid = ?').get('rem-move') as {
+			id: string;
+		};
+
+		const r1 = reminders.add(user.id, 'planner_item', row.id, { offset: '2h' }, NOW);
+		expect(r1.dueAt).toBe(localToUtc(date, '08:00', KL));
+
+		const file2 = ics(ev(['UID:rem-move', 'SUMMARY:Dentist', `DTSTART:${compact}T080000`]));
+		importIcs(user, parseIcs(file2, KL), null);
+		const r2 = reminders.list(user.id, 'planner_item', row.id)[0]!;
+		expect(r2.dueAt).toBe(localToUtc(date, '06:00', KL));
+	});
+});
