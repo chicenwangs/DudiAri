@@ -1,4 +1,4 @@
-// PR 869 phone coverage: #818 (offline reload keeps queued edit on existing note), #664 (refused edit kept)
+// PR 869 phone coverage: #818 (offline reload keeps queued edit on existing note)
 import { expect, test, type Page } from '@playwright/test';
 import { signIn } from './helpers';
 

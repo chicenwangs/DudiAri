@@ -34,7 +34,7 @@ export async function apiFetch<T>(
 			credentials: 'same-origin',
 		});
 		if (typeof window !== 'undefined')
-			window.dispatchEvent(new CustomEvent('lt:net', { detail: { ok: true } }));
+			window.dispatchEvent(new CustomEvent('lt:net', { detail: { ok: res.status < 500 } }));
 	} catch {
 		if (typeof window !== 'undefined')
 			window.dispatchEvent(new CustomEvent('lt:net', { detail: { ok: false } }));

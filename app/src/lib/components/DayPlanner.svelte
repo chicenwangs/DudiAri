@@ -406,7 +406,7 @@
 		if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
 		e.preventDefault();
 		const d = (e.key === 'ArrowUp' ? -15 : 15) * 60_000;
-		const cur = over[p.b.id] ?? { startAt: p.b.startAt, endAt: p.b.endAt }; // repeat presses stack
+		const cur = effectiveOver[p.b.id] ?? { startAt: p.b.startAt, endAt: p.b.endAt }; // repeat presses stack
 		const id = p.b.id;
 		let body: { startAt?: string; endAt: string };
 		if (e.shiftKey) {
@@ -416,15 +416,22 @@
 		} else body = { startAt: isoPlus(cur.startAt, d), endAt: isoPlus(cur.endAt, d) };
 		const mine = { startAt: body.startAt ?? cur.startAt, endAt: body.endAt };
 		over[id] = mine;
+		const path = `/api/blocks/${encodeURIComponent(id)}`;
 		try {
-			await apiPatch(`/api/blocks/${id}`, body);
+			await apiPatch(path, body);
 			onchanged();
 			setTimeout(() => {
 				if (over[id] === mine) over = without(over, id);
 			}, 400);
 		} catch (err) {
-			over = without(over, id);
-			showError(err);
+			if (isOffline(err)) {
+				enqueueAction({ key: path, method: 'PATCH', path, payload: mine });
+				showToast(`${e.shiftKey ? 'Resized' : 'Moved'} "${p.b.label}" · Waiting to sync`);
+				over = without(over, id);
+			} else {
+				over = without(over, id);
+				showError(err);
+			}
 		}
 	}
 
