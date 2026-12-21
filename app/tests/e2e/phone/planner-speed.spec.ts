@@ -83,21 +83,29 @@ test('Phone Today, Week, and Month agenda cap at 20 rows with 48 dp "N more" but
 	}
 });
 
-test('navigation progress bar appears during slow client-side navigation on phone', async ({ page }) => {
-	await signIn(page);
-	await page.goto('/today', { waitUntil: 'networkidle' });
-	const slow = async (route: import('@playwright/test').Route) => {
-		await new Promise((r) => setTimeout(r, 600));
-		await route.continue();
-	};
-	await page.route('**/week**', slow);
-	try {
-		const bar = page.locator('[role="progressbar"]');
-		await page.getByRole('link', { name: 'Calendar' }).click();
-		await expect(bar).toBeVisible({ timeout: 2000 });
-		await page.waitForURL('**/week');
-		await expect(bar).toHaveCount(0);
-	} finally {
-		await page.unroute('**/week**', slow);
-	}
+test.describe('navigation progress bar (phone)', () => {
+	test.use({ serviceWorkers: 'block' });
+	test('navigation progress bar appears during slow client-side navigation on phone', async ({ page }) => {
+		await signIn(page);
+		await page.goto('/today', { waitUntil: 'networkidle' });
+		let release!: () => void;
+		const gate = new Promise<void>((r) => (release = r));
+		const pred = (url: URL) => url.pathname.includes('/week');
+		const slow = async (route: import('@playwright/test').Route) => {
+			await gate;
+			await route.continue();
+		};
+		await page.route(pred, slow);
+		try {
+			const bar = page.locator('[role="progressbar"]');
+			await page.getByRole('link', { name: 'Calendar' }).click();
+			await expect(bar).toBeVisible({ timeout: 2000 });
+			release();
+			await page.waitForURL('**/week');
+			await expect(bar).toHaveCount(0);
+		} finally {
+			release();
+			await page.unroute(pred, slow);
+		}
+	});
 });

@@ -77,17 +77,26 @@ describe('#546 planner speed: clipToDay and expandRRule', () => {
 
 	it('expandRRule fast-forwards old DAILY and WEEKLY series identically and fast', () => {
 		// Parity checks with interval, exdates, multi-day span, UNTIL, COUNT
-		expect(expandRRule('2024-01-01', 'FREQ=DAILY;INTERVAL=3', ['2026-12-04'], '2026-12-01', '2026-12-10')).toEqual(
-			['2026-12-01', '2026-12-07'],
-		);
 		expect(
-			expandRRule('2024-01-01', 'FREQ=DAILY;INTERVAL=5', [], '2026-12-03', '2026-12-10', 2),
-		).toEqual(['2026-12-01', '2026-12-06']);
+			expandRRule('2024-01-01', 'FREQ=DAILY;INTERVAL=3', ['2026-12-04'], '2026-12-01', '2026-12-10'),
+		).toEqual(['2026-12-01', '2026-12-07']);
+		expect(expandRRule('2024-01-01', 'FREQ=DAILY;INTERVAL=5', [], '2026-12-03', '2026-12-10', 2)).toEqual([
+			'2026-12-01',
+			'2026-12-06',
+		]);
+		expect(expandRRule('2024-01-01', 'FREQ=DAILY;UNTIL=2026-12-03', [], '2026-12-01', '2026-12-10')).toEqual([
+			'2026-12-01',
+			'2026-12-02',
+			'2026-12-03',
+		]);
 		expect(
-			expandRRule('2024-01-01', 'FREQ=DAILY;UNTIL=2026-12-03', [], '2026-12-01', '2026-12-10'),
-		).toEqual(['2026-12-01', '2026-12-02', '2026-12-03']);
-		expect(
-			expandRRule('2024-01-01', 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE,FR', ['2026-12-14'], '2026-12-14', '2026-12-21'),
+			expandRRule(
+				'2024-01-01',
+				'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE,FR',
+				['2026-12-14'],
+				'2026-12-14',
+				'2026-12-21',
+			),
 		).toEqual(['2026-12-16', '2026-12-18']);
 		// COUNT must still count from startDate
 		expect(expandRRule('2026-12-01', 'FREQ=DAILY;COUNT=4', [], '2026-12-03', '2026-12-10')).toEqual([

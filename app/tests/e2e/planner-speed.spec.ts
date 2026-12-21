@@ -36,7 +36,10 @@ async function api(page: Page, method: string, path: string, body?: unknown) {
 	);
 }
 
-async function makeItems(page: Page, list: Array<{ title: string; date: string | null; time?: string | null }>) {
+async function makeItems(
+	page: Page,
+	list: Array<{ title: string; date: string | null; time?: string | null }>,
+) {
 	const ids: string[] = [];
 	for (const it of list) {
 		const r = await api(page, 'POST', '/api/items', it);
@@ -107,8 +110,8 @@ test('Due today caps at 20 chips with expandable "N more", and MonthCalendar cap
 		expect(cellEvents).toBeLessThanOrEqual(20);
 		const moreLink = cell.locator('.fc-daygrid-more-link');
 		await expect(moreLink).toBeVisible();
-		const text = (await moreLink.textContent()) ?? '';
-		const m = /\+(\d+)\s*more/i.exec(text);
+		const text = ((await moreLink.textContent()) ?? '').trim();
+		const m = /^\+(\d+)\s*more$/i.exec(text);
 		expect(m, `unexpected more link text: ${text}`).not.toBeNull();
 		// 25 items on burstDate, 4 shown visibly -> at least +21 more
 		expect(Number(m![1])).toBeGreaterThanOrEqual(21);
@@ -144,21 +147,31 @@ test('Week "Not scheduled" caps at 20 rows with real total and expandable "N mor
 	}
 });
 
-test('navigation progress bar appears during slow client-side navigation and clears after', async ({ page }) => {
-	await signIn(page);
-	await page.goto('/', { waitUntil: 'networkidle' });
-	const slow = async (route: import('@playwright/test').Route) => {
-		await new Promise((r) => setTimeout(r, 600));
-		await route.continue();
-	};
-	await page.route('**/week**', slow);
-	try {
-		const bar = page.locator('[role="progressbar"]');
-		await page.click('nav a[href="/week"]');
-		await expect(bar).toBeVisible({ timeout: 2000 });
-		await page.waitForURL('**/week');
-		await expect(bar).toHaveCount(0);
-	} finally {
-		await page.unroute('**/week**', slow);
-	}
+test.describe('navigation progress bar', () => {
+	test.use({ serviceWorkers: 'block' });
+	test('navigation progress bar appears during slow client-side navigation and clears after', async ({
+		page,
+	}) => {
+		await signIn(page);
+		await page.goto('/', { waitUntil: 'networkidle' });
+		let release!: () => void;
+		const gate = new Promise<void>((r) => (release = r));
+		const pred = (url: URL) => url.pathname.includes('/week');
+		const slow = async (route: import('@playwright/test').Route) => {
+			await gate;
+			await route.continue();
+		};
+		await page.route(pred, slow);
+		try {
+			const bar = page.locator('[role="progressbar"]');
+			await page.click('nav a[href="/week"]');
+			await expect(bar).toBeVisible({ timeout: 2000 });
+			release();
+			await page.waitForURL('**/week');
+			await expect(bar).toHaveCount(0);
+		} finally {
+			release();
+			await page.unroute(pred, slow);
+		}
+	});
 });
