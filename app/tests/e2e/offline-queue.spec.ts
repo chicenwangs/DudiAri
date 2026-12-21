@@ -523,6 +523,59 @@ test('#277: dragging a planner block offline queues the move, keeps it on reload
 	expect(afterStart).not.toBe(block.startAt);
 });
 
+test('#277: dragging a block offline on /week keeps the moved time across an offline reload', async () => {
+	const label = `PR869-277-wk-${Date.now().toString(36)}`;
+	await page.goto('/week');
+	const today = await page.evaluate(() =>
+		new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }).format(new Date()),
+	);
+	const block = await page.evaluate(
+		async ({ l, d }) => {
+			const r = await fetch('/api/blocks', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({
+					label: l,
+					startAt: `${d}T02:00:00Z`, // 10:00 KL
+					endAt: `${d}T03:00:00Z`, // 11:00 KL
+				}),
+			});
+			return ((await r.json()) as { block: { id: string; startAt: string } }).block;
+		},
+		{ l: label, d: today },
+	);
+	createdBlocks.push(block.id);
+
+	await waitSW(page);
+	await page.goto('/week');
+	const ev = page.locator('.fc-event', { hasText: label }).first();
+	await expect(ev).toBeVisible();
+	const beforeBox = await ev.boundingBox();
+	expect(beforeBox).not.toBeNull();
+
+	await page.context().setOffline(true);
+	await page.mouse.move(beforeBox!.x + beforeBox!.width / 2, beforeBox!.y + beforeBox!.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(beforeBox!.x + beforeBox!.width / 2, beforeBox!.y + beforeBox!.height / 2 + 60, {
+		steps: 8,
+	});
+	await page.mouse.up();
+
+	await expect(page.locator('.toast')).toContainText(/Waiting to sync/i);
+	const movedBox = await ev.boundingBox();
+	expect(movedBox!.y).toBeGreaterThan(beforeBox!.y + 20);
+
+	// reload /week while still offline -> block must stay at the queued time
+	await page.reload();
+	const reloadedEv = page.locator('.fc-event', { hasText: label }).first();
+	await expect(reloadedEv).toBeVisible();
+	const reloadedBox = await reloadedEv.boundingBox();
+	expect(Math.abs(reloadedBox!.y - movedBox!.y)).toBeLessThanOrEqual(6);
+
+	await page.context().setOffline(false);
+	await expect(page.locator('.toast')).toContainText(/synced/i, { timeout: 15_000 });
+});
+
 test('#630: submitting Settings > Users offline shows an error toast and stays in the app', async () => {
 	await page.goto('/settings/users');
 	await expect(page.getByRole('heading', { name: 'Users' })).toBeVisible();
