@@ -192,28 +192,43 @@ const shiftWd = (wd: string, shift: number): WdCode =>
 	WD_CODES[(((WD_CODES.indexOf(wd as WdCode) + shift) % 7) + 7) % 7] as WdCode;
 
 /** shift weekday / month-day / nth-weekday when DTSTART moved across midnight into the user's zone (#698) */
-function shiftRRule(r: ParsedRRule, srcDate: string, dstDate: string, shift: number): ParsedRRule {
-	if (!shift) return r;
+function shiftRRule(
+	r: ParsedRRule,
+	srcDate: string,
+	dstDate: string,
+	shift: number,
+): { rule: ParsedRRule } | { reason: string } {
+	if (!shift) return { rule: r };
 	if (r.freq === 'WEEKLY' && r.byday?.length) {
-		return { ...r, byday: r.byday.map((tok) => shiftWd(tok.slice(-2), shift)) };
+		const shifted = [...new Set(r.byday.map((tok) => shiftWd(tok.slice(-2), shift)))].sort(
+			(a, b) => WD_CODES.indexOf(a) - WD_CODES.indexOf(b),
+		);
+		return { rule: { ...r, byday: shifted } };
 	}
 	if (r.freq === 'MONTHLY' && r.bymonthday) {
 		const srcDay = Number(srcDate.slice(8, 10));
 		const dstDay = Number(dstDate.slice(8, 10));
-		if (r.bymonthday === srcDay) return { ...r, bymonthday: dstDay };
+		if (r.bymonthday === srcDay) return { rule: { ...r, bymonthday: dstDay } };
 		const moved = r.bymonthday + shift;
-		if (moved >= 1 && moved <= 31) return { ...r, bymonthday: moved };
+		if (moved >= 1 && moved <= 31) return { rule: { ...r, bymonthday: moved } };
 	}
 	if (r.freq === 'MONTHLY' && r.byday?.length === 1) {
 		const m = /^(-1|[1-5])?(MO|TU|WE|TH|FR|SA|SU)$/.exec(r.byday[0] ?? '');
 		if (m) {
-			if (!m[1]) return { ...r, byday: [shiftWd(m[2] ?? '', shift)] };
+			if (!m[1]) return { rule: { ...r, byday: [shiftWd(m[2] ?? '', shift)] } };
 			const srcNth = nthWeekdayOfDate(srcDate);
 			const ordMatches = m[1] === '-1' ? srcNth.isLast : Number(m[1]) === srcNth.nth;
-			if (m[2] === srcNth.wd && ordMatches) return { ...r, byday: [nthWeekdayOfDate(dstDate).token] };
+			if (m[2] === srcNth.wd && ordMatches) {
+				if (m[1] === '-1') {
+					if (srcDate.slice(0, 7) !== dstDate.slice(0, 7))
+						return { reason: 'repeat rule shifts across month end, not supported' };
+					return { rule: { ...r, byday: [`-1${shiftWd(m[2], shift)}`] } };
+				}
+				return { rule: { ...r, byday: [nthWeekdayOfDate(dstDate).token] } };
+			}
 		}
 	}
-	return r;
+	return { rule: r };
 }
 
 /** C5: a UTC UNTIL instant becomes the user's local date before parseRRule sees it; #698 shifts rule fields when DTSTART crosses midnight */
@@ -231,7 +246,7 @@ function ruleOf(
 		if (eq < 0) return { rrule: null, reason: 'repeat rule not supported' };
 		const k = p.slice(0, eq).trim().toUpperCase();
 		const v = p.slice(eq + 1).trim();
-		const t = /^(\d{8})T(\d{2})(\d{2})(\d{2})Z$/.exec(v);
+		const t = /^(\d{8})T(\d{2})(\d{2})(\d{2})Z$/i.exec(v);
 		if (k === 'UNTIL' && t) {
 			const d8 = t[1] ?? '';
 			const date = `${d8.slice(0, 4)}-${d8.slice(4, 6)}-${d8.slice(6, 8)}`;
@@ -258,8 +273,12 @@ function ruleOf(
 	}
 	const parsed = parseRRule(prepared.join(';'));
 	if (!parsed) return { rrule: null, reason: ruleReason(parts) };
-	const shifted = dayShift && srcDate && dstDate ? shiftRRule(parsed, srcDate, dstDate, dayShift) : parsed;
-	return { rrule: formatRRule(shifted) };
+	if (dayShift && srcDate && dstDate) {
+		const shifted = shiftRRule(parsed, srcDate, dstDate, dayShift);
+		if ('reason' in shifted) return { rrule: null, reason: shifted.reason };
+		return { rrule: formatRRule(shifted.rule) };
+	}
+	return { rrule: formatRRule(parsed) };
 }
 
 function exdatesOf(props: Prop[], tz: string): string[] {

@@ -589,12 +589,18 @@ describe('Pass 2 review fixes', () => {
 			},
 			NOW,
 		);
-		expect(expandFeedDates(rawNY, NY)).toEqual([
-			'2027-01-31',
-			'2027-02-28',
-			'2027-03-31',
-			'2027-04-30',
-			'2027-05-31',
+		const nyLines = unfold(rawNY);
+		// 23:00 EST = 04:00Z the next day -> UTC BYMONTHDAY=1; after spring-forward 04:00Z is 00:00 EDT (D-V4-08 1h shift)
+		expect(nyLines).toContain('DTSTART:20270201T040000Z');
+		expect(nyLines).toContain('RRULE:FREQ=MONTHLY;BYMONTHDAY=1;UNTIL=20270601T040000Z');
+		expect(nyLines.filter((l) => l.startsWith('RDATE'))).toEqual([]);
+		expect(nyLines.filter((l) => l.startsWith('EXDATE'))).toEqual([]);
+		expect(expandFeedDates(rawNY, 'UTC')).toEqual([
+			'2027-02-01',
+			'2027-03-01',
+			'2027-04-01',
+			'2027-05-01',
+			'2027-06-01',
 		]);
 	});
 
