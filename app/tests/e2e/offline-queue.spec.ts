@@ -127,6 +127,61 @@ test('#664: offline Keep edit of a note trashed elsewhere stays on device marked
 	await dlg.getByRole('button', { name: 'Close', exact: true }).click();
 });
 
+test('#664: closing a refused Couldnt sync note keeps failed=true without retrying, and Delete discards the local card', async () => {
+	const title = `PR869-664-del-${Date.now().toString(36)}`;
+	await page.goto('/keep');
+	const made = await page.evaluate(async (t) => {
+		const r = await fetch('/api/keep/notes', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ title: t, body: 'initial body' }),
+		});
+		return ((await r.json()) as { note: { id: string; revision: number } }).note;
+	}, title);
+
+	await page.goto('/keep');
+	await page.locator('article.note', { hasText: title }).locator('button.open').click();
+	const dlg = page.getByRole('dialog');
+	await expect(dlg).toBeVisible();
+
+	await page.context().setOffline(true);
+	await dlg.locator('textarea.body').fill('refused text to close then delete');
+	await expect(dlg.locator('.state')).toContainText('Offline');
+
+	const origin = new URL(page.url()).origin;
+	const trashRes = await page.request.patch(`/api/keep/notes/${made.id}`, {
+		headers: { Origin: origin },
+		data: { trashed: true, revision: made.revision },
+	});
+	expect(trashRes.status()).toBe(200);
+
+	await page.context().setOffline(false);
+	await expect(page.locator('.toast')).toContainText("Couldn't sync", { timeout: 15_000 });
+	await expect(dlg).toContainText("Couldn't sync");
+
+	// Close without saving as new note: no discard confirm prompt, stays failed:true, no Waiting to sync badge
+	await dlg.getByRole('button', { name: 'Close', exact: true }).click();
+	await expect(dlg).toBeHidden();
+	const qAfterClose = await page.evaluate(() => JSON.parse(localStorage.getItem('lt_keep_queue') ?? '[]'));
+	expect(qAfterClose).toHaveLength(1);
+	expect(qAfterClose[0]?.failed).toBe(true);
+	await expect(page.locator('.offline')).toBeHidden();
+
+	// Reopen the refused card from /keep: server-only buttons disabled, Delete discards the local failed entry
+	await page.goto('/keep');
+	const card = page.locator('article.note', { hasText: title });
+	await expect(card).toContainText("Couldn't sync");
+	await card.locator('button.open').click();
+	await expect(dlg.getByRole('button', { name: 'Share…' })).toBeDisabled();
+	await expect(dlg.getByRole('button', { name: 'Duplicate' })).toBeDisabled();
+	await expect(dlg.getByRole('button', { name: 'Archive' })).toBeDisabled();
+	await dlg.getByRole('button', { name: /^delete$/i }).click();
+	await expect(dlg).toBeHidden();
+	await expect(page.locator('.toast')).toContainText(/Deleted offline draft/i);
+	const qAfterDel = await page.evaluate(() => localStorage.getItem('lt_keep_queue'));
+	expect(qAfterDel).toBeNull();
+});
+
 test('#739: Delete on a queued offline Keep note that synced while open moves it to Trash', async () => {
 	const title = `PR869-739-${Date.now().toString(36)}`;
 	await page.goto('/keep');
@@ -211,6 +266,11 @@ test('#773: server unreachable while device stays online shows the offline badge
 	try {
 		await page.reload();
 		await expect(page.locator('.offline')).toBeVisible({ timeout: 10_000 });
+		await expect(page.locator('.offline')).toContainText(/Offline/i);
+		// #773: a spurious OS online event while the server is still unreachable must NOT hide the offline badge
+		await page.evaluate(() => window.dispatchEvent(new Event('online')));
+		await page.waitForTimeout(400);
+		await expect(page.locator('.offline')).toBeVisible();
 		await expect(page.locator('.offline')).toContainText(/Offline/i);
 	} finally {
 		await page.context().unrouteAll();
@@ -435,6 +495,15 @@ test('#277: dragging a planner block offline queues the move, keeps it on reload
 	await expect(page.locator('.toast')).toContainText(/Waiting to sync/i);
 	const q = await page.evaluate(() => JSON.parse(localStorage.getItem('lt_action_queue') ?? '[]'));
 	expect(q.some((o: { path: string }) => o.path.includes(block.id))).toBe(true);
+
+	// reload while still offline -> block stays at the moved position
+	const movedBox = await blk.boundingBox();
+	expect(movedBox!.y).toBeGreaterThan(beforeBox!.y + 20);
+	await page.reload();
+	const reloadedBlk = page.locator('.blk', { hasText: label }).first();
+	await expect(reloadedBlk).toBeVisible();
+	const reloadedBox = await reloadedBlk.boundingBox();
+	expect(Math.abs(reloadedBox!.y - movedBox!.y)).toBeLessThanOrEqual(4);
 
 	// reconnect -> syncs new time to server
 	await page.context().setOffline(false);

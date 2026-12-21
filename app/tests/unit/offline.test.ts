@@ -457,4 +457,69 @@ describe('PR 869 offline queue reliability', () => {
 		await flushQueue();
 		expect(syncedNote('new_open')).toEqual({ id: 'kn_clientid1234', revision: 1 });
 	});
+
+	it('merges newer and missing ops from durable mirror even when localStorage is non-empty (#671)', async () => {
+		const nativeMap = new Map<string, string>();
+		nativeMap.set(
+			'lt_keep_queue',
+			JSON.stringify([
+				{
+					key: 'kn_1',
+					opId: 'op_v2',
+					noteId: 'kn_1',
+					revision: 1,
+					editedAt: '2026-12-21T10:05:00Z',
+					payload: { title: 'A', body: 'v2-newer' },
+				},
+				{
+					key: 'kn_2',
+					opId: 'op_n2',
+					noteId: 'kn_2',
+					revision: 1,
+					editedAt: '2026-12-21T10:06:00Z',
+					payload: { title: 'B', body: 'second-edit' },
+				},
+			]),
+		);
+		// localStorage only flushed the older v1 edit before force-stop
+		store.set(
+			'lt_keep_queue',
+			JSON.stringify([
+				{
+					key: 'kn_1',
+					opId: 'op_v1',
+					noteId: 'kn_1',
+					revision: 1,
+					editedAt: '2026-12-21T10:00:00Z',
+					payload: { title: 'A', body: 'v1-older' },
+				},
+			]),
+		);
+		vi.stubGlobal('Capacitor', {
+			isNativePlatform: () => true,
+			Plugins: {
+				OfflineStore: {
+					set: async ({ key, value }: { key: string; value: string }) => {
+						nativeMap.set(key, value);
+					},
+					get: async ({ key }: { key: string }) => ({ value: nativeMap.get(key) ?? null }),
+					remove: async ({ key }: { key: string }) => {
+						nativeMap.delete(key);
+					},
+					clear: async () => {
+						nativeMap.clear();
+					},
+				},
+			},
+		});
+		try {
+			const restored = await hydrateOfflineQueue();
+			expect(restored).toBe(true);
+			expect(queued()).toBe(2);
+			expect(queuedOp('kn_1')?.payload.body).toBe('v2-newer');
+			expect(queuedOp('kn_2')?.payload.body).toBe('second-edit');
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
 });
