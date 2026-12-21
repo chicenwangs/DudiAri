@@ -515,6 +515,36 @@ describe('Pass 2 review fixes', () => {
 		});
 	});
 
+	it('Pass 3 Must fix 1 (#698): MONTHLY;BYDAY=1..5 skips when crossing a month boundary in either direction', () => {
+		const backward = ics(
+			ev([
+				'UID:first-wed-back',
+				'SUMMARY:First Wed back',
+				'DTSTART;TZID=Asia/Kuala_Lumpur:20260701T050000',
+				'RRULE:FREQ=MONTHLY;BYDAY=1WE',
+			]),
+		);
+		const p1 = parseIcs(backward, BERLIN);
+		expect(p1.events).toHaveLength(0);
+		expect(p1.skipped).toEqual([
+			{ title: 'First Wed back', reason: 'repeat rule shifts across month end, not supported' },
+		]);
+
+		const forward = ics(
+			ev([
+				'UID:fifth-tue-fwd',
+				'SUMMARY:Fifth Tue fwd',
+				'DTSTART;TZID=Europe/Berlin:20260630T230000',
+				'RRULE:FREQ=MONTHLY;BYDAY=5TU',
+			]),
+		);
+		const p2 = parseIcs(forward, KL);
+		expect(p2.events).toHaveLength(0);
+		expect(p2.skipped).toEqual([
+			{ title: 'Fifth Tue fwd', reason: 'repeat rule shifts across month end, not supported' },
+		]);
+	});
+
 	it('Must fix 3 (#716): EXDATE across spring-forward uses DTSTART UTC offset so skipped day stays excluded', () => {
 		const rrule = 'FREQ=DAILY;UNTIL=2027-03-16';
 		const raw = buildIcs(
