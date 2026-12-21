@@ -180,4 +180,74 @@ describe('Databases', () => {
 		expect(cfg2?.dateProp).toBeUndefined();
 		expect(cfg2?.filters).toEqual([]);
 	});
+
+	it('#752: deleting or retyping groupBy, sort, cardProps, filters, hidden, or order does not block unrelated view saves', () => {
+		const { id } = dbs.create(me, { pageId: null, title: 'StaleViewDB' });
+		const titleProp = dbs.get(me, id).props[0]?.id ?? '';
+		const status = prop(id, 'Status', 'select', ['To do', 'Done']);
+		const rank = prop(id, 'Rank', 'number');
+		const note = prop(id, 'Note', 'text');
+		const board = dbs.addView(me, id, 'Board', 'board');
+		dbs.patchView(me, board.id, {
+			config: {
+				groupBy: status.id,
+				sort: { prop: rank.id, dir: 'asc' },
+				cardProps: [note.id, rank.id],
+				filters: [{ prop: rank.id, op: 'gt', value: 0 }],
+				hidden: [note.id],
+				order: [titleProp, status.id, rank.id, note.id],
+			},
+		});
+		// delete grouped-by, sorted-by, cardProps, filtered, hidden, ordered columns
+		dbs.deleteProp(me, status.id, true);
+		dbs.deleteProp(me, rank.id, true);
+		dbs.deleteProp(me, note.id, true);
+		// an unrelated save must succeed and prune every stale reference
+		dbs.patchView(me, board.id, { config: { sort: { prop: titleProp, dir: 'desc' } } });
+		const after = dbs.get(me, id, { viewId: board.id }).views.find((v) => v.id === board.id)?.config;
+		expect(after?.groupBy).toBeUndefined();
+		expect(after?.cardProps).toEqual([]);
+		expect(after?.filters).toEqual([]);
+		expect(after?.hidden).toEqual([]);
+		expect(after?.order).toEqual([titleProp]);
+		expect(after?.sort).toEqual({ prop: titleProp, dir: 'desc' });
+		// deleting the sorted-by column itself: an unrelated hidden save still succeeds
+		const extra = prop(id, 'Extra', 'text');
+		dbs.patchView(me, board.id, { config: { sort: { prop: extra.id, dir: 'asc' } } });
+		dbs.deleteProp(me, extra.id, true);
+		dbs.patchView(me, board.id, { config: { conj: 'or' } });
+		const after2 = dbs.get(me, id, { viewId: board.id }).views.find((v) => v.id === board.id)?.config;
+		expect(after2?.sort).toBeUndefined();
+		expect(after2?.conj).toBe('or');
+		// explicitly sending an invalid groupBy or sort still fails with 400
+		expect(() => dbs.patchView(me, board.id, { config: { groupBy: 'missing' } })).toThrow(
+			/Board groups by a select property/,
+		);
+		expect(() =>
+			dbs.patchView(me, board.id, { config: { sort: { prop: 'missing', dir: 'asc' } } }),
+		).toThrow(/unknown sort property/);
+	});
+
+	it('D-X164-2: propCreateSchema and propPatchSchema reject duplicate option ids', () => {
+		const dup = {
+			options: [
+				{ id: 'dup1', label: 'Alpha', color: 'work' },
+				{ id: 'dup1', label: 'Beta', color: 'hobby' },
+			],
+		};
+		expect(
+			dbs.propCreateSchema.safeParse({ name: 'Tags', type: 'select', config: dup }).success,
+		).toBe(false);
+		expect(dbs.propPatchSchema.safeParse({ config: dup }).success).toBe(false);
+		// distinct ids remain valid
+		const ok = {
+			options: [
+				{ id: 'a1', label: 'Alpha', color: 'work' },
+				{ id: 'b2', label: 'Beta', color: 'hobby' },
+			],
+		};
+		expect(
+			dbs.propCreateSchema.safeParse({ name: 'Tags', type: 'select', config: ok }).success,
+		).toBe(true);
+	});
 });
