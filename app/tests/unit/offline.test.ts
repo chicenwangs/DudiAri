@@ -5,11 +5,17 @@ import {
 	enqueue,
 	enqueueAction,
 	flushQueue,
+	hydrateOfflineQueue,
 	markSignOut,
+	pendingPatch,
 	queued,
 	queuedNewNotes,
+	queuedNotes,
+	queuedOp,
 	settleSignOut,
 	startQueueRetry,
+	syncedNote,
+	wipe,
 } from '../../src/lib/client/offline';
 
 const store = new Map<string, string>();
@@ -239,5 +245,215 @@ describe('queue retry', () => {
 			vi.useRealTimers();
 			vi.unstubAllGlobals();
 		}
+	});
+});
+
+// PR 869: #664, #671, #739, #758, #818, #843, #577/#308
+describe('PR 869 offline queue reliability', () => {
+	it('keeps a 404 or 403 refused edit on an existing note marked failed instead of dropping it (#664)', async () => {
+		for (const status of [404, 403]) {
+			store.clear();
+			enqueue({
+				key: 'kn_gone',
+				noteId: 'kn_gone',
+				revision: 1,
+				payload: { title: 'Trashed elsewhere', body: 'precious offline text' },
+			});
+			let calls = 0;
+			vi.stubGlobal(
+				'fetch',
+				vi.fn(async () => {
+					calls++;
+					return new Response('{"error":{"code":"not_found","message":"Not found"}}', { status });
+				}),
+			);
+			const r1 = await flushQueue();
+			expect(r1).toMatchObject({ sent: 0, copies: 0, copyFailed: 1 });
+			expect(queued()).toBe(0);
+			const op = queuedOp('kn_gone');
+			expect(op).toBeDefined();
+			expect(op?.failed).toBe(true);
+			expect(op?.payload.body).toBe('precious offline text');
+			// next flush does not auto-retry the refused edit
+			const r2 = await flushQueue();
+			expect(r2).toMatchObject({ sent: 0, copies: 0, copyFailed: 0 });
+			expect(calls).toBe(1);
+		}
+	});
+
+	it('mirrors writes to native OfflineStore and hydrates lost localStorage on relaunch (#671)', async () => {
+		const nativeMap = new Map<string, string>();
+		vi.stubGlobal('Capacitor', {
+			isNativePlatform: () => true,
+			Plugins: {
+				OfflineStore: {
+					set: async ({ key, value }: { key: string; value: string }) => {
+						nativeMap.set(key, value);
+					},
+					get: async ({ key }: { key: string }) => ({ value: nativeMap.get(key) ?? null }),
+					remove: async ({ key }: { key: string }) => {
+						nativeMap.delete(key);
+					},
+					clear: async () => {
+						nativeMap.clear();
+					},
+				},
+			},
+		});
+		try {
+			enqueue({
+				key: 'kn_dur',
+				noteId: 'kn_dur',
+				revision: 1,
+				payload: { title: 'Durable', body: 'survives force-stop' },
+			});
+			enqueueAction({
+				key: 'qa_1',
+				method: 'POST',
+				path: '/api/quickadd',
+				payload: { text: 'Milk tomorrow 9am' },
+			});
+			expect(nativeMap.get('lt_keep_queue')).toContain('survives force-stop');
+			expect(nativeMap.get('lt_action_queue')).toContain('Milk tomorrow 9am');
+
+			// simulate Android force-stop wiping uncommitted localStorage
+			store.clear();
+			expect(queued()).toBe(0);
+
+			const restored = await hydrateOfflineQueue();
+			expect(restored).toBe(true);
+			expect(queued()).toBe(2);
+			expect(queuedOp('kn_dur')?.payload.body).toBe('survives force-stop');
+
+			// wipe clears native store too
+			wipe();
+			expect(nativeMap.size).toBe(0);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it('normalizes encoded %40 and raw @ paths in pendingPatch and enqueueAction (#758)', () => {
+		enqueueAction({
+			key: '/api/items/it_1%402026-12-21',
+			method: 'PATCH',
+			path: '/api/items/it_1%402026-12-21',
+			payload: { status: 'doing' },
+		});
+		expect(pendingPatch('/api/items/it_1@2026-12-21')).toEqual({ status: 'doing' });
+		// second update with raw @ merges into the same entry instead of duplicating
+		enqueueAction({
+			key: '/api/items/it_1@2026-12-21',
+			method: 'PATCH',
+			path: '/api/items/it_1@2026-12-21',
+			payload: { status: 'done' },
+		});
+		expect(queued()).toBe(1);
+		expect(pendingPatch('/api/items/it_1@2026-12-21')).toEqual({ status: 'done' });
+		expect(pendingPatch('/api/items/it_1%402026-12-21')).toEqual({ status: 'done' });
+	});
+
+	it('lists both new and existing queued notes and preserves base revision on re-edit (#818)', () => {
+		enqueue({
+			key: 'kn_existing',
+			noteId: 'kn_existing',
+			revision: 3,
+			payload: { title: 'Shared', body: 'FIRST OFFLINE EDIT' },
+		});
+		enqueue({
+			key: 'new_1',
+			noteId: null,
+			payload: { title: 'New offline', body: 'draft' },
+		});
+		expect(queuedNotes()).toHaveLength(2);
+		expect(queuedOp('kn_existing')?.payload.body).toBe('FIRST OFFLINE EDIT');
+		const firstOpId = queuedOp('kn_existing')?.opId;
+		expect(firstOpId).toBeTruthy();
+
+		// second offline edit updates body & generates a new opId while keeping base revision 3
+		enqueue({
+			key: 'kn_existing',
+			noteId: 'kn_existing',
+			payload: { body: 'FIRST OFFLINE EDIT + SECOND' },
+		});
+		const updated = queuedOp('kn_existing');
+		expect(updated?.revision).toBe(3);
+		expect(updated?.payload.body).toBe('FIRST OFFLINE EDIT + SECOND');
+		expect(updated?.opId).toBeTruthy();
+		expect(updated?.opId).not.toBe(firstOpId);
+	});
+
+	it('sends X-Idempotency-Key on queued requests and verifies before creating an offline copy on 409 (#843 #577)', async () => {
+		enqueue({
+			key: 'kn_same',
+			noteId: 'kn_same',
+			revision: 1,
+			payload: { type: 'text', title: 'Same', body: 'ALREADY COMMITTED', items: [] },
+		});
+		enqueueAction({
+			key: 'qa_idem',
+			method: 'POST',
+			path: '/api/quickadd',
+			payload: { text: 'Test 9am' },
+		});
+		const seenHeaders: Array<{ method: string; url: string; key: string | null }> = [];
+		let postCopies = 0;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) => {
+				const method = init?.method ?? 'GET';
+				const h = (init?.headers ?? {}) as Record<string, string>;
+				seenHeaders.push({ method, url, key: h['x-idempotency-key'] ?? null });
+				if (method === 'PATCH' && url.endsWith('/kn_same')) {
+					// simulate server restart after commit: idempotency cache missed, returns 409
+					return new Response('{"error":{"code":"conflict","message":"conflict"}}', { status: 409 });
+				}
+				if (method === 'GET' && url.endsWith('/kn_same')) {
+					// server already has the exact edit!
+					return new Response(
+						JSON.stringify({
+							note: {
+								id: 'kn_same',
+								type: 'text',
+								title: 'Same',
+								body: 'ALREADY COMMITTED',
+								items: [],
+								revision: 2,
+							},
+						}),
+						{ status: 200 },
+					);
+				}
+				if (method === 'POST' && url === '/api/keep/notes') {
+					postCopies++;
+					return new Response('{}', { status: 201 });
+				}
+				return new Response('{}', { status: 201 });
+			}),
+		);
+		const r = await flushQueue();
+		expect(r).toMatchObject({ sent: 1, copies: 0, copyFailed: 0, planner: 1 });
+		expect(postCopies).toBe(0);
+		expect(seenHeaders.find((x) => x.method === 'PATCH')?.key).toBeTruthy();
+		expect(seenHeaders.find((x) => x.method === 'POST' && x.url === '/api/quickadd')?.key).toBeTruthy();
+	});
+
+	it('records synced server id and revision for a queued new note so an open editor adopts it (#739)', async () => {
+		enqueue({
+			key: 'new_open',
+			noteId: null,
+			payload: { id: 'kn_clientid1234', title: 'Offline Note', body: 'hi' },
+		});
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				async () =>
+					new Response(JSON.stringify({ note: { id: 'kn_clientid1234', revision: 1 } }), {
+						status: 201,
+					}),
+			),
+		);
+		await flushQueue();
+		expect(syncedNote('new_open')).toEqual({ id: 'kn_clientid1234', revision: 1 });
 	});
 });
