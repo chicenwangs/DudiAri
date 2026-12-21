@@ -73,10 +73,20 @@
 
 	/** the square just ticked: only it plays the pop, once (every re-feed re-creates all squares) */
 	let popId: string | null = null;
+	// #546: cap single-day events fed to FullCalendar so burst days never build thousands of hidden DOM nodes.
+	const DAY_EVENT_CAP = 20;
+	let extraByDay: Record<string, number> = {};
 
 	function toEvents(list: ItemDTO[]): EventInput[] {
 		const out: EventInput[] = [];
+		const extra: Record<string, number> = {};
+		const singleByDay: Record<string, ItemDTO[]> = {};
 		for (const i of shownOnMonth(list)) {
+			if (!i.date) continue;
+			if (!i.endDate || i.endDate === i.date) {
+				(singleByDay[i.date] ??= []).push(i);
+				continue;
+			}
 			const fc = itemToFc(i);
 			if (!fc) continue;
 			const c = entryColors(i);
@@ -100,6 +110,38 @@
 				extendedProps: { item: i },
 			});
 		}
+		for (const [day, bucket] of Object.entries(singleByDay)) {
+			if (bucket.length > DAY_EVENT_CAP) {
+				bucket.sort((a, b) => (a.time ?? '').localeCompare(b.time ?? '') || a.title.localeCompare(b.title));
+				extra[day] = bucket.length - DAY_EVENT_CAP;
+			}
+			const kept = bucket.length > DAY_EVENT_CAP ? bucket.slice(0, DAY_EVENT_CAP) : bucket;
+			for (const i of kept) {
+				const fc = itemToFc(i);
+				if (!fc) continue;
+				const c = entryColors(i);
+				out.push({
+					id: i.id,
+					title: i.title,
+					...fc,
+					allDay: true,
+					end: undefined,
+					editable: i.editable,
+					durationEditable: false,
+					backgroundColor: c.bg,
+					borderColor: c.line,
+					textColor: c.ink,
+					classNames: [
+						'lt-chip',
+						typeClass(i.type),
+						...(i.status === 'done' ? ['is-done'] : []),
+						...theirClasses(i),
+					],
+					extendedProps: { item: i },
+				});
+			}
+		}
+		extraByDay = extra;
 		return out;
 	}
 
@@ -198,8 +240,31 @@
 			eventContent: content,
 			eventOrder: 'start,title',
 			dayHeaderFormat: { weekday: 'short' },
-			// #245: FullCalendar puts aria-expanded/aria-controls on the "+N more" anchor; role=button makes them valid
-			moreLinkDidMount: (a) => a.el.setAttribute('role', 'button'),
+			// #245: FullCalendar puts aria-expanded/aria-controls on the "+N more" anchor; role=button makes them valid.
+			// Return empty Preact content so updating textContent in moreLinkDidMount/effect never doubles the label.
+			moreLinkContent: () => ({ domNodes: [] }),
+			moreLinkDidMount: (a) => {
+				a.el.setAttribute('role', 'button');
+				a.el.dataset.ltBase = String(a.num);
+				const key = a.el.closest('[data-date]')?.getAttribute('data-date');
+				const extra = key ? (extraByDay[key] ?? 0) : 0;
+				a.el.textContent = `+${a.num + extra} more`;
+			},
+			moreLinkClick: (a) => {
+				const key = makeDate(a.date.getFullYear(), a.date.getMonth() + 1, a.date.getDate());
+				const extra = extraByDay[key] ?? 0;
+				if (extra > 0) {
+					setTimeout(() => {
+						const body = document.querySelector('.fc-popover-body');
+						if (!body || body.querySelector('.lt-more-note')) return;
+						const note = document.createElement('p');
+						note.className = 'lt-more-note';
+						note.textContent = `+${extra} more on this day`;
+						body.append(note);
+					}, 0);
+				}
+				return 'popover';
+			},
 			dayCellClassNames: (a) => {
 				const d = a.date;
 				const s = makeDate(d.getFullYear(), d.getMonth() + 1, d.getDate());
@@ -279,6 +344,13 @@
 			cal?.removeAllEvents();
 			cal?.addEventSource(evs);
 		});
+		for (const link of el.querySelectorAll<HTMLElement>('.fc-daygrid-more-link')) {
+			const key = link.closest('[data-date]')?.getAttribute('data-date');
+			const extra = key ? (extraByDay[key] ?? 0) : 0;
+			const base = Number(/\+(\d+)/.exec(link.dataset.ltBase ?? link.textContent ?? '')?.[1] ?? 0);
+			if (!link.dataset.ltBase && base) link.dataset.ltBase = String(base);
+			if (base) link.textContent = `+${base + extra} more`;
+		}
 	});
 	$effect(() => {
 		cal?.gotoDate(makeDate(year, month, 1));
@@ -601,6 +673,12 @@
 		color: var(--quiet);
 		font-weight: 600;
 		margin-left: 6px;
+	}
+	:global(.lt-more-note) {
+		margin: 6px 2px 2px;
+		font-size: 12px;
+		color: var(--quiet);
+		font-weight: 600;
 	}
 	.grid :global(.fc-event-dragging) {
 		box-shadow: 0 6px 16px rgb(0 0 0 / 0.2);

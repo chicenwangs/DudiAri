@@ -163,9 +163,19 @@
 		minutes: s.length > 10 ? minutesOf(s.slice(11, 16)) : null,
 	});
 
+	const DAY_EVENT_CAP = 20;
+	let extraByDay: Record<string, number> = {};
+
 	function events(): EventInput[] {
 		const out: EventInput[] = [];
+		const extra: Record<string, number> = {};
+		const singleByDay: Record<string, ItemDTO[]> = {};
 		for (const i of items) {
+			if (!i.date) continue;
+			if (!i.endDate || i.endDate === i.date) {
+				(singleByDay[i.date] ??= []).push(i);
+				continue;
+			}
 			const fc = itemToFc(i);
 			if (!fc) continue;
 			const c = entryColors(i);
@@ -189,6 +199,38 @@
 				extendedProps: { kind: 'item', item: i },
 			});
 		}
+		for (const [day, bucket] of Object.entries(singleByDay)) {
+			if (bucket.length > DAY_EVENT_CAP) {
+				bucket.sort((a, b) => (a.time ?? '').localeCompare(b.time ?? '') || a.title.localeCompare(b.title));
+				extra[day] = bucket.length - DAY_EVENT_CAP;
+			}
+			const kept = bucket.length > DAY_EVENT_CAP ? bucket.slice(0, DAY_EVENT_CAP) : bucket;
+			for (const i of kept) {
+				const fc = itemToFc(i);
+				if (!fc) continue;
+				const c = entryColors(i);
+				out.push({
+					id: `i:${i.id}`,
+					title: i.title,
+					start: i.date ?? undefined,
+					end: undefined,
+					allDay: true,
+					editable: i.editable,
+					durationEditable: false,
+					backgroundColor: c.bg,
+					borderColor: c.line,
+					textColor: c.ink,
+					classNames: [
+						'lt-chip',
+						typeClass(i.type),
+						...(i.status === 'done' ? ['is-done'] : []),
+						...theirClasses(i),
+					],
+					extendedProps: { kind: 'item', item: i },
+				});
+			}
+		}
+		extraByDay = extra;
 		for (const b of blocks) {
 			const s = utcToLocal(b.startAt, tz);
 			const e = utcToLocal(b.endAt, tz);
@@ -253,6 +295,16 @@
 			expandRows: false,
 			allDaySlot: true,
 			allDayText: 'all day',
+			dayMaxEvents: 4,
+			// Return empty Preact content so updating textContent never doubles the label with FullCalendar's own text.
+			moreLinkContent: () => ({ domNodes: [] }),
+			moreLinkDidMount: (a) => {
+				a.el.setAttribute('role', 'button');
+				a.el.dataset.ltBase = String(a.num);
+				const key = a.el.closest('[data-date]')?.getAttribute('data-date');
+				const extra = key ? (extraByDay[key] ?? 0) : 0;
+				a.el.textContent = `+${a.num + extra} more`;
+			},
 			slotDuration: '00:30:00',
 			snapDuration: '00:15:00',
 			slotLabelInterval: '01:00',
@@ -444,6 +496,12 @@
 			cal?.removeAllEvents();
 			cal?.addEventSource(ev);
 		});
+		for (const link of el.querySelectorAll<HTMLElement>('.fc-daygrid-more-link')) {
+			const key = link.closest('[data-date]')?.getAttribute('data-date');
+			const extra = key ? (extraByDay[key] ?? 0) : 0;
+			const base = Number(link.dataset.ltBase ?? 0);
+			if (base) link.textContent = `+${base + extra} more`;
+		}
 	});
 	$effect(() => {
 		cal?.gotoDate(from);

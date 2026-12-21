@@ -222,6 +222,14 @@
 	});
 	/** row nearest "now" (or the first upcoming); on other days the first row */
 	const nowKey = $derived(isToday ? (current ?? next ?? entries.at(-1))?.key : entries[0]?.key);
+	const ENTRY_CAP = 20;
+	let showAllEntries = $state(false);
+	$effect(() => {
+		void data.day;
+		showAllEntries = false;
+	});
+	const visibleEntries = $derived(showAllEntries ? entries : entries.slice(0, ENTRY_CAP));
+	const moreEntries = $derived(entries.length - visibleEntries.length);
 
 	// ---------- week strip + day swipe (#94, G3 / G7) ----------
 	const go = (d: string) => goto(`/today?d=${d}`, { keepFocus: true, noScroll: true });
@@ -320,7 +328,7 @@
 		<section class="card tl" aria-label="Timeline">
 			{#if entries.length}
 				<div class="wheel" bind:this={wheel}>
-					{#each entries as e (e.key)}
+					{#each visibleEntries as e (e.key)}
 						{@const c = e.block ? entryColors(e.block) : colorsFor(e.item?.type)}
 						{@const past = isToday && e.end <= nowMin}
 						<div
@@ -377,6 +385,11 @@
 							</div>
 						</div>
 					{/each}
+					{#if moreEntries > 0}
+						<button class="morebtn" type="button" onclick={() => (showAllEntries = true)}
+							>{moreEntries} more</button
+						>
+					{/if}
 				</div>
 			{:else}
 				<div class="empty lt-enter">
@@ -601,5 +614,18 @@
 	.empty {
 		text-align: center;
 		padding: 24px 0;
+	}
+	.morebtn {
+		min-height: 48px;
+		padding: 0 14px;
+		border-radius: 10px;
+		border: 1.5px solid var(--border);
+		background: var(--card);
+		color: var(--ink);
+		font: inherit;
+		font-size: 13px;
+		font-weight: 600;
+		cursor: pointer;
+		align-self: flex-start;
 	}
 </style>

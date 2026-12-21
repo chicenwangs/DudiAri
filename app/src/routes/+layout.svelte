@@ -19,6 +19,7 @@
 	import { watchInbox } from '$lib/client/inbox';
 	import { onMount } from 'svelte';
 	import { afterNavigate, beforeNavigate, replaceState } from '$app/navigation';
+	import { navigating } from '$app/state';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { leavingPage } from '$lib/client/layers';
 	import Tour from '$lib/components/Tour.svelte';
@@ -34,8 +35,16 @@
 	$effect.pre(() => initTypes(data.types, data.user?.hiddenTypes ?? []));
 	onMount(() => (data.user ? watchInbox() : undefined));
 	beforeNavigate(leavingPage); // a link inside a menu or sheet must not be undone by its Back entry (#91)
-	// reminder notification tap (#112): /today?item=<id> opens that item's sheet over the screen
+	// Navigation loading indicator (#546): show after a brief delay so instant hops don't flicker
+	let navBar = $state(false);
+	let navTimer: ReturnType<typeof setTimeout> | undefined;
+	function clearNavBar() {
+		clearTimeout(navTimer);
+		navTimer = undefined;
+		navBar = false;
+	}
 	afterNavigate(() => {
+		clearNavBar();
 		const item = new URLSearchParams(location.search).get('item');
 		if (!item) return;
 		const u = new URL(location.href);
@@ -139,6 +148,18 @@
 		};
 	});
 
+	$effect(() => {
+		if (!navigating.to) {
+			clearNavBar();
+			return;
+		}
+		clearTimeout(navTimer);
+		navTimer = setTimeout(() => {
+			if (navigating.to) navBar = true;
+		}, 100);
+		return () => clearTimeout(navTimer);
+	});
+
 	// welcome tour: once per user, server-side state (FEATURES §11)
 	let tourOn = $state(false);
 	$effect(() => {
@@ -151,6 +172,7 @@
 	}
 </script>
 
+{#if navBar}<div class="navload" role="progressbar" aria-label="Loading page"></div>{/if}
 {#if data.user}
 	<AppHeader user={data.user} />
 {/if}
@@ -172,6 +194,39 @@
 <svelte:window onkeydown={(e) => data.user && onUndoKey(e)} />
 
 <style>
+	.navload {
+		position: fixed;
+		z-index: 200;
+		top: 0;
+		left: 0;
+		right: 0;
+		height: 3px;
+		pointer-events: none;
+		background: color-mix(in srgb, var(--ink) 14%, transparent);
+		overflow: hidden;
+	}
+	.navload::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		width: 40%;
+		background: var(--accent, var(--ink));
+		animation: lt-navslide 1.1s ease-in-out infinite;
+	}
+	@keyframes lt-navslide {
+		0% {
+			transform: translateX(-100%);
+		}
+		100% {
+			transform: translateX(350%);
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.navload::before {
+			width: 100%;
+			animation: none;
+		}
+	}
 	.offline {
 		position: fixed;
 		z-index: 150;

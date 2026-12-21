@@ -41,6 +41,10 @@
 		null,
 	);
 	let slotSeq = 0;
+	const NOT_SCH_CAP = 20;
+	let showAllNotSch = $state(false);
+	const visibleNotBlocked = $derived(showAllNotSch ? data.notBlocked : data.notBlocked.slice(0, NOT_SCH_CAP));
+	const moreNotBlocked = $derived(data.notBlocked.length - visibleNotBlocked.length);
 	const tz = $derived(data.user?.timezone ?? 'Asia/Kuala_Lumpur');
 
 	const MONTHS = [
@@ -360,7 +364,7 @@
 				{#if dragging === 'block'}Drop here to take it off the timeline{:else}Items with a date but no time
 					slot. Drag one onto the grid to give it a time.{/if}
 			</span>
-			{#each data.notBlocked as i (i.id)}
+			{#each visibleNotBlocked as i (i.id)}
 				{@const c = colorsFor(i.type)}
 				<div class="row" data-lt-item={i.id} data-title={i.title} style:border-left-color={c.edge}>
 					<a
@@ -395,6 +399,11 @@
 			{:else}
 				<span class="muted">Every all-day item this week has time blocked.</span>
 			{/each}
+			{#if moreNotBlocked > 0}
+				<button class="morebtn" type="button" onclick={() => (showAllNotSch = true)}
+					>{moreNotBlocked} more</button
+				>
+			{/if}
 		</div>
 		<div class="card box stats">
 			<h2>This week</h2>
@@ -697,6 +706,22 @@
 		display: flex;
 		justify-content: space-between;
 		font-size: 13px;
+	}
+	.morebtn {
+		min-height: 28px;
+		padding: 0 10px;
+		border-radius: 8px;
+		border: 1px solid var(--border);
+		background: var(--card);
+		color: var(--ink);
+		font: inherit;
+		font-size: 12px;
+		font-weight: 600;
+		cursor: pointer;
+		align-self: flex-start;
+	}
+	.morebtn:hover {
+		background: var(--hover);
 	}
 
 	/* motion */

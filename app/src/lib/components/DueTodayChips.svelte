@@ -4,12 +4,20 @@
 	import type { ItemDTO } from '$lib/types';
 	import { openItem } from '$lib/client/peek.svelte';
 	import ScheduleButton from './ScheduleButton.svelte';
+	const CAP = 20;
 	let { items, label = 'Due today' }: { items: ItemDTO[]; label?: string } = $props();
+	let expanded = $state(false);
+	$effect(() => {
+		void label;
+		expanded = false;
+	});
+	const visible = $derived(expanded ? items : items.slice(0, CAP));
+	const more = $derived(items.length - visible.length);
 </script>
 
 <div class="due">
 	<span class="cap">{label.toUpperCase()} · DRAG ONTO GRID OR SCHEDULE…</span>
-	{#each items as i (i.id)}
+	{#each visible as i (i.id)}
 		{@const c = colorsFor(i.type)}
 		<a
 			class="chip"
@@ -31,6 +39,9 @@
 	{:else}
 		<span class="muted none">Nothing due.</span>
 	{/each}
+	{#if more > 0}
+		<button class="morebtn" type="button" onclick={() => (expanded = true)}>{more} more</button>
+	{/if}
 </div>
 
 <style>
@@ -66,6 +77,21 @@
 	.chip:hover {
 		text-decoration: none;
 		filter: brightness(0.97);
+	}
+	.morebtn {
+		height: 26px;
+		padding: 0 10px;
+		border-radius: 6px;
+		border: 1px solid var(--border);
+		background: var(--card);
+		color: var(--ink);
+		font: inherit;
+		font-size: 12px;
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.morebtn:hover {
+		background: var(--hover);
 	}
 	.none {
 		font-size: 12px;
