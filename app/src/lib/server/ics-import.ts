@@ -219,11 +219,9 @@ function shiftRRule(
 			const srcNth = nthWeekdayOfDate(srcDate);
 			const ordMatches = m[1] === '-1' ? srcNth.isLast : Number(m[1]) === srcNth.nth;
 			if (m[2] === srcNth.wd && ordMatches) {
-				if (m[1] === '-1') {
-					if (srcDate.slice(0, 7) !== dstDate.slice(0, 7))
-						return { reason: 'repeat rule shifts across month end, not supported' };
-					return { rule: { ...r, byday: [`-1${shiftWd(m[2], shift)}`] } };
-				}
+				if (srcDate.slice(0, 7) !== dstDate.slice(0, 7))
+					return { reason: 'repeat rule shifts across month end, not supported' };
+				if (m[1] === '-1') return { rule: { ...r, byday: [`-1${shiftWd(m[2], shift)}`] } };
 				return { rule: { ...r, byday: [nthWeekdayOfDate(dstDate).token] } };
 			}
 		}
