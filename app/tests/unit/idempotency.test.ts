@@ -4,12 +4,7 @@ import { json } from '@sveltejs/kit';
 import type { RequestEvent } from '@sveltejs/kit';
 import { api } from '../../src/lib/server/http';
 
-function makeEvent(opts: {
-	userId?: string;
-	method?: string;
-	path?: string;
-	key?: string;
-}): RequestEvent {
+function makeEvent(opts: { userId?: string; method?: string; path?: string; key?: string }): RequestEvent {
 	const headers = new Headers();
 	if (opts.key) headers.set('x-idempotency-key', opts.key);
 	const url = new URL(`http://localhost${opts.path ?? '/api/quickadd'}`);

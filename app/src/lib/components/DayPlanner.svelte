@@ -13,6 +13,7 @@
 	import { layoutDay, type Piece } from '$lib/planner-layout';
 	import type { QAParse } from '$lib/quickadd';
 	import { post, patch as apiPatch } from '$lib/client/api';
+	import { enqueueAction, isOffline, pendingPatch } from '$lib/client/offline';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { entryColors } from '$lib/client/partner';
 	import { finePointer } from '$lib/client/phone';
@@ -76,6 +77,18 @@
 
 	// optimistic overrides while dragging / saving: id -> {startAt,endAt}
 	let over = $state<Record<string, { startAt: string; endAt: string }>>({});
+	let qTick = $state(0);
+	const effectiveOver = $derived.by(() => {
+		void qTick;
+		const out: Record<string, { startAt: string; endAt: string }> = {};
+		for (const b of blocks) {
+			const p = pendingPatch(`/api/blocks/${b.id}`);
+			if (p && typeof p.startAt === 'string' && typeof p.endAt === 'string') {
+				out[b.id] = { startAt: p.startAt, endAt: p.endAt };
+			}
+		}
+		return { ...out, ...over };
+	});
 	let draft = $state<{ start: number; end: number; naming: boolean; label: string } | null>(null);
 	let menuFor = $state<string | null>(null);
 	let menuLabel = $state('');
@@ -135,7 +148,7 @@
 		};
 	});
 
-	const pieces = $derived(layoutDay(blocks, date, tz, over));
+	const pieces = $derived(layoutDay(blocks, date, tz, effectiveOver));
 
 	const h12 = $derived(page.data.user?.region === 'us');
 	const blockMin = $derived(page.data.user?.blockMin ?? 60);
@@ -169,9 +182,14 @@
 
 	onMount(() => {
 		const tick = () => (nowMin = nowLocalMinutes(tz));
+		const bump = () => qTick++;
 		tick();
 		const t = setInterval(tick, 60_000);
-		return () => clearInterval(t);
+		addEventListener('lt:queue', bump);
+		return () => {
+			clearInterval(t);
+			removeEventListener('lt:queue', bump);
+		};
 	});
 
 	function yToMin(clientY: number): number {
@@ -309,11 +327,20 @@
 			over = without(over, g.id);
 			return;
 		}
+		const p = `/api/blocks/${encodeURIComponent(g.id)}`;
+		const body = { startAt: o.startAt, endAt: o.endAt, ...(scope ? { scope } : {}) };
 		try {
-			await apiPatch(`/api/blocks/${encodeURIComponent(g.id)}`, { startAt: o.startAt, endAt: o.endAt, ...(scope ? { scope } : {}) }); // prettier-ignore
+			await apiPatch(p, body);
 			onchanged();
 		} catch (e) {
-			showError(e);
+			if (isOffline(e)) {
+				// #277: dragging/resizing a planner block offline queues and stays at the dropped time
+				enqueueAction({ key: p, method: 'PATCH', path: p, payload: body });
+				const lbl = blocks.find((x) => x.id === g.id)?.label ?? 'Block';
+				showToast(`${g.kind === 'move' ? 'Moved' : 'Resized'} "${lbl}" · Waiting to sync`);
+			} else {
+				showError(e);
+			}
 		} finally {
 			// keep override until refetch lands (avoids flicker)
 			setTimeout(() => {
@@ -343,11 +370,18 @@
 		const onlyRule = Object.keys(p).length === 1 && 'rrule' in p;
 		const scope = onlyRule ? 'all' : await blockScope(id, `Edit repeating block "${b.label}"?`, 'Save');
 		if (scope === null) return;
+		const path = `/api/blocks/${encodeURIComponent(id)}`;
+		const body = { ...p, ...(scope ? { scope } : {}) };
 		try {
-			await apiPatch(`/api/blocks/${encodeURIComponent(id)}`, { ...p, ...(scope ? { scope } : {}) });
+			await apiPatch(path, body);
 			onchanged();
 		} catch (e) {
-			showError(e);
+			if (isOffline(e)) {
+				enqueueAction({ key: path, method: 'PATCH', path, payload: body });
+				showToast(`Updated "${l}" · Waiting to sync`);
+			} else {
+				showError(e);
+			}
 		}
 	}
 

@@ -57,4 +57,10 @@ test('phone Keep: offline reload shows queued edit as Waiting to sync and keeps 
 	}, made.id);
 	expect(finalBody).toBe('FIRST PHONE OFFLINE + SECOND');
 	await dlg.getByRole('button', { name: 'Back' }).click();
+	const origin = new URL(page.url()).origin;
+	await page.request.patch(`/api/keep/notes/${made.id}`, {
+		headers: { Origin: origin },
+		data: { trashed: true },
+	});
+	await page.request.delete(`/api/keep/notes/${made.id}`, { headers: { Origin: origin } });
 });

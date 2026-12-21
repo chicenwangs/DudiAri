@@ -23,6 +23,7 @@
 	import type { UndoRef } from '$lib/types';
 	import type { QAParse } from '$lib/quickadd';
 	import { patch, post } from '$lib/client/api';
+	import { enqueueAction, isOffline } from '$lib/client/offline';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { calendarBus } from '$lib/client/bus.svelte';
 	import { colorsFor } from '$lib/colors';
@@ -77,9 +78,20 @@
 		const label = data.cal.blocks.find((b) => b.id === id)?.label ?? '';
 		const scope = await blockScope(id, `Move repeating block "${label}"?`, 'Move');
 		if (scope === null) return void (await refresh());
-		await wrap(() =>
-			patch(`/api/blocks/${encodeURIComponent(id)}`, { startAt, endAt, ...(scope ? { scope } : {}) }),
-		);
+		const p = `/api/blocks/${encodeURIComponent(id)}`;
+		const body = { startAt, endAt, ...(scope ? { scope } : {}) };
+		try {
+			await patch(p, body);
+			await refresh();
+		} catch (e) {
+			if (isOffline(e)) {
+				enqueueAction({ key: p, method: 'PATCH', path: p, payload: body });
+				showToast(`Moved "${label}" · Waiting to sync`);
+				return;
+			}
+			showError(e);
+			throw e;
+		}
 	}
 	const wrap = async (fn: () => Promise<unknown>) => {
 		try {

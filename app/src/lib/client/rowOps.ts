@@ -13,7 +13,7 @@ import type { UndoRef } from '$lib/types';
 type Row = ItemDTO | BlockDTO;
 type Refresh = () => void | Promise<void>;
 const isBlock = (x: Row): x is BlockDTO => 'startAt' in x;
-const path = (x: Row) => `/api/${isBlock(x) ? 'blocks' : 'items'}/${x.id}`;
+const path = (x: Row) => `/api/${isBlock(x) ? 'blocks' : 'items'}/${encodeURIComponent(x.id)}`;
 const nameOf = (x: Row) => (isBlock(x) ? x.label : x.title);
 const hhmm = (m: number) =>
 	`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;

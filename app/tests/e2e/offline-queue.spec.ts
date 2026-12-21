@@ -4,6 +4,10 @@ import { expect, test, type Page } from '@playwright/test';
 import { signIn } from './phone/helpers';
 
 let page: Page;
+const createdKeep: string[] = [];
+const createdItems: string[] = [];
+const createdPages: string[] = [];
+const createdBlocks: string[] = [];
 
 test.beforeAll(async ({ browser }) => {
 	const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
@@ -12,15 +16,57 @@ test.beforeAll(async ({ browser }) => {
 });
 
 test.beforeEach(async () => {
+	await page.unrouteAll();
 	await page.context().unrouteAll();
 	await page.context().setOffline(false);
-	await page.evaluate(() => {
-		localStorage.removeItem('lt_keep_queue');
-		localStorage.removeItem('lt_action_queue');
-	}).catch(() => {});
+	await page
+		.evaluate(() => {
+			localStorage.removeItem('lt_keep_queue');
+			localStorage.removeItem('lt_action_queue');
+		})
+		.catch(() => {});
 });
 
 test.afterAll(async () => {
+	// clean up test data so later specs in the same shard see a clean Trash and calendar
+	await page.unrouteAll().catch(() => {});
+	await page
+		.context()
+		.unrouteAll()
+		.catch(() => {});
+	await page
+		.context()
+		.setOffline(false)
+		.catch(() => {});
+	const origin = new URL(page.url()).origin;
+	const headers = { Origin: origin };
+	for (const id of createdKeep) {
+		await page.request.patch(`/api/keep/notes/${id}`, { headers, data: { trashed: true } }).catch(() => {});
+		await page.request.delete(`/api/keep/notes/${id}`, { headers }).catch(() => {});
+	}
+	// also remove any PR869-* notes created during tests (e.g. Save as new note, #739, #843)
+	for (const scope of ['active', 'trash']) {
+		const res = await page.request.get(`/api/keep/notes?scope=${scope}`).catch(() => null);
+		const j = (await res?.json().catch(() => null)) as { notes?: { id: string; title: string }[] } | null;
+		for (const n of j?.notes ?? []) {
+			if (!n.title.startsWith('PR869-') && !n.title.startsWith('IdemNote-')) continue;
+			if (scope === 'active') {
+				await page.request
+					.patch(`/api/keep/notes/${n.id}`, { headers, data: { trashed: true } })
+					.catch(() => {});
+			}
+			await page.request.delete(`/api/keep/notes/${n.id}`, { headers }).catch(() => {});
+		}
+	}
+	for (const id of createdItems) {
+		await page.request.delete(`/api/items/${id}`, { headers }).catch(() => {});
+	}
+	for (const id of createdBlocks) {
+		await page.request.delete(`/api/blocks/${id}`, { headers }).catch(() => {});
+	}
+	for (const id of createdPages) {
+		await page.request.delete(`/api/pages/${id}`, { headers }).catch(() => {});
+	}
 	await page.context().close();
 });
 
@@ -115,14 +161,16 @@ test('#739: Delete on a queued offline Keep note that synced while open moves it
 test('#758: offline tick of a repeating occurrence survives reload and second tick queues done', async () => {
 	const title = `PR869-758-${Date.now().toString(36)}`;
 	await page.goto('/today');
-	await page.evaluate(async (t) => {
+	const itemId = await page.evaluate(async (t) => {
 		const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }).format(new Date());
-		await fetch('/api/items', {
+		const r = await fetch('/api/items', {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({ title: t, date: today, time: '09:00', rrule: 'FREQ=DAILY' }),
 		});
+		return ((await r.json()) as { item: { id: string } }).item.id;
 	}, title);
+	createdItems.push(itemId);
 
 	await waitSW(page);
 	await page.goto('/today');
@@ -183,11 +231,15 @@ test('#803: failed Markdown export shows an error toast and never downloads stal
 			method: 'PATCH',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({
-				doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'FIRST VERSION' }] }] },
+				doc: {
+					type: 'doc',
+					content: [{ type: 'paragraph', content: [{ type: 'text', text: 'FIRST VERSION' }] }],
+				},
 			}),
 		});
 		return p;
 	}, title);
+	createdPages.push(pg.id);
 
 	await page.goto(`/pages/${pg.id}`);
 	await waitSW(page);
@@ -206,14 +258,25 @@ test('#803: failed Markdown export shows an error toast and never downloads stal
 			method: 'PATCH',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({
-				doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'SECOND VERSION' }] }] },
+				doc: {
+					type: 'doc',
+					content: [{ type: 'paragraph', content: [{ type: 'text', text: 'SECOND VERSION' }] }],
+				},
 			}),
 		});
 	}, pg.id);
 	await page.reload();
 
 	// abort export request -> must fail with error toast, NOT download FIRST VERSION
-	await page.context().route((u) => /\/api\/pages\/[^/]+\/export/.test(u.pathname), (r) => r.abort('failed'));
+	const cachedExport = await page.evaluate(async (id) => {
+		const c = await caches.open('lt-data-v1');
+		return !!(await c.match(`/api/pages/${id}/export`));
+	}, pg.id);
+	expect(cachedExport).toBe(false);
+	await page.route(
+		(u) => /\/api\/pages\/[^/]+\/export/.test(u.pathname),
+		(r) => r.abort('failed'),
+	);
 	try {
 		const dl2P = page.waitForEvent('download', { timeout: 3000 }).catch(() => null);
 		await page.getByRole('button', { name: 'Page menu' }).click();
@@ -222,7 +285,7 @@ test('#803: failed Markdown export shows an error toast and never downloads stal
 		expect(dl2).toBeNull();
 		await expect(page.locator('.toast')).not.toContainText('Exported');
 	} finally {
-		await page.context().unrouteAll();
+		await page.unrouteAll();
 	}
 });
 
@@ -327,6 +390,7 @@ test('#843 & #577/#308: replaying a queued Keep PATCH and quickadd POST with the
 	expect(res.q2).toBe(201);
 	expect(res.b1).toBeTruthy();
 	expect(res.b1).toBe(res.b2);
+	if (res.b1) createdBlocks.push(res.b1);
 });
 
 test('#277: dragging a planner block offline queues the move, keeps it on reload, and syncs on reconnect', async () => {
@@ -350,6 +414,7 @@ test('#277: dragging a planner block offline queues the move, keeps it on reload
 		},
 		{ l: label, d: today },
 	);
+	createdBlocks.push(block.id);
 
 	await waitSW(page);
 	await page.goto('/');
@@ -374,10 +439,18 @@ test('#277: dragging a planner block offline queues the move, keeps it on reload
 	// reconnect -> syncs new time to server
 	await page.context().setOffline(false);
 	await expect(page.locator('.toast')).toContainText(/synced/i, { timeout: 15_000 });
-	const afterStart = await page.evaluate(async (id) => {
-		const r = await fetch(`/api/blocks/${id}`);
-		return ((await r.json()) as { block: { startAt: string } }).block.startAt;
-	}, block.id);
+	const afterStart = await page.evaluate(
+		async ({ id, d }) => {
+			const next = new Date(`${d}T12:00:00Z`);
+			next.setUTCDate(next.getUTCDate() + 1);
+			const to = next.toISOString().slice(0, 10);
+			const r = await fetch(`/api/calendar?from=${d}&to=${to}`);
+			const cal = (await r.json()) as { blocks?: { id: string; startAt: string }[] };
+			return cal.blocks?.find((b) => b.id === id)?.startAt;
+		},
+		{ id: block.id, d: today },
+	);
+	expect(afterStart).toBeTruthy();
 	expect(afterStart).not.toBe(block.startAt);
 });
 

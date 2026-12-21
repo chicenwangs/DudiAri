@@ -388,6 +388,7 @@ describe('PR 869 offline queue reliability', () => {
 			key: 'kn_same',
 			noteId: 'kn_same',
 			revision: 1,
+			attempted: true, // simulates a reply lost / force-stop after server committed (#843)
 			payload: { type: 'text', title: 'Same', body: 'ALREADY COMMITTED', items: [] },
 		});
 		enqueueAction({

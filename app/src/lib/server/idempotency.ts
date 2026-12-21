@@ -1,0 +1,79 @@
+// In-memory idempotency cache for mutating API requests carrying X-Idempotency-Key (#843, #577/#308).
+// No database migration: survives lost replies and immediate reconnect retries within the process lifetime.
+// Keep 409 also has a client-side verify-before-copy fallback in offline.ts in case the server restarted.
+const TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_ENTRIES = 10_000;
+const KEY_RE = /^[A-Za-z0-9._:-]{1,80}$/;
+
+type Entry = {
+	status: number;
+	headers: [string, string][];
+	body: string;
+	at: number;
+};
+
+const cache = new Map<string, Entry>();
+const inflight = new Map<string, Promise<Entry | null>>();
+
+function prune(now: number) {
+	for (const [k, v] of cache) {
+		if (now - v.at > TTL_MS || cache.size > MAX_ENTRIES) cache.delete(k);
+		else break; // insertion order: oldest first
+	}
+}
+
+function toResponse(e: Entry): Response {
+	return new Response(e.body, { status: e.status, headers: e.headers });
+}
+
+export async function withIdempotency(
+	userId: string | undefined,
+	method: string,
+	pathname: string,
+	rawKey: string | null,
+	run: () => Promise<Response>,
+): Promise<Response> {
+	if (!userId || !rawKey || !['POST', 'PATCH', 'PUT', 'DELETE'].includes(method)) return run();
+	const key = rawKey.trim();
+	if (!KEY_RE.test(key)) return run();
+
+	const id = `${userId}:${method}:${pathname}:${key}`;
+	const now = Date.now();
+	const hit = cache.get(id);
+	if (hit) {
+		if (now - hit.at <= TTL_MS) return toResponse(hit);
+		cache.delete(id);
+	}
+	const pending = inflight.get(id);
+	if (pending) {
+		const done = await pending;
+		if (done) return toResponse(done);
+	}
+
+	let resolvePending!: (e: Entry | null) => void;
+	const p = new Promise<Entry | null>((r) => (resolvePending = r));
+	inflight.set(id, p);
+	try {
+		const res = await run();
+		if (res.status >= 200 && res.status < 300) {
+			const body = await res.clone().text();
+			const entry: Entry = {
+				status: res.status,
+				headers: [...res.headers.entries()],
+				body,
+				at: Date.now(),
+			};
+			cache.set(id, entry);
+			prune(entry.at);
+			resolvePending(entry);
+		} else {
+			resolvePending(null);
+		}
+		return res;
+	} catch (err) {
+		resolvePending(null);
+		throw err;
+	} finally {
+		inflight.delete(id);
+	}
+}
