@@ -457,3 +457,184 @@ describe('#753 and #847 re-import preserves invariants and updates reminders', (
 		expect(r2.dueAt).toBe(localToUtc(date, '06:00', KL));
 	});
 });
+
+describe('Pass 2 review fixes', () => {
+	it('Must fix 1 (#724): COUNT series spanning >50 years keeps all occurrences', () => {
+		const rrule = 'FREQ=YEARLY;INTERVAL=10;COUNT=10';
+		const raw = buildIcs(
+			{
+				timezone: KL,
+				rows: [
+					dto({
+						id: 'itm_y10@2028-02-29',
+						seriesId: 'itm_y10',
+						date: '2028-02-29',
+						seriesDate: '2028-02-29',
+						time: null,
+						rrule,
+					}),
+				],
+				notes: new Map(),
+			},
+			NOW,
+		);
+		const expected = expandRRule('2028-02-29', rrule, [], '2028-01-01', '2130-01-01');
+		expect(expected).toHaveLength(10);
+		expect(expandFeedDates(raw, KL)).toEqual(expected);
+	});
+
+	it('Must fix 2 (#698): MONTHLY;BYDAY=-1TU skips across month end and shifts to -1WE within the same month', () => {
+		const crossMonth = ics(
+			ev([
+				'UID:last-tue-cross',
+				'SUMMARY:Last Tue cross',
+				'DTSTART;TZID=Europe/Berlin:20260630T230000',
+				'RRULE:FREQ=MONTHLY;BYDAY=-1TU',
+			]),
+		);
+		const p1 = parseIcs(crossMonth, KL);
+		expect(p1.events).toHaveLength(0);
+		expect(p1.skipped).toEqual([
+			{ title: 'Last Tue cross', reason: 'repeat rule shifts across month end, not supported' },
+		]);
+
+		const sameMonth = ics(
+			ev([
+				'UID:last-tue-same',
+				'SUMMARY:Last Tue same',
+				'DTSTART;TZID=Europe/Berlin:20260728T230000',
+				'RRULE:FREQ=MONTHLY;BYDAY=-1TU',
+			]),
+		);
+		const p2 = parseIcs(sameMonth, KL);
+		expect(p2.skipped).toEqual([]);
+		expect(p2.events[0]).toMatchObject({
+			date: '2026-07-29',
+			time: '05:00',
+			rrule: 'FREQ=MONTHLY;BYDAY=-1WE',
+		});
+	});
+
+	it('Must fix 3 (#716): EXDATE across spring-forward uses DTSTART UTC offset so skipped day stays excluded', () => {
+		const rrule = 'FREQ=DAILY;UNTIL=2027-03-16';
+		const raw = buildIcs(
+			{
+				timezone: NY,
+				rows: [
+					dto({
+						id: 'itm_exdst@2027-03-13',
+						seriesId: 'itm_exdst',
+						date: '2027-03-13',
+						seriesDate: '2027-03-13',
+						time: '09:00',
+						rrule,
+						exdates: ['2027-03-15'],
+					}),
+				],
+				notes: new Map(),
+			},
+			NOW,
+		);
+		expect(unfold(raw)).toContain('EXDATE:20270315T140000Z');
+		// Strict RFC 5545 timestamp matching (not local date matching)
+		const lines = unfold(raw);
+		const ex = new Set(lines.filter((l) => l.startsWith('EXDATE:')).map((l) => l.slice(7)));
+		const gen = ['20270313T140000Z', '20270314T140000Z', '20270315T140000Z', '20270316T140000Z'].filter(
+			(ts) => !ex.has(ts),
+		);
+		expect(gen).toEqual(['20270313T140000Z', '20270314T140000Z', '20270316T140000Z']);
+	});
+
+	it('Must fix 4 (#724): MONTHLY;BYMONTHDAY=31 crossing UTC midnight matches app dates exactly', () => {
+		const rrule = 'FREQ=MONTHLY;BYMONTHDAY=31;UNTIL=2027-05-31';
+		const rawKL = buildIcs(
+			{
+				timezone: KL,
+				rows: [
+					dto({
+						id: 'itm_kl2@2027-01-31',
+						seriesId: 'itm_kl2',
+						date: '2027-01-31',
+						seriesDate: '2027-01-31',
+						time: '02:00',
+						rrule,
+					}),
+				],
+				notes: new Map(),
+			},
+			NOW,
+		);
+		expect(expandFeedDates(rawKL, KL)).toEqual([
+			'2027-01-31',
+			'2027-02-28',
+			'2027-03-31',
+			'2027-04-30',
+			'2027-05-31',
+		]);
+
+		const rawNY = buildIcs(
+			{
+				timezone: NY,
+				rows: [
+					dto({
+						id: 'itm_ny23@2027-01-31',
+						seriesId: 'itm_ny23',
+						date: '2027-01-31',
+						seriesDate: '2027-01-31',
+						time: '23:00',
+						rrule,
+					}),
+				],
+				notes: new Map(),
+			},
+			NOW,
+		);
+		expect(expandFeedDates(rawNY, NY)).toEqual([
+			'2027-01-31',
+			'2027-02-28',
+			'2027-03-31',
+			'2027-04-30',
+			'2027-05-31',
+		]);
+	});
+
+	it('Small notes: sorts shifted weekly BYDAY, accepts lowercase z UNTIL, skips redundant UTC-shifted Feb 29 RDATE', () => {
+		const multi = ics(
+			ev(['UID:sort-wd', 'SUMMARY:Sort wd', 'DTSTART:20260719T220000Z', 'RRULE:FREQ=WEEKLY;BYDAY=MO,SU']),
+		);
+		expect(parseIcs(multi, KL).events[0]?.rrule).toBe('FREQ=WEEKLY;BYDAY=MO,TU');
+
+		const lowerZ = ics(
+			ev([
+				'UID:lower-z',
+				'SUMMARY:Lower z',
+				'DTSTART:20260714T220000z',
+				'RRULE:FREQ=DAILY;UNTIL=20260714T220000z',
+			]),
+		);
+		expect(parseIcs(lowerZ, KL).skipped).toEqual([]);
+		expect(parseIcs(lowerZ, KL).events[0]).toMatchObject({
+			date: '2026-07-15',
+			rrule: 'FREQ=DAILY;UNTIL=2026-07-15',
+		});
+
+		const nyLeap = buildIcs(
+			{
+				timezone: NY,
+				rows: [
+					dto({
+						id: 'itm_leap23@2028-02-29',
+						seriesId: 'itm_leap23',
+						date: '2028-02-29',
+						seriesDate: '2028-02-29',
+						time: '23:30',
+						rrule: 'FREQ=YEARLY;UNTIL=2030-03-01',
+					}),
+				],
+				notes: new Map(),
+			},
+			NOW,
+		);
+		expect(unfold(nyLeap).filter((l) => l.startsWith('RDATE'))).toEqual([]);
+	});
+});
