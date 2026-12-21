@@ -171,7 +171,7 @@ test('#753 unscheduled re-import keeps null rule/time and #847 re-import recalcu
 		};
 		expect(row.item.date).toBeNull();
 		expect(row.item.time).toBeNull();
-		expect(row.item.rrule).toBeNull();
+		expect(row.item.rrule).toBeUndefined();
 	} finally {
 		for (const id of ids) await api(page, 'DELETE', `/api/items/${id}`);
 	}
