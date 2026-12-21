@@ -69,11 +69,11 @@
 	);
 	async function back() {
 		online = true;
-		serverDown = false;
 		waiting = queued();
 		if (!data.user || !waiting) return;
 		const r = await flushQueue();
 		waiting = queued();
+		if (r.sent || r.copies || r.copyFailed || r.planner) serverDown = false;
 		if (r.copyFailed) {
 			const ok = r.sent || r.copies || r.planner;
 			const suffix = ok ? ` (${r.sent + r.planner} synced)` : '';
@@ -95,24 +95,32 @@
 	onMount(() => {
 		navigator.serviceWorker?.register('/sw.js', { scope: '/' }).catch(() => {});
 		if (data.user && navigator.serviceWorker) void resyncPush().catch(() => {});
-		settleSignOut(!!data.user);
+		const wiped = settleSignOut(!!data.user);
 		online = navigator.onLine;
 		waiting = queued();
-		// #671: restore any queued ops from durable storage if WebView lost localStorage on force-stop
-		void hydrateOfflineQueue().then(() => {
-			waiting = queued();
-			if (online && !serverDown) void back();
-		});
 		const probeServer = async () => {
 			if (!navigator.onLine) return;
 			try {
 				const res = await fetch('/healthz', { cache: 'no-store' });
 				await res.text().catch(() => {});
-				if (serverDown) void back();
+				if (!res.ok && res.status >= 500) {
+					serverDown = true;
+					return;
+				}
+				const wasDown = serverDown;
+				serverDown = false;
+				if (wasDown) void back();
 			} catch {
 				serverDown = true;
 			}
 		};
+		// #671: restore any queued ops from durable storage if WebView lost localStorage on force-stop
+		if (!wiped) {
+			void hydrateOfflineQueue().then(() => {
+				waiting = queued();
+				if (online && !serverDown) void back();
+			});
+		}
 		// #773: detect unreachable server on load even when navigator.onLine is true
 		const onSwMsg = (e: MessageEvent) => {
 			if (e.data?.type !== 'lt:sw-offline') return;
@@ -135,7 +143,12 @@
 		navigator.serviceWorker?.controller?.postMessage({ type: 'lt:sw-status' });
 		if (online) void probeServer();
 		const off = () => (online = false);
-		const on = () => void back();
+		const on = () => {
+			online = true;
+			// #773: if the server was unreachable, verify via /healthz before clearing the offline badge
+			if (serverDown) void probeServer();
+			else void back();
+		};
 		const syncCount = () => (waiting = queued());
 		const out = (e: SubmitEvent) => {
 			const f = e.target as HTMLFormElement;

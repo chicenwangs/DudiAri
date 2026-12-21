@@ -108,13 +108,14 @@ function mirrorWrite(k: string, json: string | null): void {
 	}
 	idbSet(k, json);
 }
-/** #671: restore queued ops from durable storage if WebView lost uncommitted localStorage on force-stop */
+/** #671: merge queued ops from durable storage into localStorage (restores missing keys and newer editedAt after force-stop) */
 export async function hydrateOfflineQueue(): Promise<boolean> {
 	let restored = false;
 	const native = offlineStore();
 	for (const k of [KEY, ACT_KEY]) {
+		let localRaw: string | null;
 		try {
-			if (localStorage.getItem(k)) continue;
+			localRaw = localStorage.getItem(k);
 		} catch {
 			continue;
 		}
@@ -129,9 +130,26 @@ export async function hydrateOfflineQueue(): Promise<boolean> {
 		if (!raw) raw = await idbGet(k);
 		if (!raw) continue;
 		try {
-			const parsed = JSON.parse(raw);
-			if (Array.isArray(parsed) && parsed.length > 0) {
+			const mirror = JSON.parse(raw) as Array<{ key?: string; editedAt?: string }>;
+			if (!Array.isArray(mirror) || !mirror.length) continue;
+			const local = localRaw ? (JSON.parse(localRaw) as Array<{ key?: string; editedAt?: string }>) : [];
+			if (!Array.isArray(local) || !local.length) {
 				localStorage.setItem(k, raw);
+				restored = true;
+				continue;
+			}
+			const byKey = new Map(local.map((o) => [o.key, o]));
+			let changed = false;
+			for (const m of mirror) {
+				if (!m?.key) continue;
+				const cur = byKey.get(m.key);
+				if (!cur || (m.editedAt ?? '') > (cur.editedAt ?? '')) {
+					byKey.set(m.key, m);
+					changed = true;
+				}
+			}
+			if (changed) {
+				localStorage.setItem(k, JSON.stringify([...byKey.values()]));
 				restored = true;
 			}
 		} catch {
@@ -409,12 +427,16 @@ export const markSignOut = () => {
 		/* private mode */
 	}
 };
-export const settleSignOut = (signedIn: boolean) => {
+export const settleSignOut = (signedIn: boolean): boolean => {
 	try {
-		if (localStorage.getItem(OUT_KEY) === null) return;
+		if (localStorage.getItem(OUT_KEY) === null) return false;
 		localStorage.removeItem(OUT_KEY);
 	} catch {
-		return;
+		return false;
 	}
-	if (!signedIn) wipe();
+	if (!signedIn) {
+		wipe();
+		return true;
+	}
+	return false;
 };

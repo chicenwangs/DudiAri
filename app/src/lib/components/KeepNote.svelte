@@ -265,8 +265,10 @@
 	});
 	async function close() {
 		await flush();
+		// #664: a refused offline note is already safely kept on this device marked "Couldn't sync"; no discard prompt
 		if (
 			saveState === 'failed' &&
+			!(queuedFailed && !dirty) &&
 			!(await askConfirm('Saving failed. Close and lose the last changes?', { ok: 'Close', danger: true }))
 		)
 			return;
@@ -277,11 +279,13 @@
 	$effect(() => {
 		if (!start && !id && (initialSeed?.title || initialSeed?.body)) dirty = true;
 		return () => {
+			// #664: if the note is already kept locally as refused (Couldn't sync) with no new edits, leave it failed
+			if (deleted || (queuedFailed && !dirty)) return;
 			// closed without close() (Android Back unmounts it, #209): a save that still fails waits on this device
-			if (!deleted && (dirty || saveState === 'failed'))
+			if (dirty || saveState === 'failed')
 				void flush().then(() => {
 					if (deleted || saveState !== 'failed') return;
-					const refused = lastSaveStatus === 403 || lastSaveStatus === 404;
+					const refused = lastSaveStatus === 403 || lastSaveStatus === 404 || queuedFailed;
 					enqueue({
 						key: id ?? localKey,
 						noteId: id,
@@ -611,7 +615,8 @@
 		}
 	}
 	async function act(p: { archived?: boolean; trashed?: boolean }, msg: string) {
-		if (p.trashed && !id) {
+		// #664: deleting a refused ("Couldn't sync") note discards the local failed entry instead of hitting 404/403
+		if (p.trashed && (!id || queuedFailed)) {
 			const hadEdits = dirty;
 			deleted = true;
 			dirty = false;
@@ -621,7 +626,7 @@
 			}
 			if (saving) await saving;
 			// #739: if this queued new note synced while open (in this tab or another), adopt its server id before deleting
-			if (!id) {
+			if (!id && !queuedFailed) {
 				const synced = syncedNote(localKey);
 				if (synced) {
 					id = synced.id;
@@ -636,15 +641,15 @@
 					}
 				}
 			}
-			if (!id) {
-				if (initialQueuedKey || noteQueued(localKey) || queuedOp(localKey)) {
-					const snap = queuedOp(localKey);
-					dropQueued(localKey);
-					if (snap) {
-						showToast('Deleted offline draft', {
-							undo: () => enqueue(snap),
-						});
-					}
+			if (!id || queuedFailed) {
+				const qKey = id ?? localKey;
+				const snap = queuedOp(qKey) ?? queuedOp(localKey);
+				dropQueued(qKey);
+				dropQueued(localKey);
+				if (snap) {
+					showToast('Deleted offline draft', {
+						undo: () => enqueue(snap),
+					});
 				}
 				return onclose();
 			}
@@ -1020,22 +1025,22 @@
 				<button
 					class="mini wide"
 					type="button"
-					disabled={!id}
-					title={!id ? unsyncedLabel : undefined}
+					disabled={!id || queuedFailed}
+					title={!id || queuedFailed ? unsyncedLabel : undefined}
 					onclick={() => (sharing = true)}>Share…</button
 				>
 				<button
 					class="mini wide"
 					type="button"
-					disabled={!id}
-					title={!id ? unsyncedLabel : undefined}
+					disabled={!id || queuedFailed}
+					title={!id || queuedFailed ? unsyncedLabel : undefined}
 					onclick={duplicate}>Duplicate</button
 				>
 				<button
 					class="mini wide"
 					type="button"
-					disabled={!id}
-					title={!id ? unsyncedLabel : undefined}
+					disabled={!id || queuedFailed}
+					title={!id || queuedFailed ? unsyncedLabel : undefined}
 					onclick={() => act({ archived: !start.archived }, start.archived ? 'Unarchived' : 'Note archived')}
 					>{start.archived ? 'Unarchive' : 'Archive'}</button
 				>
@@ -1115,20 +1120,20 @@
 				? [
 						{
 							label: 'Share…',
-							disabled: !id,
-							hint: !id ? unsyncedLabel : undefined,
+							disabled: !id || queuedFailed,
+							hint: !id || queuedFailed ? unsyncedLabel : undefined,
 							run: () => (sharing = true),
 						},
 						{
 							label: 'Duplicate',
-							disabled: !id,
-							hint: !id ? unsyncedLabel : undefined,
+							disabled: !id || queuedFailed,
+							hint: !id || queuedFailed ? unsyncedLabel : undefined,
 							run: duplicate,
 						},
 						{
 							label: start.archived ? 'Unarchive' : 'Archive',
-							disabled: !id,
-							hint: !id ? unsyncedLabel : undefined,
+							disabled: !id || queuedFailed,
+							hint: !id || queuedFailed ? unsyncedLabel : undefined,
 							run: () => act({ archived: !start.archived }, start.archived ? 'Unarchived' : 'Note archived'),
 						},
 						{ label: 'Delete', danger: true, run: () => act({ trashed: true }, 'Moved to Trash') },
