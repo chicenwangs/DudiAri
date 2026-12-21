@@ -101,21 +101,23 @@ test('#726 deleting a multi-select option keeps raw value with warning until edi
 	await choices.fill('Alpha, Gamma');
 	await choices.blur();
 	await page.getByRole('button', { name: 'Go ahead' }).click();
-	await expect.poll(async () => {
-		const r = await api(page, 'GET', `/api/databases/${db.id}`);
-		const p = (r.j as { database: { props: { id: string; config: { options?: { id: string }[] } }[] } })
-			.database.props.find((x) => x.id === tagsId);
-		return p?.config.options?.map((o) => o.id);
-	}).toEqual(['t1', 't3']);
+	await expect
+		.poll(async () => {
+			const r = await api(page, 'GET', `/api/databases/${db.id}`);
+			const p = (
+				r.j as { database: { props: { id: string; config: { options?: { id: string }[] } }[] } }
+			).database.props.find((x) => x.id === tagsId);
+			return p?.config.options?.map((o) => o.id);
+		})
+		.toEqual(['t1', 't3']);
 	// close the column menu so Rec1's cell is clickable even before #541 is fixed
 	await page.getByRole('button', { name: 'Column Tags' }).click();
 
 	// raw values kept and marked invalid before editing
 	const before = await api(page, 'GET', `/api/database-records/${rec1}`);
-	expect((before.j as { row: { values: Record<string, unknown>; invalid?: string[] } }).row.values[tagsId]).toEqual([
-		't1',
-		't2',
-	]);
+	expect(
+		(before.j as { row: { values: Record<string, unknown>; invalid?: string[] } }).row.values[tagsId],
+	).toEqual(['t1', 't2']);
 	expect((before.j as { row: { invalid?: string[] } }).row.invalid).toContain(tagsId);
 
 	// Rec1: open picker and uncheck Alpha -> PATCH succeeds, stale t2 dropped, invalid cleared
@@ -131,21 +133,28 @@ test('#726 deleting a multi-select option keeps raw value with warning until edi
 	await expect.poll(() => patchStatuses1.length).toBeGreaterThanOrEqual(1);
 	expect(patchStatuses1[patchStatuses1.length - 1]).toBe(200);
 	const after1 = await api(page, 'GET', `/api/database-records/${rec1}`);
-	expect((after1.j as { row: { values: Record<string, unknown>; invalid?: string[] } }).row.values[tagsId]).toBeUndefined();
+	expect(
+		(after1.j as { row: { values: Record<string, unknown>; invalid?: string[] } }).row.values[tagsId],
+	).toBeUndefined();
 	expect((after1.j as { row: { invalid?: string[] } }).row.invalid ?? []).not.toContain(tagsId);
+	await summary1.click(); // close Rec1's picker before clicking Rec2 below it
 
 	// Rec2: open picker and check Gamma -> PATCH succeeds with [t1, t3], stale t2 dropped
 	const summary2 = page.getByLabel('Tags of Rec2');
 	await summary2.click();
 	const cell2 = summary2.locator('..');
 	await cell2.getByRole('checkbox', { name: 'Gamma' }).check();
-	await expect.poll(async () => {
-		const r = await api(page, 'GET', `/api/database-records/${rec2}`);
-		return (r.j as { row: { values: Record<string, unknown> } }).row.values[tagsId];
-	}).toEqual(['t1', 't3']);
+	await expect
+		.poll(async () => {
+			const r = await api(page, 'GET', `/api/database-records/${rec2}`);
+			return (r.j as { row: { values: Record<string, unknown> } }).row.values[tagsId];
+		})
+		.toEqual(['t1', 't3']);
 });
 
-test('#666 multi-select keeps both picks clicked quickly while the first PATCH is delayed', async ({ page }) => {
+test('#666 multi-select keeps both picks clicked quickly while the first PATCH is delayed', async ({
+	page,
+}) => {
 	const db = await makeDb(page, 'FastMulti');
 	const titleId = db.props[0]!.id;
 	const tagsId = await addProp(page, db.id, 'Tags', 'multi_select', {
@@ -172,10 +181,15 @@ test('#666 multi-select keeps both picks clicked quickly while the first PATCH i
 	const pick = summary.locator('..');
 	await pick.getByRole('checkbox', { name: 'Red' }).check();
 	await pick.getByRole('checkbox', { name: 'Blue' }).check();
-	await expect.poll(async () => {
-		const r = await api(page, 'GET', `/api/database-records/${recId}`);
-		return (r.j as { row: { values: Record<string, unknown> } }).row.values[tagsId];
-	}, { timeout: 10_000 }).toEqual(['red', 'blue']);
+	await expect
+		.poll(
+			async () => {
+				const r = await api(page, 'GET', `/api/database-records/${recId}`);
+				return (r.j as { row: { values: Record<string, unknown> } }).row.values[tagsId];
+			},
+			{ timeout: 10_000 },
+		)
+		.toEqual(['red', 'blue']);
 	await expect(summary).toContainText('Red');
 	await expect(summary).toContainText('Blue');
 
@@ -187,10 +201,15 @@ test('#666 multi-select keeps both picks clicked quickly while the first PATCH i
 	const rPick = rSummary.locator('..');
 	await rPick.getByRole('checkbox', { name: 'Red' }).check();
 	await rPick.getByRole('checkbox', { name: 'Blue' }).check();
-	await expect.poll(async () => {
-		const r = await api(page, 'GET', `/api/database-records/${recId}`);
-		return (r.j as { row: { values: Record<string, unknown> } }).row.values[tagsId];
-	}, { timeout: 10_000 }).toEqual(['red', 'blue']);
+	await expect
+		.poll(
+			async () => {
+				const r = await api(page, 'GET', `/api/database-records/${recId}`);
+				return (r.j as { row: { values: Record<string, unknown> } }).row.values[tagsId];
+			},
+			{ timeout: 10_000 },
+		)
+		.toEqual(['red', 'blue']);
 	await page.unroute(`**/api/database-records/${recId}`);
 });
 
@@ -213,20 +232,22 @@ test('#725 renaming a select choice keeps its id, color, and every record value'
 	await input.blur();
 
 	// Should NOT need a 409 values_lost confirm dialog
-	await expect.poll(async () => {
-		const r = await api(page, 'GET', `/api/databases/${db.id}`);
-		const p = (
-			r.j as {
-				database: {
-					props: { id: string; config: { options?: { id: string; label: string; color: string }[] } }[];
-				};
-			}
-		).database.props.find((x) => x.id === propId);
-		return p?.config.options;
-	}).toEqual([
-		{ id: 'o1', label: 'Works', color: 'work' },
-		{ id: 'o2', label: 'Home', color: 'hobby' },
-	]);
+	await expect
+		.poll(async () => {
+			const r = await api(page, 'GET', `/api/databases/${db.id}`);
+			const p = (
+				r.j as {
+					database: {
+						props: { id: string; config: { options?: { id: string; label: string; color: string }[] } }[];
+					};
+				}
+			).database.props.find((x) => x.id === propId);
+			return p?.config.options;
+		})
+		.toEqual([
+			{ id: 'o1', label: 'Works', color: 'work' },
+			{ id: 'o2', label: 'Home', color: 'hobby' },
+		]);
 
 	const after = (await api(page, 'GET', `/api/databases/${db.id}`)).j as {
 		database: { rows: { invalid?: string[] }[] };
@@ -300,19 +321,28 @@ test('#764 two quick show/hide toggles both apply and survive reload', async ({ 
 	});
 	await notes.uncheck();
 	await extra.uncheck();
-	await expect.poll(async () => {
-		const r = await api(page, 'GET', `/api/databases/${db.id}`);
-		const v = (r.j as { database: { views: { id: string; config: { hidden?: string[] } }[] } }).database.views.find(
-			(x) => x.id === db.viewId,
-		);
-		return v?.config.hidden?.length ?? 0;
-	}, { timeout: 10_000 }).toBe(2);
+	await expect
+		.poll(
+			async () => {
+				const r = await api(page, 'GET', `/api/databases/${db.id}`);
+				const v = (
+					r.j as { database: { views: { id: string; config: { hidden?: string[] } }[] } }
+				).database.views.find((x) => x.id === db.viewId);
+				return v?.config.hidden?.length ?? 0;
+			},
+			{ timeout: 10_000 },
+		)
+		.toBe(2);
 	await expect(notes).not.toBeChecked();
 	await expect(extra).not.toBeChecked();
 	await page.reload();
 	await page.getByRole('button', { name: 'Show/hide columns' }).click();
-	await expect(panel.locator('label', { hasText: 'Notes' }).locator('input[type=checkbox]')).not.toBeChecked();
-	await expect(panel.locator('label', { hasText: 'Extra' }).locator('input[type=checkbox]')).not.toBeChecked();
+	await expect(
+		panel.locator('label', { hasText: 'Notes' }).locator('input[type=checkbox]'),
+	).not.toBeChecked();
+	await expect(
+		panel.locator('label', { hasText: 'Extra' }).locator('input[type=checkbox]'),
+	).not.toBeChecked();
 	await page.unroute(`**/api/database-views/${db.viewId}`);
 });
 

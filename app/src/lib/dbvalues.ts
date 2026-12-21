@@ -24,6 +24,54 @@ export interface PropConfig {
 	options?: SelectOption[];
 }
 
+/** keep the first option for each id so legacy duplicate ids never crash Svelte keyed loops (D-X164-2) */
+export function uniqueOptions(options: SelectOption[] = []): SelectOption[] {
+	const seen = new Set<string>();
+	return options.filter((o) => (seen.has(o.id) ? false : (seen.add(o.id), true)));
+}
+
+/** parse comma-separated choice labels while preserving option ids and colours for exact matches
+ *  and in-place renames at the same index (#725). Deduplicates labels and guarantees unique ids. */
+export function reconcileOptions(old: SelectOption[], text: string, makeId: () => string): SelectOption[] {
+	const base = uniqueOptions(old);
+	const labels = [
+		...new Set(
+			text
+				.split(',')
+				.map((s) => s.trim())
+				.filter(Boolean),
+		),
+	];
+	const usedOld = new Set<string>();
+	const exact = labels.map((label) => {
+		const match = base.find((o) => o.label === label && !usedOld.has(o.id));
+		if (match) {
+			usedOld.add(match.id);
+			return match;
+		}
+		return null;
+	});
+	const usedIds = new Set<string>(usedOld);
+	return labels.map((label, i) => {
+		const keep = exact[i];
+		if (keep) return keep;
+		const at = base[i];
+		if (at && !usedOld.has(at.id)) {
+			usedOld.add(at.id);
+			usedIds.add(at.id);
+			return { ...at, label };
+		}
+		let id = makeId();
+		while (usedIds.has(id)) id = makeId();
+		usedIds.add(id);
+		return {
+			id,
+			label,
+			color: OPTION_COLORS[(base.length + i) % OPTION_COLORS.length] as string,
+		};
+	});
+}
+
 export const OPS: Record<PropType, readonly string[]> = {
 	title: ['contains', 'not_contains', 'is', 'is_empty', 'not_empty'],
 	text: ['contains', 'not_contains', 'is', 'is_empty', 'not_empty'],

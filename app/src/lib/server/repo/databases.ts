@@ -190,8 +190,36 @@ export function get(
 }
 
 // ---------- schema: properties ----------
-export const propCreateSchema = z.object({ name: z.string().trim().min(1).max(100), type: z.enum(PROP_TYPES), config: z.object({ options: z.array(z.object({ id: z.string().max(40), label: z.string().trim().min(1).max(100), color: z.string().regex(/^[a-z0-9-]{1,20}$/, 'bad colour') }).strict()).max(100).optional() }).strict().default({}) }).strict(); // prettier-ignore
-export const propPatchSchema = z.object({ name: z.string().trim().min(1).max(100), type: z.enum(PROP_TYPES), config: propCreateSchema.shape.config, position: z.number(), confirm: z.boolean() }).partial().strict(); // prettier-ignore
+const zOption = z
+	.object({
+		id: z.string().max(40),
+		label: z.string().trim().min(1).max(100),
+		color: z.string().regex(/^[a-z0-9-]{1,20}$/, 'bad colour'),
+	})
+	.strict();
+const zOptions = z
+	.array(zOption)
+	.max(100)
+	.refine((opts) => new Set(opts.map((o) => o.id)).size === opts.length, {
+		message: 'Option ids must be unique.',
+	});
+export const propCreateSchema = z
+	.object({
+		name: z.string().trim().min(1).max(100),
+		type: z.enum(PROP_TYPES),
+		config: z.object({ options: zOptions.optional() }).strict().default({}),
+	})
+	.strict();
+export const propPatchSchema = z
+	.object({
+		name: z.string().trim().min(1).max(100),
+		type: z.enum(PROP_TYPES),
+		config: propCreateSchema.shape.config,
+		position: z.number(),
+		confirm: z.boolean(),
+	})
+	.partial()
+	.strict();
 
 export function addProp(ownerId: string, dbId: string, p: z.infer<typeof propCreateSchema>): DbProp {
 	own(ownerId, dbId);
@@ -424,17 +452,50 @@ export function addView(ownerId: string, dbId: string, name: string, type: DbVie
 		.run(id, dbId, name, type, maxPos(`SELECT max(position) AS m FROM database_views WHERE database_id = ?`, dbId)); // prettier-ignore
 	return { id, name, type, config: {} };
 }
+/** drop stale property references left in a saved view config after columns were deleted or retyped (#633, #752).
+ *  Only cleans keys omitted from the incoming patch, so explicitly sent invalid ids still fail checkConfig with 400. */
+function pruneStaleViewConfig(merged: Record<string, unknown>, incoming: ViewConfig, ps: DbProp[]): void {
+	const has = (id: unknown) => typeof id === 'string' && ps.some((p) => p.id === id);
+	if (incoming.dateProp === undefined && typeof merged.dateProp === 'string') {
+		const dp = ps.find((x) => x.id === merged.dateProp);
+		if (!dp || dp.type !== 'date') delete merged.dateProp;
+	}
+	if (incoming.groupBy === undefined && typeof merged.groupBy === 'string') {
+		const gp = ps.find((x) => x.id === merged.groupBy);
+		if (!gp || gp.type !== 'select') delete merged.groupBy;
+	}
+	if (incoming.sort === undefined && merged.sort && typeof merged.sort === 'object') {
+		const sp = (merged.sort as { prop?: unknown }).prop;
+		if (!has(sp)) delete merged.sort;
+	}
+	if (incoming.filters === undefined && Array.isArray(merged.filters)) {
+		merged.filters = (merged.filters as { prop: string; op: string; value?: unknown }[]).filter((f) => {
+			const p = ps.find((x) => x.id === f.prop);
+			if (!p || !OPS[p.type].includes(f.op)) return false;
+			if (!NO_VALUE_OPS.includes(f.op) && p.type === 'number' && typeof f.value !== 'number') return false;
+			return true;
+		});
+	}
+	if (incoming.cardProps === undefined && Array.isArray(merged.cardProps)) {
+		merged.cardProps = (merged.cardProps as unknown[]).filter(has);
+	}
+	if (incoming.hidden === undefined && Array.isArray(merged.hidden)) {
+		merged.hidden = (merged.hidden as unknown[]).filter(has);
+	}
+	if (incoming.order === undefined && Array.isArray(merged.order)) {
+		merged.order = (merged.order as unknown[]).filter(has);
+	}
+}
+
 export function patchView(ownerId: string, viewId: string, p: z.infer<typeof viewPatchSchema>): void {
 	const v = db().prepare(`SELECT v.* FROM database_views v JOIN page_databases d ON d.id = v.database_id WHERE v.id = ? AND d.owner_id = ?`).get(viewId, ownerId) as { database_id: string; name: string; config_json: string; view_type: DbView['type'] } | undefined; // prettier-ignore
 	if (!v) return notFound();
 	const prev = JSON.parse(v.config_json || '{}') as Record<string, unknown>;
 	const merged = p.config ? { ...prev, ...p.config } : prev;
-	// #633 / C11: an unrelated filter/sort save must not fail on a stale dateProp left in prev after retyping
-	if (p.config && p.config.dateProp === undefined && typeof merged.dateProp === 'string') {
-		const dp = props(v.database_id).find((x) => x.id === merged.dateProp);
-		if (!dp || dp.type !== 'date') delete merged.dateProp;
+	if (p.config) {
+		pruneStaleViewConfig(merged, p.config, props(v.database_id));
+		checkConfig(v.database_id, merged, v.view_type);
 	}
-	if (p.config) checkConfig(v.database_id, merged, v.view_type);
 	db().prepare(`UPDATE database_views SET name = ?, config_json = ? WHERE id = ?`).run(p.name ?? v.name, p.config ? JSON.stringify(merged) : v.config_json, viewId); // prettier-ignore
 }
 export function deleteView(ownerId: string, viewId: string): void {

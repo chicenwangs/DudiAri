@@ -70,25 +70,29 @@ test('#541 DB-2 phone can rename, retype, set Select choices, and delete a colum
 	const choices = sheet.getByLabel('Choices, separated by commas');
 	await choices.fill('To do, Doing, Done');
 	await choices.blur();
-	await expect.poll(async () => {
-		const r = await api(page, 'GET', `/api/databases/${db.id}`);
-		const p = (
-			r.j as { database: { props: { id: string; config: { options?: { label: string }[] } }[] } }
-		).database.props.find((x) => x.id === propId);
-		return p?.config.options?.map((o) => o.label);
-	}).toEqual(['To do', 'Doing', 'Done']);
+	await expect
+		.poll(async () => {
+			const r = await api(page, 'GET', `/api/databases/${db.id}`);
+			const p = (
+				r.j as { database: { props: { id: string; config: { options?: { label: string }[] } }[] } }
+			).database.props.find((x) => x.id === propId);
+			return p?.config.options?.map((o) => o.label);
+		})
+		.toEqual(['To do', 'Doing', 'Done']);
 
 	// Rename
 	const name = sheet.getByLabel('Name', { exact: true });
 	await name.fill('Stage');
 	await name.blur();
-	await expect.poll(async () => {
-		const r = await api(page, 'GET', `/api/databases/${db.id}`);
-		const p = (r.j as { database: { props: { id: string; name: string }[] } }).database.props.find(
-			(x) => x.id === propId,
-		);
-		return p?.name;
-	}).toBe('Stage');
+	await expect
+		.poll(async () => {
+			const r = await api(page, 'GET', `/api/databases/${db.id}`);
+			const p = (r.j as { database: { props: { id: string; name: string }[] } }).database.props.find(
+				(x) => x.id === propId,
+			);
+			return p?.name;
+		})
+		.toBe('Stage');
 
 	// Back closes sheet without leaving the page (#541 DB-3)
 	const url = page.url();
@@ -136,7 +140,9 @@ test('#666 fast second multi-select pick keeps both on phone', async ({ page }) 
 		},
 	});
 	const tagsId = (tagsRes.j as { prop: { id: string } }).prop.id;
-	const recRes = await api(page, 'POST', `/api/databases/${db.id}/records`, { values: { [titleId]: 'Item1' } });
+	const recRes = await api(page, 'POST', `/api/databases/${db.id}/records`, {
+		values: { [titleId]: 'Item1' },
+	});
 	const recId = (recRes.j as { row: { id: string } }).row.id;
 
 	await page.route(`**/api/database-records/${recId}`, async (route) => {
@@ -152,9 +158,14 @@ test('#666 fast second multi-select pick keeps both on phone', async ({ page }) 
 	const pick = summary.locator('..');
 	await pick.getByRole('checkbox', { name: 'Red' }).check();
 	await pick.getByRole('checkbox', { name: 'Blue' }).check();
-	await expect.poll(async () => {
-		const r = await api(page, 'GET', `/api/database-records/${recId}`);
-		return (r.j as { row: { values: Record<string, unknown> } }).row.values[tagsId];
-	}, { timeout: 10_000 }).toEqual(['red', 'blue']);
+	await expect
+		.poll(
+			async () => {
+				const r = await api(page, 'GET', `/api/database-records/${recId}`);
+				return (r.j as { row: { values: Record<string, unknown> } }).row.values[tagsId];
+			},
+			{ timeout: 10_000 },
+		)
+		.toEqual(['red', 'blue']);
 	await page.unroute(`**/api/database-records/${recId}`);
 });

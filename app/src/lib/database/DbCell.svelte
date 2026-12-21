@@ -1,7 +1,7 @@
 <!-- One property value, edited in place. Saves on change; a value the server rejects stays typed, with the reason
      under it (PG-DB). A stored value that no longer fits the type shows as is with ⚠ (D-19). -->
 <script lang="ts">
-	import { asText } from '$lib/dbvalues';
+	import { asText, uniqueOptions } from '$lib/dbvalues';
 	import type { DbProp } from '$lib/types';
 
 	let {
@@ -25,15 +25,44 @@
 	let err = $state<string | null>(null);
 	let draft = $state<string | null>(null); // rejected text stays in the box
 	let lastAttempt = $state<{ v: unknown; typed?: string } | null>(null);
+	// #666: keep local multi-select state while PATCHes are in flight so rapid clicks never drop the first pick
+	let pendingPicked = $state<string[] | null>(null);
+	let pickSeq = 0;
+	let lastPropId = '';
+	$effect(() => {
+		if (prop.id !== lastPropId) {
+			lastPropId = prop.id;
+			pendingPicked = null;
+			pickSeq = 0;
+		}
+	});
 	const shown = $derived(draft ?? (invalid ? String(value ?? '') : value == null ? '' : String(value)));
-	const opts = $derived(prop.config.options ?? []);
+	const opts = $derived(uniqueOptions(prop.config.options));
 	const picked = $derived(Array.isArray(value) ? (value as string[]) : []);
+	const shownPicked = $derived(pendingPicked ?? picked);
+	const stalePicked = $derived(shownPicked.filter((id) => !opts.some((o) => o.id === id)));
+	const staleSelect = $derived(
+		prop.type === 'select' && value != null && !opts.some((o) => o.id === value) ? String(value) : null,
+	);
 
-	async function save(v: unknown, typed?: string) {
+	async function save(v: unknown, typed?: string): Promise<string | null> {
 		lastAttempt = { v, typed };
-		err = await onsave(v);
-		if (!err) lastAttempt = null;
-		draft = err && typed !== undefined ? typed : null;
+		const msg = await onsave(v);
+		err = msg;
+		if (!msg) lastAttempt = null;
+		draft = msg && typed !== undefined ? typed : null;
+		return msg;
+	}
+	async function toggleOption(id: string, checked: boolean) {
+		// #726: drop removed option ids when the user edits the cell so PATCH never resubmits stale ids
+		const valid = new Set(opts.map((o) => o.id));
+		const base = pendingPicked ?? picked;
+		const raw = checked ? [...base, id] : base.filter((x) => x !== id);
+		const next = [...new Set(raw.filter((x) => valid.has(x)))];
+		pendingPicked = next;
+		const seq = ++pickSeq;
+		await save(next);
+		if (seq === pickSeq) pendingPicked = null;
 	}
 	// colour is a token name; anything else (old rows from before the schema check) falls back, never raw CSS
 	const chip = (c: string) => (
@@ -70,13 +99,15 @@
 			onchange={(e) => save(e.currentTarget.value || null)}
 		>
 			<option value="" selected={value == null}>—</option>
+			{#if staleSelect}<option value={staleSelect} selected disabled>{staleSelect} (removed)</option>{/if}
 			{#each opts as o (o.id)}<option value={o.id} selected={o.id === value}>{o.label}</option>{/each}
 		</select>
 	{:else if prop.type === 'multi_select'}
 		<details>
 			<summary aria-label={label}>
-				{#each opts.filter((o) => picked.includes(o.id)) as o (o.id)}<span class="chip" style={chip(o.color)}
-						>{o.label}</span
+				{#each opts.filter((o) => shownPicked.includes(o.id)) as o (o.id)}<span
+						class="chip"
+						style={chip(o.color)}>{o.label}</span
 					>{:else}<span class="hint">—</span>{/each}
 			</summary>
 			<div class="pick">
@@ -84,17 +115,22 @@
 					<label
 						><input
 							type="checkbox"
-							checked={picked.includes(o.id)}
-							onchange={(e) =>
-								save(e.currentTarget.checked ? [...picked, o.id] : picked.filter((x) => x !== o.id))}
+							checked={shownPicked.includes(o.id)}
+							onchange={(e) => toggleOption(o.id, e.currentTarget.checked)}
 						/>
 						{o.label}</label
 					>
 				{:else}<span class="hint"
 						><span class="desk">No choices yet. Click the column name to add some.</span><span class="ph"
-							>Tap the column name to add choices.</span
+							>Tap Show/hide columns, then Edit to add choices.</span
 						></span
 					>{/each}
+				{#each stalePicked as sid (sid)}
+					<label class="stale"
+						><input type="checkbox" checked={true} onchange={() => toggleOption(sid, false)} />
+						{sid} (removed)</label
+					>
+				{/each}
 			</div>
 		</details>
 	{:else}
@@ -251,6 +287,9 @@
 		gap: 6px;
 		align-items: center;
 		min-height: 24px;
+	}
+	.pick label.stale {
+		color: var(--danger);
 	}
 	.retry {
 		margin-left: 6px;

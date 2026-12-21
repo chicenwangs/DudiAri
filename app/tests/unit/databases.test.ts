@@ -4,7 +4,7 @@ import { freshDb } from './helpers';
 import * as usersRepo from '../../src/lib/server/repo/users';
 import * as pages from '../../src/lib/server/repo/pages';
 import * as dbs from '../../src/lib/server/repo/databases';
-import { checkValue } from '../../src/lib/dbvalues';
+import { checkValue, reconcileOptions, uniqueOptions } from '../../src/lib/dbvalues';
 
 let me: string;
 let other: string;
@@ -223,9 +223,9 @@ describe('Databases', () => {
 		expect(() => dbs.patchView(me, board.id, { config: { groupBy: 'missing' } })).toThrow(
 			/Board groups by a select property/,
 		);
-		expect(() =>
-			dbs.patchView(me, board.id, { config: { sort: { prop: 'missing', dir: 'asc' } } }),
-		).toThrow(/unknown sort property/);
+		expect(() => dbs.patchView(me, board.id, { config: { sort: { prop: 'missing', dir: 'asc' } } })).toThrow(
+			/unknown sort property/,
+		);
 	});
 
 	it('D-X164-2: propCreateSchema and propPatchSchema reject duplicate option ids', () => {
@@ -235,9 +235,7 @@ describe('Databases', () => {
 				{ id: 'dup1', label: 'Beta', color: 'hobby' },
 			],
 		};
-		expect(
-			dbs.propCreateSchema.safeParse({ name: 'Tags', type: 'select', config: dup }).success,
-		).toBe(false);
+		expect(dbs.propCreateSchema.safeParse({ name: 'Tags', type: 'select', config: dup }).success).toBe(false);
 		expect(dbs.propPatchSchema.safeParse({ config: dup }).success).toBe(false);
 		// distinct ids remain valid
 		const ok = {
@@ -246,8 +244,39 @@ describe('Databases', () => {
 				{ id: 'b2', label: 'Beta', color: 'hobby' },
 			],
 		};
+		expect(dbs.propCreateSchema.safeParse({ name: 'Tags', type: 'select', config: ok }).success).toBe(true);
+	});
+
+	it('#725 & D-X164-2: reconcileOptions preserves ids on in-place rename and avoids false rename on delete+append', () => {
+		let n = 0;
+		const mk = () => `new${++n}`;
+		const old = [
+			{ id: 'o1', label: 'Alpha', color: 'work' },
+			{ id: 'o2', label: 'Beta', color: 'hobby' },
+			{ id: 'o3', label: 'Gamma', color: 'event' },
+		];
+		// in-place rename keeps id and color
+		expect(reconcileOptions(old, 'Alpha, Beta2, Gamma', mk)).toEqual([
+			{ id: 'o1', label: 'Alpha', color: 'work' },
+			{ id: 'o2', label: 'Beta2', color: 'hobby' },
+			{ id: 'o3', label: 'Gamma', color: 'event' },
+		]);
+		// delete Beta + append Delta does NOT falsely rename Beta to Delta
+		const delAppend = reconcileOptions(old, 'Alpha, Gamma, Delta', mk);
+		expect(delAppend.map((o) => o.label)).toEqual(['Alpha', 'Gamma', 'Delta']);
+		expect(delAppend[0]?.id).toBe('o1');
+		expect(delAppend[1]?.id).toBe('o3');
+		expect(delAppend[2]?.id).not.toBe('o2');
+		// uniqueOptions keeps first option per id for legacy duplicate rows
 		expect(
-			dbs.propCreateSchema.safeParse({ name: 'Tags', type: 'select', config: ok }).success,
-		).toBe(true);
+			uniqueOptions([
+				{ id: 'x', label: 'First', color: 'work' },
+				{ id: 'x', label: 'Second', color: 'hobby' },
+				{ id: 'y', label: 'Third', color: 'event' },
+			]),
+		).toEqual([
+			{ id: 'x', label: 'First', color: 'work' },
+			{ id: 'y', label: 'Third', color: 'event' },
+		]);
 	});
 });

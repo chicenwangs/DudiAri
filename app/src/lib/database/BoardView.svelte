@@ -9,7 +9,7 @@
 	import { isPhone } from '$lib/client/phone';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import ActionSheet from '$lib/components/ActionSheet.svelte';
-	import { asText, groupRows, type BoardColumn } from '$lib/dbvalues';
+	import { asText, groupRows, uniqueOptions, type BoardColumn } from '$lib/dbvalues';
 	import type { DatabaseDTO, DbProp, DbRow } from '$lib/types';
 
 	let {
@@ -35,7 +35,8 @@
 	} = $props();
 
 	const groupProp = $derived(db.props.find((p) => p.id === groupBy));
-	const columns = $derived(groupRows(db.rows, groupBy, groupProp?.config.options ?? []));
+	const groupOptions = $derived(uniqueOptions(groupProp?.config.options));
+	const columns = $derived(groupRows(db.rows, groupBy, groupOptions));
 	const chips = $derived(
 		cardProps.map((id) => db.props.find((p) => p.id === id)).filter(Boolean) as DbProp[],
 	);
