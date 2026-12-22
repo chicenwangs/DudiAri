@@ -1,4 +1,5 @@
 // GET ?source=&id= reminders on one thing · POST {source, sourceId, offset | at}
+import { undoable } from '$lib/server/undo';
 import { json } from '@sveltejs/kit';
 import { z } from 'zod';
 import { api, bad, body, me, notFound } from '$lib/server/http';
@@ -21,8 +22,9 @@ export const POST = api(async (e) => {
 	const p = await body(e, schema);
 	const rule = rem.addSchema.safeParse({ offset: p.offset, at: p.at });
 	if (!rule.success) bad(rule.error.issues[0]?.message ?? 'bad reminder');
-	return json(
-		{ reminder: rem.add(u.id, p.source, p.sourceId, rule.data as z.infer<typeof rem.addSchema>) },
-		{ status: 201 },
-	);
+	const r = undoable(u.id, 'Add reminder', [], () => {
+		const reminder = rem.add(u.id, p.source, p.sourceId, rule.data as z.infer<typeof rem.addSchema>);
+		return { result: reminder, created: [{ t: 'reminders', id: reminder.id }] };
+	});
+	return json({ reminder: r.result, undo: r.undo }, { status: 201 });
 });

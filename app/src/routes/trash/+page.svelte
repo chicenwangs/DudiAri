@@ -2,8 +2,18 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { formEnhance } from '$lib/client/enhance';
+	import { invalidateAll } from '$lib/client/refresh';
+	import { showToast } from '$lib/client/toast.svelte';
+	import { undoLast } from '$lib/client/undo.svelte';
 	import { prettyDate } from '$lib/time';
 	let { data, form } = $props();
+	$effect(() => {
+		const undo = form?.undo;
+		if (!undo) return;
+		showToast('Restored from Trash', {
+			undo: async () => void ((await undoLast(undo.id)) && (await invalidateAll())),
+		});
+	});
 </script>
 
 <svelte:head><title>Trash · Life Tracker</title></svelte:head>

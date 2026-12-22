@@ -21,9 +21,12 @@
 
 	async function restore(id: string) {
 		try {
-			const r = await post<{ restored: number }>(`/api/pages/${id}/restore`);
+			const r = await post<{ restored: number; undo?: UndoRef }>(`/api/pages/${id}/restore`);
+			const u = r.undo;
 			await invalidateAll();
-			showToast(`Restored ${r.restored} page${r.restored === 1 ? '' : 's'}`);
+			showToast(`Restored ${r.restored} page${r.restored === 1 ? '' : 's'}`, {
+				undo: u && (async () => void ((await undoLast(u.id)) && (await invalidateAll()))),
+			});
 		} catch (e) {
 			showError(e);
 		}

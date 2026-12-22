@@ -3,14 +3,18 @@
 	import { invalidateAll } from '$lib/client/refresh';
 	import { post } from '$lib/client/api';
 	import { showError, showToast } from '$lib/client/toast.svelte';
+	import { undoLast } from '$lib/client/undo.svelte';
+	import type { UndoRef } from '$lib/types';
 	let { data } = $props();
 	const daysLeft = (iso: string) =>
 		Math.max(0, 30 - Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000));
 	async function restore(batch: string, title: string) {
 		try {
-			await post(`/api/pages/trash/${batch}/restore`);
+			const r = await post<{ undo: UndoRef }>(`/api/pages/trash/${batch}/restore`);
 			await invalidateAll();
-			showToast(`Restored "${title || 'Untitled'}"`);
+			showToast(`Restored "${title || 'Untitled'}"`, {
+				undo: async () => void ((await undoLast(r.undo.id)) && (await invalidateAll())),
+			});
 		} catch (e) {
 			showError(e);
 		}

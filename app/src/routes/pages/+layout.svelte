@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { page } from '$app/state';
-	import { post, del } from '$lib/client/api';
+	import { post, apiFetch, NO_UNDO } from '$lib/client/api';
 	import { createPage } from '$lib/client/newPage';
 	import { treeReveal } from '$lib/client/tree.svelte';
 	import NewPageMenu from '$lib/components/NewPageMenu.svelte';
@@ -38,7 +38,7 @@
 		showToast('Created page', {
 			undo: async () => {
 				try {
-					await del(`/api/pages/${id}`);
+					await apiFetch('DELETE', `/api/pages/${id}`, undefined, NO_UNDO);
 					// the new page is in Trash now: leave its route before the refresh can 404
 					if (page.url.pathname === `/pages/${id}`) await goto('/pages');
 					await invalidateAll();

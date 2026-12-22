@@ -53,14 +53,20 @@ interface Reply {
 }
 const user = (id: string) =>
 	({ id, username: id, displayName: id, role: 'member' }) as unknown as App.SafeUser;
-function event(userId: string, id: string, body?: unknown, url = 'http://localhost/api/x'): RequestEvent {
+function event(
+	userId: string,
+	id: string,
+	body?: unknown,
+	url = 'http://localhost/api/x',
+	extra: Record<string, string> = {},
+): RequestEvent {
 	return {
 		locals: { user: user(userId) },
 		params: { id },
 		url: new URL(url),
 		request: new Request(url, {
 			method: 'POST',
-			headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+			headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...extra },
 			body: body === undefined ? undefined : JSON.stringify(body),
 		}),
 	} as unknown as RequestEvent;
@@ -74,7 +80,8 @@ async function fromTemplate(userId: string, id: string, body: unknown) {
 	return { status: res.status, json: (await res.json()) as Reply };
 }
 async function delPage(userId: string, id: string) {
-	const res = await pageDelete(event(userId, id));
+	// the toast Undo's own delete sends x-no-undo: no journal row (D-V4-23)
+	const res = await pageDelete(event(userId, id, undefined, undefined, { 'x-no-undo': '1' }));
 	return { status: res.status, json: (await res.json()) as { batch?: string } };
 }
 async function undo(userId: string, id?: string) {

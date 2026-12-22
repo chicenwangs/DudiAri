@@ -1587,15 +1587,12 @@ test('plan ahead "before bed": after today ends, Home opens on tomorrow', async 
 		if (i.time) await api('PATCH', `/api/items/${i.id}`, { time: null });
 	const hm = (m: number) =>
 		`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-	expect(
-		(
-			await api('POST', '/api/blocks', {
-				label: 'Done thing',
-				startAt: utc(d, hm(nowMin - 16)),
-				endAt: utc(d, hm(nowMin - 1)),
-			})
-		).s,
-	).toBe(201);
+	const done = await api('POST', '/api/blocks', {
+		label: 'Done thing',
+		startAt: utc(d, hm(nowMin - 16)),
+		endAt: utc(d, hm(nowMin - 1)),
+	});
+	expect(done.s).toBe(201);
 	await page.goto('/settings/preferences');
 	await page.getByLabel('Before bed').check();
 	await expect(page.locator('.toast')).toContainText('Saved');
@@ -1609,6 +1606,8 @@ test('plan ahead "before bed": after today ends, Home opens on tomorrow', async 
 	await page.getByLabel('Off').check();
 	await page.goto('/');
 	await expect(page.locator('.ahead')).toHaveCount(0);
+	// it sits at the real time: around 02:00 the Today test of planner-speed.spec.ts would find it
+	await api('DELETE', `/api/blocks/${(done.j as { block: { id: string } }).block.id}`);
 });
 
 test('owner test pass 2026-11-16: chips, popups, Keep, Pages undo + dark, pins, phone Today, storage', async ({
@@ -1723,6 +1722,8 @@ test('owner test pass 2026-11-16: chips, popups, Keep, Pages undo + dark, pins, 
 	await expect(page.locator('.pm p', { hasText: 'undo me' })).toHaveCount(2);
 	await page.keyboard.press('Control+z');
 	await expect(page.locator('.pm p', { hasText: 'undo me' })).toHaveCount(1);
+	// focus returns to the text on the next frame: on a slow machine Enter was pressed before it and got lost
+	await expect(page.getByRole('textbox', { name: 'Page content' })).toBeFocused();
 	await page.keyboard.press('Control+End');
 	await page.keyboard.press('Enter');
 	await page.keyboard.type('/code');
