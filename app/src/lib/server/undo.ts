@@ -224,9 +224,19 @@ function rebase(t: keyof typeof STAMPS, userId: string, from: Map<string, unknow
 		.all(userId, skip, JSON.stringify([...stamps.keys()])) as { id: string; rows: string }[];
 	for (const a of hits) {
 		const rows = JSON.parse(a.rows) as Snap[];
-		for (const s of rows)
-			if (s.t === t && s.after && stamps.has(s.id) && s.after.revision === from.get(s.id))
-				s.after = { ...s.after, ...stamps.get(s.id) };
+		for (const s of rows) {
+			if (s.t !== t || !stamps.has(s.id)) continue;
+			// both sides: undoing this one later looks for the entry before it by its `before`
+			for (const side of ['before', 'after'] as const) {
+				const row = s[side];
+				if (row?.revision !== from.get(s.id) || !row) continue;
+				s[side] = {
+					...row,
+					...stamps.get(s.id),
+					...(side === 'before' ? { deleted_at: row.deleted_at } : {}),
+				};
+			}
+		}
 		db().prepare(`UPDATE undo_actions SET rows = ? WHERE id = ?`).run(JSON.stringify(rows), a.id);
 	}
 }
@@ -488,7 +498,7 @@ export function undo(userId: string, id?: string): { id: string; label: string }
 				rebase('keep_notes', userId, moved(notes), a.id);
 				for (const { r } of pagesWere) {
 					// never a live page under a trashed one, or a shown one under an archived one: the tree would lose it
-					db().prepare(`UPDATE pages SET parent_page_id = NULL WHERE id = ? AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM pages p WHERE p.id = pages.parent_page_id AND (p.deleted_at IS NOT NULL OR (p.archived_at IS NOT NULL AND pages.archived_at IS NULL)))`).run(r.id);
+					db().prepare(`UPDATE pages SET parent_page_id = NULL WHERE (id = @id OR parent_page_id = @id) AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM pages p WHERE p.id = pages.parent_page_id AND (p.deleted_at IS NOT NULL OR (p.archived_at IS NOT NULL AND pages.archived_at IS NULL)))`).run({ id: r.id });
 					// undone out of order: its parent may be under it by now
 					db().prepare(`UPDATE pages SET parent_page_id = NULL WHERE id = @id AND @id IN (WITH RECURSIVE up(id) AS (SELECT parent_page_id FROM pages WHERE id = @id UNION SELECT p.parent_page_id FROM pages p JOIN up ON p.id = up.id) SELECT id FROM up WHERE id IS NOT NULL)`).run({ id: r.id });
 				}
