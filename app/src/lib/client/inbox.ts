@@ -26,9 +26,12 @@ async function act(id: string, action: ReminderAction) {
 		undoId = r.undo?.id;
 		return r;
 	});
-	if (action === 'done' && refresh && undoId) {
+	if (undoId) {
 		const u = undoId;
-		showToast('Marked done', { undo: () => void undoLast(u) });
+		const msg = { done: 'Marked done', snooze10: 'Snoozed 10 minutes', tomorrow: 'Moved to tomorrow' }[
+			action
+		];
+		showToast(msg, { undo: () => void undoLast(u) });
 	}
 	if (refresh) {
 		calendarChanged();

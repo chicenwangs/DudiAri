@@ -8,7 +8,7 @@
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { askConfirm } from '$lib/client/dialog.svelte';
 	import { invalidateAll, refreshing } from '$lib/client/refresh';
-	import { del, get, patch, post, apiFetch, ApiError } from '$lib/client/api';
+	import { del, get, patch, post, apiFetch, ApiError, NO_UNDO } from '$lib/client/api';
 	import { takeFocusTitle, takeStarterHint } from '$lib/client/newPage';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
@@ -509,9 +509,12 @@
 	}
 	async function restore() {
 		try {
-			await post(`/api/pages/${pg.id}/restore`);
+			const r = await post<{ undo?: UndoRef }>(`/api/pages/${pg.id}/restore`);
+			const u = r.undo;
 			await invalidateAll();
-			showToast('Restored');
+			showToast('Restored', {
+				undo: u && (async () => void ((await undoLast(u.id)) && (await invalidateAll()))),
+			});
 		} catch (e) {
 			showError(e);
 		}
@@ -531,7 +534,7 @@
 			showToast('Duplicated', {
 				undo: async () => {
 					try {
-						await del(`/api/pages/${copy}`);
+						await apiFetch('DELETE', `/api/pages/${copy}`, undefined, NO_UNDO);
 						await invalidateAll();
 					} catch (e) {
 						showError(e);
@@ -578,14 +581,14 @@
 		if (!(await saveAll()) && !(await askWithout('Move to Trash'))) return;
 		leaving = pg.id === id; // asked (or saved) already: the leave guard stays quiet
 		try {
-			const r = await del<{ batch: string }>(`/api/pages/${id}`);
+			const r = await del<{ undo: UndoRef }>(`/api/pages/${id}`);
 			if (pg.id === id) dropUnsaved();
 			await invalidateAll();
 			await goto('/pages');
 			showToast('Moved to Trash', {
+				// the journal entry, not the Trash restore: pins and to-do reminders come back too
 				undo: async () => {
-					await post(`/api/pages/trash/${r.batch}/restore`);
-					await goto(`/pages/${id}`, { invalidateAll: true });
+					if (await undoLast(r.undo.id)) await goto(`/pages/${id}`, { invalidateAll: true });
 				},
 			});
 		} catch (e) {
