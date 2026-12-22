@@ -75,3 +75,18 @@ test('Trash: restoring a planner item shows Undo, which puts it back', async ({ 
 	await expect(page.locator('.r', { hasText: title })).toBeVisible();
 	expect(await page.evaluate(async (i) => (await fetch(`/api/items/${i}`)).status, id)).toBe(404);
 });
+
+test('Add sheet: a quick note has Undo, which removes it', async ({ page }) => {
+	await page.goto('/today');
+	await bottomBar(page).locator('button.add').click();
+	const sheet = page.getByRole('dialog', { name: 'Add' });
+	await sheet.getByRole('tab', { name: 'Quick note' }).click();
+	await sheet.locator('textarea').fill(`quicknote ${Date.now().toString(36)}`);
+	const res = page.waitForResponse((r) => r.url().endsWith('/api/keep/notes') && r.status() === 201);
+	await sheet.getByRole('button', { name: 'Save note' }).click();
+	const id = (await (await res).json()).note.id as string;
+	await toastUndo(page);
+	await expect
+		.poll(() => page.evaluate(async (i) => (await fetch(`/api/keep/notes/${i}`)).status, id))
+		.toBe(404);
+});

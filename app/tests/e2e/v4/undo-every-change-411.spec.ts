@@ -351,3 +351,52 @@ test('Undo of a deleted to-do block brings its reminder back', async ({ page }) 
 	await expect(page.locator('.pm li').first()).toContainText('Buy milk');
 	await expect(chip, 'the reminder is still there after a reload').toBeVisible();
 });
+
+test('Ctrl+Z works with the focus on a tick box', async ({ page }) => {
+	const title = `tickz ${stamp()}`;
+	await note(page, { title });
+	await note(page, { title: `${title} other` });
+	await page.goto('/keep');
+	await bulkArchive(page, [`${title} other`]);
+	await page.getByRole('button', { name: 'Select notes' }).click();
+	const box = card(page, title).getByRole('checkbox');
+	await box.check();
+	await expect(box).toBeFocused();
+	await ctrlZ(page);
+	await expect(card(page, `${title} other`)).toBeVisible();
+});
+
+test('typing while an Undo of the open note runs: neither text is lost', async ({ page }) => {
+	const s = stamp();
+	const n = await note(page, {
+		type: 'checklist',
+		title: `before ${s}`,
+		items: [{ text: 'first', checked: false, parentId: null }],
+	});
+	await page.goto(`/keep?note=${n}`);
+	const dialog = page.getByRole('dialog');
+	const title = dialog.getByPlaceholder('Title');
+	await title.fill(`after ${s}`);
+	await expect(dialog.getByRole('status')).toHaveText('Saved');
+	const row = dialog.getByRole('textbox', { name: 'List item' }).or(dialog.getByPlaceholder('List item'));
+	await page.route('**/api/undo', async (route) => {
+		const response = await route.fetch(); // the undo has happened
+		await row.first().fill(`typed ${s}`);
+		await route.fulfill({ response });
+	});
+	await dialog.getByRole('button', { name: 'Close', exact: true }).focus();
+	await ctrlZ(page);
+
+	await dialog.getByRole('button', { name: 'Save as new note' }).click();
+	await expect(dialog.getByRole('status')).toHaveText('Saved');
+	await expect(row.first()).toHaveValue(`typed ${s}`);
+	await row.first().fill(`typed more ${s}`); // and the new note goes on saving
+	await expect(dialog.getByRole('status')).toHaveText('Saved');
+	const all = (await api(page, 'GET', '/api/keep/notes')).j.notes as {
+		id: string;
+		title: string;
+		items: { text: string }[];
+	}[];
+	expect(all.find((x) => x.id === n)?.title).toBe(`before ${s}`);
+	expect(all.filter((x) => x.items.some((i) => i.text === `typed more ${s}`))).toHaveLength(1);
+});
