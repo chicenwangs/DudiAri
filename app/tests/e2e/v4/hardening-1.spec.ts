@@ -59,6 +59,8 @@ async function makePage(page: Page, title: string) {
 
 /** page + its picture + another record are in the offline copy, then the page is gone */
 async function seedThenRemove(page: Page, title: string) {
+	await page.goto('/keep');
+	await page.goto('/today');
 	const { id, attId } = await makePage(page, title);
 	const other = await makePage(page, `${title} other`);
 	await page.goto(`/pages/${other.id}`);
@@ -79,6 +81,7 @@ test('hardening: a removed page leaves nothing of it offline (full load)', async
 	expect(res?.status()).toBe(404);
 	await expect.poll(() => cached(page)).not.toContain(`/api/attachments/${s.attId}`);
 	expect(await cached(page)).not.toContain(`/pages/${s.other}`);
+	expect(await cached(page)).toEqual(expect.arrayContaining(['/today', '/keep']));
 	await page.context().setOffline(true);
 	const offline = await page.evaluate(async (a) => fetch(`/api/attachments/${a}`).then((r) => r.status, () => 0), s.attId); // prettier-ignore
 	expect(offline).toBe(0);
@@ -99,13 +102,129 @@ test('hardening: a removed page leaves nothing of it offline (in-app)', async ({
 	await expect.poll(() => cached(page)).not.toContain(`/api/attachments/${s.attId}`);
 });
 
+function follow(page: Page, href: string) {
+	return page.evaluate((h) => {
+		const a = document.createElement('a');
+		a.href = h;
+		document.body.appendChild(a);
+		a.click();
+		a.remove();
+	}, href);
+}
+
+/** what is stored, without query strings or the data suffix */
+const paths = async (page: Page) =>
+	(await cached(page)).map((u) => u.replace(/\?.*/, '').replace(/\/__data\.json$/, ''));
+
 test('hardening: a 404 for something never stored keeps the offline copy', async ({ page }) => {
 	await app(page);
+	const { id } = await makePage(page, 'Stays');
+	await page.goto(`/pages/${id}`);
 	await page.goto('/today');
 	await expect.poll(() => cached(page)).toContain('/today');
-	await page.goto('/pages/pg_nothing_here');
+	await follow(page, '/pages/pg_nothing_here');
+	await expect(page.getByRole('heading', { name: 'Not found' })).toBeVisible();
 	await page.evaluate(async () => void (await fetch('/api/pages/pg_nothing_here')));
-	expect(await cached(page)).toContain('/today');
+	await page.waitForTimeout(500);
+	expect(await paths(page)).toEqual(expect.arrayContaining(['/today', `/pages/${id}`]));
+});
+
+test('hardening: deleting my own page keeps the rest of the offline copy', async ({ page }) => {
+	await app(page);
+	const { id } = await makePage(page, 'Mine to delete');
+	const other = await makePage(page, 'Mine to keep');
+	for (const url of ['/keep', '/today', `/pages/${other.id}`, '/pages', `/pages/${id}`]) await page.goto(url);
+	await expect.poll(() => paths(page)).toContain(`/pages/${id}`);
+	await page.locator('.pagev .bar').getByRole('button', { name: 'Page menu' }).click();
+	await page.getByRole('menuitem', { name: 'Move to Trash' }).click();
+	await expect(page.getByText('Moved to Trash')).toBeVisible();
+	await page.waitForTimeout(500);
+	const left = await paths(page);
+	expect(left).toEqual(expect.arrayContaining(['/today', '/keep', `/pages/${other.id}`]));
+	expect(left).not.toContain(`/pages/${id}`);
+	expect(left).not.toContain(`/api/pages/${id}`);
+	await page.context().setOffline(true);
+	for (const url of ['/today', '/keep']) {
+		await page.goto(url);
+		await expect(page.locator('body')).not.toContainText("You're offline");
+		expect(new URL(page.url()).pathname).toBe(url);
+		await expect(page.locator('header').first()).toBeVisible();
+	}
+	await page.context().setOffline(false);
+});
+
+/** a database with a record page and a picture is stored, then taken away elsewhere */
+async function seedDatabase(page: Page) {
+	await page.goto('/keep');
+	await page.goto('/today');
+	const s = await page.evaluate(async () => {
+		const post = (url: string, body: unknown) =>
+			fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json()); // prettier-ignore
+		const db = (await post('/api/databases', { title: 'Shared table' })).database;
+		const row = (await post(`/api/databases/${db.id}/records`, {})).row;
+		const rec = (await post(`/api/database-records/${row.id}/page`, {})).pageId as string;
+		return { db: db.id as string, pageId: db.pageId as string, rec };
+	});
+	const pic = await makePage(page, 'With picture');
+	await page.goto(`/pages/${pic.id}`);
+	await page.goto(`/pages/${s.rec}`);
+	await page.goto(`/pages/${s.pageId}`);
+	await page.evaluate(async (a) => void (await (await fetch(`/api/attachments/${a}`)).blob()), pic.attId);
+	await expect.poll(() => paths(page)).toContain(`/api/attachments/${pic.attId}`);
+	await expect.poll(async () => (await paths(page)).some((p) => p === `/api/databases/${s.db}`)).toBe(true);
+	await page.goto('/today');
+	await page.evaluate(async (p) => void (await fetch(`/api/pages/${p}`, { method: 'DELETE' })), s.pageId);
+	return { ...s, attId: pic.attId };
+}
+
+async function onlyPagesGone(page: Page, s: Awaited<ReturnType<typeof seedDatabase>>) {
+	await expect.poll(() => paths(page)).not.toContain(`/pages/${s.rec}`);
+	const left = await paths(page);
+	expect(left.filter((p) => /^\/(pages|api\/(pages|databases|database-records|attachments))(\/|$)/.test(p))).toEqual([]); // prettier-ignore
+	expect(left).toEqual(expect.arrayContaining(['/today', '/keep']));
+}
+
+test('hardening: a removed database opened in-app drops its records and files', async ({ page }) => {
+	await app(page);
+	const s = await seedDatabase(page);
+	await follow(page, `/pages/${s.pageId}`);
+	await expect(page.getByRole('heading', { name: 'Not found' })).toBeVisible();
+	await onlyPagesGone(page, s);
+});
+
+test('hardening: hovering a link to a removed page drops it too', async ({ page }) => {
+	await app(page);
+	const s = await seedDatabase(page);
+	await page.evaluate((h) => {
+		const a = document.createElement('a');
+		a.href = h;
+		a.textContent = 'old link';
+		a.style.cssText = 'position:fixed;top:50%;left:50%;z-index:9999';
+		document.body.appendChild(a);
+	}, `/pages/${s.pageId}`);
+	await page.getByRole('link', { name: 'old link' }).hover();
+	await onlyPagesGone(page, s);
+});
+
+test('hardening: what a 404 takes depends on its kind', async ({ page }) => {
+	await app(page);
+	await page.goto('/today');
+	await expect.poll(() => paths(page)).toContain('/today');
+	// stored only by its API address, and answering 404 by its page address
+	await page.evaluate(async () => {
+		const c = await caches.open('lt-data-v1');
+		for (const k of ['/api/pages/pg_old', '/api/keep/notes/n_old', '/keep', '/api/attachments/att_old', '/api/attachments/att_two']) await c.put(k, new Response('old')); // prettier-ignore
+	});
+	await page.evaluate(async () => void (await fetch('/api/attachments/att_old')));
+	await expect.poll(() => paths(page)).not.toContain('/api/attachments/att_old');
+	expect(await paths(page)).toEqual(expect.arrayContaining(['/api/attachments/att_two', '/api/pages/pg_old', '/keep'])); // prettier-ignore
+	await page.evaluate(async () => void (await fetch('/api/keep/notes/n_old')));
+	await expect.poll(() => paths(page)).not.toContain('/keep');
+	expect(await paths(page)).not.toContain('/api/attachments/att_two');
+	expect(await paths(page)).toEqual(expect.arrayContaining(['/api/pages/pg_old', '/today']));
+	await page.goto('/pages/pg_old');
+	await expect.poll(() => paths(page)).not.toContain('/api/pages/pg_old');
+	expect(await paths(page)).toContain('/today');
 });
 
 test('hardening: offline copy kept for a query naming the sign-in page, cleared by sign-out', async ({
