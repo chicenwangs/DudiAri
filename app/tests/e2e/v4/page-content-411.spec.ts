@@ -363,6 +363,7 @@ test('cut, paste and drag within a page keep the page link', async ({ page }) =>
 	await expect(chip).toHaveCount(0);
 	await pm(page).locator('p').nth(1).click();
 	await page.keyboard.press('End');
+	await page.waitForTimeout(100); // the editor reads the selection
 	await paste(page, clip.html, clip.text);
 	await expect.poll(stored).toEqual([p(t('one ')), p(t('two '), link as N)]);
 
