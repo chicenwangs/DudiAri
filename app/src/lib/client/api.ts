@@ -96,7 +96,9 @@ export async function apiFetch<T>(
 		// #205: signed out on the server: this device's offline copies go too (the offline queue stays for after sign-in)
 		if (typeof caches !== 'undefined') await caches.delete('lt-data-v1').catch(() => {});
 		if (!keepTyped()) throw new ApiError(401, 'unauthorized', CANT_STORE);
-		location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
+		// another account is the one signed in: its home, not this page's address
+		const other = tabUser && (localStorage.getItem('lt_last_user') ?? tabUser) !== tabUser;
+		location.href = other ? '/' : `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
 		throw new ApiError(401, 'unauthorized', 'Log in first');
 	}
 	const data: unknown = await res.json().catch(() => ({}));

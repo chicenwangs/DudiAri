@@ -5,7 +5,7 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { ApiError, del, apiRaw } from '$lib/client/api';
+	import { ApiError, del, apiRaw, onSignedOut } from '$lib/client/api';
 	import { backCloses, leave } from '$lib/client/layers';
 	import { modal } from '$lib/client/modal';
 	import { isPhone } from '$lib/client/phone';
@@ -109,6 +109,12 @@ Rules:
 		if (input) input.value = '';
 		input?.click();
 	}
+	// no offline path for this box: the tab stays rather than lose what was typed
+	onMount(() => {
+		const keep = () => !pasted.trim();
+		onSignedOut.add(keep);
+		return () => void onSignedOut.delete(keep);
+	});
 	async function send(mode: 'preview' | 'import'): Promise<Record<string, unknown>> {
 		const fd = new FormData();
 		if (file) fd.set('file', file);

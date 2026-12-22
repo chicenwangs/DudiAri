@@ -12,7 +12,7 @@
 	import SlotCommand from './SlotCommand.svelte';
 	import { layoutDay, type Piece } from '$lib/planner-layout';
 	import type { QAParse } from '$lib/quickadd';
-	import { post, patch as apiPatch } from '$lib/client/api';
+	import { post, patch as apiPatch, onSignedOut } from '$lib/client/api';
 	import { enqueueAction, isOffline, pendingPatch } from '$lib/client/offline';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { entryColors } from '$lib/client/partner';
@@ -100,6 +100,12 @@
 	let menuEnds = $state<'never' | 'count' | 'until'>('never');
 	let menuCount = $state(14);
 	let menuUntil = $state('');
+	// no offline path for this box: the tab stays rather than lose what was typed
+	onMount(() => {
+		const keep = () => !menuFor || menuLabel === (blocks.find((b) => b.id === menuFor)?.label ?? menuLabel);
+		onSignedOut.add(keep);
+		return () => void onSignedOut.delete(keep);
+	});
 	function openMenu(b: { id: string; label: string; startAt: string; endAt: string; rrule?: string | null }) {
 		menuFor = b.id;
 		menuLabel = b.label;

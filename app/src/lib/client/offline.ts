@@ -557,17 +557,18 @@ export function claimQueue(): void {
 	const claim = <T extends { user?: string }>(q: T[]) => q.map((o) => ({ ...o, user: o.user ?? user }));
 	if (read().some((o) => !o.user)) write(claim(read()));
 	if (readActions().some((o) => !o.user)) writeActions(claim(readActions()));
+	if (user === HELD) return; // 4.1.0 drafts keep the bare key until someone is signed in
 	try {
-		// 4.1.0 drafts have the bare key: same rule as the queue entries
+		// they name nobody: the account last signed in here, else this one
+		const last = localStorage.getItem(LAST_USER_KEY) ?? user;
 		for (const k of DRAFT_KEYS) {
 			const old = sessionStorage.getItem(k);
 			if (old === null) continue;
-			if (sessionStorage.getItem(ownKey(k, user)) === null) sessionStorage.setItem(ownKey(k, user), old);
+			if (sessionStorage.getItem(ownKey(k, last)) === null) sessionStorage.setItem(ownKey(k, last), old);
 			sessionStorage.removeItem(k);
 		}
 		// recent searches show titles: not across accounts
-		if (user === HELD) return;
-		if ((localStorage.getItem(LAST_USER_KEY) ?? user) !== user) localStorage.removeItem('lt-search-recent');
+		if (last !== user) localStorage.removeItem('lt-search-recent');
 		localStorage.setItem(LAST_USER_KEY, user);
 	} catch {
 		/* private mode */
