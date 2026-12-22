@@ -337,6 +337,8 @@ test('C11 offline adding shows the usual toast and queues nothing', async ({ pag
 	await openMenu(page, 0);
 	await menu(page).getByRole('menuitem', { name: 'Remind me' }).click();
 	await expect(dialog(page)).toBeVisible();
+	// a refresh cut off by the lost connection makes SvelteKit reload the page
+	await page.waitForLoadState('networkidle');
 	await page.context().setOffline(true);
 	try {
 		await addReminder(page);
