@@ -40,8 +40,8 @@
 	}: {
 		/** null = new note */
 		note: NoteDTO | null;
-		/** initial title/body when opened from Android / PWA Share Target (#117) */
-		seed?: { title: string; body: string };
+		/** initial title/body when opened from Android / PWA Share Target (#117); id + done: from the app's inbox */
+		seed?: { title: string; body: string; id?: string; done?: () => void };
 		labels: LabelDTO[];
 		binders: BinderDTO[];
 		colors: readonly string[];
@@ -73,6 +73,8 @@
 	const initialQueuedKey = queuedKey;
 	// svelte-ignore state_referenced_locally
 	const initialQueuedExisting = queuedExisting;
+	// svelte-ignore state_referenced_locally
+	const sharedAs = shared; // a save that ends after another note took this one's place must not read its prop
 	// #818: if an existing note has a pending offline edit in the queue, always open from that queued text
 	const initialOp = initialQueuedKey
 		? queuedOp(initialQueuedKey)
@@ -112,7 +114,7 @@
 	const newNoteId =
 		isQueuedNew && start?.id && /^kn_[0-9a-z]{8,40}$/.test(start.id)
 			? start.id
-			: `kn_${uid().replaceAll('-', '').slice(0, 26)}`; // same id on every create attempt: no duplicate (#308 #309)
+			: `kn_${initialSeed?.id ?? uid().replaceAll('-', '').slice(0, 26)}`; // same id on every create attempt: no duplicate (#308 #309)
 	let queuedFailed = $state(!!initialOp?.failed);
 	let lastSaveStatus = 0;
 	const unsyncedLabel = $derived(queuedFailed ? "Couldn't sync" : 'Waiting to sync');
@@ -125,7 +127,7 @@
 
 	const hasContent = () =>
 		!!(title.trim() || body.trim() || items.some((i) => i.text.trim()) || images.length);
-	const payload = () => shared ? { type, title, body, items: items.map(({ id, text, checked, parentId }) => ({ id, text, checked, parentId })) } : ({
+	const payload = () => sharedAs ? { type, title, body, items: items.map(({ id, text, checked, parentId }) => ({ id, text, checked, parentId })) } : ({
 		type,
 		title,
 		body,
@@ -153,6 +155,7 @@
 		dirty = false;
 		if (!id && !hasContent()) {
 			saveState = 'idle';
+			initialSeed?.done?.();
 			return;
 		}
 		saving = (async () => {
@@ -165,6 +168,7 @@
 				// #547: clear any superseded offline draft so a later queue retry cannot overwrite this save
 				dropQueued(localKey);
 				dropQueued(r.note.id);
+				initialSeed?.done?.();
 				// server ids for new checklist rows, kept in place so typing isn't disturbed; children follow (#171)
 				const ids = new Map(items.map((it, i) => [it.id, r.note.items[i]?.id ?? it.id]));
 				items = items.map((it) => ({
@@ -180,6 +184,7 @@
 				if (isOffline(e)) {
 					// D-06: kept on this device, sent when back online (clash = both copies kept)
 					enqueue({ key: id ?? localKey, noteId: id, revision, payload: id ? payload() : { ...payload(), id: newNoteId } }); // prettier-ignore
+					initialSeed?.done?.();
 					saveState = 'offline';
 					queuedFailed = false;
 					return;
@@ -272,7 +277,7 @@
 			!(await askConfirm('Saving failed. Close and lose the last changes?', { ok: 'Close', danger: true }))
 		)
 			return;
-		onclose();
+		if (!gone) onclose(); // gone: a newer share already took its place
 	}
 	// Shared text / link (#117): opens filled in, saved when you close it (Back too) or type, like any new note.
 	// Not on open: a link to /keep?text=… must not plant a note nobody looked at.
@@ -282,7 +287,7 @@
 			// #664: if the note is already kept locally as refused (Couldn't sync) with no new edits, leave it failed
 			if (deleted || (queuedFailed && !dirty)) return;
 			// closed without close() (Android Back unmounts it, #209): a save that still fails waits on this device
-			if (dirty || saveState === 'failed')
+			if (dirty || saving || saveState === 'failed')
 				void flush().then(() => {
 					if (deleted || saveState !== 'failed') return;
 					const refused = lastSaveStatus === 403 || lastSaveStatus === 404 || queuedFailed;
@@ -293,6 +298,7 @@
 						...(refused ? { failed: true } : {}),
 						payload: id ? payload() : { ...payload(), id: newNoteId },
 					});
+					initialSeed?.done?.();
 					showToast(
 						refused
 							? "Couldn't sync note · kept on this device"
@@ -619,6 +625,7 @@
 		if (p.trashed && (!id || queuedFailed)) {
 			const hadEdits = dirty;
 			deleted = true;
+			initialSeed?.done?.();
 			dirty = false;
 			if (timer) {
 				clearTimeout(timer);
