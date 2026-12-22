@@ -1,5 +1,6 @@
 // Planner blocks. Instants UTC Z. Scoped to calendars `me` owns.
 import { and, asc, eq, gt, inArray, isNotNull, isNull, lt } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/sqlite-core';
 import { z } from 'zod';
 import { db, handle } from '../db';
 import { blocks, calendars, items, users } from '../schema';
@@ -84,6 +85,8 @@ function expand(b: BlockRow, tz: string, fromZ: string, toZ: string): BlockRow[]
 		.filter((o) => o.startAt < toZ && o.endAt > fromZ);
 }
 
+const parent = alias(items, 'parent_item');
+
 /** live rows overlapping [fromZ, toZ), repeats expanded, plus the linked item's fields */
 function rowsInRange(calendarId: string, fromZ: string, toZ: string) {
 	const sel = {
@@ -93,12 +96,14 @@ function rowsInRange(calendarId: string, fromZ: string, toZ: string) {
 		itemTitle: items.title,
 		itemId: items.id,
 		itemParent: items.parentId,
+		parentPrivate: parent.private,
 	};
 	const join = and(eq(items.id, blocks.itemId), isNull(items.deletedAt));
 	const plain = db()
 		.select(sel)
 		.from(blocks)
 		.leftJoin(items, join)
+		.leftJoin(parent, eq(parent.id, items.parentId))
 		.where(
 			and(
 				eq(blocks.calendarId, calendarId),
@@ -113,6 +118,7 @@ function rowsInRange(calendarId: string, fromZ: string, toZ: string) {
 		.select(sel)
 		.from(blocks)
 		.leftJoin(items, join)
+		.leftJoin(parent, eq(parent.id, items.parentId))
 		.where(and(eq(blocks.calendarId, calendarId), live, isNotNull(blocks.rrule), lt(blocks.startAt, toZ)))
 		.all();
 	const tz = series.length ? tzOf(calendarId) : DEFAULT_TZ;
@@ -136,6 +142,8 @@ export function inRangeForShare(calendarId: string, fromZ: string, toZ: string) 
 					type: r.itemType,
 					title: r.itemTitle ?? '',
 					private: !r.itemId || !!r.itemPrivate || !!r.itemParent,
+					// "Keep secret" itself or a step of such an item: shown as Busy, never left out
+					secret: !!r.itemPrivate || !!r.parentPrivate,
 				}
 			: null,
 	}));

@@ -48,7 +48,7 @@ export function filterItem(it: ItemRow, a: Access, viewerId: string): ItemDTO | 
 /** `linked` = the block's item (null if unlinked or deleted) */
 export function filterBlock(
 	b: BlockDTO,
-	linked: { type: ItemType | null; private: boolean; title?: string } | null,
+	linked: { type: ItemType | null; private: boolean; secret?: boolean; title?: string } | null,
 	a: Access,
 	viewerId: string,
 ): BlockDTO | null {
@@ -67,7 +67,7 @@ export function filterBlock(
 			status: b.status,
 			itemId: null, // their item ids stay theirs (nothing to open)
 		};
-	if (a.hiddenAs === 'busy' || linked?.private)
+	if (a.hiddenAs === 'busy' || linked?.secret)
 		return {
 			...base,
 			id: busyId(b.id, viewerId),

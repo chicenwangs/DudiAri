@@ -11,7 +11,7 @@
 	import BottomSheet from '$lib/components/BottomSheet.svelte';
 	import Reminders from '$lib/components/Reminders.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { Editor, Extension, type Content } from '@tiptap/core';
 	import { editGuard } from './edit-guard';
 	import type { Node as PMNode } from '@tiptap/pm/model';
@@ -79,7 +79,8 @@
 	let marks = $state<Record<string, boolean>>({});
 	// card 18: the current block is a callout (its Colour control shows only then), and its tone
 	let inCallout = $state(false);
-	const canEdit = $derived(page.access !== 'view');
+	// read once: the page remounts the editor on another access, and keeps this one while it holds unsaved text
+	const canEdit = untrack(() => page.access !== 'view');
 
 	// ---------- card 29 (D-V4-45): gutter handles, block selection, drag, menu ----------
 	let wrap: HTMLDivElement | undefined = $state();
@@ -818,7 +819,7 @@
 				PageMention.configure({ items: mentionItems }),
 			],
 			content: (page.doc.content.length ? page.doc : { type: 'doc', content: [{ type: 'paragraph' }] }) as Content,
-			editable: page.access !== 'view',
+			editable: canEdit,
 			editorProps: {
 				attributes: { 'aria-label': 'Page content', class: 'pm' },
 				// #839: pasted small headings become H3, not plain text
