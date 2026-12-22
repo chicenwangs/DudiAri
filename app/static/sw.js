@@ -6,6 +6,8 @@ const DATA = 'lt-data-v1';
 // #205: offline copies are a convenience, not an archive: capped in count and age
 const MAX_ENTRIES = 300;
 const MAX_AGE_MS = 14 * 86_400_000;
+const INBOX = '/api/reminders/inbox';
+const toSignIn = (url) => /^\/login(\/|$)/.test(new URL(url).pathname);
 // #773: tell open pages when the SW had to fall back to cache while the device stayed online
 let swOffline = false;
 function notifyOffline(val, live = false) {
@@ -36,6 +38,12 @@ self.addEventListener('activate', (e) =>
 	e.waitUntil(
 		(async () => {
 			for (const k of await caches.keys()) if (k !== CACHE && k !== DATA) await caches.delete(k);
+			// copies an earlier worker stored that are not stored any more
+			const data = await caches.open(DATA);
+			for (const k of await data.keys()) {
+				const p = new URL(k.url).pathname;
+				if (p === INBOX || p.endsWith('/export')) await data.delete(k);
+			}
 			await self.clients.claim();
 		})(),
 	),
@@ -70,28 +78,30 @@ self.addEventListener('fetch', (e) => {
 	}
 	// #803: never cache or serve stale exports (export responses are private, no-store)
 	const isData =
-		r.mode === 'navigate' ||
-		u.pathname.endsWith('/__data.json') ||
-		(u.pathname.startsWith('/api/') &&
-			u.pathname !== '/api/reminders/inbox' &&
-			u.pathname !== '/healthz' &&
-			!u.pathname.endsWith('/export'));
+		u.pathname !== INBOX &&
+		(r.mode === 'navigate' ||
+			u.pathname.endsWith('/__data.json') ||
+			(u.pathname.startsWith('/api/') && u.pathname !== '/healthz' && !u.pathname.endsWith('/export')));
 	if (!isData) return;
 	e.respondWith(
 		(async () => {
 			try {
+				// opened before asking: if the copy is wiped meanwhile, a late answer goes into the dropped one
+				const store = await caches.open(DATA);
 				const res = await fetch(r);
 				notifyOffline(false, true);
 				// session expired / revoked: what this device kept is no longer this viewer's to see (#205)
-				if (res.status === 401 || res.status === 403 || res.url.includes('/login')) await caches.delete(DATA);
+				const signIn = toSignIn(res.url || r.url);
+				if (res.status === 401 || res.status === 403 || signIn) await caches.delete(DATA);
+				// something stored is deleted or taken away: what belongs to it is not tracked, so drop the whole copy
 				if (res.status === 404) {
-					const c = await caches.open(DATA);
 					const base = u.pathname.replace(/\/__data\.json$/, '') || '/';
-					await Promise.all([
-						c.delete(r, { ignoreSearch: true }),
-						c.delete(base, { ignoreSearch: true }),
-						c.delete(`${base === '/' ? '' : base}/__data.json`, { ignoreSearch: true }),
-					]);
+					const had = await Promise.all(
+						[r, base, `${base === '/' ? '' : base}/__data.json`].map((k) =>
+							store.match(k, { ignoreSearch: true, ignoreVary: true }),
+						),
+					);
+					if (had.some(Boolean)) await caches.delete(DATA);
 				}
 				const isDownload = (res.headers.get('content-disposition') ?? '')
 					.toLowerCase()
@@ -101,14 +111,13 @@ self.addEventListener('fetch', (e) => {
 					!isDownload &&
 					!u.pathname.startsWith('/login') &&
 					!u.pathname.startsWith('/setup') &&
-					!res.url.includes('/login')
+					!signIn
 				) {
-					const c = await caches.open(DATA);
-					void c.put(r, res.clone());
+					void store.put(r, res.clone());
 					if (r.mode === 'navigate' && u.pathname === '/today' && !u.search) {
-						void c.put('/today', res.clone());
+						void store.put('/today', res.clone());
 					}
-					void trim(c);
+					void trim(store);
 				}
 				return res;
 			} catch {

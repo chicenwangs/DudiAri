@@ -8,11 +8,15 @@
 		if (!notFound || typeof caches === 'undefined') return;
 		const base = page.url.pathname.replace(/\/__data\.json$/, '') || '/';
 		const dataUrl = `${base === '/' ? '' : base}/__data.json`;
+		// a stored copy of something now gone: drop the whole copy, as sw.js does
 		void caches
 			.open('lt-data-v1')
-			.then((c) =>
-				Promise.all([c.delete(base, { ignoreSearch: true }), c.delete(dataUrl, { ignoreSearch: true })]),
-			)
+			.then(async (c) => {
+				const had = await Promise.all(
+					[base, dataUrl].map((k) => c.match(k, { ignoreSearch: true, ignoreVary: true })),
+				);
+				if (had.some(Boolean)) await caches.delete('lt-data-v1');
+			})
 			.catch(() => {});
 	});
 </script>

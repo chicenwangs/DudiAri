@@ -39,8 +39,14 @@ const PUBLIC = [/^\/login\/?$/, /^\/signup\/?$/, /^\/setup\/?$/, /^\/healthz\/?$
 const isPublic = (p: string) => PUBLIC.some((r) => r.test(p));
 
 export const handle: Handle = async ({ event, resolve }) => {
-	const e = env();
 	const path = event.url.pathname;
+	// SvelteKit does not catch anything thrown here for an address it cannot decode, so answer at once
+	try {
+		path.split('%25').map(decodeURI);
+	} catch {
+		return new Response('Bad request', { status: 400 });
+	}
+	const e = env();
 	const api = path.startsWith('/api/');
 
 	// 1 proxy: behind tunnel, header must exist (fail closed). /healthz exempt: the container's own
