@@ -32,6 +32,11 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(OfflineStorePlugin.class);
         registerPlugin(Speech.class);
         registerPlugin(NotifyPlugin.class);
+        registerPlugin(ShareInboxPlugin.class);
+        // a recreated activity (or one reopened from Recents) still holds the old share: it was taken already.
+        // Before super: BridgeActivity.load() passes getIntent() to onNewIntent from inside super.onCreate.
+        if (state != null || (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0)
+            getIntent().setAction(Intent.ACTION_MAIN);
         super.onCreate(state);
         String themeCookie = CookieManager.getInstance().getCookie(Native.base(this));
         boolean dark = themeCookie != null && themeCookie.contains("lt_theme=light") ? false
@@ -145,12 +150,23 @@ public class MainActivity extends BridgeActivity {
             String subj = i.getStringExtra(Intent.EXTRA_SUBJECT);
             String txt = i.getStringExtra(Intent.EXTRA_TEXT);
             i.setAction(Intent.ACTION_MAIN);
+            boolean hasSubj = subj != null && !subj.isEmpty(), hasTxt = txt != null && !txt.isEmpty();
             Uri.Builder b = Uri.parse(Native.base(this) + "/keep").buildUpon().appendQueryParameter("share", "1");
-            if (subj != null && !subj.isEmpty()) b.appendQueryParameter("title", subj);
-            if (txt != null && !txt.isEmpty()) b.appendQueryParameter("text", txt);
+            if (hasSubj) b.appendQueryParameter("title", subj);
+            if (hasTxt) b.appendQueryParameter("text", txt);
             WebView w = getBridge().getWebView();
             final String url = b.build().toString();
-            w.post(() -> w.loadUrl(url));
+            if (ShareInboxPlugin.byAddress(CookieManager.getInstance().getCookie(Native.base(this)), url.length())) {
+                w.post(() -> w.loadUrl(url));
+                return;
+            }
+            if (!hasSubj && !hasTxt) return;
+            ShareInboxPlugin.add(this, subj, txt);
+            // tell the open page: a new address would drop the note being written (#732)
+            w.post(() -> {
+                if (ShareInboxPlugin.sameOrigin(w.getUrl(), Native.base(this))) getBridge().triggerWindowJSEvent("lt:share");
+                else w.loadUrl(Native.base(this) + "/keep"); // no page of ours is showing
+            });
             return;
         }
         String p = i.getStringExtra("path");

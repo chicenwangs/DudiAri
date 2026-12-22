@@ -28,6 +28,8 @@ public class SessionPlugin extends Plugin {
     @PluginMethod
     public void signOut(PluginCall call) {
         wipe(getContext(), false);
+        // not in wipe(): the background worker runs that while signed out, and a share made then must wait (#734)
+        ShareInboxPlugin.wipe(getContext());
         call.resolve();
     }
 }

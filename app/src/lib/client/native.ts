@@ -22,6 +22,11 @@ type OfflineStore = {
 	remove(opts: { key: string }): Promise<void>;
 	clear(): Promise<void>;
 };
+/** #734: what other apps sent, kept by the app until the note is saved (mobile/…/ShareInboxPlugin.java) */
+type ShareInbox = {
+	pending(): Promise<{ shares: { id: string; title: string; text: string }[] }>;
+	done(opts: { id: string }): Promise<void>;
+};
 type Cap = {
 	isNativePlatform?: () => boolean;
 	Plugins?: {
@@ -32,6 +37,7 @@ type Cap = {
 		Notify?: Notify;
 		Speech?: Speech;
 		OfflineStore?: OfflineStore;
+		ShareInbox?: ShareInbox;
 	};
 };
 const cap = () => (globalThis as { Capacitor?: Cap }).Capacitor;
@@ -41,6 +47,7 @@ export const updater = () => cap()?.Plugins?.Updater;
 export const notify = () => cap()?.Plugins?.Notify;
 export const speech = () => cap()?.Plugins?.Speech;
 export const offlineStore = () => cap()?.Plugins?.OfflineStore;
+export const shareInbox = () => cap()?.Plugins?.ShareInbox;
 /** #201: the Android app drops its alarms, notifications, cached sync and widget data (no-op on the web) */
 export const signOutNative = (): Promise<void> =>
 	cap()
