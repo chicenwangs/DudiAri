@@ -122,6 +122,26 @@ test('Ctrl+Z after a cell edit puts the value back in the open database', async 
 	expect((await values(page, t.rec))[t.statusId]).toBe('o1');
 });
 
+test('Ctrl+Z with the focus on a tick box in a row takes that tick back', async ({ page }) => {
+	const t = await seeded(page);
+	const doneId = await addProp(page, t.db.id, 'Paid', 'checkbox');
+	const tagId = await addProp(page, t.db.id, 'Tags', 'multi_select', status);
+	await page.goto(`/pages/${t.db.pageId}`);
+	const tickAndUndo = async (box: ReturnType<Page['getByRole']>) => {
+		const saved = page.waitForResponse((r) => r.request().method() === 'PATCH');
+		await box.check();
+		await saved;
+		const undone = page.waitForResponse((r) => r.url().endsWith('/api/undo'), { timeout: 5000 });
+		await box.press('Control+z');
+		await undone;
+	};
+	await tickAndUndo(page.getByRole('checkbox', { name: 'Paid of Row1' }));
+	expect((await values(page, t.rec))[doneId]).toBeUndefined();
+	await page.getByLabel('Tags of Row1').click();
+	await tickAndUndo(page.getByRole('checkbox', { name: 'Done', exact: true }));
+	expect((await values(page, t.rec))[tagId]).toBeUndefined();
+});
+
 test('deleting a view: Undo in the message brings it back', async ({ page }) => {
 	const t = await seeded(page);
 	const r = await api(page, 'POST', `/api/databases/${t.db.id}/views`, { name: 'Second', type: 'table' });
