@@ -9,6 +9,7 @@
 	import interactionPlugin, { Draggable } from '@fullcalendar/interaction';
 	import { blockType, colorsFor, typeClass } from '$lib/colors';
 	import { badge, entryColors, theirClasses } from '$lib/client/partner';
+	import { capSingleDayItems, DAY_EVENT_CAP, moreLinkOptions, watchMore } from '$lib/fc-cap';
 	import RollHandle from './RollHandle.svelte';
 	import { page } from '$app/state';
 	import { hoursState } from '$lib/client/hours.svelte';
@@ -163,31 +164,58 @@
 		minutes: s.length > 10 ? minutesOf(s.slice(11, 16)) : null,
 	});
 
+	let extraByDay: Record<string, number> = {};
+	/** paper has no popover: every day is fed and shown whole */
+	let printing = false;
+	/** days shown whole after "N more" in the popover */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- feed() is called by hand; reactive would feed twice and drop focus
+	const opened = new Set<string>();
+	let more: ReturnType<typeof watchMore> | null = null;
+
+	function itemEvent(i: ItemDTO, isMulti: boolean): EventInput | null {
+		const fc = itemToFc(i);
+		if (!fc) return null;
+		const c = entryColors(i);
+		return {
+			id: `i:${i.id}`,
+			title: i.title,
+			start: i.date ?? undefined,
+			end: isMulti && i.endDate ? addDays(i.endDate, 1) : undefined,
+			allDay: true,
+			editable: i.editable,
+			durationEditable: false,
+			backgroundColor: c.bg,
+			borderColor: c.line,
+			textColor: c.ink,
+			classNames: [
+				'lt-chip',
+				typeClass(i.type),
+				...(i.status === 'done' ? ['is-done'] : []),
+				...theirClasses(i),
+			],
+			extendedProps: { kind: 'item', item: i },
+		};
+	}
+
 	function events(): EventInput[] {
+		const {
+			multi,
+			kept,
+			extraByDay: extra,
+		} = capSingleDayItems(
+			items,
+			printing ? Infinity : DAY_EVENT_CAP + 1, // one over: FC then shows its link
+			opened,
+		);
+		extraByDay = extra;
 		const out: EventInput[] = [];
-		for (const i of items) {
-			const fc = itemToFc(i);
-			if (!fc) continue;
-			const c = entryColors(i);
-			out.push({
-				id: `i:${i.id}`,
-				title: i.title,
-				start: i.date ?? undefined,
-				end: i.endDate ? addDays(i.endDate, 1) : undefined,
-				allDay: true,
-				editable: i.editable,
-				durationEditable: false,
-				backgroundColor: c.bg,
-				borderColor: c.line,
-				textColor: c.ink,
-				classNames: [
-					'lt-chip',
-					typeClass(i.type),
-					...(i.status === 'done' ? ['is-done'] : []),
-					...theirClasses(i),
-				],
-				extendedProps: { kind: 'item', item: i },
-			});
+		for (const i of multi) {
+			const ev = itemEvent(i, true);
+			if (ev) out.push(ev);
+		}
+		for (const i of kept) {
+			const ev = itemEvent(i, false);
+			if (ev) out.push(ev);
 		}
 		for (const b of blocks) {
 			const s = utcToLocal(b.startAt, tz);
@@ -253,6 +281,8 @@
 			expandRows: false,
 			allDaySlot: true,
 			allDayText: 'all day',
+			dayMaxEvents: DAY_EVENT_CAP,
+			...moreLinkOptions,
 			slotDuration: '00:30:00',
 			snapDuration: '00:15:00',
 			slotLabelInterval: '01:00',
@@ -278,6 +308,7 @@
 				wrap.className = 'lt-inner';
 				if (p.kind === 'item' && p.item) {
 					const it = p.item;
+					wrap.dataset.ltId = it.id;
 					const c = colorsFor(it.type);
 					if (it.theirs && it.owner) wrap.append(badge(it.owner));
 					else wrap.append(square(it.id, it.status, c.ink, it.title, () => oncycleitem(it.id)));
@@ -393,6 +424,15 @@
 			},
 		});
 		cal.render();
+		more = watchMore(
+			el,
+			() => extraByDay,
+			(day) => {
+				opened.add(day);
+				feed();
+			},
+		);
+		more.sync();
 		remeasure();
 		const ro = new ResizeObserver(remeasure);
 		ro.observe(el);
@@ -401,13 +441,31 @@
 		// layout in without a window resize, so re-measure once the print media state is applied (D-V4-18)
 		const relayoutNow = () => cal?.updateSize();
 		const relayout = () => requestAnimationFrame(relayoutNow);
+		const setPrint = (on: boolean) => {
+			if (on === printing) return;
+			printing = on;
+			cal?.setOption('dayMaxEvents', on ? false : DAY_EVENT_CAP);
+			feed();
+		};
+		const beforePrint = () => {
+			setPrint(true);
+			relayoutNow();
+		};
+		const afterPrint = () => setPrint(false);
 		const printMedia = matchMedia('print');
-		printMedia.addEventListener('change', relayout);
-		addEventListener('beforeprint', relayoutNow);
+		const onMedia = () => {
+			setPrint(printMedia.matches);
+			relayout();
+		};
+		printMedia.addEventListener('change', onMedia);
+		addEventListener('beforeprint', beforePrint);
+		addEventListener('afterprint', afterPrint);
 		cleanup.push(() => {
-			printMedia.removeEventListener('change', relayout);
-			removeEventListener('beforeprint', relayoutNow);
+			printMedia.removeEventListener('change', onMedia);
+			removeEventListener('beforeprint', beforePrint);
+			removeEventListener('afterprint', afterPrint);
 		});
+		setPrint(printMedia.matches); // opened straight into print
 		if (dragSource) {
 			drag = new Draggable(dragSource, {
 				itemSelector: '[data-lt-item]',
@@ -431,20 +489,21 @@
 	}
 
 	onDestroy(() => {
+		more?.stop();
 		cleanup.forEach((f) => f());
 		drag?.destroy();
 		cal?.destroy();
 	});
 
-	$effect(() => {
-		void items;
-		void blocks;
+	function feed() {
 		const ev = events();
 		cal?.batchRendering(() => {
 			cal?.removeAllEvents();
 			cal?.addEventSource(ev);
 		});
-	});
+		more?.sync();
+	}
+	$effect(feed);
 	$effect(() => {
 		cal?.gotoDate(from);
 	});
@@ -685,6 +744,20 @@
 	}
 	.wk :global(.is-done .lt-title) {
 		text-decoration: line-through;
+	}
+	:global(.lt-more-note) {
+		display: block;
+		min-height: 24px;
+		margin: 6px 2px 2px;
+		padding: 0 10px;
+		border-radius: 6px;
+		border: 1px solid var(--border);
+		background: var(--card);
+		color: var(--ink);
+		font: inherit;
+		font-size: 12px;
+		font-weight: 600;
+		cursor: pointer;
 	}
 
 	/* card 06 (D-V4-07): print = black on white; the type colour survives only as a 3 px left border.

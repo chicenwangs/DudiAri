@@ -25,8 +25,8 @@ test.beforeAll(async ({ browser }, info) => {
 		await browser.newContext({ viewport, isMobile, hasTouch, userAgent, deviceScaleFactor })
 	).newPage();
 	await signIn(page);
-	tag = info.project.name;
-	await page.goto('/keep');
+	tag = `${info.project.name} ${info.retry}`; // a retry must not find the notes of the first try
+	await page.goto('/keep', { waitUntil: 'networkidle' });
 });
 test.afterAll(() => page.context().close());
 
@@ -55,7 +55,7 @@ test('tap path: re-tap the open tab at the top; Refresh button for TalkBack', as
 });
 
 test('back to the front after a while = fresh data, no pull (#113)', async () => {
-	await page.goto('/keep');
+	await page.goto('/keep', { waitUntil: 'networkidle' }); // the page must be listening before it is hidden
 	await addNote(`Resumed in ${tag}`);
 	await page.evaluate(() => {
 		const hide = (h: boolean) => {
