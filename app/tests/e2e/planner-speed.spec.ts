@@ -147,6 +147,90 @@ test('Week "Not scheduled" caps at 20 rows with real total and expandable "N mor
 	}
 });
 
+test('MonthCalendar and WeekCalendar capped +N more links keep honest tooltips and popover notes', async ({
+	page,
+}) => {
+	await signIn(page);
+	const today = await page.evaluate(() => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10));
+	const burstDate = `${today.slice(0, 7)}-${today.endsWith('18') ? '19' : '18'}`;
+	const ids: string[] = [];
+	try {
+		ids.push(
+			...(await makeItems(
+				page,
+				Array.from({ length: 25 }, (_, i) => ({
+					title: `${PREFIX} pop ${String(i).padStart(2, '0')}`,
+					date: burstDate,
+				})),
+			)),
+		);
+
+		// MonthCalendar (Home)
+		await page.goto(`/?d=${burstDate}`, { waitUntil: 'networkidle' });
+		const mCell = page.locator(`.fc-daygrid-day[data-date="${burstDate}"]`);
+		const mMore = mCell.locator('.fc-daygrid-more-link');
+		await expect(mMore).toBeVisible();
+		const mText = ((await mMore.textContent()) ?? '').trim();
+		const mNum = Number(/^\+(\d+)\s*more$/i.exec(mText)?.[1] ?? 0);
+		expect(mNum).toBeGreaterThanOrEqual(21);
+		await expect(mMore).toHaveAttribute('title', `Show ${mNum} more events`);
+		await mMore.click();
+		const mNote = page.locator('.fc-popover .lt-more-note');
+		await expect(mNote).toBeVisible();
+		await expect(mNote).toHaveText(/\+\d+ more on this day/);
+		await expect(mMore).toHaveAttribute('title', `Show ${mNum} more events`);
+
+		// WeekCalendar (Week)
+		await page.goto(`/week?w=${burstDate}`, { waitUntil: 'networkidle' });
+		const wCell = page.locator(`.fc-daygrid-day[data-date="${burstDate}"]`);
+		const wMore = wCell.locator('.fc-daygrid-more-link');
+		await expect(wMore).toBeVisible();
+		const wText = ((await wMore.textContent()) ?? '').trim();
+		const wNum = Number(/^\+(\d+)\s*more$/i.exec(wText)?.[1] ?? 0);
+		expect(wNum).toBeGreaterThanOrEqual(21);
+		await expect(wMore).toHaveAttribute('title', `Show ${wNum} more events`);
+		await wMore.click();
+		const wNote = page.locator('.fc-popover .lt-more-note');
+		await expect(wNote).toBeVisible();
+		await expect(wNote).toHaveText(/\+\d+ more on this day/);
+		await expect(wMore).toHaveAttribute('title', `Show ${wNum} more events`);
+	} finally {
+		await deleteAll(page, ids);
+	}
+});
+
+test.describe('popover date key in UTC-negative timezone', () => {
+	test.use({ timezoneId: 'America/New_York' });
+	test('MonthCalendar burst popover finds the right day extra count in America/New_York', async ({
+		page,
+	}) => {
+		await signIn(page);
+		const burstDate = '2036-05-14';
+		const ids: string[] = [];
+		try {
+			ids.push(
+				...(await makeItems(
+					page,
+					Array.from({ length: 25 }, (_, i) => ({
+						title: `${PREFIX} ny ${String(i).padStart(2, '0')}`,
+						date: burstDate,
+					})),
+				)),
+			);
+			await page.goto(`/?m=2036-05&d=2036-05-12`, { waitUntil: 'networkidle' });
+			const cell = page.locator(`.fc-daygrid-day[data-date="${burstDate}"]`);
+			const more = cell.locator('.fc-daygrid-more-link');
+			await expect(more).toBeVisible();
+			await more.click();
+			const note = page.locator('.fc-popover .lt-more-note');
+			await expect(note).toBeVisible();
+			await expect(note).toHaveText('+5 more on this day');
+		} finally {
+			await deleteAll(page, ids);
+		}
+	});
+});
+
 test.describe('navigation progress bar', () => {
 	test.use({ serviceWorkers: 'block' });
 	test('navigation progress bar appears during slow client-side navigation and clears after', async ({
@@ -159,7 +243,7 @@ test.describe('navigation progress bar', () => {
 		const pred = (url: URL) => url.pathname.includes('/week');
 		const slow = async (route: import('@playwright/test').Route) => {
 			await gate;
-			await route.continue();
+			await route.continue().catch(() => {});
 		};
 		await page.route(pred, slow);
 		try {

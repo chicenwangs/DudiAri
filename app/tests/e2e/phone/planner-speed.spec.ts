@@ -93,7 +93,7 @@ test.describe('navigation progress bar (phone)', () => {
 		const pred = (url: URL) => url.pathname.includes('/week');
 		const slow = async (route: import('@playwright/test').Route) => {
 			await gate;
-			await route.continue();
+			await route.continue().catch(() => {});
 		};
 		await page.route(pred, slow);
 		try {
