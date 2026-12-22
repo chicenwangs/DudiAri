@@ -198,6 +198,13 @@
 	// ---------- select mode (bulk) ----------
 	let selecting = $state(false);
 	let picked = $state<string[]>([]);
+	// another list = nothing selected: what was picked may not be on screen, or not mine to change
+	const listKey = $derived(JSON.stringify([data.scope, data.binder, data.labelFilter, data.q]));
+	$effect(() => {
+		void listKey;
+		selecting = false;
+		picked = [];
+	});
 	async function bulk(p: Record<string, unknown>, msg: string) {
 		// a note still waiting to sync is not on the server yet
 		const ids = picked.filter((id) => !notes.find((n) => n.id === id)?._queuedKey);
@@ -205,11 +212,15 @@
 		const waiting = skipped ? ` · ${skipped} skipped, waiting to sync` : '';
 		if (!ids.length) return showToast(`Nothing done${waiting}`);
 		try {
-			const { undo } = await post<{ undo: UndoRef }>('/api/keep/notes/bulk', { ids, ...p });
+			const { undo, count } = await post<{ undo: UndoRef; count: number }>('/api/keep/notes/bulk', {
+				ids,
+				...p,
+			});
 			picked = [];
 			selecting = false;
 			await refresh();
-			showToast(`${msg} ${ids.length}${waiting}`, {
+			if (!count) return showToast(`Nothing done${waiting}`);
+			showToast(`${msg} ${count}${waiting}`, {
 				undo: async () => void ((await undoLast(undo.id)) && (await refresh())),
 			});
 		} catch (e) {

@@ -19,14 +19,18 @@ const schema = z
 export const POST = api(async (e) => {
 	const u = me(e);
 	const { ids: sent, ...flag } = await body(e, schema);
-	const ids = [...new Set(sent)];
+	// only the notes that really change are counted and journalled; get() answers 404 for one that is not mine
+	const ids = [...new Set(sent)].filter((id) => {
+		const n = keep.get(u.id, id);
+		return flag.trashed === undefined ? n.archived !== flag.archived : n.trashed !== flag.trashed;
+	});
+	if (!ids.length) return json({ count: 0 });
 	const verb =
 		flag.trashed === true ? 'Delete' : flag.archived === true ? 'Archive' : flag.archived === false ? 'Unarchive' : 'Restore'; // prettier-ignore
 	const { undo } = undoable(
 		u.id,
 		`${verb} ${ids.length} note${ids.length === 1 ? '' : 's'}`,
 		ids.map((id) => ({ t: 'keep_notes' as const, id })),
-		// update() answers 404 for an id that is not mine, which rolls the whole request back
 		() => ({ result: ids.forEach((id) => keep.update(u.id, id, flag)) }),
 	);
 	recalcOwner(u.id);

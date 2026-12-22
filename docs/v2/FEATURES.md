@@ -170,6 +170,8 @@ v4 (card 22, D-V4-34, DESIGN §2.6): any page I own can be a template. Page ⋯ 
 
 - Share dialog names the page (not "workspace"): pick registered user, Can view / Can edit, list recipients, change, revoke. Public links = D-04.
 - View: read page + allowed DB views/files, follow links only to independently accessible pages. No edits, no hierarchy/DB/permission changes.
+- Hardening (#717, #799): a share of one record page (without the database page) shows that record only: its fields, own values and the choices they use (all choices with Can edit). Can edit changes that record's values and page, nothing else of the database; View only changes nothing.
+- Hardening (#751): a disabled account takes no new share and gets no reminders, digest or push; stored rows stay.
 - Edit: edit this page + allowed content. Never implies edit on linked pages.
 - Revoke: gone from shared list, direct URL denied, search + graph drop it, its-only files denied, cache not treated as access.
 - No live co-edit (ADR-008): a second save gets the 409 "changed elsewhere" and keeps the text; never a silent overwrite. Revoking a share takes effect on the next request; an inaccessible page/note/record is 404.

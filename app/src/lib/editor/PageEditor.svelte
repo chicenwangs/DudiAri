@@ -11,8 +11,9 @@
 	import BottomSheet from '$lib/components/BottomSheet.svelte';
 	import Reminders from '$lib/components/Reminders.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
-	import { onMount } from 'svelte';
-	import { Editor, type Content } from '@tiptap/core';
+	import { onMount, untrack } from 'svelte';
+	import { Editor, Extension, type Content } from '@tiptap/core';
+	import { editGuard } from './edit-guard';
 	import type { Node as PMNode } from '@tiptap/pm/model';
 	import type { EditorState } from '@tiptap/pm/state';
 	import StarterKit from '@tiptap/starter-kit';
@@ -78,7 +79,8 @@
 	let marks = $state<Record<string, boolean>>({});
 	// card 18: the current block is a callout (its Colour control shows only then), and its tone
 	let inCallout = $state(false);
-	const canEdit = $derived(page.access !== 'view');
+	// read once: the page remounts the editor on another access, and keeps this one while it holds unsaved text
+	const canEdit = untrack(() => page.access !== 'view');
 
 	// ---------- card 29 (D-V4-45): gutter handles, block selection, drag, menu ----------
 	let wrap: HTMLDivElement | undefined = $state();
@@ -801,6 +803,7 @@
 				TableKit.configure({ table: { resizable: false } }),
 				TaskList,
 				TaskItem.configure({ nested: true }),
+				Extension.create({ name: 'editGuard', addProseMirrorPlugins: () => [editGuard(() => canEdit)] }),
 				BlockIds,
 				SafeLinks,
 				TodoChips.configure({ get: () => todos, tz: () => tz, open: openTodoPicker }),
@@ -820,7 +823,7 @@
 				PageMention.configure({ items: mentionItems }),
 			],
 			content: (page.doc.content.length ? page.doc : { type: 'doc', content: [{ type: 'paragraph' }] }) as Content,
-			editable: page.access !== 'view',
+			editable: canEdit,
 			editorProps: {
 				attributes: { 'aria-label': 'Page content', class: 'pm' },
 				// #839: pasted small headings become H3, not plain text
@@ -984,74 +987,77 @@
 </script>
 
 <!-- mousedown kept off the buttons so the text keeps focus + selection (Ctrl+Z still undoes in the page) -->
-<div
-	class="tools"
-	class:typing
-	class:fade-l={toolsLeft}
-	class:fade-r={toolsRight}
-	bind:this={toolsEl}
-	onscroll={syncToolsScroll}
-	role="toolbar"
-	tabindex="-1"
-	aria-label="Formatting and block tools"
-	onmousedown={(e) => (e.target as HTMLElement).closest('button') && e.preventDefault()}
->
-	<button
-		type="button"
-		class="t"
-		aria-pressed={marks.bold}
-		aria-label="Bold"
-		title={$finePointer ? 'Bold (Ctrl+B)' : undefined}
-		onclick={() => cmd((c) => c.toggleBold())}><b>B</b></button
+{#if canEdit}
+	<div
+		class="tools"
+		class:typing
+		class:fade-l={toolsLeft}
+		class:fade-r={toolsRight}
+		bind:this={toolsEl}
+		onscroll={syncToolsScroll}
+		role="toolbar"
+		tabindex="-1"
+		aria-label="Formatting and block tools"
+		onmousedown={(e) => (e.target as HTMLElement).closest('button') && e.preventDefault()}
 	>
-	<button
-		type="button"
-		class="t"
-		aria-pressed={marks.italic}
-		aria-label="Italic"
-		title={$finePointer ? 'Italic (Ctrl+I)' : undefined}
-		onclick={() => cmd((c) => c.toggleItalic())}><i>I</i></button
-	>
-	<button
-		type="button"
-		class="t"
-		aria-pressed={marks.underline}
-		aria-label="Underline"
-		title={$finePointer ? 'Underline (Ctrl+U)' : undefined}
-		onclick={() => cmd((c) => c.toggleUnderline())}><u>U</u></button
-	>
-	<button
-		type="button"
-		class="t"
-		aria-pressed={marks.strike}
-		title="Strikethrough"
-		aria-label="Strikethrough"
-		onclick={() => cmd((c) => c.toggleStrike())}><s>S</s></button
-	>
-	<button
-		type="button"
-		class="t"
-		aria-pressed={marks.code}
-		title="Inline code"
-		aria-label="Inline code"
-		onclick={() => cmd((c) => c.toggleCode())}>&lt;/&gt;</button
-	>
-	<button type="button" class="t" aria-pressed={marks.link} title="Link" aria-label="Link" onclick={setLink}
-		>Link</button
-	>
-	<span class="sep"></span>
-	<!-- card 29: desktop block actions live on the ⋮⋮ handle; the phone keeps its ⋯ sheet -->
-	<button type="button" class="t ph" aria-label="Block actions" onclick={() => (blockMenu = true)}>⋯</button>
-	{#if inTable}
+		<button
+			type="button"
+			class="t"
+			aria-pressed={marks.bold}
+			aria-label="Bold"
+			title={$finePointer ? 'Bold (Ctrl+B)' : undefined}
+			onclick={() => cmd((c) => c.toggleBold())}><b>B</b></button
+		>
+		<button
+			type="button"
+			class="t"
+			aria-pressed={marks.italic}
+			aria-label="Italic"
+			title={$finePointer ? 'Italic (Ctrl+I)' : undefined}
+			onclick={() => cmd((c) => c.toggleItalic())}><i>I</i></button
+		>
+		<button
+			type="button"
+			class="t"
+			aria-pressed={marks.underline}
+			aria-label="Underline"
+			title={$finePointer ? 'Underline (Ctrl+U)' : undefined}
+			onclick={() => cmd((c) => c.toggleUnderline())}><u>U</u></button
+		>
+		<button
+			type="button"
+			class="t"
+			aria-pressed={marks.strike}
+			title="Strikethrough"
+			aria-label="Strikethrough"
+			onclick={() => cmd((c) => c.toggleStrike())}><s>S</s></button
+		>
+		<button
+			type="button"
+			class="t"
+			aria-pressed={marks.code}
+			title="Inline code"
+			aria-label="Inline code"
+			onclick={() => cmd((c) => c.toggleCode())}>&lt;/&gt;</button
+		>
+		<button type="button" class="t" aria-pressed={marks.link} title="Link" aria-label="Link" onclick={setLink}
+			>Link</button
+		>
 		<span class="sep"></span>
-		<button type="button" class="t" onclick={() => cmd((c) => c.addRowAfter())}>+ Row</button>
-		<button type="button" class="t" onclick={() => cmd((c) => c.addColumnAfter())}>+ Col</button>
-		<button type="button" class="t" onclick={() => cmd((c) => c.deleteRow())}>− Row</button>
-		<button type="button" class="t" onclick={() => cmd((c) => c.deleteColumn())}>− Col</button>
-	{:else}
-		<span class="hint desk">Type / for blocks · [[ to link a page</span>
-	{/if}
-</div>
+		<!-- card 29: desktop block actions live on the ⋮⋮ handle; the phone keeps its ⋯ sheet -->
+		<button type="button" class="t ph" aria-label="Block actions" onclick={() => (blockMenu = true)}>⋯</button
+		>
+		{#if inTable}
+			<span class="sep"></span>
+			<button type="button" class="t" onclick={() => cmd((c) => c.addRowAfter())}>+ Row</button>
+			<button type="button" class="t" onclick={() => cmd((c) => c.addColumnAfter())}>+ Col</button>
+			<button type="button" class="t" onclick={() => cmd((c) => c.deleteRow())}>− Row</button>
+			<button type="button" class="t" onclick={() => cmd((c) => c.deleteColumn())}>− Col</button>
+		{:else}
+			<span class="hint desk">Type / for blocks · [[ to link a page</span>
+		{/if}
+	</div>
+{/if}
 <div class="docwrap" bind:this={wrap}>
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div

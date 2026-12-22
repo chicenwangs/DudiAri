@@ -187,6 +187,17 @@
 		setTimeout(() => pg.id === id && !titleDirty && !editor?.dirty() && dropShown(id));
 	});
 
+	// the editor reads the access once, so another access remounts it, but never over text that is not saved yet
+	let editorKey = $state(untrack(() => `${pg.id}:${pg.access}`));
+	function follow() {
+		const key = `${pg.id}:${pg.access}`;
+		if (key !== editorKey && !(editorKey.startsWith(`${pg.id}:`) && editor?.dirty())) editorKey = key;
+	}
+	$effect.pre(() => {
+		void pg;
+		untrack(follow);
+	});
+
 	const rec = $derived(data.record);
 	// #620: capture the row at edit time and keep queue + revision per record so in-app navigation
 	// between two /pages/[id] record pages never writes a queued edit into the newly opened row.
@@ -287,7 +298,7 @@
 	}
 	/** #588: warn before discarding unsaved/failed page edits on client-side navigation */
 	beforeNavigate((nav) => {
-		if (leaving || nav.willUnload || pg.access === 'view') return;
+		if (leaving || nav.willUnload) return;
 		const hasUnsaved = saveState === 'failed' || saveState === 'conflict' || titleDirty || editor?.dirty();
 		if (!hasUnsaved) return;
 		nav.cancel();
@@ -1049,9 +1060,11 @@
 			</div>
 		{/if}
 		{#if rec}
-			<div class="rec" data-db={rec.databaseId}>
-				<p class="rowin">Row in {rec.dbTitle || 'database'}</p>
-				<a href="/pages/{rec.dbPageId}">← Back to {rec.dbTitle || 'database'}</a>
+			<div class="rec" data-db={rec.databaseId ?? ''}>
+				{#if rec.dbPageId}
+					<p class="rowin">Row in {rec.dbTitle || 'database'}</p>
+					<a href="/pages/{rec.dbPageId}">← Back to {rec.dbTitle || 'database'}</a>
+				{/if}
 				<h2 class="detl">Details</h2>
 				<!-- keyed by record: a reused cell would carry one record's pending picks and errors to the next -->
 				{#key rec.recordId}
@@ -1073,14 +1086,18 @@
 				{/key}
 			</div>
 		{/if}
-		{#key pg.id}
+		{#key editorKey}
 			<PageEditor
 				bind:this={editor}
 				page={pg}
 				{line}
 				todoReminders={data.todoReminders}
 				tz={data.user?.timezone ?? DEFAULT_TZ}
-				onstate={(s) => (bodyState = s)}
+				onstate={(s) => {
+					bodyState = s;
+					// after the save has left the editor's queue
+					if (s === 'saved') setTimeout(follow);
+				}}
 				onsaved={() => void refresh()}
 			/>
 		{/key}
