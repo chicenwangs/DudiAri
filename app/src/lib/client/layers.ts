@@ -7,6 +7,7 @@ import { invalidateAll, refreshing } from './refresh';
 type Layer = { id: number; close: () => void; gone: boolean };
 const stack: Layer[] = [];
 let skip = 0; // popstates from our own history.back() after a layer closed in the UI
+const waiting: (() => void)[] = []; // layers opened while such a back() still runs: an entry pushed now would be lost
 let leaving = false; // a link / goto is replacing the page: its new entry replaces the layer's
 
 if (typeof window !== 'undefined')
@@ -27,6 +28,8 @@ if (typeof window !== 'undefined')
 			skip++;
 			history.back();
 		}
+		// next task: SvelteKit's own popstate listener has to be done first
+		if (!skip && waiting.length) setTimeout(() => waiting.splice(0).forEach((enter) => enter()));
 	});
 
 /** call right before a goto() that closes a layer (beforeNavigate can fire too late for the layer's Back) */
@@ -80,14 +83,16 @@ export function backCloses(_node: HTMLElement, close: () => void) {
 	let dead = false;
 	// a layer swapped for a new one in the same tick (e.g. a new slot popup, or a menu row opening a sheet) reuses
 	// its entry. A microtask: Svelte may mount the new layer before it destroys the old one in the same flush.
-	queueMicrotask(() => {
+	const enter = () => {
 		if (dead) return;
+		if (skip) return void waiting.push(enter);
 		if (pending && ours(pending.id)) {
 			pending.dropped = true;
 			replaceState('', { layer: id });
 		} else pushState('', { layer: id });
 		pending = null;
-	});
+	};
+	queueMicrotask(enter);
 	stack.push(layer);
 	return {
 		update(next: () => void) {

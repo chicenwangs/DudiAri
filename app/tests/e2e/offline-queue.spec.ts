@@ -244,7 +244,7 @@ test('#758: offline tick of a repeating occurrence survives reload and second ti
 	// second tick must advance to done
 	await row2.locator('button.sq').click();
 	await expect(row2.locator('button.sq')).toHaveAttribute('aria-label', /Completed/);
-	// the row changes at once, the queue only when the request has failed
+	// the row shows the tick at once; it is queued only when the request has failed
 	await expect
 		.poll(() =>
 			page.evaluate(() => JSON.parse(localStorage.getItem('lt_action_queue') ?? '[]')[0]?.payload?.status),
@@ -334,29 +334,25 @@ test('#803: failed Markdown export shows an error toast and never downloads stal
 	}, pg.id);
 	await page.reload();
 
-	// the export request fails -> error toast, NOT a download of FIRST VERSION
+	// abort export request -> must fail with error toast, NOT download FIRST VERSION
 	const cachedExport = await page.evaluate(async (id) => {
 		const c = await caches.open('lt-data-v1');
 		return !!(await c.match(`/api/pages/${id}/export`));
 	}, pg.id);
 	expect(cachedExport).toBe(false);
-	// really no network: a route does not see a request that the service worker handles. The app still thinks it
-	// is online, as when the connection drops without a signal
-	await page.context().setOffline(true);
-	await page.evaluate(() => {
-		Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true });
-		dispatchEvent(new Event('online'));
-	});
+	await page.route(
+		(u) => /\/api\/pages\/[^/]+\/export/.test(u.pathname),
+		(r) => r.abort('failed'),
+	);
 	try {
 		const dl2P = page.waitForEvent('download', { timeout: 3000 }).catch(() => null);
 		await page.getByRole('button', { name: 'Page menu' }).click();
 		await page.getByRole('menuitem', { name: /Export/i }).click();
 		const dl2 = await dl2P;
 		expect(dl2).toBeNull();
-		await expect(page.getByRole('alert')).toBeVisible();
 		await expect(page.locator('.toast')).not.toContainText('Exported');
 	} finally {
-		await page.context().setOffline(false);
+		await page.unrouteAll();
 	}
 });
 

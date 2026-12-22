@@ -76,6 +76,32 @@ test('C9 Back closes the Markdown sheet before the page', async () => {
 	expect(new URL(page.url()).pathname).toBe(`/pages/${id}`);
 });
 
+test('Back closes a sheet that opens while the closed menu is still stepping back', async () => {
+	await openActions();
+	// the export arrives exactly when the closed menu asks for its Back step (about 200 ms on a real network)
+	await page.evaluate(() => {
+		const real = window.fetch;
+		let arrive = () => {};
+		const back = history.back.bind(history);
+		history.back = () => {
+			back();
+			arrive();
+		};
+		window.fetch = (...a) =>
+			String(a[0]).includes('/export')
+				? new Promise((ok) => (arrive = () => ok({ ok: true, text: async () => 'late export' } as Response)))
+				: real(...a);
+	});
+	await exportRow().click();
+	await expect(sheet()).toContainText('late export');
+	await page.waitForTimeout(300); // both history steps are over
+	await page.goBack();
+	await expect(sheet()).toBeHidden();
+	expect(new URL(page.url()).pathname).toBe(`/pages/${id}`);
+	await page.goBack();
+	expect(new URL(page.url()).pathname).not.toBe(`/pages/${id}`); // one entry per sheet, none left over
+});
+
 test('C10 offline disables the row with the helper', async () => {
 	await openActions();
 	await page.context().setOffline(true);
