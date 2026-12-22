@@ -28,7 +28,7 @@ export function capSingleDayItems(
 	}
 	for (const [day, bucket] of Object.entries(singleByDay)) {
 		if (bucket.length > limit && !open.has(day)) {
-			bucket.sort((a, b) => (a.time ?? '').localeCompare(b.time ?? '') || a.title.localeCompare(b.title));
+			bucket.sort((a, b) => a.title.localeCompare(b.title)); // the calendars' own order, so the cell shows what it showed uncapped
 			extraByDay[day] = bucket.length - limit;
 			kept.push(...bucket.slice(0, limit));
 		} else {
