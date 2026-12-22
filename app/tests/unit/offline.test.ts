@@ -69,6 +69,20 @@ describe('offline queue flush', () => {
 		expect(fetched).toHaveBeenCalledTimes(2);
 	});
 
+	// every answer of the server can ask for a flush again (lt:net): at most one more round, never a loop
+	it('asked again by its own requests: one more round, then it waits for the next retry', async () => {
+		enqueueAction({ key: 'a', method: 'PATCH', path: '/api/items/a', payload: { title: 'x' } });
+		const fetched = vi.fn(async () => {
+			await Promise.resolve();
+			if (fetched.mock.calls.length < 20) void flushQueue();
+			return new Response('{}', { status: 500 });
+		});
+		vi.stubGlobal('fetch', fetched);
+		await flushQueue();
+		expect(fetched).toHaveBeenCalledTimes(2);
+		expect(queued()).toBe(1);
+	});
+
 	// #577: two tabs share one queue; the flush runs under a web lock so they never send the same op twice
 	it('runs under the lt-flush lock when the browser has one', async () => {
 		const names: string[] = [];
