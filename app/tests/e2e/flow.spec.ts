@@ -1726,7 +1726,9 @@ test('owner test pass 2026-11-16: chips, popups, Keep, Pages undo + dark, pins, 
 	await page.keyboard.press('Control+End');
 	await page.keyboard.press('Enter');
 	await page.keyboard.type('/code');
+	await expect(page.getByRole('listbox', { name: 'Insert block' })).toContainText('Code');
 	await page.keyboard.press('Enter');
+	await expect(page.locator('.pm pre')).toHaveCount(1);
 	await page.keyboard.type('x = 1');
 	await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
 	expect(await page.locator('.pm pre').evaluate((el) => getComputedStyle(el).color)).toBe('rgb(0, 0, 61)');

@@ -10,6 +10,7 @@ import type { Target } from '../undo';
 import {
 	checkValue,
 	compare,
+	isValidFilter,
 	matches,
 	NO_VALUE_OPS,
 	OPS,
@@ -17,6 +18,7 @@ import {
 	type PropConfig,
 	type PropType,
 	type ViewConfig,
+	uniqueOptions,
 } from '$lib/dbvalues';
 import { nowUtcIso } from '$lib/time';
 import type { DatabaseDTO, DbProp, DbRow, DbView } from '$lib/types';
@@ -190,8 +192,38 @@ export function get(
 }
 
 // ---------- schema: properties ----------
-export const propCreateSchema = z.object({ name: z.string().trim().min(1).max(100), type: z.enum(PROP_TYPES), config: z.object({ options: z.array(z.object({ id: z.string().max(40), label: z.string().trim().min(1).max(100), color: z.string().regex(/^[a-z0-9-]{1,20}$/, 'bad colour') }).strict()).max(100).optional() }).strict().default({}) }).strict(); // prettier-ignore
-export const propPatchSchema = z.object({ name: z.string().trim().min(1).max(100), type: z.enum(PROP_TYPES), config: propCreateSchema.shape.config, position: z.number(), confirm: z.boolean() }).partial().strict(); // prettier-ignore
+const zOption = z
+	.object({
+		id: z.string().min(1).max(40),
+		label: z.string().trim().min(1).max(100),
+		color: z.string().regex(/^[a-z0-9-]{1,20}$/, 'bad colour'),
+	})
+	.strict();
+const zOptions = z
+	.array(zOption)
+	.max(100)
+	.refine((opts) => new Set(opts.map((o) => o.id)).size === opts.length, {
+		message: 'Option ids must be unique.',
+	});
+const zPropConfig = z.object({ options: zOptions.optional() }).strict();
+export const propCreateSchema = z
+	.object({
+		name: z.string().trim().min(1).max(100),
+		type: z.enum(PROP_TYPES),
+		config: zPropConfig.default({}),
+	})
+	.strict();
+export const propPatchSchema = z
+	.object({
+		name: z.string().trim().min(1).max(100),
+		type: z.enum(PROP_TYPES),
+		// no default: zod applies it through .partial(), and a rename would then store {} over the choices
+		config: zPropConfig,
+		position: z.number(),
+		confirm: z.boolean(),
+	})
+	.partial()
+	.strict();
 
 export function addProp(ownerId: string, dbId: string, p: z.infer<typeof propCreateSchema>): DbProp {
 	own(ownerId, dbId);
@@ -204,15 +236,26 @@ export function addProp(ownerId: string, dbId: string, p: z.infer<typeof propCre
 	return { id, name: p.name, type: p.type, config: p.config };
 }
 
-/** how many stored values would not fit `type` (D-19 warning) */
-function misfits(propId: string, type: PropType, config: PropConfig): number {
-	const vs = db().prepare(`SELECT value_json FROM database_values WHERE property_id = ?`).all(propId) as {
-		value_json: string;
-	}[];
-	return vs.filter((v) => !checkValue(type, JSON.parse(v.value_json), config).ok).length;
+const storedValues = (propId: string): unknown[] =>
+	(db().prepare(`SELECT value_json FROM database_values WHERE property_id = ?`).all(propId) as { value_json: string }[]).map((v) => JSON.parse(v.value_json)); // prettier-ignore
+
+/** the question to ask when choices some record uses get a new name (#725), or '' */
+function renameQuestion(old: PropConfig, next: PropConfig, values: unknown[]): string {
+	const usedBy = (v: unknown, id: string) => (Array.isArray(v) ? v.includes(id) : v === id);
+	const renamed = uniqueOptions(old.options).flatMap((o) => {
+		const to = next.options?.find((x) => x.id === o.id)?.label;
+		return to !== undefined && to !== o.label && values.some((v) => usedBy(v, o.id))
+			? [{ id: o.id, from: o.label, to }]
+			: [];
+	});
+	if (!renamed.length) return '';
+	const n = values.filter((v) => renamed.some((r) => usedBy(v, r.id))).length;
+	const pairs = renamed.map((r) => `"${r.from}" to "${r.to}"`).join(' and ');
+	return `Rename ${pairs}? ${n} record${n === 1 ? ' uses' : 's use'} ${renamed.length === 1 ? 'it' : 'them'} and will show the new name${renamed.length === 1 ? '' : 's'}.`;
 }
 
-/** rename, reorder, edit options, change type. A type change that leaves values not fitting needs confirm (409 first). */
+/** rename, reorder, edit options, change type. A type change that leaves values not fitting, or a new name for a
+ *  choice in use, needs confirm (409 first). */
 export function patchProp(ownerId: string, propId: string, p: z.infer<typeof propPatchSchema>): DbProp {
 	return txImmediate(() => {
 		const cur = propOf(ownerId, propId);
@@ -221,8 +264,17 @@ export function patchProp(ownerId: string, propId: string, p: z.infer<typeof pro
 		if (p.type && p.type !== cur.property_type && (cur.property_type === 'title' || p.type === 'title'))
 			bad("The title property's type can't change.");
 		if ((p.type || p.config) && !p.confirm) {
-			const n = misfits(propId, type, config);
-			if (n) throw new ApiFail(409, 'values_lost', `${n} value${n === 1 ? '' : 's'} won't fit. They stay as they are, marked ⚠, until you edit them.`); // prettier-ignore
+			const values = storedValues(propId);
+			const old = JSON.parse(cur.config_json) as PropConfig;
+			const rename = p.config ? renameQuestion(old, config, values) : '';
+			const n = values.filter((v) => !checkValue(type, v, config).ok).length;
+			const lost = n ? `${n} value${n === 1 ? '' : 's'} won't fit. They stay as they are, marked ⚠, until you edit them.` : ''; // prettier-ignore
+			if (rename) {
+				// one question: a pure rename says nothing about values that were already stale
+				const removed = old.options?.some((o) => !config.options?.some((x) => x.id === o.id));
+				throw new ApiFail(409, 'choices_renamed', removed && lost ? `${rename}\n\n${lost}` : rename);
+			}
+			if (lost) throw new ApiFail(409, 'values_lost', lost);
 		}
 		db().prepare(`UPDATE database_properties SET name = ?, property_type = ?, config_json = ?, position = ?, updated_at = ? WHERE id = ?`)
 			.run(p.name ?? cur.name, type, JSON.stringify(config), p.position ?? cur.position, now(), propId); // prettier-ignore
@@ -424,17 +476,47 @@ export function addView(ownerId: string, dbId: string, name: string, type: DbVie
 		.run(id, dbId, name, type, maxPos(`SELECT max(position) AS m FROM database_views WHERE database_id = ?`, dbId)); // prettier-ignore
 	return { id, name, type, config: {} };
 }
+/** drop stale property references left in a saved view config after columns were deleted or retyped (#633, #752).
+ *  Only cleans keys omitted from the incoming patch, so explicitly sent invalid ids still fail checkConfig with 400. */
+function pruneStaleViewConfig(merged: Record<string, unknown>, incoming: ViewConfig, ps: DbProp[]): void {
+	const has = (id: unknown) => typeof id === 'string' && ps.some((p) => p.id === id);
+	if (incoming.dateProp === undefined && typeof merged.dateProp === 'string') {
+		const dp = ps.find((x) => x.id === merged.dateProp);
+		if (!dp || dp.type !== 'date') delete merged.dateProp;
+	}
+	if (incoming.groupBy === undefined && typeof merged.groupBy === 'string') {
+		const gp = ps.find((x) => x.id === merged.groupBy);
+		if (!gp || gp.type !== 'select') delete merged.groupBy;
+	}
+	if (incoming.sort === undefined && merged.sort && typeof merged.sort === 'object') {
+		const sp = (merged.sort as { prop?: unknown }).prop;
+		if (!has(sp)) delete merged.sort;
+	}
+	if (incoming.filters === undefined && Array.isArray(merged.filters)) {
+		merged.filters = (merged.filters as { prop: string; op: string; value?: unknown }[]).filter((f) =>
+			isValidFilter(f, ps),
+		);
+	}
+	if (incoming.cardProps === undefined && Array.isArray(merged.cardProps)) {
+		merged.cardProps = (merged.cardProps as unknown[]).filter(has);
+	}
+	if (incoming.hidden === undefined && Array.isArray(merged.hidden)) {
+		merged.hidden = (merged.hidden as unknown[]).filter(has);
+	}
+	if (incoming.order === undefined && Array.isArray(merged.order)) {
+		merged.order = (merged.order as unknown[]).filter(has);
+	}
+}
+
 export function patchView(ownerId: string, viewId: string, p: z.infer<typeof viewPatchSchema>): void {
 	const v = db().prepare(`SELECT v.* FROM database_views v JOIN page_databases d ON d.id = v.database_id WHERE v.id = ? AND d.owner_id = ?`).get(viewId, ownerId) as { database_id: string; name: string; config_json: string; view_type: DbView['type'] } | undefined; // prettier-ignore
 	if (!v) return notFound();
 	const prev = JSON.parse(v.config_json || '{}') as Record<string, unknown>;
 	const merged = p.config ? { ...prev, ...p.config } : prev;
-	// #633 / C11: an unrelated filter/sort save must not fail on a stale dateProp left in prev after retyping
-	if (p.config && p.config.dateProp === undefined && typeof merged.dateProp === 'string') {
-		const dp = props(v.database_id).find((x) => x.id === merged.dateProp);
-		if (!dp || dp.type !== 'date') delete merged.dateProp;
+	if (p.config) {
+		pruneStaleViewConfig(merged, p.config, props(v.database_id));
+		checkConfig(v.database_id, merged, v.view_type);
 	}
-	if (p.config) checkConfig(v.database_id, merged, v.view_type);
 	db().prepare(`UPDATE database_views SET name = ?, config_json = ? WHERE id = ?`).run(p.name ?? v.name, p.config ? JSON.stringify(merged) : v.config_json, viewId); // prettier-ignore
 }
 export function deleteView(ownerId: string, viewId: string): void {

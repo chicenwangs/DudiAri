@@ -138,6 +138,7 @@ async function createShare(browser: Browser) {
 }
 
 /** the print overrides on one event: white bg, #000 text, only a 3 px type-coloured left border */
+/** poll it: print redraws a full day a moment later, which replaces the element (#546) */
 async function eventPaint(selector: string, text: string) {
 	const ev = page.locator(selector, { hasText: text });
 	await expect(ev).toBeVisible();
@@ -307,8 +308,8 @@ test('C5 print is black on white with the type colour only as a 3 px left border
 	await page.goto(weekPath(today));
 	await page.emulateMedia({ media: 'print' });
 
-	expect(await eventPaint('.fc-daygrid-event', `${PREFIX} C5 chip`)).toEqual(WHITE_SHEET);
-	expect(await eventPaint('.fc-timegrid-event', `${PREFIX} C5 block`)).toEqual(WHITE_SHEET);
+	await expect.poll(() => eventPaint('.fc-daygrid-event', `${PREFIX} C5 chip`)).toEqual(WHITE_SHEET);
+	await expect.poll(() => eventPaint('.fc-timegrid-event', `${PREFIX} C5 block`)).toEqual(WHITE_SHEET);
 	await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
 	await expect(page.locator('body')).toHaveCSS('color', 'rgb(0, 0, 0)');
 
@@ -316,8 +317,8 @@ test('C5 print is black on white with the type colour only as a 3 px left border
 	await page.emulateMedia({ media: 'screen' });
 	await ensureDark();
 	await page.emulateMedia({ media: 'print' });
-	expect(await eventPaint('.fc-daygrid-event', `${PREFIX} C5 chip`)).toEqual(WHITE_SHEET);
-	expect(await eventPaint('.fc-timegrid-event', `${PREFIX} C5 block`)).toEqual(WHITE_SHEET);
+	await expect.poll(() => eventPaint('.fc-daygrid-event', `${PREFIX} C5 chip`)).toEqual(WHITE_SHEET);
+	await expect.poll(() => eventPaint('.fc-timegrid-event', `${PREFIX} C5 block`)).toEqual(WHITE_SHEET);
 	await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
 	await expect(page.locator('body')).toHaveCSS('color', 'rgb(0, 0, 0)');
 });
