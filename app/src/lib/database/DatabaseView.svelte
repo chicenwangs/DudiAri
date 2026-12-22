@@ -436,6 +436,7 @@
 	}
 	function closePropMenu(restoreFocus = false) {
 		const anchor = openPropAnchor;
+		if (openProp) optDraft[openProp] = undefined;
 		openProp = null;
 		openPropAnchor = null;
 		if (restoreFocus && anchor && document.contains(anchor)) anchor.focus();
@@ -611,7 +612,7 @@
 					const id = p.id;
 					closePropMenu();
 					toggleHidden(id);
-				}}>Hide</button
+				}}>{(cfg.hidden ?? []).includes(p.id) ? 'Show' : 'Hide'}</button
 			>
 			<button type="button" class="btn sm danger" onclick={() => deleteProp(p.id)}>Delete…</button>
 		</div>
