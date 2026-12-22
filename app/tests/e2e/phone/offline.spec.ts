@@ -12,7 +12,8 @@ test.beforeAll(async ({ browser }, info) => {
 		await browser.newContext({ viewport, isMobile, hasTouch, userAgent, deviceScaleFactor })
 	).newPage();
 	await signIn(page);
-	T = `Airplane tick ${info.project.name}`;
+	// a retry runs on the same database: a title of its own, or it finds the item of the first try too
+	T = `Airplane tick ${info.project.name} ${info.retry}`;
 });
 test.afterAll(() => page.context().close());
 
@@ -215,6 +216,24 @@ test('refused 4xx conflict copy shows error toast even when another note syncs (
 		});
 		return ((await r.json()) as { note: { id: string } }).note.id;
 	});
+	// the fake answers first: a flush may start as soon as the queue holds something
+	await page.route(`**/api/keep/notes/${existingId}`, (route) => {
+		if (route.request().method() === 'PATCH') {
+			return route.fulfill({ status: 409, contentType: 'application/json', body: '{"message":"conflict"}' });
+		}
+		return route.continue();
+	});
+	let copyPosts = 0;
+	let simulateOffline = false;
+	await page.route('**/api/keep/notes', (route) => {
+		if (route.request().method() === 'POST' && route.request().postData()?.includes('(offline copy)')) {
+			if (simulateOffline) return route.abort('internetdisconnected');
+			copyPosts++;
+			return route.fulfill({ status: 400, contentType: 'application/json', body: '{"message":"bad"}' });
+		}
+		return route.continue();
+	});
+
 	// seed localStorage queue with one valid new note and one stale edit whose conflict copy POST returns 400
 	await page.evaluate((id) => {
 		localStorage.setItem(
@@ -237,23 +256,6 @@ test('refused 4xx conflict copy shows error toast even when another note syncs (
 		);
 		window.dispatchEvent(new Event('lt:queue'));
 	}, existingId);
-
-	await page.route(`**/api/keep/notes/${existingId}`, (route) => {
-		if (route.request().method() === 'PATCH') {
-			return route.fulfill({ status: 409, contentType: 'application/json', body: '{"message":"conflict"}' });
-		}
-		return route.continue();
-	});
-	let copyPosts = 0;
-	let simulateOffline = false;
-	await page.route('**/api/keep/notes', (route) => {
-		if (route.request().method() === 'POST' && route.request().postData()?.includes('(offline copy)')) {
-			if (simulateOffline) return route.abort('internetdisconnected');
-			copyPosts++;
-			return route.fulfill({ status: 400, contentType: 'application/json', body: '{"message":"bad"}' });
-		}
-		return route.continue();
-	});
 
 	await page.context().setOffline(true);
 	await page.context().setOffline(false);

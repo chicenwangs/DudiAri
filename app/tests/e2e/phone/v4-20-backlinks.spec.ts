@@ -96,7 +96,7 @@ test('C2 C8 phone: rows and the chevron are 48 dp, the panel is inline with a on
 		expect((await box(rows.nth(i).locator('a'))).h, `link ${i}`).toBeGreaterThanOrEqual(48);
 	}
 	// one line of the linking block: an ellipsis when it overflows
-	const snip = panel.locator('.bl-s').first();
+	const snip = panel.locator('.bl-s', { hasText: 'keeps going' }).first();
 	const css = await snip.evaluate((n) => {
 		const s = getComputedStyle(n);
 		return { ellipsis: s.textOverflow, nowrap: s.whiteSpace, over: n.scrollWidth > n.clientWidth };
