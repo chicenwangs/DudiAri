@@ -16,7 +16,45 @@ export const isNoReply = (e: unknown): boolean =>
 
 export const NO_REPLY = 'No reply from the server. The record may be saved: check before adding another.';
 
-export async function apiFetch<T>(
+/** changes on their way: Undo waits for them, they are newer than what it would take back */
+export const sending = new Set<Promise<unknown>>();
+/** database changes since the page text last changed: entry ids, or the request while it is on its way */
+export const dbSteps = new Set<unknown>();
+/** a database was changed since the page's editor opened */
+export const database = { changed: false };
+const NO_UNDO_STEP = /^\/api\/(undo|push|me)\b/;
+const DATABASE = /^\/api\/database(s|-records|-properties|-views)\b/;
+
+export function apiFetch<T>(
+	method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
+	path: string,
+	body?: unknown,
+	extraHeaders?: Record<string, string>,
+): Promise<T> {
+	const p = request<T>(method, path, body, extraHeaders);
+	if (method === 'GET' || NO_UNDO_STEP.test(path)) return p;
+	const db = DATABASE.test(path);
+	sending.add(p);
+	if (db) {
+		dbSteps.add(p);
+		database.changed = true;
+	}
+	p.then(
+		(r) => {
+			sending.delete(p);
+			const undo = (r as { undo?: { id: string } }).undo;
+			// gone = the text changed while this was on its way, so the text is newer
+			if (dbSteps.delete(p) && undo) dbSteps.add(undo.id);
+		},
+		() => {
+			sending.delete(p);
+			dbSteps.delete(p);
+		},
+	);
+	return p;
+}
+
+async function request<T>(
 	method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
 	path: string,
 	body?: unknown,
