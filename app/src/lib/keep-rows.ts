@@ -24,18 +24,32 @@ export function textToRows(body: string): { text: string; checked: boolean }[] {
 	return out;
 }
 
+type Row = { id: string; parentId: string | null };
+/** how deep row `id` sits, 1 = top level, 0 = no such row */
+const level = (rows: Row[], id: string | null): number => {
+	const row = id && rows.find((x) => x.id === id);
+	return row ? 1 + level(rows, row.parentId) : 0;
+};
+
+/**
+ * A row belongs to the row it is shown under: when a row leaves its group, the rows below it on the old level
+ * go under it. Without this a later move puts a child before its parent and the server refuses the note.
+ */
+export function regroup(items: Row[]): void {
+	const depths = items.map((x) => level(items, x.parentId));
+	const path: string[] = [];
+	items.forEach((row, i) => {
+		const at = row.parentId ? path.indexOf(row.parentId) : -1;
+		path.length = at >= 0 ? at + 1 : Math.min(path.length, depths[i] ?? 0);
+		if (at < 0) row.parentId = path.at(-1) ?? null;
+		path.push(row.id);
+	});
+}
+
 /** Undo of a deleted row and its children (#760): back at the old place, under its parent if that still exists */
-export function restoreRows<T extends { id: string; parentId: string | null }>(
-	items: T[],
-	removed: T[],
-	at: number,
-): void {
+export function restoreRows<T extends Row>(items: T[], removed: T[], at: number): void {
 	const head = removed[0];
 	if (!head) return;
-	const level = (rows: T[], id: string | null): number => {
-		const row = id && rows.find((x) => x.id === id);
-		return row ? 1 + level(rows, row.parentId) : 0;
-	};
 	const deep = Math.max(...removed.map((x) => level(removed, x.id)));
 	while (head.parentId && level(items, head.parentId) + deep > DEPTH_MAX)
 		head.parentId = items.find((x) => x.id === head.parentId)?.parentId ?? null;

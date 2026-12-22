@@ -25,7 +25,7 @@
 	import { undoLast } from '$lib/client/undo.svelte';
 	import type { BinderDTO, ChecklistItem, LabelDTO, NoteDTO, UndoRef } from '$lib/types';
 	import { uid } from '$lib/client/uid';
-	import { BODY_MAX, restoreRows, ROWS_MAX, textToRows } from '$lib/keep-rows';
+	import { BODY_MAX, regroup, restoreRows, ROWS_MAX, textToRows } from '$lib/keep-rows';
 
 	let {
 		note,
@@ -95,9 +95,12 @@
 		initPayload.color !== undefined ? ((initPayload.color as string | null) ?? null) : (start?.color ?? null),
 	);
 	let pinned = $state(initPayload.pinned !== undefined ? !!initPayload.pinned : (start?.pinned ?? false));
-	let items = $state<(ChecklistItem & { open?: boolean })[]>(
-		(Array.isArray(initPayload.items) ? initPayload.items : (start?.items ?? [])).map((i) => ({ ...i })),
-	);
+	const grouped = (list: ChecklistItem[]) => {
+		const own: (ChecklistItem & { open?: boolean })[] = list.map((i) => ({ ...i }));
+		regroup(own);
+		return own;
+	};
+	let items = $state(grouped(Array.isArray(initPayload.items) ? initPayload.items : (start?.items ?? [])));
 	let noteLabels = $state<string[]>(
 		Array.isArray(initPayload.labels) ? initPayload.labels : (start?.labels ?? []),
 	);
@@ -123,7 +126,8 @@
 	let saving: Promise<void> | null = null;
 	// a row keeps its id on screen for good (#729 #740); this says what the server calls it
 	let serverIds: Record<string, string> = {};
-	const serverId = (row: string) => serverIds[row] ?? row;
+	let copied = false; // "Save as new note": the row ids of the old note stay with the old note
+	const serverId = (row: string) => (serverIds[row] ??= copied ? uid() : row);
 	const rows = () =>
 		items.map(({ id, text, checked, parentId }) => ({
 			id: serverId(id),
@@ -204,39 +208,72 @@
 	/** #664: save a refused offline edit as a brand-new note so the user never loses text */
 	async function saveAsNewNote() {
 		if (deleted || !hasContent()) return;
+		if (timer) clearTimeout(timer);
+		timer = null;
+		if (saving) await saving;
 		const freshId = `kn_${uid().replaceAll('-', '').slice(0, 26)}`;
 		saveState = 'saving';
+		dirty = false; // typing from here on goes to the new note with the next save
 		const sent = items.map((i) => i.id);
+		saving = (async () => {
+			try {
+				const r = await post<{ note: NoteDTO }>('/api/keep/notes', {
+					type,
+					title,
+					body,
+					color: color as never,
+					pinned,
+					items: rows(),
+					labels: shared ? [] : noteLabels,
+					binders: shared ? [] : noteBinders,
+					images: shared ? [] : images.map((i) => i.id),
+					id: freshId,
+				});
+				const oldKey = id ?? localKey;
+				dropQueued(oldKey);
+				dropQueued(localKey);
+				id = r.note.id;
+				revision = r.note.revision;
+				serverIds = {};
+				copied = true;
+				remember(sent, r.note.items);
+				queuedFailed = false;
+				saveState = dirty ? 'saving' : 'saved';
+				onchanged();
+				showToast('Saved as new note');
+			} catch (e) {
+				dirty = true;
+				saveState = 'failed';
+				showError(e);
+			} finally {
+				saving = null;
+			}
+		})();
+		await saving;
+	}
+	/** an Undo from before this note was closed and opened again changed it: show the server's copy */
+	async function reload() {
+		if (!id || deleted || dirty || saving) return;
 		try {
-			const r = await post<{ note: NoteDTO }>('/api/keep/notes', {
-				type,
-				title,
-				body,
-				color: color as never,
-				pinned,
-				items: rows(),
-				labels: shared ? [] : noteLabels,
-				binders: shared ? [] : noteBinders,
-				images: shared ? [] : images.map((i) => i.id),
-				id: freshId,
-			});
-			const oldKey = id ?? localKey;
-			dropQueued(oldKey);
-			dropQueued(localKey);
-			id = r.note.id;
-			revision = r.note.revision;
-			serverIds = {}; // the old note's row ids belong to the old note
-			remember(sent, r.note.items);
-			queuedFailed = false;
-			dirty = false;
-			saveState = 'saved';
-			onchanged();
-			showToast('Saved as new note');
+			const n = (await get<{ note: NoteDTO }>(`/api/keep/notes/${id}`)).note;
+			// typed meanwhile: keep the old revision, so that save is refused instead of overwriting
+			if (dirty || saving) return;
+			revision = n.revision;
+			type = n.type;
+			title = n.title;
+			body = n.body;
+			items = grouped(n.items);
 		} catch (e) {
-			saveState = 'failed';
 			showError(e);
 		}
 	}
+	$effect(() => {
+		const other = (e: Event) => {
+			if ((e as CustomEvent<string>).detail === id) void reload();
+		};
+		addEventListener('lt:note', other);
+		return () => removeEventListener('lt:note', other);
+	});
 	// the queue sent our text (back online): pick up the synced id (#739), revision (even while typing), or refused state (#664)
 	$effect(() => {
 		const key = id ?? localKey;
@@ -379,6 +416,7 @@
 		} else {
 			if (!it.parentId) return false;
 			it.parentId = items.find((x) => x.id === it.parentId)?.parentId ?? null;
+			regroup(items);
 		}
 		changed();
 		return true; // false = nothing to indent: Tab moves focus on instead of trapping it (#281)
@@ -507,6 +545,7 @@
 
 	function removeItem(i: number) {
 		const [a, b] = subtree(i);
+		const above = items[a - 1]?.id;
 		const removed = items.splice(a, b - a);
 		changed();
 		// #616: offer Undo when deleting a non-empty checklist item
@@ -514,7 +553,8 @@
 			const undo = () => {
 				if (type === 'checklist') {
 					if (tooManyRows(items.length + removed.length, undo)) return;
-					restoreRows(items, removed, a);
+					const at = items.findIndex((x) => x.id === above);
+					restoreRows(items, removed, at < 0 ? a : at + 1);
 				} else {
 					// the note was switched to plain text: the lines go back where the rows were (#760)
 					const lines = body ? body.split('\n') : [];
@@ -524,6 +564,11 @@
 					body = text;
 				}
 				changed();
+				// the note was closed since: save now and tell an editor that opened it again
+				if (gone)
+					void flush().then(() => {
+						if (saveState === 'saved') dispatchEvent(new CustomEvent('lt:note', { detail: id }));
+					});
 			};
 			showToast('Item removed', { undo });
 		}
