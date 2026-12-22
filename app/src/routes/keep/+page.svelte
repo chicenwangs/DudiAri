@@ -500,6 +500,7 @@
 					<label class="pick"
 						><input
 							type="checkbox"
+							data-undo
 							checked={picked.includes(n.id)}
 							onchange={() =>
 								(picked = picked.includes(n.id) ? picked.filter((x) => x !== n.id) : [...picked, n.id])}

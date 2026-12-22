@@ -42,7 +42,7 @@ Newest first. Latest release = v4.1.0 (2026-12-11, QA-loop reliability, offline,
   - Undoing a create is refused (409) once something hangs on the row (subpages, shares, a database, a label or type in use).
   - Message Undo of a new page or copy sends `DELETE /api/pages/[id]` with the header `x-no-undo: 1` (no Ctrl+Z step).
   - Block menu (desktop): Move up / Move down, Delete last; a deleted block shows a message with Undo.
-  - Ctrl+Z works with the focus on a tick box, radio, button, range or colour input. The phone Quick note message has Undo.
+  - Ctrl+Z works with the focus on a tick box in a note or a card's Select box (`data-undo`). Other boxes keep it to themselves: some save without an entry (Month calendar switch), and Ctrl+Z there would undo an older change. The phone Quick note message has Undo.
   - Delete a label or binder, delete one of its notes for good, Undo: it comes back on the other notes. An entry that fails with an unexpected error is retired (409), older ones stay reachable; a busy database keeps it.
   - No entry yet: database routes and templates with a database. No redo.
 

@@ -1052,6 +1052,7 @@
 							<label class="tick"
 								><input
 									type="checkbox"
+									data-undo
 									bind:checked={it.checked}
 									onchange={changed}
 									aria-label="Done: {it.text || 'item'}"
