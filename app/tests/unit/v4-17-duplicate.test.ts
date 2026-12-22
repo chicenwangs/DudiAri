@@ -81,9 +81,8 @@ describe('v4 card 17 · duplicate page', () => {
 		const longCopy = duplicate(me, long.id);
 		expect(longCopy.title).toHaveLength(300);
 		expect(longCopy.title.startsWith('Copy of x')).toBe(true);
-		// an emoji title is cut without splitting a character and still fits both limits
+		// an emoji title is cut without splitting a character and still fits the limit (characters, as the server counts)
 		const emojiCopy = duplicate(me, page('🧪'.repeat(150)).id);
-		expect(emojiCopy.title.length).toBeLessThanOrEqual(300);
 		expect([...emojiCopy.title].length).toBeLessThanOrEqual(300);
 		expect(emojiCopy.title.endsWith('🧪')).toBe(true);
 	});

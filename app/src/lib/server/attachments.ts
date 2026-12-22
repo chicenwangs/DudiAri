@@ -36,15 +36,18 @@ const KINDS: Record<string, { mime: string; magic: (b: Buffer) => boolean; inlin
 }; // prettier-ignore
 export const ALLOWED_EXT = Object.keys(KINDS);
 
+const MAX_NAME = 200;
+const NAME_END = 20; // what stays of the end when a name is cut: room for the extension and a bit more
 /** strip paths, control chars and odd quotes; keep it short. Never used as a path. */
 export function cleanName(name: string): string {
 	const base = name.split(/[\\/]/).pop() ?? '';
 	const s = [...base]
 		.filter((c) => c.charCodeAt(0) >= 32 && c.charCodeAt(0) !== 127 && !'"<>|*?:'.includes(c))
 		.join('')
-		.trim()
-		.slice(0, 200);
-	return s || 'file';
+		.trim();
+	const chars = [...s]; // cut the middle, by characters
+	if (chars.length <= MAX_NAME) return s || 'file';
+	return [...chars.slice(0, MAX_NAME - NAME_END - 1), '…', ...chars.slice(-NAME_END)].join('');
 }
 const extOf = (name: string) => (/\.([a-z0-9]{1,5})$/i.exec(name)?.[1] ?? '').toLowerCase();
 /** card 31: the attachment kinds a page cover may use (the inline images) */

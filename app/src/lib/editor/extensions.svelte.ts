@@ -16,6 +16,7 @@ import { mount, unmount } from 'svelte';
 import SlashMenu from './SlashMenu.svelte';
 import LinkMenu from './LinkMenu.svelte';
 import { chipLabel, newNodeId, NODE_ID } from '$lib/block-ids';
+import { linkOk, SAFE_HREF } from '$lib/page-rules';
 import type { ReminderDTO } from '$lib/types';
 import {
 	duplicatePlan,
@@ -41,14 +42,21 @@ export const PageLink = Node.create<{
 	inline: true,
 	atom: true,
 	selectable: true,
-	addAttributes: () => ({ pageId: { default: null } }),
+	addAttributes: () => ({
+		pageId: { default: null, parseHTML: (el) => el.getAttribute('data-page-link') },
+	}),
 	addOptions: () => ({ titles: {} }),
 	// titles must be there before the first render, so they come in as an option (configure) and live in storage
 	addStorage() {
 		return { titles: { ...this.options.titles } };
 	},
+	// before the Link mark's a[href] (50), or a copied page link pastes as the word "page"
 	parseHTML: () => [
-		{ tag: 'a[data-page-link]', getAttrs: (el) => ({ pageId: (el as HTMLElement).dataset.pageLink }) },
+		{
+			tag: 'a[data-page-link]',
+			priority: 60,
+			getAttrs: (el) => (/^pg_[0-9a-z]+$/.test((el as HTMLElement).dataset.pageLink ?? '') ? null : false),
+		},
 	],
 	renderHTML: ({ node }) => [
 		'a',
@@ -115,9 +123,14 @@ export const DatabaseBlock = Node.create<{ access: 'owner' | 'edit' | 'view'; on
 			}),
 		];
 	},
-	addAttributes: () => ({ databaseId: { default: null } }),
+	addAttributes: () => ({
+		databaseId: { default: null, parseHTML: (el) => el.getAttribute('data-database') },
+	}),
 	parseHTML: () => [
-		{ tag: 'div[data-database]', getAttrs: (el) => ({ databaseId: (el as HTMLElement).dataset.database }) },
+		{
+			tag: 'div[data-database]',
+			getAttrs: (el) => (/^pdb_[0-9a-z]+$/.test((el as HTMLElement).dataset.database ?? '') ? null : false),
+		},
 	],
 	renderHTML: ({ node }) => ['div', { 'data-database': node.attrs.databaseId }],
 	addNodeView() {
@@ -154,16 +167,18 @@ export const Callout = Node.create({
 	content: 'block+',
 	defining: true,
 	draggable: false,
-	addAttributes: () => ({ emoji: { default: '💡' }, tone: { default: 'yellow' } }),
-	parseHTML: () => [
-		{
-			tag: 'div[data-callout]',
-			getAttrs: (el) => {
-				const d = (el as HTMLElement).dataset;
-				return { emoji: d.emoji || '💡', tone: d.tone || 'yellow' };
+	// pasted HTML: only what the server takes (a plain `tone=` attribute would otherwise win)
+	addAttributes: () => ({
+		emoji: { default: '💡', parseHTML: (el) => el.getAttribute('data-emoji') || '💡' },
+		tone: {
+			default: 'yellow',
+			parseHTML: (el) => {
+				const tone = el.getAttribute('data-tone') ?? '';
+				return isCalloutTone(tone) ? tone : 'yellow';
 			},
 		},
-	],
+	}),
+	parseHTML: () => [{ tag: 'div[data-callout]' }],
 	renderHTML: ({ node, HTMLAttributes }) => [
 		'div',
 		{ ...HTMLAttributes, 'data-callout': '', 'data-tone': node.attrs.tone, 'data-emoji': node.attrs.emoji },
@@ -250,10 +265,10 @@ export const Toggle = Node.create({
 	draggable: false,
 	// Enter on the summary toggles instead of splitting: run before StarterKit's splitBlock
 	priority: 1000,
-	addAttributes: () => ({ open: { default: false } }),
-	parseHTML: () => [
-		{ tag: 'div[data-toggle]', getAttrs: (el) => ({ open: (el as HTMLElement).dataset.open === 'true' }) },
-	],
+	addAttributes: () => ({
+		open: { default: false, parseHTML: (el) => el.getAttribute('data-open') === 'true' },
+	}),
+	parseHTML: () => [{ tag: 'div[data-toggle]' }],
 	renderHTML: ({ node, HTMLAttributes }) => [
 		'div',
 		{ ...HTMLAttributes, 'data-toggle': '', 'data-open': node.attrs.open ? 'true' : 'false' },
@@ -362,7 +377,8 @@ export const TableOfContents = Node.create({
 	atom: true,
 	selectable: true,
 	draggable: false,
-	parseHTML: () => [{ tag: 'div[data-toc]' }],
+	// ours is empty: another site's block with this name keeps its text
+	parseHTML: () => [{ tag: 'div[data-toc]', getAttrs: (el) => (el.textContent?.trim() ? false : null) }],
 	renderHTML: () => ['div', { 'data-toc': '' }],
 	addNodeView() {
 		return ({ editor }) => {
@@ -528,6 +544,34 @@ function fillBlockIds(state: EditorState): Transaction | null {
 	return tr === null ? null : (tr as Transaction).setMeta('addToHistory', false);
 } // prettier-ignore
 
+/** A link the server refuses never stays in the page, however it got in (paste, drop, autolink).
+ *  The text stays; a good address with another app's target/rel/class gets ours. */
+export const SafeLinks = Extension.create({
+	name: 'safeLinks',
+	addProseMirrorPlugins() {
+		return [
+			new Plugin({
+				key: new PluginKey('safeLinks'),
+				appendTransaction: (trs, _old, state) => {
+					const link = state.schema.marks.link;
+					if (!link || !trs.some((tr) => tr.docChanged)) return null;
+					const tr = state.tr;
+					state.doc.descendants((node, pos) => {
+						const mark = node.marks.find((m) => m.type === link);
+						if (!mark || linkOk(mark.attrs)) return;
+						const { href, title } = mark.attrs;
+						tr.removeMark(pos, pos + node.nodeSize, mark);
+						if (SAFE_HREF.test(String(href)))
+							tr.addMark(pos, pos + node.nodeSize, link.create({ href, title }));
+					});
+					// or autolink answers the change and puts the link back
+					return tr.steps.length ? tr.setMeta('preventAutolink', true) : null;
+				},
+			}),
+		];
+	},
+});
+
 /** page to-do identity (card 30): top-level blocks and task items carry a compact `id` in the saved JSON */
 export const BlockIds = Extension.create({
 	name: 'blockIds',
@@ -538,7 +582,11 @@ export const BlockIds = Extension.create({
 				attributes: {
 					id: {
 						default: null,
-						parseHTML: (el) => (el as HTMLElement).getAttribute('data-id'),
+						// web pages have data-id too: only our own shape is taken (the server refuses others)
+						parseHTML: (el) => {
+							const id = (el as HTMLElement).getAttribute('data-id');
+							return id && NODE_ID.test(id) ? id : null;
+						},
 						renderHTML: (attrs) =>
 							typeof attrs.id === 'string' && NODE_ID.test(attrs.id) ? { 'data-id': attrs.id } : {},
 					},

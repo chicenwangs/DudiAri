@@ -41,6 +41,7 @@
 		describeFromCompletion,
 		describeRRule,
 		formatRRule,
+		endsBeforeFirst,
 		nthWeekdayOfDate,
 		parseRRule,
 		presetsForDate,
@@ -268,6 +269,7 @@
 			await changed();
 		} catch (e) {
 			if (isOffline(e)) {
+				loadSeq++; // shown from here on: a reload asked before this edit must not put the old values back
 				Object.assign(it, p);
 				enqueueAction({
 					key: `/api/items/${it.id}`,
@@ -284,7 +286,10 @@
 	}
 	async function cycle(itemId: string, cur: Status, name: string, seenDate?: string | null) {
 		const r = await cycleRow('items', itemId, cur, name, changed, (got) => follow(itemId, got), seenDate);
-		if (r === 'queued' && it && it.id === itemId) it.status = nextStatus(cur); // shown now, sent on reconnect
+		if (r === 'queued' && it && it.id === itemId) {
+			loadSeq++; // as in save()
+			it.status = nextStatus(cur); // shown now, sent on reconnect
+		}
 	}
 	async function cycleBlock(blockId: string) {
 		try {
@@ -323,13 +328,16 @@
 			cDays = [...cDays, w].sort((a, b) => WD_CODES.indexOf(a) - WD_CODES.indexOf(b));
 		}
 	}
+	const NO_DATE = 'No date falls between the start and that end date';
 	/** owner review: every rule change waits for the one before and starts from the saved rule, so a quick
 	 *  "Repeat ends" + date never rebuilds from a stale copy and drops the other edit */
 	let repeatQ: Promise<void> = Promise.resolve();
 	function saveRule(build: (p: ReturnType<typeof parseRRule>) => string | null | undefined) {
 		repeatQ = repeatQ.then(async () => {
 			const rule = build(parseRRule(it?.rrule ?? ''));
-			if (rule !== undefined) await save({ rrule: rule });
+			if (rule === undefined) return;
+			if (seriesStart && endsBeforeFirst(seriesStart, rule)) return void showToast(NO_DATE);
+			await save({ rrule: rule });
 		});
 		return repeatQ;
 	}
@@ -371,8 +379,9 @@
 	async function setRepeatEnd(date: string | null, input: HTMLInputElement) {
 		const p = parseRRule(it?.rrule ?? '');
 		if (!p) return;
-		if (date && seriesStart && date < seriesStart) {
-			showToast('The end date must be on or after the start date');
+		const next = date && formatRRule({ ...p, until: date, count: undefined });
+		if (date && seriesStart && next && endsBeforeFirst(seriesStart, next)) {
+			showToast(date < seriesStart ? 'The end date must be on or after the start date' : NO_DATE);
 			input.value = parseRRule(it?.rrule ?? '')?.until ?? ''; // put the input back
 			return;
 		}
@@ -462,6 +471,7 @@
 				// #209: offline notes wait on this device like every other edit
 				const path = `/api/items/${it.id}`;
 				enqueueAction({ key: path, method: 'PATCH', path, payload: body });
+				loadSeq++; // as in save()
 				if (v) v = { ...v, item: { ...v.item, notes: val } };
 				saveState = 'saved';
 				showToast('Saved · Waiting to sync');

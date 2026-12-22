@@ -51,6 +51,38 @@ describe('offline queue flush', () => {
 		expect(queued()).toBe(0);
 	});
 
+	// back online while the flush of a moment ago is still failing: the signal must not get lost for 30 s
+	it('asked again while a flush runs: goes over what is left once more', async () => {
+		enqueueAction({ key: 'a', method: 'PATCH', path: '/api/items/a', payload: { title: 'x' } });
+		let drop!: (e: Error) => void;
+		const fetched = vi
+			.fn(async () => new Response('{}', { status: 200 }))
+			.mockImplementationOnce(() => new Promise((_, no) => (drop = no)));
+		vi.stubGlobal('fetch', fetched);
+		const first = flushQueue();
+		await vi.waitFor(() => expect(fetched).toHaveBeenCalledTimes(1));
+		const second = flushQueue();
+		drop(new TypeError('Failed to fetch'));
+		expect((await second).planner).toBe(1);
+		expect(await first).toEqual(await second);
+		expect(queued()).toBe(0);
+		expect(fetched).toHaveBeenCalledTimes(2);
+	});
+
+	// every answer of the server can ask for a flush again (lt:net): at most one more round, never a loop
+	it('asked again by its own requests: one more round, then it waits for the next retry', async () => {
+		enqueueAction({ key: 'a', method: 'PATCH', path: '/api/items/a', payload: { title: 'x' } });
+		const fetched = vi.fn(async () => {
+			await Promise.resolve();
+			if (fetched.mock.calls.length < 20) void flushQueue();
+			return new Response('{}', { status: 500 });
+		});
+		vi.stubGlobal('fetch', fetched);
+		await flushQueue();
+		expect(fetched).toHaveBeenCalledTimes(2);
+		expect(queued()).toBe(1);
+	});
+
 	// #577: two tabs share one queue; the flush runs under a web lock so they never send the same op twice
 	it('runs under the lt-flush lock when the browser has one', async () => {
 		const names: string[] = [];
