@@ -284,15 +284,28 @@ function sameNoteContent(server: NoteDTO, payload: Record<string, unknown>): boo
 	return true;
 }
 
-let running: Promise<{ sent: number; copies: number; copyFailed: number; planner: number }> | null = null;
-export function flushQueue(): Promise<{ sent: number; copies: number; copyFailed: number; planner: number }> {
+type Flushed = { sent: number; copies: number; copyFailed: number; planner: number };
+let running: Promise<Flushed> | null = null;
+let again = false;
+export function flushQueue(): Promise<Flushed> {
+	// asked while a flush runs (back online while the last requests still fail): go over what is left once more
+	if (running) again = true;
+	running ??= flushAll().finally(() => (running = null));
+	return running;
+}
+async function flushAll(): Promise<Flushed> {
 	// #577: two tabs share one localStorage queue; the lock lets one flush at a time (the body re-reads the
 	// queue once it runs). No locks (http origin, old browser) = today's per-tab guard only.
 	const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
-	running ??= (locks ? locks.request('lt-flush', flushOnce) : flushOnce()).finally(() => (running = null));
-	return running;
+	const total: Flushed = { sent: 0, copies: 0, copyFailed: 0, planner: 0 };
+	do {
+		again = false;
+		const r = await (locks ? locks.request('lt-flush', flushOnce) : flushOnce());
+		for (const k of Object.keys(total) as (keyof Flushed)[]) total[k] += r[k];
+	} while (again);
+	return total;
 }
-async function flushOnce(): Promise<{ sent: number; copies: number; copyFailed: number; planner: number }> {
+async function flushOnce(): Promise<Flushed> {
 	let sent = 0;
 	let copies = 0;
 	let copyFailed = 0;
