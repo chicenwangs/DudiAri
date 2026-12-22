@@ -3,6 +3,18 @@
 Caveman doc. Was P1-NOTES.md (renamed in v2 P1). Wins over REQUIREMENTS + TECHNICAL where they differ. History is in git log.
 Newest first. Latest release = v4.1.0 (2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
 
+## v4.1.1 (in progress, safety fixes, no migration)
+
+- **Offline queue & reliability (#664, #671, #739, #758, #773, #803, #818, #843, plus #242, #277, #308/#577, #630):**
+  - Every queued Keep note op and planner action op carries a stable `opId` (sent in `X-Idempotency-Key`, deduplicated server-side by an in-memory per-user TTL cache in `lib/server/idempotency.ts`, plus verify-before-copy on Keep 409 replays) and optional `meta` for future fields — lost replies never create duplicate notes, blocks, or false `(offline copy)` notes.
+  - Queue writes mirror synchronously to Android `OfflineStorePlugin` (`SharedPreferences.commit()`, cleared on sign-out) and IndexedDB (`durability: 'strict'`), and `hydrateOfflineQueue()` restores any queue entries missing from `localStorage` on startup before flushing.
+  - Refused 4xx Keep edits (including 404 trashed elsewhere and 403 revoked access) stay on the device marked `Couldn't sync` with an error toast, never flip the open editor to `Saved`, and offer `Save as new note`.
+  - Keep list and editor overlay queued edits onto existing notes (including shared notes) after an offline reload so pending edits stay visible and further edits build on them; when a queued note syncs while open, the editor adopts its server id and revision (so Delete trashes it and concurrent typing never hits a stale-revision 409).
+  - Stale Keep revisions always return 409 even when `editedAt` is newer, so an old tab's queued edit keeps both copies instead of overwriting a newer note.
+  - `pendingPatch` and `enqueueAction` normalize `%40` vs `@` in paths so offline repeating-occurrence ticks survive reloads and stack cleanly; dragging/resizing/editing planner blocks offline queues and stays visible across reloads.
+  - Service worker notifies pages when serving cached data (`lt:sw-offline`) and `+layout.svelte` probes `/healthz` so an unreachable server shows the offline badge even when `navigator.onLine` is true; `/export` endpoints and `Content-Disposition: attachment` downloads are never cached or served stale.
+  - Settings › Users, Devices, and Trash forms use `formEnhance()` so offline submits show an error toast instead of replacing the app.
+
 ## v4.1.0 (2026-12-11, reliability, offline, phone polish & hardening release, no migration)
 
 - **Keep & offline notes (#547, #615, #616, #617, #618, #629):** offline-created notes appear immediately on `/keep` with a `Waiting to sync` tag, can be reopened/edited or deleted offline (with Undo), and grey out server-only actions (Share, Duplicate, Archive) while unsynced; refused 4xx offline conflict copies and refused new offline notes stay on the device marked `Couldn't sync` (without auto-retrying) so text is never lost, with matching disabled action labels and error toast; checklist item delete offers Undo and the unfocused right side no longer triggers an invisible delete button; phone checklist layout reclaims width at 320 px and long unbroken words wrap without horizontal scroll; landscape toasts stay clear of the Keep Speak button and bottom bars.

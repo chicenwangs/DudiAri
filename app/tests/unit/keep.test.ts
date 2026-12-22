@@ -206,4 +206,20 @@ describe('Keep', () => {
 		});
 		expect(updated.items.map((i) => i.id)).toEqual(orig.items.map((i) => i.id));
 	});
+
+	// #242: an old tab's edit queued on close carries a stale revision with a newer editedAt; server must still 409
+	it('refuses a stale revision with 409 even when editedAt is newer than updated_at (#242)', () => {
+		const n = keep.create(me, { title: 'Note', body: 'v1' });
+		const v2 = keep.update(me, n.id, { body: 'v2 from tab B', revision: n.revision });
+		expect(v2.revision).toBe(n.revision + 1);
+		const future = new Date(Date.now() + 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+		expect(() =>
+			keep.update(me, n.id, {
+				body: 'stale tab A edit',
+				revision: n.revision,
+				editedAt: future,
+			}),
+		).toThrow(/changed somewhere else/i);
+		expect(keep.get(me, n.id).body).toBe('v2 from tab B');
+	});
 });

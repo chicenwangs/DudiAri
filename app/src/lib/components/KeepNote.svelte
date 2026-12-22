@@ -10,9 +10,9 @@
 	import BottomSheet from './BottomSheet.svelte';
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { apiFetch, get, patch, post } from '$lib/client/api';
+	import { apiFetch, ApiError, get, patch, post } from '$lib/client/api';
 	import { isPhone } from '$lib/client/phone';
-	import { dropQueued, enqueue, isOffline, noteQueued, queuedNewNotes } from '$lib/client/offline';
+	import { dropQueued, enqueue, isOffline, noteQueued, queuedOp, syncedNote } from '$lib/client/offline';
 	import {
 		canDictate,
 		dictate,
@@ -36,6 +36,7 @@
 		onchanged,
 		shared,
 		queuedKey,
+		queuedExisting,
 	}: {
 		/** null = new note */
 		note: NoteDTO | null;
@@ -48,8 +49,10 @@
 		onchanged: () => void;
 		/** someone else's note shared with me: edit = text + checklist only; view = read only */
 		shared?: 'view' | 'edit';
-		/** #547: queue key when editing an offline-created note not yet on the server */
+		/** #547: queue key when editing an offline-created note or existing note with queued edit */
 		queuedKey?: string;
+		/** #818: true when queuedKey belongs to an existing server note rather than a new offline draft */
+		queuedExisting?: boolean;
 	} = $props();
 	let sharing = $state(false);
 	// phone (#107): top bar Back · Pin · bell · ⋮, bottom + · colour; the rest in sheets
@@ -68,29 +71,50 @@
 	const initialSeed = seed;
 	// svelte-ignore state_referenced_locally
 	const initialQueuedKey = queuedKey;
-	let id = $state(initialQueuedKey ? null : (start?.id ?? null));
-	let revision = $state(start?.revision ?? 0);
-	let type = $state<'text' | 'checklist'>(start?.type ?? 'text');
-	let title = $state(start?.title ?? initialSeed?.title ?? '');
-	let body = $state(start?.body ?? initialSeed?.body ?? '');
-	let color = $state<string | null>(start?.color ?? null);
-	let pinned = $state(start?.pinned ?? false);
-	let items = $state<(ChecklistItem & { open?: boolean })[]>(start?.items.map((i) => ({ ...i })) ?? []);
-	let noteLabels = $state<string[]>(start?.labels ?? []);
-	let noteBinders = $state<string[]>(start?.binders ?? []);
+	// svelte-ignore state_referenced_locally
+	const initialQueuedExisting = queuedExisting;
+	// #818: if an existing note has a pending offline edit in the queue, always open from that queued text
+	const initialOp = initialQueuedKey
+		? queuedOp(initialQueuedKey)
+		: start?.id
+			? queuedOp(start.id)
+			: undefined;
+	const initPayload = (initialOp?.payload ?? {}) as Partial<NoteDTO> & { items?: ChecklistItem[] };
+	const isQueuedNew = !!initialQueuedKey && !initialQueuedExisting && initialOp?.noteId === null;
+	let id = $state(isQueuedNew ? null : (start?.id ?? null));
+	let revision = $state(initialOp?.revision ?? start?.revision ?? 0);
+	let type = $state<'text' | 'checklist'>(
+		initPayload.type === 'checklist' || initPayload.type === 'text'
+			? initPayload.type
+			: (start?.type ?? 'text'),
+	);
+	let title = $state(initPayload.title ?? start?.title ?? initialSeed?.title ?? '');
+	let body = $state(initPayload.body ?? start?.body ?? initialSeed?.body ?? '');
+	let color = $state<string | null>(
+		initPayload.color !== undefined ? ((initPayload.color as string | null) ?? null) : (start?.color ?? null),
+	);
+	let pinned = $state(initPayload.pinned !== undefined ? !!initPayload.pinned : (start?.pinned ?? false));
+	let items = $state<(ChecklistItem & { open?: boolean })[]>(
+		(Array.isArray(initPayload.items) ? initPayload.items : (start?.items ?? [])).map((i) => ({ ...i })),
+	);
+	let noteLabels = $state<string[]>(
+		Array.isArray(initPayload.labels) ? initPayload.labels : (start?.labels ?? []),
+	);
+	let noteBinders = $state<string[]>(
+		Array.isArray(initPayload.binders) ? initPayload.binders : (start?.binders ?? []),
+	);
 	let images = $state(start?.images ?? []);
 	let brokenImgs = $state<string[]>([]); // previews that failed to load: filename card (#312)
 	let saveState = $state<'idle' | 'saving' | 'saved' | 'failed' | 'offline'>(
-		initialQueuedKey ? 'offline' : 'idle',
+		initialOp ? (initialOp.failed ? 'failed' : 'offline') : initialQueuedKey ? 'offline' : 'idle',
 	);
 	const localKey = initialQueuedKey ?? `new_${Math.random().toString(36).slice(2)}`; // a note made offline has no id yet
 	const newNoteId =
-		initialQueuedKey && start?.id && /^kn_[0-9a-z]{8,40}$/.test(start.id)
+		isQueuedNew && start?.id && /^kn_[0-9a-z]{8,40}$/.test(start.id)
 			? start.id
 			: `kn_${uid().replaceAll('-', '').slice(0, 26)}`; // same id on every create attempt: no duplicate (#308 #309)
-	let queuedFailed = $state(
-		!!initialQueuedKey && !!queuedNewNotes().find((o) => o.key === initialQueuedKey)?.failed,
-	);
+	let queuedFailed = $state(!!initialOp?.failed);
+	let lastSaveStatus = 0;
 	const unsyncedLabel = $derived(queuedFailed ? "Couldn't sync" : 'Waiting to sync');
 	let timer: ReturnType<typeof setTimeout> | null = null;
 	let dirty = false;
@@ -149,14 +173,18 @@
 					parentId: it.parentId ? (ids.get(it.parentId) ?? it.parentId) : it.parentId,
 				}));
 				saveState = dirty ? 'saving' : 'saved';
+				queuedFailed = false;
+				lastSaveStatus = 0;
 				onchanged();
 			} catch (e) {
 				if (isOffline(e)) {
 					// D-06: kept on this device, sent when back online (clash = both copies kept)
 					enqueue({ key: id ?? localKey, noteId: id, revision, payload: id ? payload() : { ...payload(), id: newNoteId } }); // prettier-ignore
 					saveState = 'offline';
+					queuedFailed = false;
 					return;
 				}
+				lastSaveStatus = e instanceof ApiError ? e.status : 0;
 				saveState = 'failed'; // text stays in the editor; Retry or keep typing
 				dirty = true;
 				showError(e);
@@ -166,13 +194,65 @@
 		})();
 		await saving;
 	}
-	// the queue sent our text (back online): not "Offline" any more; pick up the new revision so the next edit isn't a clash (#286)
+	/** #664: save a refused offline edit as a brand-new note so the user never loses text */
+	async function saveAsNewNote() {
+		if (deleted || !hasContent()) return;
+		const freshId = `kn_${uid().replaceAll('-', '').slice(0, 26)}`;
+		saveState = 'saving';
+		try {
+			const r = await post<{ note: NoteDTO }>('/api/keep/notes', {
+				type,
+				title,
+				body,
+				color: color as never,
+				pinned,
+				items: items.map(({ id, text, checked, parentId }) => ({ id, text, checked, parentId })),
+				labels: shared ? [] : noteLabels,
+				binders: shared ? [] : noteBinders,
+				images: shared ? [] : images.map((i) => i.id),
+				id: freshId,
+			});
+			const oldKey = id ?? localKey;
+			dropQueued(oldKey);
+			dropQueued(localKey);
+			id = r.note.id;
+			revision = r.note.revision;
+			queuedFailed = false;
+			dirty = false;
+			saveState = 'saved';
+			onchanged();
+			showToast('Saved as new note');
+		} catch (e) {
+			saveState = 'failed';
+			showError(e);
+		}
+	}
+	// the queue sent our text (back online): pick up the synced id (#739), revision (even while typing), or refused state (#664)
 	$effect(() => {
-		if (saveState !== 'offline') return;
 		const key = id ?? localKey;
 		const sent = async () => {
-			if (saveState !== 'offline' || noteQueued(key)) return;
+			const curOp = queuedOp(key);
+			if (curOp) {
+				if (curOp.failed) {
+					queuedFailed = true;
+					saveState = 'failed';
+				}
+				return;
+			}
+			const synced = syncedNote(key);
+			if (synced) {
+				if (!id) id = synced.id;
+				if (synced.revision > revision) revision = synced.revision;
+				if (saveState === 'offline') {
+					saveState = 'saved';
+					queuedFailed = false;
+					onchanged();
+				}
+				return;
+			}
+			if (saveState !== 'offline') return;
 			saveState = 'saved';
+			queuedFailed = false;
 			if (!id) return;
 			try {
 				revision = (await get<{ note: NoteDTO }>(`/api/keep/notes/${id}`)).note.revision;
@@ -185,8 +265,10 @@
 	});
 	async function close() {
 		await flush();
+		// #664: a refused offline note is already safely kept on this device marked "Couldn't sync"; no discard prompt
 		if (
 			saveState === 'failed' &&
+			!(queuedFailed && !dirty) &&
 			!(await askConfirm('Saving failed. Close and lose the last changes?', { ok: 'Close', danger: true }))
 		)
 			return;
@@ -197,12 +279,26 @@
 	$effect(() => {
 		if (!start && !id && (initialSeed?.title || initialSeed?.body)) dirty = true;
 		return () => {
+			// #664: if the note is already kept locally as refused (Couldn't sync) with no new edits, leave it failed
+			if (deleted || (queuedFailed && !dirty)) return;
 			// closed without close() (Android Back unmounts it, #209): a save that still fails waits on this device
-			if (!deleted && (dirty || saveState === 'failed'))
+			if (dirty || saveState === 'failed')
 				void flush().then(() => {
 					if (deleted || saveState !== 'failed') return;
-					enqueue({ key: id ?? localKey, noteId: id, revision, payload: id ? payload() : { ...payload(), id: newNoteId } }); // prettier-ignore
-					showToast('Note not saved yet · kept on this device, tries again later');
+					const refused = lastSaveStatus === 403 || lastSaveStatus === 404 || queuedFailed;
+					enqueue({
+						key: id ?? localKey,
+						noteId: id,
+						revision,
+						...(refused ? { failed: true } : {}),
+						payload: id ? payload() : { ...payload(), id: newNoteId },
+					});
+					showToast(
+						refused
+							? "Couldn't sync note · kept on this device"
+							: 'Note not saved yet · kept on this device, tries again later',
+						refused ? { kind: 'error' } : undefined,
+					);
 				});
 		};
 	});
@@ -313,7 +409,9 @@
 		phone = isPhone();
 		canSpeak = canDictate(); // C4: a browser has no plugin, so no mic
 		const syncFailed = () => {
-			queuedFailed = !id && !!queuedNewNotes().find((o) => o.key === localKey)?.failed;
+			const curOp = queuedOp(id ?? localKey);
+			queuedFailed = !!curOp?.failed;
+			if (queuedFailed && saveState === 'offline') saveState = 'failed';
 		};
 		syncFailed();
 		window.addEventListener('lt:queue', syncFailed);
@@ -517,7 +615,8 @@
 		}
 	}
 	async function act(p: { archived?: boolean; trashed?: boolean }, msg: string) {
-		if (p.trashed && !id) {
+		// #664: deleting a refused ("Couldn't sync") note discards the local failed entry instead of hitting 404/403
+		if (p.trashed && (!id || queuedFailed)) {
 			const hadEdits = dirty;
 			deleted = true;
 			dirty = false;
@@ -526,15 +625,31 @@
 				timer = null;
 			}
 			if (saving) await saving;
-			if (!id) {
-				if (initialQueuedKey || noteQueued(localKey)) {
-					const snap = queuedNewNotes().find((o) => o.key === localKey);
-					dropQueued(localKey);
-					if (snap) {
-						showToast('Deleted offline draft', {
-							undo: () => enqueue(snap),
-						});
+			// #739: if this queued new note synced while open (in this tab or another), adopt its server id before deleting
+			if (!id && !queuedFailed) {
+				const synced = syncedNote(localKey);
+				if (synced) {
+					id = synced.id;
+					revision = synced.revision;
+				} else if (initialQueuedKey && !noteQueued(localKey) && /^kn_[0-9a-z]{8,40}$/.test(newNoteId)) {
+					try {
+						const found = await get<{ note: NoteDTO }>(`/api/keep/notes/${newNoteId}`);
+						id = found.note.id;
+						revision = found.note.revision;
+					} catch {
+						/* still local-only */
 					}
+				}
+			}
+			if (!id || queuedFailed) {
+				const qKey = id ?? localKey;
+				const snap = queuedOp(qKey) ?? queuedOp(localKey);
+				dropQueued(qKey);
+				dropQueued(localKey);
+				if (snap) {
+					showToast('Deleted offline draft', {
+						undo: () => enqueue(snap),
+					});
 				}
 				return onclose();
 			}
@@ -910,22 +1025,22 @@
 				<button
 					class="mini wide"
 					type="button"
-					disabled={!id}
-					title={!id ? unsyncedLabel : undefined}
+					disabled={!id || queuedFailed}
+					title={!id || queuedFailed ? unsyncedLabel : undefined}
 					onclick={() => (sharing = true)}>Share…</button
 				>
 				<button
 					class="mini wide"
 					type="button"
-					disabled={!id}
-					title={!id ? unsyncedLabel : undefined}
+					disabled={!id || queuedFailed}
+					title={!id || queuedFailed ? unsyncedLabel : undefined}
 					onclick={duplicate}>Duplicate</button
 				>
 				<button
 					class="mini wide"
 					type="button"
-					disabled={!id}
-					title={!id ? unsyncedLabel : undefined}
+					disabled={!id || queuedFailed}
+					title={!id || queuedFailed ? unsyncedLabel : undefined}
 					onclick={() => act({ archived: !start.archived }, start.archived ? 'Unarchived' : 'Note archived')}
 					>{start.archived ? 'Unarchive' : 'Archive'}</button
 				>
@@ -935,7 +1050,11 @@
 			{/if}
 		{/if}
 		<span class="state" role="status">
-			{#if saveState === 'saving'}Saving…{:else if saveState === 'saved'}Saved{:else if saveState === 'offline'}{OFFLINE}{:else if saveState === 'failed'}<button
+			{#if saveState === 'saving'}Saving…{:else if saveState === 'saved'}Saved{:else if saveState === 'offline'}{OFFLINE}{:else if queuedFailed}<span
+					>Couldn't sync</span
+				>
+				<button class="mini wide" type="button" onclick={saveAsNewNote}>Save as new note</button
+				>{:else if saveState === 'failed'}<button
 					class="mini wide"
 					type="button"
 					onclick={() => ((dirty = true), flush())}>Save failed · Retry</button
@@ -1001,20 +1120,20 @@
 				? [
 						{
 							label: 'Share…',
-							disabled: !id,
-							hint: !id ? unsyncedLabel : undefined,
+							disabled: !id || queuedFailed,
+							hint: !id || queuedFailed ? unsyncedLabel : undefined,
 							run: () => (sharing = true),
 						},
 						{
 							label: 'Duplicate',
-							disabled: !id,
-							hint: !id ? unsyncedLabel : undefined,
+							disabled: !id || queuedFailed,
+							hint: !id || queuedFailed ? unsyncedLabel : undefined,
 							run: duplicate,
 						},
 						{
 							label: start.archived ? 'Unarchive' : 'Archive',
-							disabled: !id,
-							hint: !id ? unsyncedLabel : undefined,
+							disabled: !id || queuedFailed,
+							hint: !id || queuedFailed ? unsyncedLabel : undefined,
 							run: () => act({ archived: !start.archived }, start.archived ? 'Unarchived' : 'Note archived'),
 						},
 						{ label: 'Delete', danger: true, run: () => act({ trashed: true }, 'Moved to Trash') },
