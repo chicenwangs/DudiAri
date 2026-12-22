@@ -555,3 +555,64 @@ describe('PR 869 offline queue reliability', () => {
 		}
 	});
 });
+
+// #760: Undo (or any edit) while the entry is on its way must not be removed with the one that was sent
+describe('entry changed while it was being sent', () => {
+	type Call = { method: string; url: string; body: Record<string, unknown> };
+	/** the first request runs `edit` before it is answered with `status`; returns every request */
+	const during = (edit: () => void, status = 200) => {
+		const calls: Call[] = [];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) => {
+				calls.push({ method: init?.method ?? 'GET', url, body: JSON.parse(String(init?.body ?? '{}')) });
+				const first = calls.length === 1;
+				if (first) edit();
+				return new Response(JSON.stringify({ note: { id: 'kn_1', revision: first ? 2 : 3 } }), {
+					status: first ? status : 200,
+				});
+			}),
+		);
+		return calls;
+	};
+	const note = (body: string) => enqueue({ key: 'kn_1', noteId: 'kn_1', revision: 1, payload: { body } });
+
+	it('stays queued and goes next, on the revision the first send returned', async () => {
+		note('a');
+		const calls = during(() => note('ab'));
+		expect(await flushQueue()).toMatchObject({ sent: 2, copies: 0 });
+		expect(calls.map((c) => c.method)).toEqual(['PATCH', 'PATCH']);
+		expect(calls[1]!.body).toEqual({ body: 'ab', revision: 2 });
+		expect(queued()).toBe(0);
+	});
+
+	it('a note made offline: the later entry updates it, no second create', async () => {
+		const made = (body: string) => enqueue({ key: 'new_1', noteId: null, payload: { id: 'kn_1', body } });
+		made('a');
+		const calls = during(() => made('ab'), 201);
+		expect(await flushQueue()).toMatchObject({ sent: 2, copies: 0 });
+		expect(calls[1]).toMatchObject({ method: 'PATCH', url: '/api/keep/notes/kn_1' });
+		expect(calls[1]!.body).toEqual({ body: 'ab', revision: 2 });
+		expect(queued()).toBe(0);
+	});
+
+	it('stays pending when the first send is refused', async () => {
+		note('a');
+		const calls = during(() => note('ab'), 400);
+		await flushQueue();
+		expect(calls[1]!.body).toMatchObject({ body: 'ab' });
+		expect(queued()).toBe(0);
+		expect(queuedNotes().filter((o) => o.failed)).toHaveLength(0);
+	});
+
+	it('planner action: the later fields are sent too, stamped after the first', async () => {
+		const act = (payload: Record<string, unknown>, editedAt?: string) =>
+			enqueueAction({ key: 'a', method: 'PATCH', path: '/api/items/a', payload, editedAt });
+		act({ title: 'x' }, '2026-01-01T00:00:00Z');
+		const calls = during(() => act({ done: true }, '2026-01-01T00:00:01Z'));
+		expect((await flushQueue()).planner).toBe(2);
+		expect(calls[1]!.body).toMatchObject({ title: 'x', done: true });
+		expect(String(calls[1]!.body.editedAt) > '2026-01-02').toBe(true);
+		expect(queued()).toBe(0);
+	});
+});

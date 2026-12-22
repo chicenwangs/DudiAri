@@ -284,6 +284,32 @@ function sameNoteContent(server: NoteDTO, payload: Record<string, unknown>): boo
 	return true;
 }
 
+/** replaces the entry that was sent (no `as` = removes it); one edited meanwhile (new opId) stays and goes next */
+function settle<T extends { key: string; opId?: string }>(
+	q: T[],
+	sent: T,
+	as?: T,
+	rebase?: (o: T) => T,
+): T[] {
+	return q.flatMap((o) => {
+		if (o.key !== sent.key) return [o];
+		if (o.opId === sent.opId) return as ? [as] : [];
+		again = true;
+		return [rebase ? rebase(o) : o];
+	});
+}
+/** a newer edit goes on top of what was just saved: an update of that note, at its revision */
+const onTop =
+	(n: { id: string; revision: number }) =>
+	(o: Op): Op => {
+		// no create id (a copy made from it would land on the note) and no edit time (older than the save: refused)
+		const next = { ...o, key: n.id, noteId: n.id, revision: n.revision, attempted: false };
+		next.payload = { ...o.payload };
+		delete next.payload.id;
+		delete next.editedAt;
+		return next;
+	};
+
 type Flushed = { sent: number; copies: number; copyFailed: number; planner: number };
 let running: Promise<Flushed> | null = null;
 let again = false;
@@ -314,9 +340,8 @@ async function flushOnce(): Promise<Flushed> {
 	for (const op of read().filter((o) => !o.failed)) {
 		const idem = op.opId ? { 'x-idempotency-key': op.opId } : undefined;
 		const wasAttempted = !!op.attempted;
-		if (!wasAttempted && op.noteId) {
-			write(read().map((o) => (o.key === op.key ? { ...o, attempted: true } : o)));
-		}
+		let saved: { id: string; revision: number } | undefined;
+		if (!wasAttempted && op.noteId) write(settle(read(), op, { ...op, attempted: true }));
 		try {
 			if (op.noteId) {
 				const r = await patch<{ note?: { id: string; revision: number } }>(
@@ -328,15 +353,16 @@ async function flushOnce(): Promise<Flushed> {
 					},
 					idem,
 				);
-				if (r?.note?.id) syncedNotes.set(op.key, { id: r.note.id, revision: r.note.revision });
+				if (r?.note?.id) saved = { id: r.note.id, revision: r.note.revision };
 			} else {
 				const r = await post<{ note?: { id: string; revision: number } }>(
 					'/api/keep/notes',
 					op.payload,
 					idem,
 				);
-				if (r?.note?.id) syncedNotes.set(op.key, { id: r.note.id, revision: r.note.revision ?? 1 });
+				if (r?.note?.id) saved = { id: r.note.id, revision: r.note.revision ?? 1 };
 			}
+			if (saved) syncedNotes.set(op.key, saved);
 			sent++;
 		} catch (e) {
 			if (keepForLater(e)) break; // offline / signed out / server down: keep the rest for next time (#181)
@@ -347,7 +373,7 @@ async function flushOnce(): Promise<Flushed> {
 						const latest = await get<{ note?: NoteDTO }>(`/api/keep/notes/${op.noteId}`);
 						if (latest?.note && sameNoteContent(latest.note, op.payload)) {
 							sent++;
-							write(read().filter((o) => o.key !== op.key));
+							write(settle(read(), op, undefined, onTop(latest.note)));
 							continue;
 						}
 					} catch {
@@ -375,17 +401,17 @@ async function flushOnce(): Promise<Flushed> {
 						failed: true,
 						payload: { ...op.payload, title: copyTitle },
 					};
-					write([...read().filter((o) => o.key !== op.key), failedOp]);
+					write([...settle(read(), op), failedOp]);
 					continue;
 				}
 			} else {
 				// #664 / #629: any refused Keep op (new note OR existing note 404/403/400) stays on the device marked failed
 				copyFailed++;
-				write(read().map((o) => (o.key === op.key ? { ...o, failed: true } : o)));
+				write(settle(read(), op, { ...op, failed: true }));
 				continue;
 			}
 		}
-		write(read().filter((o) => o.key !== op.key));
+		write(settle(read(), op, undefined, saved && onTop(saved)));
 	}
 	for (const op of readActions()) {
 		const idem = op.opId ? { 'x-idempotency-key': op.opId } : undefined;
@@ -397,7 +423,8 @@ async function flushOnce(): Promise<Flushed> {
 			if (keepForLater(e)) break;
 			// 400/403/404: item was deleted or invalid; drop from queue
 		}
-		writeActions(readActions().filter((o) => o.key !== op.key));
+		// the server drops an edit stamped before its last save, so a newer entry is stamped after this send
+		writeActions(settle(readActions(), op, undefined, (o) => ({ ...o, editedAt: nowIso() })));
 	}
 	return { sent, copies, copyFailed, planner };
 }
