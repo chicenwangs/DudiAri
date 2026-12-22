@@ -479,8 +479,10 @@ for (const offline of [false, true])
 		await k.undo(page);
 		await expect(page.locator('article.note', { hasText: t })).toContainText('b');
 		await page.context().setOffline(false);
-		if (offline) await page.evaluate(() => dispatchEvent(new Event('online')));
-		await expect.poll(() => k.stored(page, id)).toEqual(['a', 'b', 'c N']);
+		// a refresh that fails just as the connection returns makes SvelteKit load the page again
+		await expect(async () => expect(await k.stored(page, id)).toEqual(['a', 'b', 'c N'])).toPass({
+			timeout: 10_000,
+		});
 		noErrors();
 	});
 
@@ -544,6 +546,38 @@ test('closed editor Undo on a note shared with edit rights', async ({ page, brow
 	await close(p);
 	await k.undo(p);
 	await expect.poll(() => k.stored(page, id)).toEqual(['a', 'b', 'c']);
+	await p.context().close();
+});
+
+test('Ctrl+Z on a tick box in a note shared with me leaves my older changes alone', async ({
+	page,
+	browser,
+}, info) => {
+	const other = await k.partner(page, browser, info);
+	const id = await k.makeNote(page, {
+		type: 'checklist',
+		title: k.title('sharedtick'),
+		items: [{ text: 'row', checked: false, parentId: null }],
+	});
+	await k.api(page, 'POST', `/api/shares/note/${id}`, { username: other.user, permission: 'edit' });
+	const p = other.page;
+	const mine = await k.api<{ item: { id: string } }>(p, 'POST', '/api/items', {
+		title: k.title('mine'),
+		date: '2027-03-04',
+	});
+	const undos: string[] = [];
+	p.on('request', (r) => r.url().endsWith('/api/undo') && undos.push(r.url()));
+
+	await p.goto('/keep?scope=shared');
+	await p.locator('article.note button.open').click();
+	const box = p.getByRole('checkbox', { name: 'Done: row' });
+	await box.check();
+	await k.saved(p);
+	await box.press('Control+z');
+	await box.uncheck(); // time for a wrong Undo to go out
+	await k.saved(p);
+	expect((await p.request.get(`/api/items/${mine.item.id}/view`)).status(), 'my older item').toBe(200);
+	expect(undos).toEqual([]);
 	await p.context().close();
 });
 

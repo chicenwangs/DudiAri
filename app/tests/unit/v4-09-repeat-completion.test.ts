@@ -462,8 +462,9 @@ describe('MUST 1 the reminder Done action on a from-completion series', () => {
 			.sqlite.prepare('SELECT id, rows FROM undo_actions ORDER BY created_at DESC, rowid DESC LIMIT 1')
 			.get() as { id: string; rows: string };
 		const journal = JSON.parse(last.rows) as { id: string; before: unknown }[];
-		expect(journal).toHaveLength(3); // the series, the created copy and the acting reminder (C9)
-		expect(journal.filter((x) => x.before === null)).toHaveLength(1);
+		// the series, the created copy, the acting reminder (C9) and the reminder made for the new date
+		expect(journal).toHaveLength(4);
+		expect(journal.filter((x) => x.before === null)).toHaveLength(2);
 
 		undo(me, last.id);
 		expect(items.mustOwn(me, i.id).date).toBe(t);

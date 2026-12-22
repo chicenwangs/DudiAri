@@ -544,9 +544,7 @@ describe('C5/C8/C9 fired relative reminder replay', () => {
 			.filter((r) => r.status === 'scheduled')
 			.map((r) => r.dueAt)
 			.sort();
-		expect(restored).toEqual(
-			[localToUtc(addDays(today, 4), '10:00', TZ), localToUtc(addDays(today, 5), '08:00', TZ)].sort(),
-		);
+		expect(restored).toEqual([]); // as before the Done: the ones made for the new date are gone again
 
 		// the same fired relative reminder Done twice: 200 then 404, one copy, one move
 		const twice = mk({
