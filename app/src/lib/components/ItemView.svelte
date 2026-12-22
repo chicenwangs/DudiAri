@@ -269,6 +269,7 @@
 			await changed();
 		} catch (e) {
 			if (isOffline(e)) {
+				loadSeq++; // shown from here on: a reload asked before this edit must not put the old values back
 				Object.assign(it, p);
 				enqueueAction({
 					key: `/api/items/${it.id}`,
@@ -285,7 +286,10 @@
 	}
 	async function cycle(itemId: string, cur: Status, name: string, seenDate?: string | null) {
 		const r = await cycleRow('items', itemId, cur, name, changed, (got) => follow(itemId, got), seenDate);
-		if (r === 'queued' && it && it.id === itemId) it.status = nextStatus(cur); // shown now, sent on reconnect
+		if (r === 'queued' && it && it.id === itemId) {
+			loadSeq++; // as in save()
+			it.status = nextStatus(cur); // shown now, sent on reconnect
+		}
 	}
 	async function cycleBlock(blockId: string) {
 		try {
@@ -467,6 +471,7 @@
 				// #209: offline notes wait on this device like every other edit
 				const path = `/api/items/${it.id}`;
 				enqueueAction({ key: path, method: 'PATCH', path, payload: body });
+				loadSeq++; // as in save()
 				if (v) v = { ...v, item: { ...v.item, notes: val } };
 				saveState = 'saved';
 				showToast('Saved · Waiting to sync');
