@@ -467,6 +467,19 @@ test('an item title still being typed waits for its account', async () => {
 	await expect.poll(async () => (await itemNow(id)).title).toBe(t);
 });
 
+test('an item title typed, then the sheet closed as the session ends, is sent after sign-in', async () => {
+	const t = `closed ${stamp}`;
+	const id = await newItem(`before ${t}`);
+	await page.goto(`/today?item=${id}`, { waitUntil: 'networkidle' });
+	await page.locator('button.title-btn').click();
+	await page.getByLabel('Title', { exact: true }).fill(t);
+	await ctx.clearCookies();
+	await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
+	await expect(page).toHaveURL(/\/login/);
+	await signIn(page);
+	await expect.poll(async () => (await itemNow(id)).title).toBe(t);
+});
+
 test('the tab stays on text it cannot keep: a repeating item title', async () => {
 	const t = `series ${stamp}`;
 	const id = await newItem(`weekly ${t}`, { date: '2031-07-01', rrule: 'FREQ=WEEKLY;COUNT=3' });
