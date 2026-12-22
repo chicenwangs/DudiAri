@@ -24,6 +24,7 @@
 	import { isApp } from '$lib/client/native';
 	import { DEFAULT_TZ } from '$lib/time';
 	import { uid } from '$lib/client/uid';
+	import { forgetStoredPage } from '$lib/client/offline';
 	import type { PageDTO, PageNode, BacklinkDTO, UndoRef } from '$lib/types';
 
 	let { data } = $props();
@@ -545,6 +546,8 @@
 				undo: async () => {
 					try {
 						await apiFetch('DELETE', `/api/pages/${copy}`, undefined, NO_UNDO);
+						await forgetStoredPage(copy);
+						if (location.pathname === `/pages/${copy}`) await goto('/pages');
 						await invalidateAll();
 					} catch (e) {
 						showError(e);
@@ -593,8 +596,9 @@
 		try {
 			const r = await del<{ undo: UndoRef }>(`/api/pages/${id}`);
 			if (pg.id === id) dropUnsaved();
-			await invalidateAll();
-			await goto('/pages');
+			// its stored copy goes, and no refresh here: the deleted page answering 404 would drop every stored page
+			await forgetStoredPage(id);
+			await goto('/pages', { invalidateAll: true });
 			showToast('Moved to Trash', {
 				// the journal entry, not the Trash restore: pins and to-do reminders come back too
 				undo: async () => {
