@@ -222,11 +222,11 @@ export function create(ownerId: string, p: NoteInput): NoteDTO {
 export function update(ownerId: string, id: string, p: NoteInput): NoteDTO {
 	return txImmediate(() => {
 		const cur = own(ownerId, id);
-		if (p.editedAt !== undefined) {
-			if (cur.updated_at > p.editedAt)
-				throw new ApiFail(409, 'conflict', 'This note changed somewhere else. Reload it to see the latest.'); // never a silent 200: the client keeps the offline text as a copy (#304)
-		} else if (p.revision !== undefined && p.revision !== cur.revision)
+		// #242: stale revision ALWAYS conflicts (even when editedAt is newer) so an old tab never overwrites a newer note
+		if (p.revision !== undefined && p.revision !== cur.revision)
 			throw new ApiFail(409, 'conflict', 'This note changed somewhere else. Reload it to see the latest.');
+		if (p.editedAt !== undefined && cur.updated_at > p.editedAt)
+			throw new ApiFail(409, 'conflict', 'This note changed somewhere else. Reload it to see the latest.'); // never a silent 200: the client keeps the offline text as a copy (#304)
 		const now = nowUtcIso();
 		const set: Record<string, unknown> = {};
 		if (p.type !== undefined) set.note_type = p.type;

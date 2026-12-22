@@ -4,6 +4,7 @@
 	import { invalidateAll } from '$lib/client/refresh';
 	import { ApiError, get, post } from '$lib/client/api';
 	import { enqueue, enqueueAction, isOffline } from '$lib/client/offline';
+	import { uid } from '$lib/client/uid';
 	import { calendarChanged } from '$lib/client/bus.svelte';
 	import { qaPrefs } from '$lib/client/itemtypes.svelte';
 	import {
@@ -153,10 +154,11 @@
 			await invalidateAll();
 		} catch (e) {
 			if (waitsForSignIn(e)) {
+				const clientId = `kn_${uid().replaceAll('-', '').slice(0, 26)}`;
 				enqueue({
 					key: `new_${Date.now()}_${Math.random().toString(36).slice(2)}`,
 					noteId: null,
-					payload: { body: note },
+					payload: { id: clientId, body: note },
 				});
 				note = '';
 				clearDraft(NOTE_DRAFT);

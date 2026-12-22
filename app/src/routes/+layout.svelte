@@ -24,7 +24,14 @@
 	import { leavingPage } from '$lib/client/layers';
 	import Tour from '$lib/components/Tour.svelte';
 	import { patch } from '$lib/client/api';
-	import { flushQueue, markSignOut, queued, settleSignOut, startQueueRetry } from '$lib/client/offline';
+	import {
+		flushQueue,
+		hydrateOfflineQueue,
+		markSignOut,
+		queued,
+		settleSignOut,
+		startQueueRetry,
+	} from '$lib/client/offline';
 	import { showToast } from '$lib/client/toast.svelte';
 	import { dropPush, resyncPush } from '$lib/client/push';
 	import { signOutNative } from '$lib/client/native';
@@ -59,10 +66,12 @@
 	// PWA + offline (FEATURES §10, DESIGN §17, #105): shell + last-seen data cache via the service worker,
 	// a visible offline / Waiting to sync badge, Keep + planner edits queued offline and sent when back.
 	let online = $state(true);
+	let serverDown = $state(false); // #773: server unreachable while device stays online (SW served cache)
 	let waiting = $state(0);
+	const effectiveOnline = $derived(online && !serverDown);
 	// #568 review: the warning stays while nothing is queued (page and database edits are not queued offline)
 	const badge = $derived(
-		!online
+		!effectiveOnline
 			? `Offline · ${waiting ? `Waiting to sync (${waiting})` : "changes aren't saved (Keep notes wait on this device)"}`
 			: waiting
 				? `Waiting to sync (${waiting})`
@@ -74,6 +83,7 @@
 		if (!data.user || !waiting) return;
 		const r = await flushQueue();
 		waiting = queued();
+		if (r.sent || r.copies || r.copyFailed || r.planner) serverDown = false;
 		if (r.copyFailed) {
 			const ok = r.sent || r.copies || r.planner;
 			const suffix = ok ? ` (${r.sent + r.planner} synced)` : '';
@@ -95,12 +105,60 @@
 	onMount(() => {
 		navigator.serviceWorker?.register('/sw.js', { scope: '/' }).catch(() => {});
 		if (data.user && navigator.serviceWorker) void resyncPush().catch(() => {});
-		settleSignOut(!!data.user);
+		const wiped = settleSignOut(!!data.user);
 		online = navigator.onLine;
 		waiting = queued();
-		if (online) void back();
+		const probeServer = async () => {
+			if (!navigator.onLine) return;
+			try {
+				const res = await fetch('/healthz', { cache: 'no-store' });
+				await res.text().catch(() => {});
+				if (!res.ok && res.status >= 500) {
+					serverDown = true;
+					return;
+				}
+				const wasDown = serverDown;
+				serverDown = false;
+				if (wasDown) void back();
+			} catch {
+				serverDown = true;
+			}
+		};
+		// #671: restore any queued ops from durable storage if WebView lost localStorage on force-stop
+		if (!wiped) {
+			void hydrateOfflineQueue().then(() => {
+				waiting = queued();
+				if (online && !serverDown) void back();
+			});
+		}
+		// #773: detect unreachable server on load even when navigator.onLine is true
+		const onSwMsg = (e: MessageEvent) => {
+			if (e.data?.type !== 'lt:sw-offline') return;
+			if (e.data.offline) {
+				serverDown = true;
+			} else if (e.data.live && serverDown) {
+				serverDown = false;
+				void back();
+			}
+		};
+		const onNet = (e: Event) => {
+			const ok = (e as CustomEvent<{ ok: boolean }>).detail?.ok;
+			if (ok === false) serverDown = true;
+			else if (ok === true && serverDown) {
+				serverDown = false;
+				void back();
+			}
+		};
+		navigator.serviceWorker?.addEventListener('message', onSwMsg);
+		navigator.serviceWorker?.controller?.postMessage({ type: 'lt:sw-status' });
+		if (online) void probeServer();
 		const off = () => (online = false);
-		const on = () => void back();
+		const on = () => {
+			online = true;
+			// #773: if the server was unreachable, verify via /healthz before clearing the offline badge
+			if (serverDown) void probeServer();
+			else void back();
+		};
 		const syncCount = () => (waiting = queued());
 		const out = (e: SubmitEvent) => {
 			const f = e.target as HTMLFormElement;
@@ -136,15 +194,22 @@
 		addEventListener('offline', off);
 		addEventListener('online', on);
 		addEventListener('lt:queue', syncCount);
+		addEventListener('lt:net', onNet);
 		addEventListener('submit', out, true);
 		// #619: the server can come back while the device stayed online: retry the queue, don't wait for an event
 		const stopRetry = startQueueRetry(() => void back());
+		const probeTimer = setInterval(() => {
+			if (serverDown && navigator.onLine) void probeServer();
+		}, 30_000);
 		return () => {
 			stopRetry();
+			clearInterval(probeTimer);
+			navigator.serviceWorker?.removeEventListener('message', onSwMsg);
 			visualViewport?.removeEventListener('resize', keep);
 			removeEventListener('offline', off);
 			removeEventListener('online', on);
 			removeEventListener('lt:queue', syncCount);
+			removeEventListener('lt:net', onNet);
 			removeEventListener('submit', out, true);
 		};
 	});

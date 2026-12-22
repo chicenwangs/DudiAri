@@ -23,6 +23,7 @@
 	import type { UndoRef } from '$lib/types';
 	import type { QAParse } from '$lib/quickadd';
 	import { patch, post } from '$lib/client/api';
+	import { enqueueAction, isOffline, pendingPatch } from '$lib/client/offline';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { calendarBus } from '$lib/client/bus.svelte';
 	import { colorsFor } from '$lib/colors';
@@ -78,6 +79,27 @@
 	});
 
 	const refresh = () => invalidateAll();
+	// #277: overlay pending offline block moves onto cached /week data so offline reloads keep the new time
+	let qTick = $state(0);
+	onMount(() => {
+		const bump = () => qTick++;
+		addEventListener('lt:queue', bump);
+		return () => removeEventListener('lt:queue', bump);
+	});
+	const weekBlocks = $derived.by(() => {
+		void qTick;
+		return data.cal.blocks.map((b) => {
+			const p = pendingPatch(`/api/blocks/${b.id}`);
+			if (!p) return b;
+			return {
+				...b,
+				...(typeof p.startAt === 'string' ? { startAt: p.startAt } : {}),
+				...(typeof p.endAt === 'string' ? { endAt: p.endAt } : {}),
+				...(typeof p.label === 'string' ? { label: p.label } : {}),
+			};
+		});
+	});
+	const weekCalData = $derived({ ...data.cal, blocks: weekBlocks });
 	// "16 Nov – 22 Nov" (phone week bar + swipe peek)
 	const noYear = (d: string) => prettyDate(d).split(' ').slice(1, 3).join(' ');
 	const weekLabel = (from: string) => `${noYear(from)} – ${noYear(addDays(from, 6))}`;
@@ -87,9 +109,20 @@
 		const label = data.cal.blocks.find((b) => b.id === id)?.label ?? '';
 		const scope = await blockScope(id, `Move repeating block "${label}"?`, 'Move');
 		if (scope === null) return void (await refresh());
-		await wrap(() =>
-			patch(`/api/blocks/${encodeURIComponent(id)}`, { startAt, endAt, ...(scope ? { scope } : {}) }),
-		);
+		const p = `/api/blocks/${encodeURIComponent(id)}`;
+		const body = { startAt, endAt, ...(scope ? { scope } : {}) };
+		try {
+			await patch(p, body);
+			await refresh();
+		} catch (e) {
+			if (isOffline(e)) {
+				enqueueAction({ key: p, method: 'PATCH', path: p, payload: body });
+				showToast(`Moved "${label}" · Waiting to sync`);
+				return;
+			}
+			showError(e);
+			throw e;
+		}
 	}
 	const wrap = async (fn: () => Promise<unknown>) => {
 		try {
@@ -258,7 +291,7 @@
 			peek: (n) => weekLabel(addDays(data.from, 7 * n)),
 		}}
 	>
-		<PhoneWeek from={data.from} to={data.to} today={data.today} {tz} cal={data.cal} />
+		<PhoneWeek from={data.from} to={data.to} today={data.today} {tz} cal={weekCalData} />
 	</div>
 </main>
 
@@ -328,7 +361,7 @@
 				from={data.from}
 				{tz}
 				items={shown(data.cal.items)}
-				blocks={shown(data.cal.blocks)}
+				blocks={shown(weekBlocks)}
 				dragSource={side}
 				oncycleitem={(id) => {
 					// card 09 MUST 2: the tick carries the series date it saw, so a replay cannot complete twice
