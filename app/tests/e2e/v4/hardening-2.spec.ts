@@ -235,6 +235,32 @@ test('sign-out leaves nothing in another open tab', async () => {
 	expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain('left over');
 });
 
+test('an edit on a share taken away says so and keeps the text', async ({ browser }, info) => {
+	const t = `revoked ${stamp}`;
+	const made = await api(page, 'POST', '/api/keep/notes', { title: t, body: 'shared' });
+	const id = made.j.note.id as string;
+	expect((await api(page, 'POST', `/api/shares/note/${id}`, { username: OTHER, permission: 'edit' })).s).toBe(200); // prettier-ignore
+	const other = await browser.newContext({ baseURL: info.project.use.baseURL, serviceWorkers: 'block' });
+	const p = await other.newPage();
+	await signInOther(p);
+	await p.goto(`/keep?scope=shared`, { waitUntil: 'networkidle' });
+	await p.getByRole('button', { name: new RegExp(t) }).click();
+	const dlg = p.locator('.note[role="dialog"]');
+	await expect(dlg.locator('textarea.body')).toHaveValue('shared');
+	const [share] = (await api(page, 'GET', `/api/shares/note/${id}`)).j.shares as { id: string }[];
+	expect((await api(page, 'DELETE', `/api/shares/note/${id}`, { shareId: share!.id })).s).toBe(200);
+	await dlg.locator('textarea.body').fill('my unsent words');
+	await expect(dlg).toContainText('Save failed');
+	p.on('dialog', (d) => void d.accept());
+	await p.goBack();
+	await expect(p.locator('.toast')).toContainText("Couldn't sync");
+	await p.goto('/keep');
+	const card = p.locator('article.note', { hasText: 'my unsent words' });
+	await expect(card).toContainText("Couldn't sync");
+	await expect(p.locator('body')).not.toContainText('Waiting to sync');
+	await other.close();
+});
+
 test('an edit refused for good says so and keeps the text', async () => {
 	const t = `refused ${stamp}`;
 	const made = await api(page, 'POST', '/api/keep/notes', { title: t, body: 'first' });
@@ -373,4 +399,105 @@ test('a form left open is not sent as the account signed in since', async () => 
 	await expect.poll(() => new URL(tab1.url()).pathname).toBe('/');
 	await tab2.goto('/settings/account');
 	await expect(tab2.getByLabel('Display name')).not.toHaveValue(name);
+});
+
+const newItem = async (title: string, more: object = {}) => {
+	const r = await api(page, 'POST', '/api/items', { title, ...more });
+	return r.j.item.id as string;
+};
+const itemNow = async (id: string) =>
+	(await api(page, 'GET', `/api/items/${id}/view`)).j.item as { title: string; notes: string | null };
+async function writeNotes(id: string, text: string) {
+	await page.goto(`/item/${id}`, { waitUntil: 'networkidle' });
+	await page.getByRole('button', { name: /to write/ }).click();
+	await page.getByLabel('Notes (Markdown)').fill(text);
+}
+/** another tab signs the other account in; what it sends to `id` is collected */
+async function otherSignsIn(id: string) {
+	const tab2 = await ctx.newPage();
+	const sent: string[] = [];
+	tab2.on('request', (r) => r.method() === 'PATCH' && r.url().includes(id) && sent.push(r.url()));
+	await ctx.clearCookies();
+	await signInOther(tab2);
+	return { tab2, sent };
+}
+
+test('item notes whose save failed wait for their account', async () => {
+	const t = `notes ${stamp}`;
+	const id = await newItem(`held ${t}`);
+	await ctx.route(`**/api/items/${id}`, (r) =>
+		r.request().method() === 'PATCH' ? r.fulfill({ status: 500, body: '{}' }) : r.continue(),
+	);
+	const failed = page.waitForResponse((r) => r.status() === 500);
+	await writeNotes(id, t);
+	await failed;
+	const { tab2, sent } = await otherSignsIn(id);
+	await expect.poll(() => new URL(page.url()).pathname).toBe('/');
+	await ctx.unrouteAll({ behavior: 'ignoreErrors' });
+	await tab2.reload({ waitUntil: 'networkidle' });
+	await expect(tab2.locator('body')).not.toContainText(t);
+	expect(sent).toEqual([]);
+	await ctx.clearCookies();
+	await signIn(page);
+	await expect.poll(async () => (await itemNow(id)).notes).toBe(t);
+});
+
+test('item notes typed as the session ends are sent after sign-in', async () => {
+	const t = `ended ${stamp}`;
+	const id = await newItem(`ended ${t}`);
+	await page.goto(`/item/${id}`, { waitUntil: 'networkidle' });
+	await page.getByRole('button', { name: /to write/ }).click();
+	await ctx.clearCookies();
+	await page.getByLabel('Notes (Markdown)').fill(t);
+	await expect(page).toHaveURL(/\/login/);
+	await signIn(page);
+	await expect.poll(async () => (await itemNow(id)).notes).toBe(t);
+});
+
+test('an item title still being typed waits for its account', async () => {
+	const t = `renamed ${stamp}`;
+	const id = await newItem(`before ${t}`);
+	await page.goto(`/item/${id}`, { waitUntil: 'networkidle' });
+	await page.locator('button.title-btn').click();
+	await page.getByLabel('Title', { exact: true }).fill(t);
+	await otherSignsIn(id);
+	await expect.poll(() => new URL(page.url()).pathname).toBe('/');
+	await ctx.clearCookies();
+	await signIn(page);
+	await expect.poll(async () => (await itemNow(id)).title).toBe(t);
+});
+
+test('the tab stays on text it cannot keep: a repeating item title', async () => {
+	const t = `series ${stamp}`;
+	const id = await newItem(`weekly ${t}`, { date: '2031-07-01', rrule: 'FREQ=WEEKLY;COUNT=3' });
+	await page.goto(`/item/${id}`, { waitUntil: 'networkidle' });
+	await page.locator('button.title-btn').click();
+	await page.getByLabel('Title', { exact: true }).fill(t);
+	await otherSignsIn(id);
+	await expect(page.locator('.toast')).toContainText("can't store your text");
+	await expect(page.getByLabel('Title', { exact: true })).toHaveValue(t);
+});
+
+test('the tab stays on text it cannot keep: the add box of a day', async () => {
+	const t = `day ${stamp}`;
+	await page.goto('/', { waitUntil: 'networkidle' });
+	await page.locator('.fc-daygrid-day:not(.fc-day-other) .fc-daygrid-day-top').first().dblclick();
+	const box = page.locator('.slotpop .lt-slotcmd input');
+	await box.fill(t);
+	await otherSignsIn('none');
+	await expect(page.locator('.toast')).toContainText("can't store your text");
+	await expect(box).toHaveValue(t);
+});
+
+test('the tab stays on text it cannot keep: a database cell', async () => {
+	const t = `cell ${stamp}`;
+	const made = await api(page, 'POST', '/api/databases', { title: `db ${t}` });
+	const { id, pageId } = made.j.database as { id: string; pageId: string };
+	await api(page, 'POST', `/api/databases/${id}/records`, { values: {} });
+	await page.goto(`/pages/${pageId}`, { waitUntil: 'networkidle' });
+	const cell = page.getByRole('table').locator('.cell input[type="text"]').first();
+	await cell.fill(t);
+	await otherSignsIn('none');
+	await expect(page.locator('.toast')).toContainText("can't store your text");
+	await expect(cell).toHaveValue(t);
 });

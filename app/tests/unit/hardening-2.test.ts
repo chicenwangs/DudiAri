@@ -122,7 +122,8 @@ describe('waiting work belongs to one account', () => {
 		setTabUser('ben');
 		claimQueue();
 		expect(queued()).toBe(0);
-		expect(readDraft(NOTE_DRAFT)).toBe('');
+		// drafts differ: they wait under the old key for a sign-in (no record of who, see below)
+		expect(readDraft(NOTE_DRAFT)).toBe('old draft');
 		expect(local.get('lt_keep_queue')).toContain('old');
 	});
 
@@ -310,5 +311,43 @@ describe('a tab of an account that is no longer signed in', () => {
 			.filter((f) => /\.(ts|svelte)$/.test(f) && !f.startsWith('lib/server') && f !== 'lib/client/api.ts')
 			.filter((f) => /(?<![\w.])fetch\(\s*[`'"]\/api\//.test(readFileSync(`src/${f}`, 'utf8')));
 		expect(direct).toEqual([]);
+	});
+});
+
+describe('a 4.1.0 draft first met signed out', () => {
+	it('waits under its old key and is claimed by the next signed-in load', () => {
+		session.set(NOTE_DRAFT, 'old draft');
+		setTabUser(null);
+		claimQueue();
+		expect(session.get(NOTE_DRAFT)).toBe('old draft');
+		setTabUser('anna');
+		claimQueue();
+		expect(readDraft(NOTE_DRAFT)).toBe('old draft');
+	});
+
+	it('stays with the account signed in last, not shown to another one', () => {
+		local.set('lt_last_user', 'anna');
+		session.set(NOTE_DRAFT, 'anna old draft');
+		setTabUser('ben');
+		claimQueue();
+		expect(readDraft(NOTE_DRAFT)).toBe('');
+		setTabUser('anna');
+		expect(readDraft(NOTE_DRAFT)).toBe('anna old draft');
+	});
+});
+
+describe('a 401', () => {
+	it('goes home, not back to this address, when another account is the one signed in', async () => {
+		local.set('lt_last_user', 'ben');
+		reply(401);
+		await expect(apiFetch('GET', '/api/x')).rejects.toThrow();
+		expect(location.href).toBe('/');
+	});
+
+	it('goes to sign-in with the way back when the session ended', async () => {
+		local.set('lt_last_user', 'anna');
+		reply(401);
+		await expect(apiFetch('GET', '/api/x')).rejects.toThrow();
+		expect(location.href).toBe('/login?next=%2Fkeep');
 	});
 });
