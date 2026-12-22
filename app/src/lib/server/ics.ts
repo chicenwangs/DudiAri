@@ -1,6 +1,6 @@
 // Read-only calendar feed (card 07, D-V4-08 / D-V4-25 / D-V4-37). Pure: no DB, no clock of its own.
 // One VEVENT per series. Timed values are UTC instants (no TZID / VTIMEZONE); all-day values are VALUE=DATE.
-import { addDays, addMonths, diffDays, localToUtc, makeDate, todayLocal, toIsoZ } from '$lib/time';
+import { addDays, diffDays, localToUtc, makeDate, todayLocal, toIsoZ } from '$lib/time';
 import { expandRRule, parseRRule, type ParsedRRule } from '$lib/rrule';
 import type { ItemDTO } from '$lib/types';
 
@@ -116,14 +116,14 @@ function feedAdjust(
 	const localTarget = isMonthlyDom ? (rule.bymonthday ?? startDay) : 0;
 	const startRef = allDay ? start : startIso.slice(0, 10);
 	const utcShift = allDay ? 0 : diffDays(start, startRef);
-	const isYearlyLeap = rule.freq === 'YEARLY' && start.slice(5, 10) === '02-29';
+	const isYearlyLeap =
+		rule.freq === 'YEARLY' && (start.slice(5, 10) === '02-29' || startRef.slice(5, 10) === '02-29');
 
 	if (!isYearlyLeap && !(isMonthlyDom && (localTarget >= 29 || utcShift !== 0))) return none;
 
-	// match expandRRule's own iteration caps so COUNT series spanning >50 years are never truncated
-	const horizonMonths = rule.freq === 'YEARLY' ? 200 * 12 * rule.interval : 600 * rule.interval;
+	// expandRRule already caps iterations (200 yearly / 600 monthly) and stops at COUNT; '9999-12-31' avoids 5-digit ISO years
 	const all = rule.count
-		? expandRRule(start, rawRule, [], start, addMonths(start, horizonMonths))
+		? expandRRule(start, rawRule, [], start, '9999-12-31')
 		: expandRRule(
 				start,
 				rawRule,

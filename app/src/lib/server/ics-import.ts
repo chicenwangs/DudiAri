@@ -3,14 +3,7 @@
 // understand skips that event with a plain-words reason instead of importing something wrong.
 import { TZDate } from '@date-fns/tz';
 import { addDays, diffDays, isDate, toIsoZ, utcToLocal } from '$lib/time';
-import {
-	WD_CODES,
-	formatRRule,
-	nthWeekdayOfDate,
-	parseRRule,
-	type ParsedRRule,
-	type WdCode,
-} from '$lib/rrule';
+import { WD_CODES, formatRRule, parseRRule, type ParsedRRule, type WdCode } from '$lib/rrule';
 import { undoable, type Target, type UndoRef } from './undo';
 import { bad } from './http';
 import { recalcOwner } from './reminders';
@@ -191,13 +184,8 @@ function ruleReason(parts: string[]): string {
 const shiftWd = (wd: string, shift: number): WdCode =>
 	WD_CODES[(((WD_CODES.indexOf(wd as WdCode) + shift) % 7) + 7) % 7] as WdCode;
 
-/** shift weekday / month-day / nth-weekday when DTSTART moved across midnight into the user's zone (#698) */
-function shiftRRule(
-	r: ParsedRRule,
-	srcDate: string,
-	dstDate: string,
-	shift: number,
-): { rule: ParsedRRule } | { reason: string } {
+/** shift weekday / month-day when DTSTART moved across midnight into the user's zone (#698) */
+function shiftRRule(r: ParsedRRule, shift: number): { rule: ParsedRRule } | { reason: string } {
 	if (!shift) return { rule: r };
 	if (r.freq === 'WEEKLY' && r.byday?.length) {
 		const shifted = [...new Set(r.byday.map((tok) => shiftWd(tok.slice(-2), shift)))].sort(
@@ -206,37 +194,23 @@ function shiftRRule(
 		return { rule: { ...r, byday: shifted } };
 	}
 	if (r.freq === 'MONTHLY' && r.bymonthday) {
-		const srcDay = Number(srcDate.slice(8, 10));
-		const dstDay = Number(dstDate.slice(8, 10));
-		if (r.bymonthday === srcDay) return { rule: { ...r, bymonthday: dstDay } };
 		const moved = r.bymonthday + shift;
-		if (moved >= 1 && moved <= 31) return { rule: { ...r, bymonthday: moved } };
+		const wrapped = moved > 31 ? moved - 31 : moved < 1 ? 31 + moved : moved;
+		return { rule: { ...r, bymonthday: wrapped } };
 	}
 	if (r.freq === 'MONTHLY' && r.byday?.length === 1) {
 		const m = /^(-1|[1-5])?(MO|TU|WE|TH|FR|SA|SU)$/.exec(r.byday[0] ?? '');
 		if (m) {
 			if (!m[1]) return { rule: { ...r, byday: [shiftWd(m[2] ?? '', shift)] } };
-			const srcNth = nthWeekdayOfDate(srcDate);
-			const ordMatches = m[1] === '-1' ? srcNth.isLast : Number(m[1]) === srcNth.nth;
-			if (m[2] === srcNth.wd && ordMatches) {
-				if (srcDate.slice(0, 7) !== dstDate.slice(0, 7))
-					return { reason: 'repeat rule shifts across month end, not supported' };
-				if (m[1] === '-1') return { rule: { ...r, byday: [`-1${shiftWd(m[2], shift)}`] } };
-				return { rule: { ...r, byday: [nthWeekdayOfDate(dstDate).token] } };
-			}
+			// Ordinal monthly weekdays (1..5, -1) cannot be shifted accurately as a single nWD token
+			return { reason: 'repeat rule shifts across midnight, not supported' };
 		}
 	}
 	return { rule: r };
 }
 
 /** C5: a UTC UNTIL instant becomes the user's local date before parseRRule sees it; #698 shifts rule fields when DTSTART crosses midnight */
-function ruleOf(
-	raw: string,
-	tz: string,
-	srcDate = '',
-	dstDate = '',
-	dayShift = 0,
-): { rrule: string | null; reason?: string } {
+function ruleOf(raw: string, tz: string, dayShift = 0): { rrule: string | null; reason?: string } {
 	const parts = raw.trim().split(';').filter(Boolean);
 	const prepared: string[] = [];
 	for (const p of parts) {
@@ -271,8 +245,8 @@ function ruleOf(
 	}
 	const parsed = parseRRule(prepared.join(';'));
 	if (!parsed) return { rrule: null, reason: ruleReason(parts) };
-	if (dayShift && srcDate && dstDate) {
-		const shifted = shiftRRule(parsed, srcDate, dstDate, dayShift);
+	if (dayShift) {
+		const shifted = shiftRRule(parsed, dayShift);
 		if ('reason' in shifted) return { rrule: null, reason: shifted.reason };
 		return { rrule: formatRRule(shifted.rule) };
 	}
@@ -308,8 +282,7 @@ function addEvent(props: Prop[], tz: string, seen: Set<string>, out: IcsParse): 
 	let rrule: string | null = null;
 	const ruleProp = get('RRULE');
 	if (ruleProp?.value.trim()) {
-		const srcDate = addDays(start.date, -start.shift);
-		const r = ruleOf(ruleProp.value, tz, srcDate, start.date, start.shift);
+		const r = ruleOf(ruleProp.value, tz, start.shift);
 		if (!r.rrule)
 			return void out.skipped.push({ title: title0, reason: r.reason ?? 'repeat rule not supported' });
 		// SHOULD 3: a rule that ends before its start has no occurrence: never import an invisible series
