@@ -65,3 +65,29 @@ export function restoreRows<T extends Row>(items: T[], removed: T[], at: number)
 	for (let x = items[at]; x && level(items, x.parentId) > d; x = items[++at]);
 	items.splice(at, 0, ...removed);
 }
+
+export const toLine = (i: { text: string; checked: boolean }) => (i.checked ? '[x] ' : '') + i.text;
+
+/**
+ * Deleted rows back into the note as it is now: under the row they followed (`above`), else at the old place `at`.
+ * A string = over that limit, nothing changed.
+ */
+export function putBack<T extends Row & { text: string; checked: boolean }>(
+	note: { type: 'text' | 'checklist'; items: T[]; body: string },
+	removed: T[],
+	above: string | undefined,
+	at: number,
+): 'rows' | 'long' | { items: T[]; body: string } {
+	if (note.type === 'checklist') {
+		if (note.items.length + removed.length > ROWS_MAX) return 'rows';
+		const items = [...note.items];
+		const i = items.findIndex((x) => x.id === above);
+		restoreRows(items, removed, i < 0 ? at : i + 1);
+		return { items, body: note.body };
+	}
+	// the note was switched to plain text: the lines go back where the rows were (#760)
+	const lines = note.body ? note.body.split('\n') : [];
+	lines.splice(at, 0, ...removed.map(toLine));
+	const body = lines.join('\n');
+	return body.length > BODY_MAX ? 'long' : { items: note.items, body };
+}
