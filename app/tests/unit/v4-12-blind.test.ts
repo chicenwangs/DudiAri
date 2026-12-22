@@ -200,7 +200,7 @@ it('C4 first HH:MM is the earliest timed item or block start, zero segments are 
 	expect(calls[0]?.title).toBe(todayText);
 
 	// Android: the text describes the local date of `at` (today ahead, tomorrow after the time)
-	const D2 = '2026-12-22';
+	const D2 = addDays(today, 3); // never today: today's digest is already sent above
 	usersRepo.setPrefs(me.id, { digestTime: '07:30', notifyPlanner: true, timezone: TZ });
 	reload();
 	item(me.id, { title: 'C4 d2', date: D2 });
