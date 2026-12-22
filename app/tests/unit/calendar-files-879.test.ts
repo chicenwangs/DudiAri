@@ -176,7 +176,7 @@ describe('#698 ICS import shifts repeat rule when DTSTART crosses midnight', () 
 		expect(p.events[1]).toMatchObject({ date: '2026-07-20', time: '06:00', rrule: 'FREQ=WEEKLY;BYDAY=MO' });
 	});
 
-	it('shifts monthly BYMONTHDAY, nth-weekday, and date-only UNTIL when crossing midnight', () => {
+	it('shifts monthly BYMONTHDAY and date-only UNTIL, and skips nth-weekday when crossing midnight', () => {
 		const file = ics([
 			...ev([
 				'UID:m-31',
@@ -790,5 +790,85 @@ describe('Pass 2 review fixes', () => {
 			'2154-02-28',
 			'2196-02-29',
 		]);
+	});
+
+	it('Pass 5 Must fix 1 (#724): YEARLY;INTERVAL=99;COUNT=200 on 02-29 never emits >9999 EXDATE lines', () => {
+		const raw = buildIcs(
+			{
+				timezone: KL,
+				rows: [
+					dto({
+						id: 'itm_y99@2028-02-29',
+						seriesId: 'itm_y99',
+						date: '2028-02-29',
+						seriesDate: '2028-02-29',
+						time: null,
+						rrule: 'FREQ=YEARLY;INTERVAL=99;COUNT=200',
+					}),
+				],
+				notes: new Map(),
+			},
+			NOW,
+		);
+		const lines = unfold(raw);
+		expect(lines.filter((l) => l.includes('+'))).toEqual([]);
+	});
+
+	it('Pass 5 Must fix 2 (#698): skips multi-token, bare, and combined BYMONTHDAY+BYDAY monthly rules crossing midnight', () => {
+		for (const [uid, rule] of [
+			['m-multi-ord', 'FREQ=MONTHLY;BYDAY=1TU,3TU'],
+			['m-multi-bare', 'FREQ=MONTHLY;BYDAY=TU,TH'],
+			['m-bare', 'FREQ=MONTHLY;BYDAY=TU'],
+			['m-combined', 'FREQ=MONTHLY;BYMONTHDAY=7;BYDAY=1TU'],
+		]) {
+			const p = parseIcs(
+				ics(ev([`UID:${uid}`, `SUMMARY:${uid}`, 'DTSTART;TZID=Europe/Berlin:20260707T230000', `RRULE:${rule}`])),
+				KL,
+			);
+			expect(p.events, rule).toHaveLength(0);
+			expect(p.skipped, rule).toEqual([
+				{ title: uid, reason: 'repeat rule shifts across midnight, not supported' },
+			]);
+		}
+	});
+
+	it('Pass 5 Must fix 3 (#724): unaligned MONTHLY;BYMONTHDAY wraps utcTarget across 1..31', () => {
+		const raw = buildIcs(
+			{
+				timezone: KL,
+				rows: [
+					dto({
+						id: 'itm_m1u@2027-01-02',
+						seriesId: 'itm_m1u',
+						date: '2027-01-02',
+						seriesDate: '2027-01-02',
+						time: '02:00',
+						rrule: 'FREQ=MONTHLY;BYMONTHDAY=1',
+					}),
+				],
+				notes: new Map(),
+			},
+			NOW,
+		);
+		expect(unfold(raw)).toContain('RRULE:FREQ=MONTHLY;BYMONTHDAY=31');
+
+		const rawNy = buildIcs(
+			{
+				timezone: NY,
+				rows: [
+					dto({
+						id: 'itm_m31u@2027-01-30',
+						seriesId: 'itm_m31u',
+						date: '2027-01-30',
+						seriesDate: '2027-01-30',
+						time: '23:00',
+						rrule: 'FREQ=MONTHLY;BYMONTHDAY=31',
+					}),
+				],
+				notes: new Map(),
+			},
+			NOW,
+		);
+		expect(unfold(rawNy)).toContain('RRULE:FREQ=MONTHLY;BYMONTHDAY=1');
 	});
 });
