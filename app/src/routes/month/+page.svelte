@@ -1,10 +1,11 @@
 <!-- Phone Month (Calendar tab, #95): 6 x 7 grid, a dot per thing that day (type colour, max 3 + count). Tap a day =
      select it: its agenda shows below, you stay in Calendar. Swipe the grid for the month before / after. -->
 <script lang="ts">
+	import { showMore } from '$lib/client/showMore';
 	import GestureHint from '$lib/components/GestureHint.svelte';
 	import { shown, shownOnMonth } from '$lib/client/itemtypes.svelte';
 	import { entryColors } from '$lib/client/partner';
-	import { addDays, clipToDay, hhmm, prettyDate, weekStartOf } from '$lib/time';
+	import { addDays, clipBoundsMs, clipToDay, dayBoundsMs, hhmm, prettyDate, weekStartOf } from '$lib/time';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { openItem } from '$lib/client/peek.svelte';
@@ -24,19 +25,35 @@
 		return d.toISOString().slice(0, 7);
 	};
 	const cells = $derived.by(() => {
-		const out: { date: string; inMonth: boolean; things: (ItemDTO | BlockDTO)[] }[] = [];
-		for (let d = data.from; d < data.to; d = addDays(d, 1))
-			out.push({
-				date: d,
-				inMonth: d.startsWith(data.ym),
-				things: [
-					...shownOnMonth(shown(data.cal.items)).filter(
-						(i) => i.date && i.date <= d && (i.endDate ?? i.date) >= d,
-					),
-					...shown(data.cal.blocks).filter((b) => clipToDay(b.startAt, b.endAt, d, tz)),
-				],
-			});
-		return out;
+		const dates: string[] = [];
+		const bounds: Array<{ ds: number; de: number }> = [];
+		const buckets: Record<string, (ItemDTO | BlockDTO)[]> = {};
+		for (let d = data.from; d < data.to; d = addDays(d, 1)) {
+			dates.push(d);
+			bounds.push(dayBoundsMs(d, tz));
+			buckets[d] = [];
+		}
+		const lastDay = dates[dates.length - 1] ?? data.from;
+		for (const i of shownOnMonth(shown(data.cal.items))) {
+			if (!i.date) continue;
+			const start = i.date < data.from ? data.from : i.date;
+			const end = (i.endDate ?? i.date) > lastDay ? lastDay : (i.endDate ?? i.date);
+			for (let d = start; d <= end; d = addDays(d, 1)) buckets[d]?.push(i);
+		}
+		for (const b of shown(data.cal.blocks)) {
+			const s = Date.parse(b.startAt);
+			const e = Date.parse(b.endAt);
+			for (let idx = 0; idx < bounds.length; idx++) {
+				const bd = bounds[idx];
+				const dayKey = dates[idx];
+				if (bd && dayKey && clipBoundsMs(s, e, bd.ds, bd.de)) buckets[dayKey]?.push(b);
+			}
+		}
+		return dates.map((d) => ({
+			date: d,
+			inMonth: d.startsWith(data.ym),
+			things: buckets[d] ?? [],
+		}));
 	});
 	// selected day: ?d=, else today when it's in this month, else the 1st
 	const sel = $derived.by(() => {
@@ -50,6 +67,14 @@
 	const agenda = $derived(
 		(cells.find((c) => c.date === sel)?.things ?? []).toSorted((a, b) => timeOf(a).localeCompare(timeOf(b))),
 	);
+	const AGENDA_CAP = 20;
+	let showAllAgenda = $state(false);
+	$effect(() => {
+		void sel;
+		showAllAgenda = false;
+	});
+	const visibleAgenda = $derived(showAllAgenda ? agenda : agenda.slice(0, AGENDA_CAP));
+	const moreAgenda = $derived(agenda.length - visibleAgenda.length);
 	const labelOf = (t: ItemDTO | BlockDTO) => ('title' in t ? t.title : t.label);
 	const itemIdOf = (t: ItemDTO | BlockDTO) => ('startAt' in t ? t.itemId : t.id);
 	const monthName = (ym: string) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
@@ -116,7 +141,7 @@
 	</div>
 	<section class="card agenda" aria-label="Agenda for {prettyDate(sel)}">
 		<h2>{prettyDate(sel)}</h2>
-		{#each agenda as t (t.id)}
+		{#each visibleAgenda as t (t.id)}
 			{@const id = itemIdOf(t)}
 			{@const c = entryColors(t)}
 			{#snippet body()}
@@ -145,6 +170,14 @@
 		{:else}
 			<p class="muted">Nothing planned.</p>
 		{/each}
+		{#if moreAgenda > 0}
+			<button
+				class="morebtn"
+				type="button"
+				onclick={(e) => showMore(e.currentTarget, '.rw', () => (showAllAgenda = true))}
+				>{moreAgenda} more</button
+			>
+		{/if}
 		<a class="btn sm" href="/today?d={sel}">Open in Today</a>
 		{#if acting}
 			<ActionSheet title={labelOf(acting)} actions={actionsFor(acting)} onclose={() => (acting = null)} />
@@ -223,6 +256,19 @@
 		overflow-wrap: anywhere;
 	}
 	.agenda .btn {
+		align-self: flex-start;
+	}
+	.morebtn {
+		min-height: 48px;
+		padding: 0 14px;
+		border-radius: 10px;
+		border: 1.5px solid var(--border);
+		background: var(--card);
+		color: var(--ink);
+		font: inherit;
+		font-size: 13px;
+		font-weight: 600;
+		cursor: pointer;
 		align-self: flex-start;
 	}
 	.bar {
