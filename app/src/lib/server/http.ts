@@ -2,6 +2,7 @@
 import { error, json } from '@sveltejs/kit';
 import type { RequestEvent } from '@sveltejs/kit';
 import type { z } from 'zod';
+import { withIdempotency } from './idempotency';
 
 export class ApiFail extends Error {
 	constructor(
@@ -54,11 +55,17 @@ export async function body<T extends z.ZodType>(event: RequestEvent, schema: T):
 	return (p as { data: z.infer<T> }).data;
 }
 
-/** wrap handler: ApiFail -> JSON error */
+/** wrap handler: ApiFail -> JSON error; deduplicates mutating retries with X-Idempotency-Key */
 export function api(fn: (event: RequestEvent) => Promise<Response> | Response) {
 	return async (event: RequestEvent): Promise<Response> => {
 		try {
-			return await fn(event);
+			return await withIdempotency(
+				event.locals?.user?.id,
+				event.request?.method ?? '',
+				event.url?.pathname ?? '',
+				event.request?.headers?.get?.('x-idempotency-key') ?? null,
+				async () => await fn(event),
+			);
 		} catch (e) {
 			return errJson(e);
 		}

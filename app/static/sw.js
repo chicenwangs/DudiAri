@@ -6,6 +6,19 @@ const DATA = 'lt-data-v1';
 // #205: offline copies are a convenience, not an archive: capped in count and age
 const MAX_ENTRIES = 300;
 const MAX_AGE_MS = 14 * 86_400_000;
+// #773: tell open pages when the SW had to fall back to cache while the device stayed online
+let swOffline = false;
+function notifyOffline(val, live = false) {
+	if (swOffline === val) return;
+	swOffline = val;
+	void self.clients
+		.matchAll({ type: 'window', includeUncontrolled: true })
+		.then((wins) => wins.forEach((w) => w.postMessage({ type: 'lt:sw-offline', offline: val, live })));
+}
+self.addEventListener('message', (e) => {
+	if (e.data?.type === 'lt:sw-status')
+		e.source?.postMessage({ type: 'lt:sw-offline', offline: swOffline, live: false });
+});
 const fresh = (res) => {
 	const d = Date.parse(res?.headers.get('date') ?? '');
 	return !!res && (Number.isNaN(d) || Date.now() - d < MAX_AGE_MS);
@@ -55,15 +68,20 @@ self.addEventListener('fetch', (e) => {
 		);
 		return;
 	}
+	// #803: never cache or serve stale exports (export responses are private, no-store)
 	const isData =
 		r.mode === 'navigate' ||
 		u.pathname.endsWith('/__data.json') ||
-		(u.pathname.startsWith('/api/') && u.pathname !== '/api/reminders/inbox' && u.pathname !== '/healthz');
+		(u.pathname.startsWith('/api/') &&
+			u.pathname !== '/api/reminders/inbox' &&
+			u.pathname !== '/healthz' &&
+			!u.pathname.endsWith('/export'));
 	if (!isData) return;
 	e.respondWith(
 		(async () => {
 			try {
 				const res = await fetch(r);
+				notifyOffline(false, true);
 				// session expired / revoked: what this device kept is no longer this viewer's to see (#205)
 				if (res.status === 401 || res.status === 403 || res.url.includes('/login')) await caches.delete(DATA);
 				if (res.status === 404) {
@@ -75,8 +93,12 @@ self.addEventListener('fetch', (e) => {
 						c.delete(`${base === '/' ? '' : base}/__data.json`, { ignoreSearch: true }),
 					]);
 				}
+				const isDownload = (res.headers.get('content-disposition') ?? '')
+					.toLowerCase()
+					.includes('attachment');
 				if (
 					res.ok &&
+					!isDownload &&
 					!u.pathname.startsWith('/login') &&
 					!u.pathname.startsWith('/setup') &&
 					!res.url.includes('/login')
@@ -114,7 +136,10 @@ self.addEventListener('fetch', (e) => {
 					() =>
 						r.mode === 'navigate' && (u.pathname === '/' || u.pathname === '/today') ? c.match('/') : null,
 				);
-				if (hit) return hit;
+				if (hit) {
+					notifyOffline(true);
+					return hit;
+				}
 				if (r.mode === 'navigate') {
 					const off = await caches.match('/offline.html');
 					if (off) return off;

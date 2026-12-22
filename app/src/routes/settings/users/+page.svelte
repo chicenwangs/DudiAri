@@ -1,6 +1,7 @@
 <!-- Admin: sign-up mode + accounts (with storage used: uploaded files vs the per-person quota). New installs start invite-only. Disable = can't log in, signed out everywhere. -->
 <script lang="ts">
 	import { askConfirm } from '$lib/client/dialog.svelte';
+	import { formEnhance } from '$lib/client/enhance';
 	import { enhance } from '$app/forms';
 	import { prettyDate, utcToLocal } from '$lib/time';
 	let { data, form } = $props();
@@ -13,7 +14,7 @@
 
 <div class="card panel">
 	<h1>Users</h1>
-	<form method="post" action="?/mode" use:enhance class="mode">
+	<form method="post" action="?/mode" use:enhance={formEnhance()} class="mode">
 		<fieldset>
 			<legend class="label">New accounts</legend>
 			<label class="opt">
@@ -37,7 +38,7 @@
 		<div class="inv">
 			<div class="row" style="justify-content: space-between">
 				<h2>Invite codes</h2>
-				<form method="post" action="?/invite" use:enhance>
+				<form method="post" action="?/invite" use:enhance={formEnhance()}>
 					<button class="btn primary" type="submit">Make invite code</button>
 				</form>
 			</div>
@@ -51,7 +52,7 @@
 				</div>
 			{/if}
 			{#each data.invites as i (i.id)}
-				<form method="post" action="?/revoke" use:enhance class="row inv-row">
+				<form method="post" action="?/revoke" use:enhance={formEnhance()} class="row inv-row">
 					<input type="hidden" name="id" value={i.id} />
 					<span>Unused code · expires {day(i.expiresAt)}</span>
 					<button class="btn sm danger" type="submit">Cancel</button>
@@ -91,9 +92,13 @@
 							<form
 								method="post"
 								action="?/disable"
-								use:enhance={async ({ cancel }) => {
+								use:enhance={async (input) => {
 									const msg = `Disable ${u.displayName}? They are signed out and can't log in. Their data stays.`;
-									if (!(await askConfirm(msg, { ok: 'Disable', danger: true }))) cancel();
+									if (!(await askConfirm(msg, { ok: 'Disable', danger: true }))) {
+										input.cancel();
+										return;
+									}
+									return formEnhance()(input);
 								}}
 							>
 								<input type="hidden" name="id" value={u.id} />

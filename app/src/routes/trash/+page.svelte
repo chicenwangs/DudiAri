@@ -1,6 +1,7 @@
 <!-- FR-I5. Restore within 30 days, then purged. -->
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { formEnhance } from '$lib/client/enhance';
 	import { prettyDate } from '$lib/time';
 	let { data, form } = $props();
 </script>
@@ -28,7 +29,7 @@
 					>
 				</div>
 				<span class="hint">deleted {b.deletedAt?.slice(0, 10)}</span>
-				<form method="post" action="?/restore" use:enhance>
+				<form method="post" action="?/restore" use:enhance={formEnhance()}>
 					<input type="hidden" name="batch" value={b.batch} />
 					<button class="btn sm" type="submit">Restore</button>
 				</form>

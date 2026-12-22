@@ -3,8 +3,17 @@
 Caveman doc. Was P1-NOTES.md (renamed in v2 P1). Wins over REQUIREMENTS + TECHNICAL where they differ. History is in git log.
 Newest first. Latest release = v4.1.0 (2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
 
-## v4.1.1 (in progress, no migration)
+## v4.1.1 (in progress, safety fixes, no migration)
 
+- **Offline queue & reliability (#664, #671, #739, #758, #773, #803, #818, #843, plus #242, #277, #308/#577, #630):**
+  - Every queued Keep note op and planner action op carries a stable `opId` (sent in `X-Idempotency-Key`, deduplicated server-side by an in-memory per-user TTL cache in `lib/server/idempotency.ts`, plus verify-before-copy on Keep 409 replays) and optional `meta` for future fields — lost replies never create duplicate notes, blocks, or false `(offline copy)` notes.
+  - Queue writes mirror synchronously to Android `OfflineStorePlugin` (`SharedPreferences.commit()`, cleared on sign-out) and IndexedDB (`durability: 'strict'`), and `hydrateOfflineQueue()` restores any queue entries missing from `localStorage` on startup before flushing.
+  - Refused 4xx Keep edits (including 404 trashed elsewhere and 403 revoked access) stay on the device marked `Couldn't sync` with an error toast, never flip the open editor to `Saved`, and offer `Save as new note`.
+  - Keep list and editor overlay queued edits onto existing notes (including shared notes) after an offline reload so pending edits stay visible and further edits build on them; when a queued note syncs while open, the editor adopts its server id and revision (so Delete trashes it and concurrent typing never hits a stale-revision 409).
+  - Stale Keep revisions always return 409 even when `editedAt` is newer, so an old tab's queued edit keeps both copies instead of overwriting a newer note.
+  - `pendingPatch` and `enqueueAction` normalize `%40` vs `@` in paths so offline repeating-occurrence ticks survive reloads and stack cleanly; dragging/resizing/editing planner blocks offline queues and stays visible across reloads.
+  - Service worker notifies pages when serving cached data (`lt:sw-offline`) and `+layout.svelte` probes `/healthz` so an unreachable server shows the offline badge even when `navigator.onLine` is true; `/export` endpoints and `Content-Disposition: attachment` downloads are never cached or served stale.
+  - Settings › Users, Devices, and Trash forms use `formEnhance()` so offline submits show an error toast instead of replacing the app.
 - **Database columns & choices (#541, #666, #725, #726, #752, #764):**
   - `DbCell.svelte` keeps local pending multi-select picks while PATCHes are in flight so rapid second clicks never drop the first pick (table view and record page), renders removed option ids inside the picker as checked `(removed)` entries, and strips removed option ids on edit so stale values never lock the cell with 400 (`D-19` raw value + `⚠` still stays until edited). Stale `select` values also show `(removed)` disabled so clearing to `—` fires `onchange`.
   - `reconcileOptions()` (`lib/dbvalues.ts`) preserves option ids and colours on exact-label matches and in-place renames at the same index without falsely renaming delete+append edits. `propCreateSchema` / `propPatchSchema` reject duplicate option ids with 400, and `uniqueOptions()` prevents legacy duplicate ids from crashing Svelte keyed loops.
