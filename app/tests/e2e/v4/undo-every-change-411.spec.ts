@@ -366,6 +366,27 @@ test('Ctrl+Z works with the focus on a tick box', async ({ page }) => {
 	await expect(card(page, `${title} other`)).toBeVisible();
 });
 
+test('Ctrl+Z on a switch or choice without an Undo entry leaves older changes alone', async ({ page }) => {
+	const title = `older ${stamp()}`;
+	const id = (await api(page, 'POST', '/api/items', { title, date: '2027-03-04' })).j.item.id as string;
+	const undos: string[] = [];
+	page.on('request', (r) => r.url().endsWith('/api/undo') && undos.push(r.url()));
+
+	await page.goto('/settings/types');
+	const month = page.getByRole('switch', { name: /^Month calendar for / }).first();
+	const saved = () => page.waitForResponse((r) => r.request().method() === 'PATCH' && r.ok());
+	let done = saved();
+	await month.click();
+	await done;
+	await month.press('Control+z');
+	done = saved();
+	await month.click(); // as it was, and time for a wrong Undo to go out
+	await done;
+
+	expect((await api(page, 'GET', `/api/items/${id}/view`)).s, 'the older item is still there').toBe(200);
+	expect(undos).toEqual([]);
+});
+
 test('typing while an Undo of the open note runs: neither text is lost', async ({ page }) => {
 	const s = stamp();
 	const n = await note(page, {

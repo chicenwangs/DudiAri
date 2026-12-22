@@ -43,14 +43,12 @@ export async function undoLast(id?: string, opts?: { onConflict?: () => void }):
 	}
 }
 
-/** inputs with no text of their own to undo */
-const NOT_TEXT = ['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file', 'range', 'color'];
+/** data-undo = a tick box that passes Ctrl+Z on. Others may save without an entry: Ctrl+Z there would undo an older change. */
 const typing = (el: EventTarget | null) =>
 	el instanceof HTMLElement &&
+	!('undo' in el.dataset) &&
 	(el.isContentEditable ||
-		(el instanceof HTMLInputElement
-			? !NOT_TEXT.includes(el.type)
-			: ['TEXTAREA', 'SELECT'].includes(el.tagName)) ||
+		['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) ||
 		// a database block sits inside the editor but holds no text of the editor's
 		(!el.closest('[data-db]') && !!el.closest('[contenteditable], canvas')));
 
