@@ -114,7 +114,7 @@
 			? start.id
 			: `kn_${uid().replaceAll('-', '').slice(0, 26)}`; // same id on every create attempt: no duplicate (#308 #309)
 	let queuedFailed = $state(!!initialOp?.failed);
-	let lastSaveStatus = 0;
+	let lastSaveStatus = $state(0);
 	const unsyncedLabel = $derived(queuedFailed ? "Couldn't sync" : 'Waiting to sync');
 	let timer: ReturnType<typeof setTimeout> | null = null;
 	let dirty = false;
@@ -199,8 +199,9 @@
 		if (!id || deleted || saveState === 'failed' || saveState === 'offline') return;
 		try {
 			const n = (await get<{ note: NoteDTO }>(`/api/keep/notes/${id}`)).note;
+			// typed while the undo ran: keep the old revision, so that save conflicts instead of overwriting
+			if (dirty || saving) return;
 			revision = n.revision;
-			if (dirty) return; // typed while the undo ran: that text wins
 			type = n.type;
 			title = n.title;
 			body = n.body;
@@ -219,7 +220,7 @@
 			onclose();
 		}
 	}
-	/** #664: save a refused offline edit as a brand-new note so the user never loses text */
+	/** #664: save a refused or conflicting edit as a brand-new note so the user never loses text */
 	async function saveAsNewNote() {
 		if (deleted || !hasContent()) return;
 		const freshId = `kn_${uid().replaceAll('-', '').slice(0, 26)}`;
@@ -242,6 +243,13 @@
 			dropQueued(localKey);
 			id = r.note.id;
 			revision = r.note.revision;
+			// the copy's rows have their own ids: the old ones stay with the old note
+			const ids = new Map(items.map((it, i) => [it.id, r.note.items[i]?.id ?? it.id]));
+			items = items.map((it) => ({
+				...it,
+				id: ids.get(it.id) ?? it.id,
+				parentId: it.parentId && (ids.get(it.parentId) ?? it.parentId),
+			}));
 			queuedFailed = false;
 			dirty = false;
 			saveState = 'saved';
@@ -1086,7 +1094,10 @@
 					class="mini wide"
 					type="button"
 					onclick={() => ((dirty = true), flush())}>Save failed · Retry</button
-				>{/if}
+				>
+				{#if lastSaveStatus === 409}<button class="mini wide" type="button" onclick={saveAsNewNote}
+						>Save as new note</button
+					>{/if}{/if}
 		</span>
 		<button class="btn sm" type="button" onclick={close} title="Esc">Close</button>
 	</div>

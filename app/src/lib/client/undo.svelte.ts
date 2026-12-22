@@ -43,10 +43,14 @@ export async function undoLast(id?: string, opts?: { onConflict?: () => void }):
 	}
 }
 
+/** inputs with no text of their own to undo */
+const NOT_TEXT = ['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file', 'range', 'color'];
 const typing = (el: EventTarget | null) =>
 	el instanceof HTMLElement &&
 	(el.isContentEditable ||
-		['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) ||
+		(el instanceof HTMLInputElement
+			? !NOT_TEXT.includes(el.type)
+			: ['TEXTAREA', 'SELECT'].includes(el.tagName)) ||
 		!!el.closest('[contenteditable], canvas'));
 
 export function onUndoKey(e: KeyboardEvent) {

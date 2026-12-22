@@ -22,14 +22,16 @@ Newest first. Latest release = v4.1.0 (2026-12-11, QA-loop reliability, offline,
 - **Every change can be undone (#542, #755, #863, #864, #865):**
   - Every route and form action that changes data has an undo entry or a written reason (`tests/unit/undo-coverage.test.ts`; a new route with neither fails it).
   - New entries: Keep labels, binders, notes, pages (create, Trash, restore), header pins, types, reminders (add, remove, done, snooze, tomorrow), planner Trash restore (`/trash` shows a message with Undo).
-  - Keep note saves by the owner (text, ticks, rows, text/checklist switch, pictures, colour, pin, labels, binders): entry `Edit "title"`. Saves of one note within 2 minutes are one entry, unless someone else changed it in between; "Add note" stays its own; a save that changes nothing makes none. Someone editing a note shared with them has no entry.
-  - Undo never brings back an old note `revision` (it gets a new one); an open editor saves first, then reloads. Pictures a live entry can bring back are kept by the file clean-up.
+  - Keep note saves by the owner (text, ticks, rows, text/checklist switch, pictures, colour, pin, labels, binders): entry `Edit "title"`. Saves of one note within 2 minutes of the first save of a step are one entry, unless someone else changed it in between; the entry holds the note and only the rows that changed; "Add note" stays its own; a save that changes nothing makes none. Someone editing a note shared with them has no entry.
+  - Undo never brings back an old note `revision` (it gets a new one); an open editor saves first, then reloads; text typed while the Undo runs ends in a conflict with `Save as new note`, never an overwrite. Pictures a live entry can bring back are kept by the file clean-up.
   - `POST /api/keep/notes/bulk`: select mode is one entry, all or nothing, up to 1000 notes (the whole list). Notes waiting to sync are skipped and the message says so.
   - A page to-do that was deleted and comes back unticked (Undo, paste) gets its reminders again if still ahead (changes D-V4-46; unticking a ticked one still does not).
   - Undo of a postpone only looks at that reminder; Undo of Done on a from-completion series also removes the reminder made for the new date.
   - Undoing a create is refused (409) once something hangs on the row (subpages, shares, a database, a label or type in use).
   - Message Undo of a new page or copy sends `DELETE /api/pages/[id]` with the header `x-no-undo: 1` (no Ctrl+Z step).
   - Block menu (desktop): Move up / Move down, Delete last; a deleted block shows a message with Undo.
+  - Ctrl+Z works with the focus on a tick box, radio, button, range or colour input. The phone Quick note message has Undo.
+  - Delete a label or binder, delete one of its notes for good, Undo: it comes back on the other notes. An entry that fails with an unexpected error is retired (409), older ones stay reachable; a busy database keeps it.
   - No entry yet: database routes and templates with a database (PR 880). No redo.
 
 ## v4.1.0 (2026-12-11, reliability, offline, phone polish & hardening release, no migration)
@@ -48,6 +50,7 @@ Newest first. Latest release = v4.1.0 (2026-12-11, QA-loop reliability, offline,
 ## v4.0.0 (2026-11-26, one release: planner + Keep + Pages overhaul, migrations 0011 + 0012)
 
 Owner review fixes (2026-12-01, branch `v4/owner-fixes`, no migration):
+
 - Database block guard: `DatabaseBlock` is not selectable; a `filterTransaction` refuses any non-history edit that drops a database node unless it carries `DB_DELETE` meta (block menu Delete after a confirm, multi-select Delete). A refused key shows a toast saying how to remove it. Test `e2e/v4/fix-db-guard`.
 - Repeating blocks (timetable): `blocks.rrule` + `exdates` are read. `rowsInRange` expands series in the owner's zone (wall clock kept); occurrence id `blk@YYYY-MM-DD`, DTO gains `rrule` + `seriesId`. PATCH/DELETE/cycle take an occurrence: `scope` this (default for a tick/drag/delete) detaches or exdates, following splits (UNTIL on the old, rest of COUNT on the new), all moves the series by the occurrence's delta (BYDAY retargeted). Undo journals the series row + the detached block. A `planner_block` reminder on a series repeats like an item's; a reminder's Done never ticks a series. Quick add: repeat + time + no target = repeating block; `/both` repeats the block too. Block menu: Repeat + Ends (N times / date); a drag or menu edit of a date asks This one / Following / All; arrow-key nudges move that date only; ↻ marks a repeating block. Test `unit/repeating-blocks`.
 - Item types: built-ins can be deleted (rows move, one undo).
@@ -183,6 +186,7 @@ Owner review fixes (2026-12-01, branch `v4/owner-fixes`, no migration):
 - Not checked: real FCM delivery (dev PC has no push service). Owner: Send a test on the phone after deploy; if it fails, `docker compose logs app | grep push` shows the code.
 
 ## Phone pass (2026-11-14, after v2.0.1, owner's phone screenshots)
+
 - Header: one row on phone (mark left · Search · theme · avatar right), not sticky, no `?`/Ctrl+K hint.
 - Bottom bar: wireframe MBar icons (clock, calendar, note, ☰ More — the old More dots never drew), round caps, pill behind the icon only.
 - Today: timeline top-aligned — the "now" row (or the first, e.g. 07:00) starts at the very top, no blank space above. Fixed a class clash (`.cur`) that drew the current row as a white panel. Header like MToday: date line over "Today", ‹ › on the right.
@@ -193,6 +197,7 @@ Owner review fixes (2026-12-01, branch `v4/owner-fixes`, no migration):
 - `+error.svelte`: 404/500 show a card with "Go home", not the bare default page.
 
 ## v2.0.1 — Pages look to wireframe + audit fixes (2026-11-14, PR #15)
+
 - Tree (`wireframes/v2/PagesTree`): New page button + ▤ New database + «, 32 px rows, pin icon on header-pinned pages, tools as a list (Knowledge graph, Shared with me, Archive, Trash). Current row = `--pill-card`.
 - Page (`Pages`): top bar = crumbs (… / current) · save state · **Pin** (pressed when pinned) · **Share** · ⋯ (Move, Copy link, Archive, Delete). Body = 760 px column, 32 px title. Database pages get the full width (`Database`).
 - Editor: soft toolbar, tight block spacing, to-do box lined up with its text (24 px hit area), done = struck through, quiet table borders, header cells filled. "Delete table" button gone (Delete block does it). Slash menu = name + hint, yellow shadow, key help line.
@@ -367,6 +372,7 @@ Owner review fixes (2026-12-01, branch `v4/owner-fixes`, no migration):
 ## Tests
 
 **v2 baseline (P0, 2026-11-13).** Branch `v2` starts at `main` `6c69301` (v1.1.0 + PR #4); CI run #15 on that commit = green. Same suite run locally on Node 22.23.4:
+
 - lint (prettier + eslint) clean · svelte-check 0 errors / 0 warnings
 - **Unit 262** in 12 files + 1 migration-snapshot test (13th file) that runs only when `data/snapshot/anon.db` exists, so **CI shows 262 passed + 1 skipped, a dev PC with the snapshot shows 263**.
 - **e2e 15.**

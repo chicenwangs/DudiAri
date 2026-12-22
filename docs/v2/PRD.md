@@ -195,7 +195,7 @@ D-01 explicit only · D-02 no, target needs own grant · D-03 whole DB · D-04 n
 | D-44 | D-V4-08 | Calendar feed Settings section; UTC `...Z`, no VTIMEZONE; 120/15 min per IP; no blocks; earliest block length; `maxDays` 400 | 07 |
 | D-45 | D-V4-09 | Partial UNIQUE `(calendar_id, ics_uid)`; loose `HH:MM` CHECK; hand-written 0011 + snapshot; owner real-data copy | 08 |
 | D-46 | D-V4-10 | Any daily/weekly/monthly rule with no BYDAY qualifies; a PATCH clears it; one reminder per date; whole-row edit; EXDATEs dormant | 09 |
-| D-47 | D-V4-11 | Never filter partner rows; type settings keep no-undo; one `shownOnMonth` helper; 48 dp label | 10 |
+| D-47 | D-V4-11 | Never filter partner rows; type settings have Undo since 4.1.1 (not the Month calendar switch); one `shownOnMonth` helper; 48 dp label | 10 |
 | D-48 | D-V4-12 | Admin-only import into the admin's calendar; DTEND/re-import rules; one `undoable()` with created; 2 000-event cap; re-post the File | 11 |
 | D-49 | D-V4-13 | "first" = earliest timed/block start; done excluded; push title = digest text; mark attempted only after a live send (amended by D-V4-19); accept 15 min; items+blocks | 12 |
 | D-50 | D-V4-14 | Journey adds a timed item; Undo deletes via ItemView; handles setup/login; waits for Saved; no alert | 00 |
@@ -223,14 +223,14 @@ D-01 explicit only · D-02 no, target needs own grant · D-03 whole DB · D-04 n
 | D-72 | D-V4-36 | "Add a date property"; day click creates and leaves a chip; chip/row opens; toast Undo; 220 px rail; gone-property message; 500 cap | 24 |
 | D-73 | D-V4-37 | One batched `notesFor` lookup; a VEVENT without UID is skipped "no ID"; a block counts on its start day | 07, 11, 12 |
 | D-74 | D-V4-38 | R1 merge = release point; version 4.0.0; RELEASE-NOTES dated 2026-11-26; owner tags; voice wording with no "works" claim; CHAT-HANDOFF v4.0.0; build.gradle derives | R1 |
-| D-75 | D-V4-39 | F-378 shield only (note creation keeps no Undo); touch/coarse only; toast exempt; 250 ms | F-378 |
+| D-75 | D-V4-39 | F-378 shield only (since 4.1.1 note creation and typing have Undo); touch/coarse only; toast exempt; 250 ms | F-378 |
 | D-76 | D-V4-40 | Every `cycleRow` caller uses the shared shield; touch/coarse; 250 ms; a deliberate double-tap counts once | F-379 |
 | D-77 | D-V4-41 | Gallery cover = page cover, else `--ground` + record icon; "No records yet." + New record | 25 |
 | D-78 | D-V4-42 | Starter = hidden template copied per tap; `pages.trash` several roots; Rating 1–5 not enforced; Workout title Exercise | 26 |
 | D-79 | D-V4-43 | 1 MB; page-`⋯` entry; four-way tone map + `<details>`; file-name root; one batch trash; `[[Title]]` resolves existing first; second import = second tree | 27 |
 | D-80 | D-V4-44 | One concatenated `.md`; no `# Title` line; images as links; underline plain; database first-view snapshot; phone BottomSheet + Copy | 28 |
 | D-81 | D-V4-45 | `⋮⋮` only; no Move to page; phone long press, no drag; Alt+↑↓ moves the whole selection; editor history only; Shift extends an existing selection | 29 |
-| D-82 | D-V4-46 | Add block `id`; `source_id = pageId:nodeId`; absolute reminders only; unticking restores nothing; owner only | 30 |
+| D-82 | D-V4-46 | Add block `id`; `source_id = pageId:nodeId`; absolute reminders only; unticking restores nothing (4.1.1: a deleted to-do that comes back unticked has its reminder again); owner only | 30 |
 | D-83 | D-V4-47 | Upload only; a copy keeps the cover only when the copier owns the file; decorative banner + "Page cover" name | 31 |
 | D-84 | D-V4-48 | Starter definitions are code; each tap makes a normal page; nothing leaks; one batch Undo (**amends D-V4-42**) | 26 |
 | D-85 | D-V4-49 | Callout tone map both directions (`note`/`tip`/`info`/`warning`/`caution`/`danger` keywords); a zero-content file is refused; export uses the first view by position | 27, 28 |

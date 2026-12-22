@@ -145,11 +145,14 @@
 		if (busy || !note.trim()) return;
 		busy = true;
 		try {
-			await post('/api/keep/notes', { body: note });
+			const r = await post<{ undo?: { id: string } }>('/api/keep/notes', { body: note });
 			note = '';
 			clearDraft(NOTE_DRAFT);
 			buzz('success');
-			showToast('Note saved');
+			const undoId = r.undo?.id;
+			showToast('Note saved', {
+				undo: undoId ? async () => void ((await undoLast(undoId)) && (await invalidateAll())) : undefined,
+			});
 			close();
 			await invalidateAll();
 		} catch (e) {
