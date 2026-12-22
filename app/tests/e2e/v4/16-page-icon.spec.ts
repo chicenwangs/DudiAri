@@ -326,8 +326,14 @@ test('C1 C7 a view-only page shows the icon but no entry or picker, and their ic
 		await owner.p.goto(`/pages/${id}`);
 		await expect(owner.p.getByRole('img', { name: 'Page icon' })).toHaveText('📄'); // still displays
 		await expect(owner.p.getByRole('button', { name: /Add icon|Page icon/ })).toHaveCount(0); // no entry
-		await owner.p.locator('.pagev .bar').getByRole('button', { name: 'Page menu' }).click();
-		await expect(owner.p.getByRole('menuitem', { name: 'Copy link' })).toBeVisible();
+		// a click before the page is alive does nothing
+		await expect(async () => {
+			await owner.p
+				.locator('.pagev .bar')
+				.getByRole('button', { name: 'Page menu', expanded: false })
+				.click({ timeout: 1000 });
+			await expect(owner.p.getByRole('menuitem', { name: 'Copy link' })).toBeVisible({ timeout: 1000 });
+		}).toPass();
 		await expect(owner.p.getByRole('menuitem', { name: 'Add icon' })).toHaveCount(0);
 		await expect(owner.p.getByRole('dialog', { name: 'Icon' })).toHaveCount(0); // no picker
 		const denied = await api(owner.p, 'PATCH', `/api/pages/${id}`, { icon: '🔥' });

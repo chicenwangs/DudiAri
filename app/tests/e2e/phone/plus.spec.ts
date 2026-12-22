@@ -73,6 +73,14 @@ test('Keep: + makes a note; no second New note button', async () => {
 });
 
 test('Pages: + makes a page and opens it; no second New page button', async () => {
+	// with no pages at all the welcome card has its own button
+	await page.evaluate(() =>
+		fetch('/api/pages', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ title: 'plus probe' }),
+		}),
+	);
 	await page.goto('/pages');
 	await expect(page.getByRole('button', { name: 'New page', exact: true })).toHaveCount(1); // the bar's +
 	await plus().click();
