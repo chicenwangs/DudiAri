@@ -8,6 +8,7 @@ import { ApiFail, bad, notFound } from '../http';
 import * as attachments from '../attachments';
 import * as fts from '../search';
 import { nowUtcIso } from '$lib/time';
+import type { Target } from '../undo';
 
 export const MAX_DEPTH = 4; // D-10
 export const TRASH_DAYS = 30; // D-17
@@ -376,3 +377,47 @@ export function purgeTrash(now: number = Date.now()): void {
 		db().prepare(`DELETE FROM keep_notes WHERE id = ?`).run(r.id);
 	}
 } // prettier-ignore
+
+// ---------- the rows an action touches, for the undo list ----------
+const targets = (t: Target['t'], sql: string, arg: string, cols?: string[]): Target[] =>
+	(db().prepare(sql).all(arg) as { id: string }[]).map((r) => ({ t, id: r.id, ...(cols && { cols }) }));
+
+export const exists = (ownerId: string, id: string): boolean =>
+	!!db().prepare(`SELECT 1 FROM keep_notes WHERE id = ? AND owner_id = ?`).get(id, ownerId);
+
+/** a note and everything that is part of it */
+export const noteRows = (id: string): Target[] => [
+	{ t: 'keep_notes', id },
+	...targets('keep_checklist_items', `SELECT id FROM keep_checklist_items WHERE note_id = ? ORDER BY position`, id), // prettier-ignore
+	...targets('keep_note_labels', `SELECT note_id || ':' || label_id AS id FROM keep_note_labels WHERE note_id = ?`, id), // prettier-ignore
+	...targets('keep_note_binders', `SELECT note_id || ':' || binder_id AS id FROM keep_note_binders WHERE note_id = ?`, id), // prettier-ignore
+	...targets('attachment_refs', `SELECT id FROM attachment_refs WHERE source_type = 'keep_note' AND source_id = ?`, id), // prettier-ignore
+];
+export const labelLinks = (id: string) =>
+	targets('keep_note_labels', `SELECT note_id || ':' || label_id AS id FROM keep_note_labels WHERE label_id = ?`, id); // prettier-ignore
+export const binderLinks = (id: string) =>
+	targets('keep_note_binders', `SELECT note_id || ':' || binder_id AS id FROM keep_note_binders WHERE binder_id = ?`, id); // prettier-ignore
+export const binderOrder = (ownerId: string) =>
+	targets('keep_binders', `SELECT id FROM keep_binders WHERE owner_id = ?`, ownerId, ['position']);
+
+/** what a save changes apart from the text (the editor sends every field on every save); [] = typing only */
+export function flagTargets(ownerId: string, id: string, p: NoteInput): Target[] {
+	const cur = get(ownerId, id);
+	const cols = [
+		p.color !== undefined && p.color !== cur.color && 'color',
+		((p.pinned !== undefined && p.pinned !== cur.pinned) || (cur.pinned && (p.archived || p.trashed))) && 'pinned', // prettier-ignore
+		p.archived !== undefined && p.archived !== cur.archived && 'archived_at',
+		p.trashed !== undefined && p.trashed !== cur.trashed && 'deleted_at',
+	].filter((c): c is string => !!c);
+	const changed = (t: Target['t'], had: string[], next: string[] | undefined): Target[] =>
+		next
+			? [...had.filter((x) => !next.includes(x)), ...new Set(next.filter((x) => !had.includes(x)))].map(
+					(x) => ({ t, id: `${id}:${x}` }),
+				)
+			: [];
+	return [
+		...(cols.length ? [{ t: 'keep_notes' as const, id, cols }] : []),
+		...changed('keep_note_labels', cur.labels, p.labels),
+		...changed('keep_note_binders', cur.binders, p.binders),
+	];
+}

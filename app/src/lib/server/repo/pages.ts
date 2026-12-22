@@ -716,3 +716,44 @@ export function setPins(userId: string, ids: string[]): void {
 		[...new Set(ids)].forEach((id, i) => db().prepare(`INSERT INTO page_shortcuts (user_id, page_id, slot, created_at) VALUES (?, ?, ?, ?)`).run(userId, id, i, now)); // prettier-ignore
 	});
 }
+
+// ---------- the rows an action touches, for the undo list ----------
+const pageTargets = (ids: string[]): Target[] => ids.map((id) => ({ t: 'pages', id }));
+const found = (t: Target['t'], sql: string, ...args: string[]): Target[] =>
+	(
+		db()
+			.prepare(sql)
+			.all(...args) as { id: string }[]
+	).map((r) => ({ t, id: r.id }));
+
+/** a page just made: the row and its file refs (blocks and links go with the row) */
+export const createdTargets = (id: string): Target[] => [
+	...pageTargets([id]),
+	...found('attachment_refs', `SELECT id FROM attachment_refs WHERE source_id = ? AND source_type IN ('page_block', 'page_cover')`, id), // prettier-ignore
+];
+
+/** a database of its own, or a database block in its text */
+export const hasDatabase = (id: string): boolean =>
+	!!db().prepare(`SELECT 1 FROM page_databases WHERE page_id = ? UNION ALL SELECT 1 FROM page_blocks WHERE page_id = ? AND content_json LIKE '%"type":"database"%'`).get(id, id); // prettier-ignore
+
+export const pinTargets = (userId: string): Target[] =>
+	found('page_shortcuts', `SELECT user_id || ':' || page_id AS id FROM page_shortcuts WHERE user_id = ?`, userId); // prettier-ignore
+
+/** Trash: page + subpages, their header pins and to-do reminders (both end with the page) */
+export function trashTargets(ownerId: string, id: string): Target[] {
+	own(ownerId, id);
+	const ids = subtree(ownerId, id);
+	return [
+		...pageTargets(ids),
+		...pinTargets(ownerId).filter((x) => ids.includes(x.id.split(':')[1] as string)),
+		...ids.flatMap((p) => found('reminders', `SELECT id FROM reminders WHERE source_type = 'page_todo' AND source_id LIKE ? || ':%'`, p)), // prettier-ignore
+	];
+}
+export const trashedTargets = (ownerId: string, batch: string): Target[] =>
+	found('pages', `SELECT id FROM pages WHERE owner_id = ? AND deleted_batch = ?`, ownerId, batch);
+export const archivedTargets = (ownerId: string, id: string): Target[] => {
+	const batch = own(ownerId, id).archived_batch;
+	return batch
+		? found('pages', `SELECT id FROM pages WHERE owner_id = ? AND archived_batch = ? AND deleted_at IS NULL`, ownerId, batch) // prettier-ignore
+		: [];
+};

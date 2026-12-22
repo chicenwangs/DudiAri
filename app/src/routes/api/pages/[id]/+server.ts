@@ -1,4 +1,5 @@
 // GET page + doc · PATCH {title?, icon?, doc?, revision?} · DELETE = Trash (page + subpages, 30 d, restorable)
+import { retireCreated } from '$lib/server/undo';
 import { json } from '@sveltejs/kit';
 import { api, body, me } from '$lib/server/http';
 import * as pages from '$lib/server/repo/pages';
@@ -61,4 +62,17 @@ export const PATCH = api(async (e) => {
 	if (p.title !== undefined) syncTitleFromPage(page.id, p.title); // record page: the title value follows
 	return json({ page, ...(undo ? { undo } : {}), ...(todoCancelled ? { todoCancelled } : {}) });
 });
-export const DELETE = api((e) => json(pages.trash(me(e).id, e.params.id ?? '')));
+export const DELETE = api((e) => {
+	const u = me(e);
+	const id = e.params.id ?? '';
+	// x-no-undo: a message's own Undo of a new page or copy (D-V4-23), never a Ctrl+Z step
+	if (e.request.headers.get('x-no-undo') === '1') {
+		const out = pages.trash(u.id, id);
+		retireCreated(u.id, 'pages', id);
+		return json(out);
+	}
+	const targets = pages.trashTargets(u.id, id);
+	const title = pages.get(u.id, id, false).title || 'Untitled';
+	const r = undoable(u.id, `Delete "${title}"`, targets, () => ({ result: pages.trash(u.id, id) }));
+	return json({ ...r.result, undo: r.undo });
+});

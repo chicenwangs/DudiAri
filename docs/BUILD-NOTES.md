@@ -3,6 +3,16 @@
 Caveman doc. Was P1-NOTES.md (renamed in v2 P1). Wins over REQUIREMENTS + TECHNICAL where they differ. History is in git log.
 Newest first. Latest release = v4.1.0 (2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
 
+## Next release (4.1.1): every change can be undone (PR 874, no migration)
+
+- Every route and form action that changes data has an undo entry or a written reason (`tests/unit/undo-coverage.test.ts`; a new route with neither fails it).
+- New entries: Keep labels, binders, notes (colour/pin/label/binder changes, not typing), pages (create, Trash, restore), header pins, types, reminders (add, remove, done, snooze, tomorrow), planner Trash restore.
+- `POST /api/keep/notes/bulk`: select mode is one entry, all or nothing.
+- Undoing a create is refused (409) once something hangs on the row (subpages, shares, a database, a label or type in use).
+- Message Undo of a new page or copy sends `DELETE /api/pages/[id]?noUndo=1` (no Ctrl+Z step).
+- Block menu (desktop): Move up / Move down, Delete last; a deleted block shows a message with Undo.
+- No entry yet: database routes and templates with a database (PR 880). No redo.
+
 ## v4.1.0 (2026-12-11, reliability, offline, phone polish & hardening release, no migration)
 
 - **Keep & offline notes (#547, #615, #616, #617, #618, #629):** offline-created notes appear immediately on `/keep` with a `Waiting to sync` tag, can be reopened/edited or deleted offline (with Undo), and grey out server-only actions (Share, Duplicate, Archive) while unsynced; refused 4xx offline conflict copies and refused new offline notes stay on the device marked `Couldn't sync` (without auto-retrying) so text is never lost, with matching disabled action labels and error toast; checklist item delete offers Undo and the unfocused right side no longer triggers an invisible delete button; phone checklist layout reclaims width at 320 px and long unbroken words wrap without horizontal scroll; landscape toasts stay clear of the Keep Speak button and bottom bars.

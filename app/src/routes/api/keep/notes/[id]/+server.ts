@@ -60,7 +60,14 @@ export const PATCH = api(async (e) => {
 		note = r.result;
 		undo = r.undo;
 	} else {
-		note = keep.update(owner, id, owner === u.id ? p : { title: p.title, body: p.body, type: p.type, items: p.items, revision: p.revision, editedAt: p.editedAt }); // prettier-ignore
+		const save = () => keep.update(owner, id, owner === u.id ? p : { title: p.title, body: p.body, type: p.type, items: p.items, revision: p.revision, editedAt: p.editedAt }); // prettier-ignore
+		// colour, pin, labels, binders: an entry only for what really changes; typing makes none
+		const changed = !retireId && owner === u.id ? keep.flagTargets(owner, id, p) : [];
+		if (changed.length) {
+			const r = undoable(u.id, 'Change note', changed, () => ({ result: save() }));
+			note = r.result;
+			undo = r.undo;
+		} else note = save();
 		if (retireId && owner === u.id) retire(u.id, retireId);
 	}
 	recalcOwner(owner);

@@ -55,3 +55,5 @@ export const get = <T>(p: string) => apiFetch<T>('GET', p);
 export const post = <T>(p: string, b: unknown = {}) => apiFetch<T>('POST', p, b);
 export const patch = <T>(p: string, b: unknown) => apiFetch<T>('PATCH', p, b);
 export const del = <T>(p: string, b?: unknown) => apiFetch<T>('DELETE', p, b);
+/** for a message's own Undo of a new page or copy: DELETE without a Ctrl+Z step (D-V4-23) */
+export const NO_UNDO = { 'x-no-undo': '1' };

@@ -168,13 +168,21 @@
 	let selecting = $state(false);
 	let picked = $state<string[]>([]);
 	async function bulk(p: Record<string, unknown>, msg: string) {
-		const ids = [...picked];
+		// a note still waiting to sync is not on the server yet
+		const ids = picked.filter((id) => !notes.find((n) => n.id === id)?._queuedKey);
 		try {
-			for (const id of ids) await patch(`/api/keep/notes/${id}`, p);
+			const refs: UndoRef[] = [];
+			for (let i = 0; i < ids.length; i += 200)
+				refs.push((await post<{ undo: UndoRef }>('/api/keep/notes/bulk', { ids: ids.slice(i, i + 200), ...p })).undo); // prettier-ignore
 			picked = [];
 			selecting = false;
 			await refresh();
-			showToast(`${msg} ${ids.length}`);
+			showToast(`${msg} ${ids.length}`, {
+				undo: async () => {
+					for (const u of refs.reverse()) await undoLast(u.id);
+					await refresh();
+				},
+			});
 		} catch (e) {
 			showError(e);
 			await refresh();
@@ -290,13 +298,18 @@
 		const v = await askText(`Rename (empty = delete; notes are kept)`, { value: name, ok: 'Save' });
 		if (v === null) return;
 		try {
+			let undo: UndoRef | undefined;
 			if (v.trim()) await patch(`/api/keep/${kind}/${id}`, { name: v });
 			else if (await askConfirm(`Delete "${name}"? Notes stay.`, { ok: 'Delete', danger: true })) {
-				await del(`/api/keep/${kind}/${id}`);
+				undo = (await del<{ undo: UndoRef }>(`/api/keep/${kind}/${id}`)).undo;
 				if (kind === 'binders' && data.binder === id) go({ binder: null });
 				else if (kind === 'labels') go({ label: data.labelFilter.filter((x: string) => x !== id) });
 			}
 			await refresh();
+			if (undo)
+				showToast(`Deleted ${kind === 'binders' ? 'binder' : 'label'} "${name}"`, {
+					undo: async () => void ((await undoLast(undo.id)) && (await refresh())),
+				});
 		} catch (e) {
 			showError(e);
 		}

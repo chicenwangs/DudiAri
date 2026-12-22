@@ -3,10 +3,11 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { ApiError, del, get, post } from '$lib/client/api';
-	import { showError } from '$lib/client/toast.svelte';
+	import { showError, showToast } from '$lib/client/toast.svelte';
+	import { undoLast } from '$lib/client/undo.svelte';
 	import { OFFSET_LABEL, OFFSETS } from '$lib/remind';
 	import { addDays } from '$lib/time';
-	import type { ReminderDTO } from '$lib/types';
+	import type { ReminderDTO, UndoRef } from '$lib/types';
 
 	let {
 		source,
@@ -39,21 +40,31 @@
 	async function add(body: Record<string, string>) {
 		err = '';
 		try {
-			await post('/api/reminders', { source, sourceId, ...body });
+			const r = await post<{ undo: UndoRef }>('/api/reminders', { source, sourceId, ...body });
 			at = '';
 			await load();
 			onchange?.(list);
+			offerUndo('Reminder added', r.undo);
 		} catch (e) {
 			// offline has no server message: the usual toast; a refused reminder keeps its inline reason
 			if (e instanceof ApiError && e.status === 0) showError(e);
 			else err = e instanceof Error ? e.message : 'Could not add the reminder.';
 		}
 	}
+	const offerUndo = (msg: string, u: UndoRef) =>
+		showToast(msg, {
+			undo: async () => {
+				if (!(await undoLast(u.id))) return;
+				await load();
+				onchange?.(list);
+			},
+		});
 	async function remove(id: string) {
 		try {
-			await del(`/api/reminders/${id}`);
+			const r = await del<{ undo: UndoRef }>(`/api/reminders/${id}`);
 			await load();
 			onchange?.(list);
+			offerUndo('Reminder removed', r.undo);
 		} catch (e) {
 			showError(e);
 		}

@@ -825,6 +825,16 @@ export function restore(meId: string, batch: string): number {
 	return n;
 }
 
+/** the rows restore() brings back, for the undo list */
+export function restoreTargets(meId: string, batch: string): { t: 'items' | 'blocks'; id: string }[] {
+	const cals = myCalendarIds(meId);
+	const q = cals.map(() => '?').join(',');
+	return (['items', 'blocks'] as const).flatMap(
+		(t) =>
+		(handle().sqlite.prepare(`SELECT id FROM ${t} WHERE deleted_batch = ? AND calendar_id IN (${q})`).all(batch, ...cals) as { id: string }[]).map((r) => ({ t, id: r.id })), // prettier-ignore
+	);
+}
+
 export function trash(meId: string) {
 	const cals = myCalendarIds(meId);
 	if (!cals.length) return [];

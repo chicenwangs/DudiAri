@@ -8,7 +8,16 @@ import { undoable, type Target } from '$lib/server/undo';
 
 export const PATCH = api(async (e) => {
 	const u = me(e);
-	return json({ type: itemTypes.patch(u.id, e.params.id ?? '', await body(e, itemTypes.patchSchema)) });
+	const id = e.params.id ?? '';
+	const p = await body(e, itemTypes.patchSchema);
+	// the Month calendar switch is its own way back (card 10 C10): no entry
+	if (Object.keys(p).join() === 'onCalendar') return json({ type: itemTypes.patch(u.id, id, p) });
+	// a new default also un-defaults another type: all of mine go in the entry then
+	const targets = p.isDefault
+		? itemTypes.list(u.id).map((t) => ({ t: 'item_types' as const, id: t.id }))
+		: [{ t: 'item_types' as const, id }];
+	const r = undoable(u.id, 'Change type', targets, () => ({ result: itemTypes.patch(u.id, id, p) }));
+	return json({ type: r.result, undo: r.undo });
 });
 
 export const DELETE = api(async (e) => {
