@@ -43,7 +43,7 @@
 	const opts = $derived(uniqueOptions(prop.config.options));
 	const picked = $derived(Array.isArray(value) ? (value as string[]) : []);
 	const shownPicked = $derived(pendingPicked ?? picked);
-	const stalePicked = $derived(shownPicked.filter((id) => !opts.some((o) => o.id === id)));
+	const stalePicked = $derived([...new Set(shownPicked.filter((id) => !opts.some((o) => o.id === id)))]);
 	const staleSelect = $derived(
 		prop.type === 'select' && value != null && !opts.some((o) => o.id === value) ? String(value) : null,
 	);

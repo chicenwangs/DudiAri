@@ -711,7 +711,7 @@ test('#764 failed view toggle while offline reverts instead of staying stuck unc
 
 	await page.context().setOffline(true);
 	try {
-		await notes.uncheck();
+		await notes.click();
 		await expect(notes).toBeChecked();
 	} finally {
 		await page.context().setOffline(false);

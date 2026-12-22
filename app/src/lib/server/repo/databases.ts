@@ -193,7 +193,7 @@ export function get(
 // ---------- schema: properties ----------
 const zOption = z
 	.object({
-		id: z.string().max(40),
+		id: z.string().min(1).max(40),
 		label: z.string().trim().min(1).max(100),
 		color: z.string().regex(/^[a-z0-9-]{1,20}$/, 'bad colour'),
 	})

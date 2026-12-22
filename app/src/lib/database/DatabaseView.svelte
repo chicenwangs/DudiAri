@@ -10,6 +10,7 @@
 	import { goto } from '$app/navigation';
 	import { del, get, patch, post, ApiError, isNoReply, NO_REPLY } from '$lib/client/api';
 	import { backCloses } from '$lib/client/layers';
+	import { PHONE_MQ } from '$lib/client/phone';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
 	import BottomSheet from '$lib/components/BottomSheet.svelte';
@@ -141,7 +142,7 @@
 	onMount(() => {
 		const set = () => (online = navigator.onLine);
 		set();
-		const mq = matchMedia('(max-width: 700px), (pointer: coarse) and (max-height: 500px)');
+		const mq = matchMedia(PHONE_MQ);
 		const setNarrow = () => (narrow = mq.matches);
 		setNarrow();
 		mq.addEventListener('change', setNarrow);
@@ -227,6 +228,8 @@
 				}
 			} catch (e) {
 				showError(e);
+				const t = d?.views.find((v) => v.id === viewId);
+				if (queue.length === 1 && t) t.config = { ...confirmed };
 			} finally {
 				queue.shift();
 				saveCount--;
@@ -372,10 +375,18 @@
 	}
 	const retype = (p: DbProp, type: PropType) =>
 		confirmed((confirm) => patch(`/api/database-properties/${p.id}`, { type, confirm }));
-	function setOptions(p: DbProp, text: string) {
+	function setOptions(p: DbProp, text: string, input?: HTMLInputElement) {
 		const options = reconcileOptions(p.config.options ?? [], text, () => uid().slice(0, 8));
 		optDraft[p.id] = undefined;
-		void confirmed((confirm) => patch(`/api/database-properties/${p.id}`, { config: { options }, confirm })).then((ok) => ok && showToast('Saved')); // prettier-ignore
+		void confirmed((confirm) =>
+			patch(`/api/database-properties/${p.id}`, { config: { options }, confirm }),
+		).then((ok) => {
+			if (ok) showToast('Saved');
+			else if (input && document.contains(input))
+				input.value = uniqueOptions(p.config.options)
+					.map((o) => o.label)
+					.join(', ');
+		});
 	}
 	/** chips under the choices box: what the typed text will become (existing colours kept, duplicates dropped) */
 	const previewOpts = (p: DbProp) => {
@@ -388,7 +399,11 @@
 	}
 	function placeMenu() {
 		if (!openPropAnchor || narrow) return;
-		const r = openPropAnchor.getBoundingClientRect();
+		const live = document.contains(openPropAnchor)
+			? openPropAnchor
+			: document.querySelector<HTMLElement>('.tools button');
+		if (!live) return;
+		const r = live.getBoundingClientRect();
 		const vw = window.innerWidth;
 		const vh = window.innerHeight;
 		const mw = menuEl?.offsetWidth || 240;
@@ -400,6 +415,7 @@
 			if (r.top - 4 - wantH >= 8) top = r.top - 4 - wantH;
 			else top = Math.max(8, vh - wantH - 8);
 		}
+		top = Math.max(8, top);
 		const left = Math.max(8, Math.min(r.left, vw - mw - 8));
 		menuPos = { left, top, maxHeight };
 	}
@@ -514,7 +530,10 @@
 			});
 		});
 	}
-	const toggle = (p: typeof panel) => (panel = panel === p ? null : p);
+	const toggle = (p: typeof panel) => {
+		if (panel !== p) closePropMenu();
+		panel = panel === p ? null : p;
+	};
 </script>
 
 <svelte:window
@@ -558,7 +577,7 @@
 					.join(', ')}
 				placeholder="Light, Moderate, Heavy"
 				oninput={(e) => (optDraft[p.id] = e.currentTarget.value)}
-				onchange={(e) => setOptions(p, e.currentTarget.value)}
+				onchange={(e) => setOptions(p, e.currentTarget.value, e.currentTarget)}
 			/></label
 		>
 		{#if optDraft[p.id] !== undefined}
@@ -832,8 +851,15 @@
 							class="mini editbtn"
 							aria-label="Edit {p.name}"
 							onclick={(e) => {
+								const anchor = narrow
+									? e.currentTarget
+									: ([...document.querySelectorAll<HTMLElement>('button.th')].find(
+											(b) => b.getAttribute('aria-label') === `Column ${p.name}`,
+										) ??
+										document.querySelector<HTMLElement>('.tools button[aria-expanded="true"]') ??
+										e.currentTarget);
 								panel = null;
-								void openColMenu(p.id, e.currentTarget);
+								void openColMenu(p.id, anchor);
 							}}>Edit</button
 						>
 						<button
@@ -1604,7 +1630,7 @@
 			display: none;
 		}
 	}
-	@media (max-width: 700px) {
+	@media (max-width: 699px) {
 		/* MDb: one card per record */
 		thead {
 			display: none;
