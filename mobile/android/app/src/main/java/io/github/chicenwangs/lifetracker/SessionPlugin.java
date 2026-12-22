@@ -18,6 +18,7 @@ public class SessionPlugin extends Plugin {
         Reminders.schedule(c, new JSONArray(), null); // cancels every alarm set (including the digest)
         NotificationManagerCompat.from(c).cancelAll();
         c.getSharedPreferences(Native.PREFS, 0).edit().remove("sync").remove("remQueue").putBoolean("signedOut", true).apply();
+        OfflineStorePlugin.wipe(c);
         Widgets.updateAll(c);
     }
 

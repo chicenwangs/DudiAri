@@ -26,6 +26,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(HapticsPlugin.class);
         registerPlugin(ThemeBarsPlugin.class);
         registerPlugin(SessionPlugin.class);
+        registerPlugin(OfflineStorePlugin.class);
         registerPlugin(Speech.class);
         super.onCreate(state);
         String themeCookie = CookieManager.getInstance().getCookie(Native.base(this));

@@ -9,20 +9,20 @@
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { apiFetch, del, patch, post } from '$lib/client/api';
-	import { queuedNewNotes, type Op } from '$lib/client/offline';
+	import { queuedNotes, type Op } from '$lib/client/offline';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
 	import KeepNote from '$lib/components/KeepNote.svelte';
 	import type { ChecklistItem, NoteDTO, UndoRef } from '$lib/types';
 
 	let { data } = $props();
-	type DisplayNote = NoteDTO & { _queuedKey?: string; _queuedFailed?: boolean };
+	type DisplayNote = NoteDTO & { _queuedKey?: string; _queuedFailed?: boolean; _queuedExisting?: boolean };
 	let queuedOps = $state<Op[]>([]);
 	function opToNote(op: Op): DisplayNote {
 		const p = op.payload as Partial<NoteDTO> & { items?: ChecklistItem[] };
 		const now = op.editedAt ?? new Date().toISOString();
 		return {
-			id: (p.id as string) || op.key,
+			id: (p.id as string) || op.noteId || op.key,
 			type: p.type === 'checklist' ? 'checklist' : 'text',
 			title: p.title ?? '',
 			body: p.body ?? '',
@@ -30,7 +30,7 @@
 			pinned: !!p.pinned,
 			archived: false,
 			trashed: false,
-			revision: 0,
+			revision: op.revision ?? 0,
 			createdAt: now,
 			updatedAt: now,
 			items: Array.isArray(p.items) ? p.items : [],
@@ -39,13 +39,40 @@
 			images: [],
 			_queuedKey: op.key,
 			_queuedFailed: !!op.failed,
+			_queuedExisting: op.noteId !== null,
+		};
+	}
+	function mergeQueued(n: DisplayNote, op: Op): DisplayNote {
+		const p = op.payload as Partial<NoteDTO> & { items?: ChecklistItem[] };
+		return {
+			...n,
+			...(p.type !== undefined ? { type: p.type === 'checklist' ? 'checklist' : 'text' } : {}),
+			...(p.title !== undefined ? { title: p.title } : {}),
+			...(p.body !== undefined ? { body: p.body } : {}),
+			...(p.color !== undefined ? { color: (p.color as NoteDTO['color']) ?? null } : {}),
+			...(p.pinned !== undefined ? { pinned: !!p.pinned } : {}),
+			...(Array.isArray(p.items) ? { items: p.items } : {}),
+			...(Array.isArray(p.labels) ? { labels: p.labels } : {}),
+			...(Array.isArray(p.binders) ? { binders: p.binders } : {}),
+			_queuedKey: op.key,
+			_queuedFailed: !!op.failed,
+			_queuedExisting: true,
 		};
 	}
 	const notes = $derived.by((): DisplayNote[] => {
-		const server = data.notes as DisplayNote[];
+		const byId = new Map(queuedOps.filter((o) => o.noteId).map((o) => [o.noteId as string, o]));
+		// #818: overlay pending offline edits onto cached server notes across every scope (incl. shared)
+		const server = (data.notes as DisplayNote[]).map((n) => {
+			const op = byId.get(n.id);
+			return op ? mergeQueued(n, op) : n;
+		});
 		if (data.scope !== 'active' || data.q || data.labelFilter.length || data.binder) return server;
 		const ids = new Set(server.map((n) => n.id));
-		const pending = queuedOps.map(opToNote).filter((n) => !ids.has(n.id));
+		// #664: include queued new notes AND any failed existing-note ops whose server note is gone (trashed/unshared)
+		const pending = queuedOps
+			.filter((o) => o.noteId === null || (o.failed && !ids.has(o.noteId)))
+			.map(opToNote)
+			.filter((n) => !ids.has(n.id));
 		return [...pending, ...server];
 	});
 	const pinned = $derived(notes.filter((n) => n.pinned));
@@ -140,7 +167,7 @@
 			seed = undefined;
 			if (refreshing()) setTimeout(() => void invalidateAll());
 		};
-		const syncQueued = () => (queuedOps = queuedNewNotes());
+		const syncQueued = () => (queuedOps = queuedNotes());
 		syncQueued();
 		addEventListener('popstate', pop);
 		addEventListener('lt:queue', syncQueued);
@@ -571,6 +598,7 @@
 			note={open === 'new' ? null : open}
 			seed={open === 'new' ? seed : undefined}
 			queuedKey={open !== 'new' ? open._queuedKey : undefined}
+			queuedExisting={open !== 'new' ? open._queuedExisting : undefined}
 			labels={data.labels}
 			binders={data.binders}
 			colors={data.colors}
