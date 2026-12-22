@@ -286,11 +286,12 @@ test('#803: failed Markdown export shows an error toast and never downloads stal
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({ title: t }),
 		});
-		const p = ((await r.json()) as { page: { id: string } }).page;
+		const p = ((await r.json()) as { page: { id: string; revision: number } }).page;
 		await fetch(`/api/pages/${p.id}`, {
 			method: 'PATCH',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({
+				revision: p.revision,
 				doc: {
 					type: 'doc',
 					content: [{ type: 'paragraph', content: [{ type: 'text', text: 'FIRST VERSION' }] }],
@@ -314,10 +315,12 @@ test('#803: failed Markdown export shows an error toast and never downloads stal
 
 	// update page to SECOND VERSION
 	await page.evaluate(async (id) => {
+		const cur = (await (await fetch(`/api/pages/${id}`)).json()) as { page: { revision: number } };
 		await fetch(`/api/pages/${id}`, {
 			method: 'PATCH',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({
+				revision: cur.page.revision,
 				doc: {
 					type: 'doc',
 					content: [{ type: 'paragraph', content: [{ type: 'text', text: 'SECOND VERSION' }] }],

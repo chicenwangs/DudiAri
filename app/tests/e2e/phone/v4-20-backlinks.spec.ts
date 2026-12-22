@@ -28,6 +28,7 @@ async function linkPage(from: string, to: string, text: string) {
 				method: 'PATCH',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({
+					revision: 1,
 					doc: {
 						type: 'doc',
 						content: [

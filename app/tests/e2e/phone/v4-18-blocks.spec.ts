@@ -37,7 +37,7 @@ async function mkPage(title: string, withDoc = true) {
 				await fetch(`/api/pages/${pg.id}`, {
 					method: 'PATCH',
 					headers: { 'content-type': 'application/json' },
-					body: JSON.stringify({ doc }),
+					body: JSON.stringify({ revision: 1, doc }),
 				});
 			return pg.id;
 		},

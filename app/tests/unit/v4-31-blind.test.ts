@@ -87,8 +87,11 @@ function event(userId: string, id: string, bodyIn?: unknown): RequestEvent {
 		}),
 	} as unknown as RequestEvent;
 }
-const patch = async (userId: string, id: string, bodyIn: unknown) => {
-	const res = await pagePatch(event(userId, id, bodyIn));
+/** the page's true revision: the route refuses a save without one */
+const revisionOf = (id: string) =>
+	(handle().sqlite.prepare('SELECT revision FROM pages WHERE id = ?').get(id) as { revision: number } | undefined)?.revision; // prettier-ignore
+const patch = async (userId: string, id: string, bodyIn: object) => {
+	const res = await pagePatch(event(userId, id, { revision: revisionOf(id), ...bodyIn }));
 	return { status: res.status, json: (await res.json()) as Record<string, unknown> };
 };
 

@@ -43,16 +43,20 @@
 	} from './extensions.svelte';
 	import { TURN_KINDS, extendSelection, selectRange, toggleBlock, type TurnKind } from './block-select';
 	import { todoSourceId } from '$lib/block-ids';
+	import type { SaveLine } from '$lib/client/page-saves';
 	import type { PageDTO, ReminderDTO, UndoRef } from '$lib/types';
 
 	let {
 		page,
+		line,
 		onsaved,
 		onstate,
 		todoReminders = {},
 		tz = 'Asia/Kuala_Lumpur',
 	}: {
 		page: PageDTO;
+		/** the page's save line: every PATCH of this page goes through it */
+		line: SaveLine;
 		onsaved?: (p: PageDTO) => void;
 		onstate?: (s: 'saving' | 'saved' | 'failed' | 'conflict') => void;
 		/** card 30: open page_todo reminders keyed by to-do node id, from the page load (owner only) */
@@ -62,7 +66,9 @@
 
 	let el: HTMLDivElement | undefined = $state();
 	let editor: Editor | null = $state.raw(null);
-	let revision = 0;
+	// this editor's page only: during teardown the prop may already belong to the next page
+	// svelte-ignore state_referenced_locally
+	const saves = line;
 	let timer: ReturnType<typeof setTimeout> | null = null;
 	let pending = false;
 	let inTable = $state(false);
@@ -695,74 +701,40 @@
 		timer = setTimeout(flush, 600);
 	}
 	let inflight: Promise<void> | null = null;
-	let lostDocJson: string | null = null;
 	/** true = nothing was pending or the save went through; false = the text is still here and unsaved */
 	export async function flush(): Promise<boolean> {
 		if (timer) clearTimeout(timer);
 		timer = null;
-		if (inflight) await inflight;
+		while (inflight) await inflight; // another waiter may have started a newer save
 		if (!pending || !editor) return true;
 		pending = false;
-		const doc = editor.getJSON();
-		const docJson = JSON.stringify(doc);
+		const doc = editor.getJSON() as PageDTO['doc'];
 		let ok = true;
 		inflight = (async () => {
-			try {
-				const r = await patch<{ page: PageDTO; undo?: UndoRef; todoCancelled?: string[] }>(
-					`/api/pages/${page.id}`,
-					{ doc, revision },
-				);
-				revision = r.page.revision;
-				lostDocJson = null;
-				if (r.todoCancelled?.length) settleTodos(r.todoCancelled, r.undo);
-				onstate?.(pending ? 'saving' : 'saved');
-				onsaved?.(r.page);
-			} catch (e) {
-				const conflict = (e as { status?: number }).status === 409;
-				// #594: a lost reply may have committed on the server; verify before reporting a conflict
-				if (conflict) {
-					try {
-						const cur = await get<{ page: PageDTO }>(`/api/pages/${page.id}`);
-						const serverJson = JSON.stringify(cur.page.doc);
-						if (serverJson === docJson) {
-							revision = cur.page.revision;
-							lostDocJson = null;
-							onstate?.(pending ? 'saving' : 'saved');
-							onsaved?.(cur.page);
-							return;
-						}
-						if (lostDocJson && serverJson === lostDocJson) {
-							revision = cur.page.revision;
-							lostDocJson = null;
-							const r2 = await patch<{ page: PageDTO; undo?: UndoRef; todoCancelled?: string[] }>(
-								`/api/pages/${page.id}`,
-								{ doc, revision },
-							);
-							revision = r2.page.revision;
-							if (r2.todoCancelled?.length) settleTodos(r2.todoCancelled, r2.undo);
-							onstate?.(pending ? 'saving' : 'saved');
-							onsaved?.(r2.page);
-							return;
-						}
-					} catch {
-						/* fall through to conflict */
-					}
-				} else {
-					lostDocJson = docJson;
-				}
-				ok = false;
-				pending = true; // text stays here; next change or Retry tries again
-				onstate?.(conflict ? 'conflict' : 'failed');
-				showError(e);
-			} finally {
-				inflight = null;
-			}
+			ok = await write(doc);
+			inflight = null;
 		})();
 		await inflight;
 		return ok;
 	}
-	export const getRevision = () => revision;
-	export const setRevision = (r: number) => (revision = r);
+	async function write(doc: PageDTO['doc']): Promise<boolean> {
+		// a destroyed editor must not mark the next page
+		const report = (s: 'saving' | 'saved' | 'failed' | 'conflict') => editor && onstate?.(s);
+		try {
+			const r = await saves.save({ doc });
+			if (r.todoCancelled?.length) settleTodos(r.todoCancelled, r.undo);
+			report(pending ? 'saving' : 'saved');
+			onsaved?.(r.page);
+			return true;
+		} catch (e) {
+			pending = true; // text stays here; next change or Retry tries again
+			report((e as { status?: number }).status === 409 ? 'conflict' : 'failed');
+			showError(e);
+			return false;
+		}
+	}
+	/** trashed, or left on purpose: do not send what could not be saved */
+	export const discard = () => (pending = false);
 	export const retry = () => ((pending = true), flush());
 	export const dirty = () => pending || !!inflight;
 	/** #545: the title's Enter / Down moves into the editor */
@@ -777,7 +749,6 @@
 		}
 	}
 	onMount(() => {
-		revision = page.revision;
 		const ed = new Editor({
 			element: el,
 			extensions: [
@@ -886,7 +857,8 @@
 			wrap?.removeEventListener('drop', dragDrop, true);
 			wrap?.removeEventListener('dragleave', dragLeave);
 			phoneMq.removeEventListener('change', onPhoneMq);
-			if (pending) void flush();
+			// queues behind a save that is still running
+			if (pending) void write(ed.getJSON() as PageDTO['doc']);
 			ed.destroy();
 			editor = null;
 		};

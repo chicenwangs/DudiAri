@@ -315,7 +315,7 @@ test('C8 the TOC lists H1–H3 at 0/16/32 px, updates live and scrolls to the he
 			{ type: 'toc' },
 		],
 	};
-	expect((await api(page, 'PATCH', `/api/pages/${id}`, { doc })).s).toBe(200);
+	expect((await api(page, 'PATCH', `/api/pages/${id}`, { revision: 1, doc })).s).toBe(200);
 	await page.goto(`/pages/${id}`);
 	const toc = page.locator('.toc');
 	await expect(toc).toBeVisible();
@@ -383,7 +383,7 @@ test('C12 all three in one page save and reload with tone, emoji and open intact
 			{ type: 'toc' },
 		],
 	};
-	expect((await api(page, 'PATCH', `/api/pages/${id}`, { doc })).s).toBe(200);
+	expect((await api(page, 'PATCH', `/api/pages/${id}`, { revision: 1, doc })).s).toBe(200);
 	await page.goto(`/pages/${id}`);
 	// all three render, nothing was dropped and nothing shows an unknown-block error
 	await expect(page.locator('.pm .callout')).toHaveCount(1);
@@ -424,7 +424,7 @@ test('C15 a view-only shared page renders all three read-only; the toggle still 
 			{ type: 'toc' },
 		],
 	};
-	expect((await api(page, 'PATCH', `/api/pages/${id}`, { doc })).s).toBe(200);
+	expect((await api(page, 'PATCH', `/api/pages/${id}`, { revision: 1, doc })).s).toBe(200);
 	const owner = await partner(browser, page);
 	try {
 		expect(

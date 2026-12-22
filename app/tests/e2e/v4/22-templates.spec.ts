@@ -47,7 +47,9 @@ async function mkPage(page: Page, title: string, content?: unknown[], parentId: 
 	const id = (r.j as { page: { id: string } }).page.id;
 	made.add(id);
 	if (content) {
-		expect((await api(page, 'PATCH', `/api/pages/${id}`, { doc: { type: 'doc', content } })).s).toBe(200);
+		expect(
+			(await api(page, 'PATCH', `/api/pages/${id}`, { revision: 1, doc: { type: 'doc', content } })).s,
+		).toBe(200);
 	}
 	return id;
 }
@@ -306,13 +308,13 @@ test('C6 editing the template after a copy exists leaves the copy alone; editing
 	const copyId = copy.page.id;
 	made.add(copyId);
 	// edit the template, reload the copy
-	expect((await api(page, 'PATCH', `/api/pages/${id}`, { title: `${name} v2`, doc: { type: 'doc', content: [p('changed template text')] } })).s).toBe(200); // prettier-ignore
+	expect((await api(page, 'PATCH', `/api/pages/${id}`, { revision: ((await api(page, 'GET', `/api/pages/${id}`)).j as { page: { revision: number } }).page.revision, title: `${name} v2`, doc: { type: 'doc', content: [p('changed template text')] } })).s).toBe(200); // prettier-ignore
 	await page.goto(`/pages/${copyId}`);
 	await expect(page.getByLabel('Page title')).toHaveValue(`Untitled ${name}`);
 	await expect(page.getByLabel('Page content')).toContainText('original template text');
 	await expect(page.getByLabel('Page content')).not.toContainText('changed template text');
 	// edit the copy, the template stays as it was
-	expect((await api(page, 'PATCH', `/api/pages/${copyId}`, { title: 'Mine now', doc: { type: 'doc', content: [p('copy only text')] } })).s).toBe(200); // prettier-ignore
+	expect((await api(page, 'PATCH', `/api/pages/${copyId}`, { revision: ((await api(page, 'GET', `/api/pages/${copyId}`)).j as { page: { revision: number } }).page.revision, title: 'Mine now', doc: { type: 'doc', content: [p('copy only text')] } })).s).toBe(200); // prettier-ignore
 	await page.goto(`/pages/${id}`);
 	await expect(page.getByLabel('Page title')).toHaveValue(`${name} v2`);
 	await expect(page.getByLabel('Page content')).toContainText('changed template text');

@@ -55,7 +55,7 @@ async function makePage(title: string, content: unknown[]): Promise<string> {
 	expect(r.status, JSON.stringify(r.json)).toBe(201);
 	const id = (r.json as { page: { id: string } }).page.id;
 	made.push(id);
-	const saved = await api(page, 'PATCH', `/api/pages/${id}`, { doc: { type: 'doc', content } });
+	const saved = await api(page, 'PATCH', `/api/pages/${id}`, { revision: 1, doc: { type: 'doc', content } });
 	expect(saved.status, JSON.stringify(saved.json)).toBe(200);
 	return id;
 }

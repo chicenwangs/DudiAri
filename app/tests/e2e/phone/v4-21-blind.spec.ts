@@ -39,7 +39,7 @@ async function makePage(title: string, icon?: string): Promise<string> {
 	expect(r.status, JSON.stringify(r.json)).toBe(201);
 	const id = (r.json as { page: { id: string } }).page.id;
 	made.push(id);
-	if (icon) expect((await api('PATCH', `/api/pages/${id}`, { icon })).status).toBe(200);
+	if (icon) expect((await api('PATCH', `/api/pages/${id}`, { revision: 1, icon })).status).toBe(200);
 	return id;
 }
 async function linkPage(from: string, to: string) {
@@ -47,7 +47,15 @@ async function linkPage(from: string, to: string) {
 		type: 'doc',
 		content: [{ type: 'paragraph', content: [{ type: 'pageLink', attrs: { pageId: to } }] }],
 	};
-	expect((await api('PATCH', `/api/pages/${from}`, { doc })).status).toBe(200);
+	expect(
+		(
+			await api('PATCH', `/api/pages/${from}`, {
+				revision: ((await api('GET', `/api/pages/${from}`)).json as { page: { revision: number } }).page
+					.revision,
+				doc,
+			})
+		).status,
+	).toBe(200);
 }
 
 const localDialog = () => page.getByRole('dialog', { name: /Links around/ });
