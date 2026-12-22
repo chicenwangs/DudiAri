@@ -426,3 +426,29 @@ describe('#709 a repeat whose end gives no date', () => {
 		expect(parseIcs(file, KL).events).toHaveLength(0);
 	});
 });
+
+describe('#709 #694 an end date of 31 December 9999', () => {
+	const FAR = 'FREQ=DAILY;UNTIL=9999-12-31';
+	it('is a normal end date: created, imported and shown, also over several days', () => {
+		expect(mkItem(MON, FAR).rrule).toBe(FAR);
+		expect(mkBlock(MON, FAR).rrule).toBe(FAR);
+		mkItem(MON, 'FREQ=YEARLY;UNTIL=9999-12-31', { title: 'Trip', endDate: d(2) });
+		expect(items.inRange(cal, d(1), d(2)).map((r) => r.title)).toContain('Trip');
+		const ics = 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:far\r\nDTSTART;VALUE=DATE:20280103\r\nRRULE:FREQ=WEEKLY;UNTIL=99991231\r\nSUMMARY:Far\r\nEND:VEVENT\r\nEND:VCALENDAR'; // prettier-ignore
+		importIcs(usersRepo.safe(usersRepo.byId(me)!), parseIcs(ics, KL), null);
+		expect(items.inRange(cal, d(7), d(8)).map((r) => r.title)).toContain('Far');
+	});
+	it.each(['items', 'blocks'] as const)('stays when the series moves (%s)', (kind) => {
+		for (const [to, scope] of [
+			[d(6), 'all'],
+			[d(4), 'all'],
+			[d(6), 'following'],
+		] as const) {
+			reset();
+			const id = series(kind, MON, FAR);
+			move(kind, id, d(5), to, scope);
+			const until = handle().sqlite.prepare(`SELECT rrule FROM ${kind} ORDER BY created_at DESC, id`).all() as { rrule: string }[]; // prettier-ignore
+			expect(until.map((r) => r.rrule).join(' ')).toMatch(/UNTIL=9999-12-3[01]/);
+		}
+	});
+});
