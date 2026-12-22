@@ -98,6 +98,21 @@ test('#681: long line is split, 501 lines are refused', async ({ page }) => {
 	noErrors();
 });
 
+test('#760: Undo that would pass 500 rows is refused, with a message', async ({ page }) => {
+	await k.checklist(
+		page,
+		Array.from({ length: 500 }, (_, i) => `r${i}`),
+	);
+	await k.rows(page).nth(1).focus();
+	await del(page, 'r1');
+	await add(page);
+	await k.undo(page);
+	await expect(page.locator('.toast')).toContainText('500 rows');
+	await expect(k.rows(page)).toHaveCount(500);
+	await k.saved(page);
+	noErrors();
+});
+
 test('#760: Undo after switching to plain text, and after switching back', async ({ page }) => {
 	const id = await k.checklist(page, ['alpha', 'bravo', 'charlie']);
 	await k.rows(page).nth(1).focus();

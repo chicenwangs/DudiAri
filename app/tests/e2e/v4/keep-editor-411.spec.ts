@@ -195,6 +195,63 @@ test('#681: a 501st row is not added, with a message', async ({ page }) => {
 	noErrors();
 });
 
+test('#760: Undo in plain text that would pass 20,000 letters is refused, with a message', async ({
+	page,
+}) => {
+	const long = [...Array.from({ length: 19 }, () => 'x'.repeat(1000)), 'y'.repeat(900)];
+	const id = await k.checklist(page, [...long, 'z'.repeat(900)]);
+	await k.rows(page).nth(20).focus();
+	await del(page, 'z'.repeat(900));
+	await toggle(page, 'Plain text');
+	await k.saved(page);
+	await k.undo(page);
+	await expect(page.locator('.toast')).toContainText('20,000');
+	await expect(k.editor(page).locator('textarea.body')).toHaveValue(long.join('\n'));
+	await expect(k.state(page)).toHaveText('Saved');
+	expect((await k.api(page, 'GET', `/api/keep/notes/${id}`)).note.body).toBe(long.join('\n'));
+	noErrors();
+});
+
+test('#760: Undo that would pass 500 rows is refused, with a message', async ({ page }) => {
+	await k.checklist(
+		page,
+		Array.from({ length: 500 }, (_, i) => `r${i}`),
+	);
+	await k.rows(page).nth(1).focus();
+	await del(page, 'r1');
+	await add(page);
+	await k.undo(page);
+	await expect(page.locator('.toast')).toContainText('500 rows');
+	await expect(k.rows(page)).toHaveCount(500);
+	// the message still offers Undo: make room, then the row comes back
+	await k.rows(page).last().focus();
+	await page.keyboard.press('Backspace');
+	await expect(k.rows(page)).toHaveCount(499);
+	await k.undo(page);
+	await expect(k.rows(page)).toHaveCount(500);
+	await expect(k.rows(page).nth(1)).toHaveValue('r1');
+	await k.saved(page);
+	noErrors();
+});
+
+test('#760: the 500 row limit on Undo counts the children of the deleted row', async ({ page }) => {
+	const id = await k.checklist(
+		page,
+		Array.from({ length: 500 }, (_, i) => `r${i}`),
+	);
+	await k.rows(page).nth(2).press('Tab'); // r2 under r1
+	await k.saved(page);
+	await k.rows(page).nth(1).focus();
+	await del(page, 'r1'); // takes r2 along
+	await add(page); // 499 rows
+	await k.undo(page);
+	await expect(page.locator('.toast')).toContainText('500 rows');
+	await expect(k.rows(page)).toHaveCount(499);
+	await k.saved(page);
+	await expect.poll(async () => (await k.stored(page, id)).length).toBe(499);
+	noErrors();
+});
+
 test('#760: Undo in plain text puts the line back at its old place', async ({ page }) => {
 	const id = await k.checklist(page, ['alpha', 'bravo', 'charlie']);
 	await k.rows(page).nth(1).focus();

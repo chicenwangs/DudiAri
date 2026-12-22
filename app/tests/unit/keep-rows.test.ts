@@ -25,6 +25,16 @@ describe('textToRows (#681)', () => {
 			expect(rows).toEqual(['a'.repeat(999), emoji + 'b']);
 		}
 	});
+	it('switches short lines in a browser without Intl.Segmenter', () => {
+		const intl = Intl as { Segmenter?: typeof Intl.Segmenter };
+		const Segmenter = intl.Segmenter;
+		delete intl.Segmenter;
+		try {
+			expect(texts('a\nb')).toEqual(['a', 'b']);
+		} finally {
+			intl.Segmenter = Segmenter;
+		}
+	});
 	it('does not make a blank row out of a leading space', () => {
 		expect(texts(' ' + 'a'.repeat(1200)).every((t) => t.trim())).toBe(true);
 	});
@@ -55,6 +65,40 @@ describe('restoreRows (#760)', () => {
 			['a', null],
 			['p', null],
 			['k', 'p'],
+		]);
+	});
+	/** restore b (and what was under it) at `at`; the ids in order afterwards */
+	const restored = (l: ReturnType<typeof r>[], removed: ReturnType<typeof r>[], at: number) => {
+		restoreRows(l, removed, at);
+		return l.map((x) => x.id);
+	};
+	it('never lands inside the subtree of a sibling that got a child since', () => {
+		const l = [r('p'), r('a', 'p'), r('a1', 'a')];
+		expect(restored(l, [r('b', 'p')], 2)).toEqual(['p', 'a', 'a1', 'b']);
+	});
+	it('the same at the top level', () => {
+		const l = [r('a'), r('a1', 'a'), r('a2', 'a1'), r('c')];
+		expect(restored(l, [r('b')], 1)).toEqual(['a', 'a1', 'a2', 'b', 'c']);
+	});
+	it('the same when the parent was moved meanwhile', () => {
+		const l = [r('x'), r('p'), r('a', 'p'), r('a1', 'a'), r('y')];
+		expect(restored(l, [r('b', 'p')], 3)).toEqual(['x', 'p', 'a', 'a1', 'b', 'y']);
+	});
+	it('the same when the parent was indented meanwhile', () => {
+		const l = [r('x'), r('p', 'x'), r('a', 'p'), r('a1', 'a'), r('y', 'x')];
+		expect(restored(l, [r('b', 'p')], 3)).toEqual(['x', 'p', 'a', 'a1', 'b', 'y']);
+	});
+	it('never deeper than 4 levels: a parent indented meanwhile hands the row to its own parent', () => {
+		const l = [r('w'), r('x', 'w'), r('y', 'x'), r('p', 'y')];
+		const back = [r('b', 'p'), r('b1', 'b')];
+		restoreRows(l, back, 4);
+		expect(l.map((x) => [x.id, x.parentId])).toEqual([
+			['w', null],
+			['x', 'w'],
+			['y', 'x'],
+			['p', 'y'],
+			['b', 'x'],
+			['b1', 'b'],
 		]);
 	});
 });
