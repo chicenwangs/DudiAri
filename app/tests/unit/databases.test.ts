@@ -4,7 +4,7 @@ import { freshDb } from './helpers';
 import * as usersRepo from '../../src/lib/server/repo/users';
 import * as pages from '../../src/lib/server/repo/pages';
 import * as dbs from '../../src/lib/server/repo/databases';
-import { checkValue } from '../../src/lib/dbvalues';
+import { checkValue, reconcileOptions, uniqueOptions } from '../../src/lib/dbvalues';
 
 let me: string;
 let other: string;
@@ -179,5 +179,219 @@ describe('Databases', () => {
 		const cfg2 = dbs.get(me, id, { viewId: cal.id }).views.find((v) => v.id === cal.id)?.config;
 		expect(cfg2?.dateProp).toBeUndefined();
 		expect(cfg2?.filters).toEqual([]);
+	});
+
+	it('#752: deleting or retyping groupBy, sort, cardProps, filters, hidden, or order does not block unrelated view saves', () => {
+		const { id } = dbs.create(me, { pageId: null, title: 'StaleViewDB' });
+		const titleProp = dbs.get(me, id).props[0]?.id ?? '';
+		const status = prop(id, 'Status', 'select', ['To do', 'Done']);
+		const rank = prop(id, 'Rank', 'number');
+		const note = prop(id, 'Note', 'text');
+		const board = dbs.addView(me, id, 'Board', 'board');
+		dbs.patchView(me, board.id, {
+			config: {
+				groupBy: status.id,
+				sort: { prop: rank.id, dir: 'asc' },
+				cardProps: [note.id, rank.id],
+				filters: [{ prop: rank.id, op: 'gt', value: 0 }],
+				hidden: [note.id],
+				order: [titleProp, status.id, rank.id, note.id],
+			},
+		});
+		// delete grouped-by, sorted-by, cardProps, filtered, hidden, ordered columns
+		dbs.deleteProp(me, status.id, true);
+		dbs.deleteProp(me, rank.id, true);
+		dbs.deleteProp(me, note.id, true);
+		// an unrelated save must succeed and prune every stale reference
+		dbs.patchView(me, board.id, { config: { sort: { prop: titleProp, dir: 'desc' } } });
+		const after = dbs.get(me, id, { viewId: board.id }).views.find((v) => v.id === board.id)?.config;
+		expect(after?.groupBy).toBeUndefined();
+		expect(after?.cardProps).toEqual([]);
+		expect(after?.filters).toEqual([]);
+		expect(after?.hidden).toEqual([]);
+		expect(after?.order).toEqual([titleProp]);
+		expect(after?.sort).toEqual({ prop: titleProp, dir: 'desc' });
+		// deleting the sorted-by column itself: an unrelated hidden save still succeeds
+		const extra = prop(id, 'Extra', 'text');
+		dbs.patchView(me, board.id, { config: { sort: { prop: extra.id, dir: 'asc' } } });
+		dbs.deleteProp(me, extra.id, true);
+		dbs.patchView(me, board.id, { config: { conj: 'or' } });
+		const after2 = dbs.get(me, id, { viewId: board.id }).views.find((v) => v.id === board.id)?.config;
+		expect(after2?.sort).toBeUndefined();
+		expect(after2?.conj).toBe('or');
+		// explicitly sending an invalid groupBy or sort still fails with 400
+		expect(() => dbs.patchView(me, board.id, { config: { groupBy: 'missing' } })).toThrow(
+			/Board groups by a select property/,
+		);
+		expect(() => dbs.patchView(me, board.id, { config: { sort: { prop: 'missing', dir: 'asc' } } })).toThrow(
+			/unknown sort property/,
+		);
+	});
+
+	it('D-X164-2: propCreateSchema and propPatchSchema reject duplicate option ids', () => {
+		const dup = {
+			options: [
+				{ id: 'dup1', label: 'Alpha', color: 'work' },
+				{ id: 'dup1', label: 'Beta', color: 'hobby' },
+			],
+		};
+		expect(dbs.propCreateSchema.safeParse({ name: 'Tags', type: 'select', config: dup }).success).toBe(false);
+		expect(dbs.propPatchSchema.safeParse({ config: dup }).success).toBe(false);
+		// empty option id is also rejected so keyed loops never collide on ''
+		const blank = { options: [{ id: '', label: 'Blank', color: 'work' }] };
+		expect(dbs.propCreateSchema.safeParse({ name: 'Tags', type: 'select', config: blank }).success).toBe(
+			false,
+		);
+		expect(dbs.propPatchSchema.safeParse({ config: blank }).success).toBe(false);
+		// distinct ids remain valid
+		const ok = {
+			options: [
+				{ id: 'a1', label: 'Alpha', color: 'work' },
+				{ id: 'b2', label: 'Beta', color: 'hobby' },
+			],
+		};
+		expect(dbs.propCreateSchema.safeParse({ name: 'Tags', type: 'select', config: ok }).success).toBe(true);
+	});
+
+	it('#725 & D-X164-2: reconcileOptions preserves ids on in-place rename and avoids false rename on delete+append', () => {
+		let n = 0;
+		const mk = () => `new${++n}`;
+		const old = [
+			{ id: 'o1', label: 'Alpha', color: 'work' },
+			{ id: 'o2', label: 'Beta', color: 'hobby' },
+			{ id: 'o3', label: 'Gamma', color: 'event' },
+		];
+		// in-place rename keeps id and color
+		expect(reconcileOptions(old, 'Alpha, Beta2, Gamma', mk)).toEqual([
+			{ id: 'o1', label: 'Alpha', color: 'work' },
+			{ id: 'o2', label: 'Beta2', color: 'hobby' },
+			{ id: 'o3', label: 'Gamma', color: 'event' },
+		]);
+		// delete Beta + append Delta does NOT falsely rename Beta to Delta
+		const delAppend = reconcileOptions(old, 'Alpha, Gamma, Delta', mk);
+		expect(delAppend.map((o) => o.label)).toEqual(['Alpha', 'Gamma', 'Delta']);
+		expect(delAppend[0]?.id).toBe('o1');
+		expect(delAppend[1]?.id).toBe('o3');
+		expect(delAppend[2]?.id).not.toBe('o2');
+		// uniqueOptions keeps first option per id for legacy duplicate rows
+		expect(
+			uniqueOptions([
+				{ id: 'x', label: 'First', color: 'work' },
+				{ id: 'x', label: 'Second', color: 'hobby' },
+				{ id: 'y', label: 'Third', color: 'event' },
+			]),
+		).toEqual([
+			{ id: 'x', label: 'First', color: 'work' },
+			{ id: 'y', label: 'Third', color: 'event' },
+		]);
+	});
+
+	const abc = [
+		{ id: 'o1', label: 'Work', color: 'work' },
+		{ id: 'o2', label: 'Home', color: 'hobby' },
+		{ id: 'o3', label: 'Gym', color: 'event' },
+	];
+	const ids = (old: typeof abc, text: string) => {
+		let n = 0;
+		return reconcileOptions(old, text, () => `new${++n}`).map((o) => o.id);
+	};
+	const opts = (...labels: string[]) => labels.map((label, i) => ({ id: `o${i + 1}`, label, color: 'work' }));
+
+	it('#725: reconcileOptions gives no old id to a new label when a choice was removed', () => {
+		expect(ids(abc, 'Gym, Swim')).toEqual(['o3', 'new1']);
+		expect(ids(opts('A', 'B', 'C'), 'B2, C')).toEqual(['new1', 'o3']);
+	});
+
+	it('#725: reconcileOptions gives no old id to a new label when a choice moved', () => {
+		expect(ids(opts('A', 'B'), 'B, A2')).toEqual(['o2', 'new1']);
+	});
+
+	it('#725: reconcileOptions still renames in place, one or several, also with an append', () => {
+		expect(ids(abc, 'Job, House, Gym')).toEqual(['o1', 'o2', 'o3']);
+		expect(ids(abc, 'Work, House, Gym, Swim')).toEqual(['o1', 'o2', 'o3', 'new1']);
+	});
+
+	it('reconcileOptions replaces an empty option id, kept or renamed', () => {
+		const blank = [{ id: '', label: 'Blank', color: 'work' }];
+		expect(ids(blank, 'Blank')).toEqual(['new1']);
+		expect(ids(blank, 'Filled')).toEqual(['new1']);
+	});
+
+	const patchProp = (id: string, body: unknown) => dbs.patchProp(me, id, dbs.propPatchSchema.parse(body));
+	const choiceDb = () => {
+		const { id } = dbs.create(me, { pageId: null, title: 'C' });
+		const p = prop(id, 'Status', 'select', ['Work', 'Home', 'Gym']); // ids o0 o1 o2
+		const stored = () => dbs.get(me, id).props.find((x) => x.id === p.id)!;
+		const rows = () => dbs.get(me, id).rows.map((r) => r.values[p.id]);
+		const add = (v: unknown) => dbs.addRecord(me, id, { [p.id]: v });
+		const labels = (...l: string[]) => ({
+			options: l.map((label, i) => ({ id: `o${i}`, label, color: 'work' })),
+		});
+		return { p, stored, rows, add, labels };
+	};
+
+	it('a PATCH without config keeps the choices: rename, move, retype select to multi and back', () => {
+		const { p, stored, rows, add, labels } = choiceDb();
+		add('o1');
+		patchProp(p.id, { name: 'State' });
+		patchProp(p.id, { position: 5 });
+		expect(stored().config).toEqual(labels('Work', 'Home', 'Gym'));
+		expect(rows()).toEqual(['o1']);
+		const empty = choiceDb();
+		patchProp(empty.p.id, { type: 'multi_select' });
+		patchProp(empty.p.id, { type: 'select' });
+		expect(empty.stored().config).toEqual(empty.labels('Work', 'Home', 'Gym'));
+	});
+
+	it('retype to a non-choice type and back keeps values and choices (D-19)', () => {
+		const { p, stored, rows, add, labels } = choiceDb();
+		add('o1');
+		patchProp(p.id, { type: 'text' });
+		expect(stored().config).toEqual(labels('Work', 'Home', 'Gym'));
+		patchProp(p.id, { type: 'select' });
+		expect(stored().config).toEqual(labels('Work', 'Home', 'Gym'));
+		expect(rows()).toEqual(['o1']);
+	});
+
+	it('renaming a used choice asks first; confirm saves it', () => {
+		const { p, stored, add, labels } = choiceDb();
+		add('o1');
+		const config = labels('Work', 'Dentist', 'Gym');
+		expect(() => patchProp(p.id, { config })).toThrow(
+			'Rename "Home" to "Dentist"? 1 record uses it and will show the new name.',
+		);
+		expect(stored().config).toEqual(labels('Work', 'Home', 'Gym'));
+		patchProp(p.id, { config, confirm: true });
+		expect(stored().config).toEqual(config);
+	});
+
+	it('renaming several used choices is one question; unused choices are not named', () => {
+		const { p, add, labels } = choiceDb();
+		add('o0');
+		add('o1');
+		add('o1');
+		expect(() => patchProp(p.id, { config: labels('Job', 'Dentist', 'Pool') })).toThrow(
+			'Rename "Work" to "Job" and "Home" to "Dentist"? 3 records use them and will show the new names.',
+		);
+		patchProp(p.id, { config: labels('Work', 'Home', 'Pool') }); // nobody is on Gym
+	});
+
+	it('a rename asks about lost values only when the same edit removes a choice', () => {
+		const { p, add, labels } = choiceDb();
+		add('o1');
+		add('o2');
+		const gone = labels('Work', 'Dentist');
+		let msg = '';
+		try {
+			patchProp(p.id, { config: gone });
+		} catch (e) {
+			msg = (e as Error).message;
+		}
+		expect(msg).toContain('Rename "Home" to "Dentist"?');
+		expect(msg).toContain("1 value won't fit");
+		patchProp(p.id, { config: gone, confirm: true }); // o2 is now a stale value
+		expect(() => patchProp(p.id, { config: labels('Work', 'Doctor') })).toThrow(
+			/^Rename "Dentist" to "Doctor"\? 1 record uses it and will show the new name\.$/,
+		);
 	});
 });

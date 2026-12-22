@@ -9,7 +9,7 @@
 	import { isPhone } from '$lib/client/phone';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import ActionSheet from '$lib/components/ActionSheet.svelte';
-	import { asText, groupRows, type BoardColumn } from '$lib/dbvalues';
+	import { asText, groupRows, uniqueOptions, type BoardColumn } from '$lib/dbvalues';
 	import type { DatabaseDTO, DbProp, DbRow } from '$lib/types';
 
 	let {
@@ -35,7 +35,8 @@
 	} = $props();
 
 	const groupProp = $derived(db.props.find((p) => p.id === groupBy));
-	const columns = $derived(groupRows(db.rows, groupBy, groupProp?.config.options ?? []));
+	const groupOptions = $derived(uniqueOptions(groupProp?.config.options));
+	const columns = $derived(groupRows(db.rows, groupBy, groupOptions));
 	const chips = $derived(
 		cardProps.map((id) => db.props.find((p) => p.id === id)).filter(Boolean) as DbProp[],
 	);
@@ -254,7 +255,7 @@
 	{/if}
 
 	<div class="chipsbar" role="tablist" aria-label="Board columns">
-		{#each columns as c, i (c.option?.id ?? '')}
+		{#each columns as c, i (c.option ? `opt:${c.option.id}` : '__none')}
 			<button type="button" role="tab" class="chipbtn" aria-selected={current === i} onclick={() => choose(i)}
 				>{label(c)} {c.rows.length}</button
 			>
@@ -269,7 +270,7 @@
 		ontouchend={swEnd}
 		ontouchcancel={() => (swipeX = null)}
 	>
-		{#each columns as c, i (c.option?.id ?? '')}
+		{#each columns as c, i (c.option ? `opt:${c.option.id}` : '__none')}
 			<div
 				class="col"
 				role="group"
@@ -353,7 +354,7 @@
 										onclick={() => (moveOpen = !moveOpen)}>Move to ▸</button
 									>
 									{#if moveOpen}
-										{#each columns as col (col.option?.id ?? '')}
+										{#each columns as col (col.option ? `opt:${col.option.id}` : '__none')}
 											<button type="button" role="menuitem" onclick={() => move(r, col.option?.id ?? null)}
 												>Move to {label(col)}</button
 											>
