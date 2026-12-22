@@ -1052,7 +1052,7 @@
 							<label class="tick"
 								><input
 									type="checkbox"
-									data-undo
+									data-undo={shared ? undefined : ''}
 									bind:checked={it.checked}
 									onchange={changed}
 									aria-label="Done: {it.text || 'item'}"
