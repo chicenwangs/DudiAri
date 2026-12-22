@@ -261,11 +261,16 @@
 	}
 	/** save what is on screen before something is done with the page; false = something is still unsaved */
 	async function saveAll(): Promise<boolean> {
-		// idle(): an icon or cover on its way must land first; a failed one has shown its own toast
 		const to = line;
-		const idle = picks.then(() => to.idle()); // a pick still behind the text is not queued yet
-		const [text, name] = await Promise.all([editor?.flush() ?? true, flushTitle(), idle]);
-		return text && name;
+		for (;;) {
+			// idle(): an icon or cover on its way must land first; a failed one has shown its own toast
+			const seen = picks;
+			const idle = seen.then(() => to.idle()); // a pick still behind the text is not queued yet
+			const [text, name] = await Promise.all([editor?.flush() ?? true, flushTitle(), idle]);
+			if (!text || !name) return false;
+			// else something was typed or picked while that save ran
+			if (seen === picks && !titleDirty && !editor?.dirty()) return true;
+		}
 	}
 	function dropUnsaved() {
 		if (tt) clearTimeout(tt);
@@ -334,14 +339,24 @@
 	let picks: Promise<unknown> = Promise.resolve(); // icon and cover saves not finished yet
 	/** text and title that are waiting go first: saved after an icon or cover, they would block its Undo */
 	function afterText(to: SaveLine, fields: Parameters<SaveLine['save']>[0]) {
-		const saved = Promise.all([editor?.flush(), flushTitle()]).then(() => to.save(fields));
+		// unsaved text or title: send nothing, the save bar says why and Retry still works
+		const saved = Promise.all([editor?.flush() ?? true, flushTitle()]).then(([text, name]) =>
+			text && name ? to.save(fields) : null,
+		);
 		picks = Promise.allSettled([picks, saved]);
 		return saved;
+	}
+	/** show what the server has after a failed change. Not with no answer (offline, a refresh is a real page load),
+	 *  nor over unsaved text or title (a page that is gone would take the editor with it) */
+	async function showServer(e: unknown) {
+		const noAnswer = e instanceof TypeError || (e instanceof ApiError && e.status === 0);
+		if (!noAnswer && !titleDirty && !editor?.dirty()) await invalidateAll().catch(() => {});
 	}
 	async function pickIcon(icon: string | null) {
 		closeIcon();
 		try {
 			const r = await afterText(line, { icon });
+			if (!r) return;
 			await invalidateAll();
 			await tick();
 			iconBtn?.focus(); // #583: invalidateAll replaces the empty "Add icon" button with the icon button
@@ -351,7 +366,7 @@
 			});
 		} catch (e) {
 			showError(e);
-			await invalidateAll(); // C9: show what the server really has
+			await showServer(e); // C9: show what the server really has
 		}
 	}
 
@@ -373,6 +388,7 @@
 		}
 		const fields = { coverAttachmentId: id };
 		const r = await (away ? away.save(fields) : afterText(line, fields));
+		if (!r) return;
 		await invalidateAll().catch(() => {});
 		const u = r.undo;
 		if (u)
@@ -413,7 +429,7 @@
 			await saveCover(pageId, (j as { attachment: { id: string } }).attachment.id);
 		} catch (err) {
 			showError(err);
-			await invalidateAll().catch(() => {}); // show what the server really has
+			await showServer(err);
 		} finally {
 			coverBusyOn.delete(pageId);
 		}
@@ -427,7 +443,7 @@
 			await saveCover(pageId, null);
 		} catch (e) {
 			showError(e);
-			await invalidateAll().catch(() => {});
+			await showServer(e);
 		} finally {
 			coverBusyOn.delete(pageId);
 		}
@@ -452,6 +468,14 @@
 			showError(e); // 4th pin: "You can pin 3 pages. Unpin one first."
 		}
 		menu = false;
+	}
+	let removing = false;
+	/** Trash and Archive: a second click while the first is still saving does nothing */
+	async function once(run: () => Promise<void>) {
+		menu = false;
+		if (removing) return;
+		removing = true;
+		await run().finally(() => (removing = false));
 	}
 	async function archive() {
 		menu = false;
@@ -530,9 +554,7 @@
 		} catch (e) {
 			menu = false;
 			showError(e);
-			// offline: nothing was written, and a failed __data.json refresh makes SvelteKit fall back to a
-			// native navigation that takes the toast with it (card 22 review). A server answer still re-reads.
-			if (!(e instanceof ApiError && e.status === 0)) await invalidateAll().catch(() => {});
+			await showServer(e);
 		} finally {
 			templating = false;
 		}
@@ -754,11 +776,18 @@
 					>
 				{/if}
 				{#if mine}
-					{#if !pg.archived}<button role="menuitem" type="button" title="Hide, but keep" onclick={archive}
-							>Archive</button
+					{#if !pg.archived}<button
+							role="menuitem"
+							type="button"
+							title="Hide, but keep"
+							onclick={() => once(archive)}>Archive</button
 						>{/if}
-					<button role="menuitem" type="button" class="danger" title="Deleted after 30 days" onclick={trash}
-						>Move to Trash</button
+					<button
+						role="menuitem"
+						type="button"
+						class="danger"
+						title="Deleted after 30 days"
+						onclick={() => once(trash)}>Move to Trash</button
 					>
 				{/if}
 			{/snippet}
