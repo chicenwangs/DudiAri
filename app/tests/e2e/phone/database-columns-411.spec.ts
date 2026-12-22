@@ -43,7 +43,7 @@ test.afterAll(async ({ browser }) => {
 	await ctx.close();
 });
 
-test('#541 DB-2 phone can rename, retype, set Select choices, and delete a column in a BottomSheet with 48 dp targets', async ({
+test('#541 DB-2 phone can rename, retype, set Select choices, move, hide, and delete a column in a BottomSheet with 48 dp targets', async ({
 	page,
 }) => {
 	const db = await makeDb(page, 'PhoneCols');
@@ -107,9 +107,66 @@ test('#541 DB-2 phone can rename, retype, set Select choices, and delete a colum
 	await page.goBack();
 	await expect(vs).toHaveCount(0);
 	expect(page.url()).toBe(url);
+
+	// Reopen sheet for Move, Hide, Retype, and Delete
+	await page.getByRole('button', { name: 'Show/hide columns' }).click();
+	await colsPanel.getByRole('button', { name: 'Edit Stage' }).click();
+	const sheet2 = page.getByRole('dialog', { name: 'Stage column settings' });
+	await expect(sheet2).toBeVisible();
+
+	// Move left
+	await sheet2.getByRole('button', { name: '← Move' }).click();
+	await expect
+		.poll(async () => {
+			const r = await api(page, 'GET', `/api/databases/${db.id}`);
+			const v = (
+				r.j as { database: { views: { id: string; config: { order?: string[] } }[] } }
+			).database.views.find((x) => x.id === db.viewId);
+			return v?.config.order?.[0];
+		})
+		.toBe(propId);
+
+	// Hide (closes sheet)
+	await sheet2.getByRole('button', { name: 'Hide' }).click();
+	await expect(sheet2).toHaveCount(0);
+	await expect
+		.poll(async () => {
+			const r = await api(page, 'GET', `/api/databases/${db.id}`);
+			const v = (
+				r.j as { database: { views: { id: string; config: { hidden?: string[] } }[] } }
+			).database.views.find((x) => x.id === db.viewId);
+			return v?.config.hidden ?? [];
+		})
+		.toContain(propId);
+
+	// Reopen, Retype to text, and Delete
+	await page.getByRole('button', { name: 'Show/hide columns' }).click();
+	await colsPanel.getByRole('button', { name: 'Edit Stage' }).click();
+	await expect(sheet2).toBeVisible();
+	await sheet2.getByLabel('Type', { exact: true }).selectOption('text');
+	await expect
+		.poll(async () => {
+			const r = await api(page, 'GET', `/api/databases/${db.id}`);
+			const p = (r.j as { database: { props: { id: string; type: string }[] } }).database.props.find(
+				(x) => x.id === propId,
+			);
+			return p?.type;
+		})
+		.toBe('text');
+	await sheet2.getByRole('button', { name: 'Delete…' }).click();
+	await expect
+		.poll(async () => {
+			const r = await api(page, 'GET', `/api/databases/${db.id}`);
+			return (r.j as { database: { props: { id: string }[] } }).database.props.some(
+				(x) => x.id === propId,
+			);
+		})
+		.toBe(false);
 });
 
-test('#541 DB-2 column settings sheet fits 320 px wide with no horizontal overflow', async ({ page }) => {
+test('#541 DB-2 column settings sheet and Show/hide panel fit 320 px wide with no horizontal overflow or clipping', async ({
+	page,
+}) => {
 	await page.setViewportSize({ width: 320, height: 640 });
 	const db = await makeDb(page, 'Phone320');
 	await api(page, 'POST', `/api/databases/${db.id}/properties`, {
@@ -119,6 +176,24 @@ test('#541 DB-2 column settings sheet fits 320 px wide with no horizontal overfl
 	});
 	await page.goto(`/pages/${db.pageId}`);
 	await page.getByRole('button', { name: 'Show/hide columns' }).click();
+	const colsPanel = page.getByRole('group', { name: 'Columns' });
+	await expect(colsPanel).toBeVisible();
+	const panelClip = await colsPanel.evaluate((el) => {
+		const pr = el.getBoundingClientRect();
+		const buttons = [...el.querySelectorAll('button')].map((b) => ({
+			label: b.getAttribute('aria-label') || b.textContent?.trim() || '',
+			right: b.getBoundingClientRect().right,
+		}));
+		return {
+			scrollW: el.scrollWidth,
+			clientW: el.clientWidth,
+			panelRight: pr.right,
+			clipped: buttons.filter((b) => b.right > pr.right + 1),
+		};
+	});
+	expect(panelClip.scrollW).toBeLessThanOrEqual(panelClip.clientW + 1);
+	expect(panelClip.clipped).toEqual([]);
+
 	await page.getByRole('button', { name: 'Edit Status' }).click();
 	const sheet = page.getByRole('dialog', { name: 'Status column settings' });
 	await expect(sheet).toBeVisible();

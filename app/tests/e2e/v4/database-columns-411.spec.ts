@@ -1,5 +1,7 @@
 // PR 880: database columns and choices (#726, #752, #541, #666, #725, #764, D-X164-2) on desktop.
 import { expect, test, type Page } from '@playwright/test';
+import Database from 'better-sqlite3';
+import { join } from 'node:path';
 import { tryLogin } from '../signin';
 
 const PW = 'good pass phrase';
@@ -420,4 +422,240 @@ test('#541 DB-1 & DB-3 column menu is unclipped with few rows and closes on Esc,
 	await page.goBack();
 	await expect(vsPanel).toHaveCount(0);
 	expect(page.url()).toBe(url);
+});
+
+test('#752 UI adding a filter or removing one stale filter drops stale filters and saves 200', async ({
+	page,
+}) => {
+	const db = await makeDb(page, 'StaleFilterUI');
+	const titleId = db.props[0]!.id;
+	const old1 = await addProp(page, db.id, 'OldOne', 'text');
+	const old2 = await addProp(page, db.id, 'OldTwo', 'number');
+	const setFilters = await api(page, 'PATCH', `/api/database-views/${db.viewId}`, {
+		config: {
+			filters: [
+				{ prop: old1, op: 'contains', value: 'x' },
+				{ prop: old2, op: 'gt', value: 1 },
+			],
+		},
+	});
+	expect(setFilters.s, JSON.stringify(setFilters.j)).toBe(200);
+	expect((await api(page, 'DELETE', `/api/database-properties/${old1}?confirm=1`)).s).toBe(200);
+	expect((await api(page, 'DELETE', `/api/database-properties/${old2}?confirm=1`)).s).toBe(200);
+
+	await page.goto(`/pages/${db.pageId}`);
+	const statuses: number[] = [];
+	page.on('response', (res) => {
+		if (res.url().includes(`/api/database-views/${db.viewId}`) && res.request().method() === 'PATCH')
+			statuses.push(res.status());
+	});
+
+	// Remove one of two stale filter pills -> must return 200, not 400
+	await page
+		.getByRole('button', { name: /Remove filter: removed column/ })
+		.first()
+		.click();
+	await expect.poll(() => statuses.length).toBe(1);
+	expect(statuses[0]).toBe(200);
+
+	// Now add a new valid filter via UI (inject a stale filter again first to prove addFilter strips too)
+	const old3 = await addProp(page, db.id, 'OldThree', 'text');
+	expect(
+		(
+			await api(page, 'PATCH', `/api/database-views/${db.viewId}`, {
+				config: { filters: [{ prop: old3, op: 'contains', value: 'z' }] },
+			})
+		).s,
+	).toBe(200);
+	expect((await api(page, 'DELETE', `/api/database-properties/${old3}?confirm=1`)).s).toBe(200);
+	await page.reload();
+	await page.getByRole('button', { name: '+ Filter' }).click();
+	await page.getByLabel('Filter column').selectOption(titleId);
+	await page.getByLabel('Filter value').fill('keep');
+	await page.getByRole('button', { name: 'Add filter' }).click();
+	await expect.poll(() => statuses.length).toBe(2);
+	expect(statuses[1]).toBe(200);
+});
+
+test('#725 typing duplicate labels in Choices preview causes zero page errors and deduplicates chips', async ({
+	page,
+}) => {
+	const db = await makeDb(page, 'DupPreview');
+	await addProp(page, db.id, 'Status', 'select', {
+		options: [{ id: 'o1', label: 'Alpha', color: 'work' }],
+	});
+	const errors: string[] = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	await page.goto(`/pages/${db.pageId}`);
+	await page.getByRole('button', { name: 'Column Status' }).click();
+	const choices = page.getByLabel('Choices, separated by commas');
+	await choices.fill('Alpha, Alpha');
+	await expect(page.locator('.prev .pchip')).toHaveCount(1);
+	expect(errors).toEqual([]);
+});
+
+test('#764 slow failing view PATCH 1 is not silently applied by queued PATCH 2', async ({ page }) => {
+	const db = await makeDb(page, 'FailQueue');
+	const notesId = await addProp(page, db.id, 'Notes', 'text');
+	const extraId = await addProp(page, db.id, 'Extra', 'text');
+	await page.goto(`/pages/${db.pageId}`);
+	await page.getByRole('button', { name: 'Show/hide columns' }).click();
+	const panel = page.getByRole('group', { name: 'Columns' });
+	const notes = panel.locator('label', { hasText: 'Notes' }).locator('input[type=checkbox]');
+	const extra = panel.locator('label', { hasText: 'Extra' }).locator('input[type=checkbox]');
+
+	let patchNum = 0;
+	await page.route(`**/api/database-views/${db.viewId}`, async (route) => {
+		if (route.request().method() === 'PATCH') {
+			patchNum++;
+			if (patchNum === 1) {
+				await new Promise((r) => setTimeout(r, 400));
+				await route.fulfill({
+					status: 500,
+					contentType: 'application/json',
+					body: JSON.stringify({ error: { code: 'internal', message: 'Failed view save' } }),
+				});
+				return;
+			}
+		}
+		await route.continue();
+	});
+
+	await notes.uncheck();
+	await extra.uncheck();
+	await expect
+		.poll(
+			async () => {
+				const r = await api(page, 'GET', `/api/databases/${db.id}`);
+				const v = (
+					r.j as { database: { views: { id: string; config: { hidden?: string[] } }[] } }
+				).database.views.find((x) => x.id === db.viewId);
+				return v?.config.hidden ?? [];
+			},
+			{ timeout: 10_000 },
+		)
+		.toEqual([extraId]);
+	expect((await api(page, 'GET', `/api/databases/${db.id}`)).j).toBeTruthy();
+	await expect(notes).toBeChecked();
+	await expect(extra).not.toBeChecked();
+	await page.reload();
+	await page.getByRole('button', { name: 'Show/hide columns' }).click();
+	await expect(
+		panel.locator('label', { hasText: 'Notes' }).locator('input[type=checkbox]'),
+	).toBeChecked();
+	await expect(
+		panel.locator('label', { hasText: 'Extra' }).locator('input[type=checkbox]'),
+	).not.toBeChecked();
+	expect(notesId).not.toBe(extraId);
+	await page.unroute(`**/api/database-views/${db.viewId}`);
+});
+
+test('#666 Retry button stays clickable while multi-select dropdown is open after a failed save', async ({
+	page,
+}) => {
+	const db = await makeDb(page, 'MultiRetry');
+	const titleId = db.props[0]!.id;
+	const tagsId = await addProp(page, db.id, 'Tags', 'multi_select', {
+		options: [
+			{ id: 'red', label: 'Red', color: 'exam' },
+			{ id: 'blue', label: 'Blue', color: 'work' },
+		],
+	});
+	const recId = await addRecord(page, db.id, { [titleId]: 'Row1' });
+
+	let patchNum = 0;
+	await page.route(`**/api/database-records/${recId}`, async (route) => {
+		if (route.request().method() === 'PATCH') {
+			patchNum++;
+			if (patchNum === 1) {
+				await new Promise((r) => setTimeout(r, 400));
+				await route.continue();
+				return;
+			}
+			if (patchNum === 2) {
+				await route.fulfill({
+					status: 500,
+					contentType: 'application/json',
+					body: JSON.stringify({ error: { code: 'internal', message: 'Failed save' } }),
+				});
+				return;
+			}
+		}
+		await route.continue();
+	});
+
+	await page.goto(`/pages/${db.pageId}`);
+	const summary = page.getByLabel('Tags of Row1');
+	await summary.click();
+	const cell = summary.locator('..').locator('..');
+	await cell.getByRole('checkbox', { name: 'Red' }).check();
+	await cell.getByRole('checkbox', { name: 'Blue' }).check();
+	const retryBtn = cell.getByRole('button', { name: 'Retry' });
+	await expect(retryBtn).toBeVisible();
+	// Click Retry while dropdown is STILL open — must not be covered by .pick
+	await retryBtn.click();
+	await expect
+		.poll(
+			async () => {
+				const r = await api(page, 'GET', `/api/database-records/${recId}`);
+				return (r.j as { row: { values: Record<string, unknown> } }).row.values[tagsId];
+			},
+			{ timeout: 10_000 },
+		)
+		.toEqual(['red', 'blue']);
+	await page.unroute(`**/api/database-records/${recId}`);
+});
+
+test('D-X164-2 legacy duplicate option ids in SQLite do not crash Table, Filter, Column menu, Board, or Record page', async ({
+	page,
+}) => {
+	const db = await makeDb(page, 'LegacyDup');
+	const titleId = db.props[0]!.id;
+	const statusId = await addProp(page, db.id, 'Status', 'select', {
+		options: [
+			{ id: 'o1', label: 'One', color: 'work' },
+			{ id: 'o2', label: 'Two', color: 'hobby' },
+		],
+	});
+	const recId = await addRecord(page, db.id, { [titleId]: 'Item1', [statusId]: 'o1' });
+	const recPage = await api(page, 'POST', `/api/database-records/${recId}/page`);
+	const recPageId = (recPage.j as { pageId: string }).pageId;
+	expect((await api(page, 'POST', `/api/databases/${db.id}/views`, { name: 'Board', type: 'board' })).s).toBe(
+		201,
+	);
+
+	// Bypass API validation to inject legacy duplicate option ids directly into SQLite
+	const dir = process.env.E2E_DIR;
+	if (!dir) throw new Error('E2E_DIR missing');
+	const sql = new Database(join(dir, 'app.db'));
+	try {
+		sql
+			.prepare('UPDATE database_properties SET config_json = ? WHERE id = ?')
+			.run(
+				JSON.stringify({
+					options: [
+						{ id: 'dup', label: 'First', color: 'work' },
+						{ id: 'dup', label: 'Second', color: 'hobby' },
+					],
+				}),
+				statusId,
+			);
+	} finally {
+		sql.close();
+	}
+
+	const errors: string[] = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	await page.goto(`/pages/${db.pageId}`);
+	await expect(page.getByRole('button', { name: 'Column Status' })).toBeVisible();
+	await page.getByRole('button', { name: '+ Filter' }).click();
+	await page.getByLabel('Filter column').selectOption(statusId);
+	await page.getByRole('button', { name: 'Column Status' }).click();
+	await expect(page.getByRole('group', { name: 'Status column settings' })).toBeVisible();
+	// Switching to Board tab also closes the desktop column menu (#541)
+	await page.getByRole('tab', { name: /Board/ }).click();
+	await expect(page.getByRole('group', { name: 'Status column settings' })).toHaveCount(0);
+	await page.goto(`/pages/${recPageId}`);
+	await expect(page.getByLabel('Status')).toBeVisible();
+	expect(errors).toEqual([]);
 });
