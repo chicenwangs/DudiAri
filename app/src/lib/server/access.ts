@@ -39,7 +39,8 @@ export function filterItem(it: ItemRow, a: Access, viewerId: string): ItemDTO | 
 	};
 	if (itemVisible(it, a))
 		return { ...base, id: it.id, title: it.title, type: it.type, status: it.status as ItemDTO['status'] };
-	if (a.hiddenAs === 'busy')
+	// "Keep secret" is Busy whatever happens to the hidden kinds
+	if (a.hiddenAs === 'busy' || it.private)
 		return { ...base, id: busyId(it.id, viewerId), title: 'Busy', type: null, status: 'todo', busy: true };
 	return null;
 }
@@ -66,7 +67,7 @@ export function filterBlock(
 			status: b.status,
 			itemId: null, // their item ids stay theirs (nothing to open)
 		};
-	if (a.hiddenAs === 'busy')
+	if (a.hiddenAs === 'busy' || linked?.private)
 		return {
 			...base,
 			id: busyId(b.id, viewerId),

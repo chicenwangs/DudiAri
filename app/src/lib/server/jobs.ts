@@ -138,8 +138,9 @@ type Claimed = { id: string; owner_id: string; source_type: Source; source_id: s
  */
 export async function runDigests(now = Date.now(), send: typeof pushTo = pushTo): Promise<number> {
 	let sent = 0;
+	const disabled = new Set(usersRepo.disabledIds());
 	for (const u of usersRepo.list()) {
-		const date = digestDue(u, now);
+		const date = disabled.has(u.id) ? null : digestDue(u, now);
 		if (!date) continue;
 		const text = digestText(u, date) as string;
 		const res = await send(u.id, { title: text, route: '/today' }); // no body, no reminder row, no undo
@@ -163,7 +164,7 @@ export async function tick(now = Date.now()): Promise<number> {
 		) // prettier-ignore
 		.run(MAX_ATTEMPTS, nowUtcIso(now - STUCK_MS));
 	const claimed = db()
-		.transaction(() => db().prepare(`UPDATE reminders SET status = 'processing', claimed_at = ? WHERE id IN (SELECT id FROM reminders WHERE status = 'scheduled' AND due_at <= ? ORDER BY due_at LIMIT 50) RETURNING *`).all(t, t) as Claimed[])(); // prettier-ignore
+		.transaction(() => db().prepare(`UPDATE reminders SET status = 'processing', claimed_at = ? WHERE id IN (SELECT id FROM reminders WHERE status = 'scheduled' AND due_at <= ? AND owner_id NOT IN (SELECT id FROM users WHERE password_hash IS NULL) ORDER BY due_at LIMIT 50) RETURNING *`).all(t, t) as Claimed[])(); // prettier-ignore
 	for (const r of claimed) {
 		const info = sourceInfo(r.owner_id, r.source_type, r.source_id);
 		const set = (status: string, extra = '') => db().prepare(`UPDATE reminders SET status = ?, sent_at = ?, updated_at = ? ${extra} WHERE id = ?`).run(status, t, t, r.id); // prettier-ignore

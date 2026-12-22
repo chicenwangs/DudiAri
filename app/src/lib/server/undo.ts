@@ -5,7 +5,7 @@
 // then writes the before-rows back in one transaction.
 import { handle } from './db';
 import { ApiFail } from './http';
-import { need, needDb, needRecord } from './repo/shares';
+import { need, needCells, needDb } from './repo/shares';
 import { newId } from './crypto';
 import * as fts from './search';
 import { reindex as reindexPage } from './repo/pages';
@@ -385,7 +385,7 @@ export function undo(userId: string, id?: string): { label: string } {
 					} else if (r.t === 'database_values') {
 						const rec = r.id.split(':')[0] as string;
 						// a record in the entry is checked above; one deleted since its column was takes no value back
-						if (!records.has(rec) && !(column && !get('database_records', rec))) needRecord(userId, rec, 'edit');
+						if (!records.has(rec) && !(column && !get('database_records', rec))) needCells(userId, rec);
 					}
 				} catch (e) {
 					stuck = a.id;

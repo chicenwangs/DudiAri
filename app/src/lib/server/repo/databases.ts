@@ -103,8 +103,8 @@ export function valueTargets(ownerId: string, recordId: string, propIds: string[
 
 /** a page rename also writes the record's title cell: journal it too, if `userId` may edit the database */
 export function titleTargets(userId: string, pageId: string): Target[] {
-	const r = db().prepare(`SELECT r.id, r.database_id, d.page_id FROM database_records r JOIN page_databases d ON d.id = r.database_id WHERE r.page_id = ?`).get(pageId) as { id: string; database_id: string; page_id: string } | undefined; // prettier-ignore
-	if (!r || !['owner', 'edit'].includes(accessOf('page', userId, r.page_id) ?? '')) return [];
+	const r = db().prepare(`SELECT id, database_id FROM database_records WHERE page_id = ?`).get(pageId) as { id: string; database_id: string } | undefined; // prettier-ignore
+	if (!r || !['owner', 'edit'].includes(accessOf('page', userId, pageId) ?? '')) return [];
 	return [{ t: 'database_values', id: `${r.id}:${titlePropId(r.database_id)}` }];
 }
 
@@ -616,5 +616,23 @@ export function getRecord(ownerId: string, recordId: string): { props: DbProp[];
 			values,
 			...(invalid.length ? { invalid } : {}),
 		},
+	};
+}
+
+/** for someone who has only the record's page: its fields and values, nothing about the database. Choices are
+ *  the ones it uses, or all of them for someone who may set them. */
+export function recordAlone(
+	ownerId: string,
+	recordId: string,
+	maySet: boolean,
+): { props: DbProp[]; row: DbRow } {
+	const { props: all, row } = getRecord(ownerId, recordId);
+	return {
+		row,
+		props: all.map(({ id, name, type, config }) => {
+			const used = [row.values[id]].flat();
+			const options = maySet ? config.options : config.options?.filter((o) => used.includes(o.id));
+			return { id, name, type, config: options ? { options } : {} };
+		}),
 	};
 }

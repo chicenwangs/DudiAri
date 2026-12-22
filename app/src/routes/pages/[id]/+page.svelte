@@ -993,8 +993,10 @@
 		{/if}
 		{#if rec}
 			<div class="rec" data-db={rec.databaseId}>
-				<p class="rowin">Row in {rec.dbTitle || 'database'}</p>
-				<a href="/pages/{rec.dbPageId}">← Back to {rec.dbTitle || 'database'}</a>
+				{#if rec.dbPageId}
+					<p class="rowin">Row in {rec.dbTitle || 'database'}</p>
+					<a href="/pages/{rec.dbPageId}">← Back to {rec.dbTitle || 'database'}</a>
+				{/if}
 				<h2 class="detl">Details</h2>
 				<!-- keyed by record: a reused cell would carry one record's pending picks and errors to the next -->
 				{#key rec.recordId}

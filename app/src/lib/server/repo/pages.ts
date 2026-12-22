@@ -185,7 +185,7 @@ export function get(ownerId: string, id: string, opened = true, viewer = ownerId
 	}
 	return {
 		id: r.id,
-		parentId: r.parent_page_id,
+		parentId: r.parent_page_id && sees(r.parent_page_id) ? r.parent_page_id : null,
 		title: r.title,
 		icon: r.icon,
 		coverAttachmentId: r.cover_attachment_id,
