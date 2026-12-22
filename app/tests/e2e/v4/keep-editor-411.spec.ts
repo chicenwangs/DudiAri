@@ -479,7 +479,6 @@ for (const offline of [false, true])
 		await k.undo(page);
 		await expect(page.locator('article.note', { hasText: t })).toContainText('b');
 		await page.context().setOffline(false);
-		if (offline) await page.evaluate(() => dispatchEvent(new Event('online')));
 		await expect.poll(() => k.stored(page, id)).toEqual(['a', 'b', 'c N']);
 		noErrors();
 	});
