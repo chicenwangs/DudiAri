@@ -251,3 +251,81 @@ test('an edit refused for good says so and keeps the text', async ({ browser }, 
 	await expect(p.locator('body')).not.toContainText('Waiting to sync');
 	await other.close();
 });
+
+test('entries held from the old version are offered once to each account', async () => {
+	const t = `held ${stamp}`;
+	await ctx.clearCookies();
+	await page.goto('/login', { waitUntil: 'networkidle' });
+	await page.evaluate((t) => {
+		const op = (n: number) => ({ key: `new_${t}_${n}`, noteId: null, payload: { title: `${t} ${n}`, body: 'x', type: 'text', items: [] } }); // prettier-ignore
+		localStorage.setItem('lt_keep_queue', JSON.stringify([op(1), op(2)]));
+	}, t);
+	await page.reload({ waitUntil: 'networkidle' });
+	const ask = page.getByRole('alertdialog');
+	await expect(ask).toHaveCount(0);
+
+	await signIn(page);
+	await expect(ask).toContainText('2 changes made on this device before the update are waiting');
+	await expect(ask).not.toContainText(t);
+	await ask.getByRole('button', { name: 'No', exact: true }).click();
+	await page.goto('/keep', { waitUntil: 'networkidle' });
+	await page.waitForTimeout(1000);
+	await expect(ask).toHaveCount(0);
+	await expect(page.locator('body')).not.toContainText(t);
+	expect(await count(page, t)).toBe(0);
+
+	await ctx.clearCookies();
+	await signInOther(page);
+	await ask.getByRole('button', { name: 'Yes, send them' }).click();
+	await expect.poll(() => count(page, t)).toBe(2);
+});
+
+/** seed a kept draft for a page, as an ended session would leave it */
+const seedDraft = (id: string, revision: number, text: string) =>
+	page.evaluate(
+		([id, revision, text]) => {
+			const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] };
+			localStorage.setItem(`lt_page_draft:${localStorage.getItem('lt_last_user')}:${id}`, JSON.stringify({ revision: Number(revision), doc })); // prettier-ignore
+		},
+		[id, String(revision), text] as const,
+	);
+const drafts = () =>
+	page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('lt_page_draft')).length);
+const revisionOf = async (id: string) =>
+	(await api(page, 'GET', `/api/pages/${id}`)).j.page.revision as number;
+
+test('two pages with kept text, one opened from the other: both come back', async () => {
+	const a = await newPage(`draft a ${stamp}`);
+	const b = await newPage(`draft b ${stamp}`);
+	await seedDraft(a, await revisionOf(a), 'kept a');
+	await seedDraft(b, await revisionOf(b), 'kept b');
+	await page.goto(`/pages/${a}`, { waitUntil: 'networkidle' });
+	await expect.poll(async () => (await server(a)).text).toContain('kept a');
+	await expect.poll(drafts).toBe(1);
+	await page.evaluate((id) => {
+		const link = document.createElement('a');
+		link.href = `/pages/${id}`;
+		document.body.appendChild(link);
+		link.click();
+		link.remove();
+	}, b);
+	await expect(page.locator('.pm')).toContainText('kept b');
+	await expect.poll(async () => (await server(b)).text).toContain('kept b');
+	await expect.poll(drafts).toBe(0);
+});
+
+test('kept text newer than the copy on screen waits for the fresh page', async () => {
+	const id = await newPage(`draft early ${stamp}`);
+	const rev = await revisionOf(id);
+	await seedDraft(id, rev + 1, 'from the newer copy');
+	await page.goto(`/pages/${id}`, { waitUntil: 'networkidle' });
+	await page.waitForTimeout(1500);
+	await expect(page.locator('.pm')).not.toContainText('from the newer copy');
+	await expect(page.locator('.pagev .state')).not.toContainText('Changed elsewhere');
+	expect(await drafts()).toBe(1);
+	const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'server' }] }] };
+	expect((await api(page, 'PATCH', `/api/pages/${id}`, { doc, revision: rev })).s).toBe(200);
+	await page.reload({ waitUntil: 'networkidle' });
+	await expect.poll(async () => (await server(id)).text).toContain('from the newer copy');
+	await expect.poll(drafts).toBe(0);
+});

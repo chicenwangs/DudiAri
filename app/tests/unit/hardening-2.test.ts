@@ -4,10 +4,12 @@ import { apiFetch, onSignedOut, setTabUser } from '../../src/lib/client/api';
 import {
 	claimQueue,
 	closeQueue,
+	declineHeld,
 	dropQueued,
 	enqueue,
 	enqueueAction,
 	flushQueue,
+	heldToAsk,
 	hydrateOfflineQueue,
 	keepPageDraft,
 	markSignOut,
@@ -18,6 +20,7 @@ import {
 	queuedNotes,
 	queuedOp,
 	settleSignOut,
+	takeHeld,
 } from '../../src/lib/client/offline';
 import { NOTE_DRAFT, readDraft, writeDraft } from '../../src/lib/client/mobile.svelte';
 import { saveLine } from '../../src/lib/client/page-saves';
@@ -215,5 +218,39 @@ describe('the session ends', () => {
 		expect(pageDraft('pg_1')).toMatchObject({ revision: 2, title: 'old' });
 		keepPageDraft('pg_1', 5, { title: 'new', doc: { type: 'doc', content: [] } });
 		expect(pageDraft('pg_1')).toMatchObject({ revision: 5, title: 'new' });
+	});
+});
+
+describe('entries held from the old version', () => {
+	const seed = () => {
+		local.set('lt_keep_queue', JSON.stringify([{ key: 'kn_1', noteId: 'kn_1', opId: 'op_old', revision: 1, payload: { body: 'old' } }])); // prettier-ignore
+		setTabUser(null);
+		claimQueue();
+	};
+
+	it('are offered to a signed-in account until it says no, each account for itself', () => {
+		seed();
+		expect(heldToAsk()).toBe(0);
+		setTabUser('anna');
+		expect(heldToAsk()).toBe(1);
+		declineHeld();
+		expect(heldToAsk()).toBe(0);
+		expect(queued()).toBe(0);
+		setTabUser('ben');
+		expect(heldToAsk()).toBe(1);
+	});
+
+	it('taken, they are sent after the newer entry of the same note, and stay two', async () => {
+		seed();
+		setTabUser('anna');
+		note('newer');
+		takeHeld();
+		expect(heldToAsk()).toBe(0);
+		expect(queued()).toBe(2);
+		expect(queuedOp('kn_1')?.payload.body).toBe('newer');
+		reply(200);
+		await flushQueue();
+		expect(calls.map((c) => (JSON.parse(c.body) as { body: string }).body)).toEqual(['newer', 'old']);
+		expect(queued()).toBe(0);
 	});
 });
