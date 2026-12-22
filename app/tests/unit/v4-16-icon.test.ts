@@ -59,7 +59,11 @@ const patchRoute = async (user: App.SafeUser, id: string, b: unknown) => {
 		request: new Request(url, {
 			method: 'PATCH',
 			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify(b),
+			// the route refuses a save without the page's true revision
+			body: JSON.stringify({
+				revision: (row(id) as { revision: number } | undefined)?.revision,
+				...(b as object),
+			}),
 		}),
 	} as unknown as Parameters<typeof PATCH>[0]);
 	return {

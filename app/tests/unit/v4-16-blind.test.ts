@@ -58,7 +58,11 @@ function event(userId: string, id: string, method: 'PATCH' | 'POST', body: unkno
 		}),
 	} as unknown as RequestEvent;
 }
-async function patchPage(ownerId: string, id: string, body: unknown) {
+/** the page's true revision: the route refuses a save without one */
+const revisionOf = (id: string) =>
+	(handle().sqlite.prepare('SELECT revision FROM pages WHERE id = ?').get(id) as { revision: number } | undefined)?.revision; // prettier-ignore
+async function patchPage(ownerId: string, id: string, b: object) {
+	const body = { revision: revisionOf(id), ...b };
 	const res = await pagePatch(event(ownerId, id, 'PATCH', body));
 	return { status: res.status, json: (await res.json()) as Reply };
 }

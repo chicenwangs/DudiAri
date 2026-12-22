@@ -1,6 +1,6 @@
 // GET page + doc · PATCH {title?, icon?, doc?, revision?} · DELETE = Trash (page + subpages, 30 d, restorable)
 import { json } from '@sveltejs/kit';
-import { api, body, me } from '$lib/server/http';
+import { api, ApiFail, body, me } from '$lib/server/http';
 import * as pages from '$lib/server/repo/pages';
 import { syncTitleFromPage } from '$lib/server/repo/databases';
 import { need } from '$lib/server/repo/shares';
@@ -18,6 +18,9 @@ export const PATCH = api(async (e) => {
 	const id = e.params.id ?? '';
 	const owner = need('page', u.id, id, 'edit');
 	const p = await body(e, pages.patchSchema);
+	// every writer says what it was based on, or it could overwrite a newer page
+	if (p.revision === undefined)
+		throw new ApiFail(400, 'revision_required', 'This page is out of date. Reload it, then try again.');
 	let page: PageDTO;
 	let undo: UndoRef | undefined;
 	let todoCancelled: string[] | undefined;

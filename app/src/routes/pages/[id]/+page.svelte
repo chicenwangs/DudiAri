@@ -1,6 +1,6 @@
 <!-- One page: breadcrumbs, title, ⋯ menu (pin, move, export markdown, archive, delete, copy link), "Archived · Restore" bar, editor. -->
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { backCloses, leave } from '$lib/client/layers';
 	import { modal } from '$lib/client/modal';
 	import { beforeNavigate, goto } from '$app/navigation';
@@ -10,6 +10,7 @@
 	import { takeFocusTitle, takeStarterHint } from '$lib/client/newPage';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
+	import { saveLine, type SaveLine } from '$lib/client/page-saves';
 	import PageEditor from '$lib/editor/PageEditor.svelte';
 	import DbCell from '$lib/database/DbCell.svelte';
 	import ShareDialog from '$lib/components/ShareDialog.svelte';
@@ -29,7 +30,20 @@
 	const backlinks = $derived(data.backlinks as BacklinkDTO[]);
 	const phone = isPhone(); // the menu opens after mount: the phone sheet vs the desktop popover
 	let title = $state('');
-	let saveState = $state<'idle' | 'saving' | 'saved' | 'failed' | 'conflict'>('idle');
+	/** worst last: the status bar shows the worse of the title's and the text's state */
+	const STATES = ['idle', 'saved', 'saving', 'failed', 'conflict'] as const;
+	type SaveState = (typeof STATES)[number];
+	let titleState = $state<SaveState>('idle');
+	let bodyState = $state<SaveState>('idle');
+	const saveState = $derived(
+		STATES[Math.max(STATES.indexOf(titleState), STATES.indexOf(bodyState))] ?? 'idle',
+	);
+	// one save line per page: a refresh of the same page must not hand it a newer revision
+	const pageId = $derived(pg.id);
+	const line = $derived.by(() => {
+		const id = pageId;
+		return untrack(() => saveLine(id, pg.revision));
+	});
 	/** C2: open by default at 1-5 rows, closed above 5 (a page change resets it) */
 	// svelte-ignore state_referenced_locally
 	let blOpen = $state(backlinks.length > 0 && backlinks.length <= 5);
@@ -52,7 +66,8 @@
 	let coverBtn: HTMLButtonElement | undefined = $state();
 	let coverArea: HTMLDivElement | undefined = $state();
 	let coverInput: HTMLInputElement | undefined = $state();
-	let coverBusy = $state(false);
+	let coverBusyOn = $state<string | null>(null); // the page whose cover is being saved
+	const coverBusy = $derived(coverBusyOn === pg.id);
 	const coverUrl = $derived(pg.coverAttachmentId ? `/api/attachments/${pg.coverAttachmentId}` : null);
 	const mine = $derived(pg.access === 'owner');
 	const canEdit = $derived(pg.access !== 'view');
@@ -77,15 +92,22 @@
 	let serverTitle = '';
 	let leaving = false;
 	let shownId = '';
+	let shownLine: SaveLine;
+	let titleSave: Promise<boolean> = Promise.resolve(true);
 	let titleEl: HTMLInputElement | undefined = $state();
 	// card 26 C7: the starter hint shows once, right after creation; consumed so a reload or later visit drops it
 	let starterHint = $state(false);
 	$effect.pre(() => {
 		if (pg.id !== shownId) {
+			// typed after the leave guard saved: it belongs to the page being left
+			untrack(sendLateTitle);
 			shownId = pg.id;
+			shownLine = line;
+			titleSave = Promise.resolve(true);
 			serverTitle = pg.title;
 			title = pg.title;
-			saveState = 'idle';
+			titleState = 'idle';
+			bodyState = 'idle';
 			titleDirty = false;
 			titleEditId = null;
 			pendingEditId = null;
@@ -143,63 +165,54 @@
 		}
 	}
 
-	/** title saves run one at a time: two PATCHes could return out of order and hand the editor an old revision */
-	let titleChain: Promise<boolean> = Promise.resolve(true);
 	function onTitle() {
 		titleDirty = true;
 		pendingEditId = titleEditId ??= uid();
-		saveState = 'saving';
+		titleState = 'saving';
 		if (tt) clearTimeout(tt);
-		tt = setTimeout(() => {
-			tt = null;
-			void queueTitleSave();
-		}, 500);
+		tt = setTimeout(() => void saveTitle(), 500);
 	}
-	function queueTitleSave(): Promise<boolean> {
-		titleChain = titleChain.then(saveTitle);
-		return titleChain;
+	function saveTitle(): Promise<boolean> {
+		if (tt) clearTimeout(tt);
+		tt = null;
+		titleSave = sendTitle();
+		return titleSave;
 	}
 	/** card 20 (SHOULD 2): one route refresh at a time; a save landing during a running load rides it */
 	const refresh = () => (refreshing() ? Promise.resolve() : invalidateAll().catch(() => {}));
-	async function saveTitle(): Promise<boolean> {
+	async function sendTitle(): Promise<boolean> {
+		const to = line;
+		const sent = title;
+		titleState = 'saving';
 		try {
-			// one writer at a time: the revision must line up. A failed flush (e.g. a 409) must not
-			// bump the revision, or the stale editor would overwrite the other writer's text.
-			const flushing = editor?.dirty() === true;
-			if ((await editor?.flush()) === false) return false;
-			const rev = editor?.getRevision() ?? pg.revision;
-			const editSession = pendingEditId ?? undefined;
-			const r = await patch<{ page: PageDTO }>(`/api/pages/${pg.id}`, {
-				title,
-				revision: rev,
-				...(editSession ? { editSession } : {}),
-			});
-			editor?.setRevision(r.page.revision);
+			const r = await to.save({ title: sent }, pendingEditId ?? undefined);
+			if (to !== shownLine) return true;
 			serverTitle = r.page.title;
-			titleDirty = false;
-			saveState = 'saved';
-			// the flush already refreshed through onsaved; a title-only save is what still needs its own load
-			if (!flushing) await refresh();
+			// more typed meanwhile: its own save is still to come
+			if (title === sent) {
+				titleDirty = false;
+				titleState = 'saved';
+			}
+			await refresh();
 			return true;
 		} catch (e) {
-			const conflict = (e as { status?: number }).status === 409;
-			saveState = conflict ? 'conflict' : 'failed';
+			if (to === shownLine) titleState = (e as { status?: number }).status === 409 ? 'conflict' : 'failed';
 			showError(e);
 			return false;
 		}
 	}
+	function sendLateTitle() {
+		if (titleDirty) void shownLine.save({ title }, pendingEditId ?? undefined).catch(showError);
+	}
+	let destroyed = false;
+	onDestroy(() => {
+		destroyed = true;
+		sendLateTitle();
+	});
 	/** #591: Retry must resend a failed title save as well as any pending body save */
-	async function retryAll(): Promise<void> {
-		const hadTitle = titleDirty;
-		if (hadTitle) {
-			if (tt) {
-				clearTimeout(tt);
-				tt = null;
-			}
-			const ok = await queueTitleSave();
-			if (!ok) return;
-		}
-		if (editor?.dirty() || !hadTitle) await editor?.retry();
+	function retryAll() {
+		if (titleDirty) void saveTitle();
+		if (editor?.dirty()) void editor.retry();
 	}
 	/** #588: warn before discarding unsaved/failed page edits on client-side navigation */
 	beforeNavigate((nav) => {
@@ -225,29 +238,39 @@
 			}
 		};
 		void (async () => {
-			if (saveState !== 'failed' && saveState !== 'conflict') {
-				const ok1 = titleDirty ? await flushTitle() : true;
-				const ok2 = editor?.dirty() ? await editor.flush() : true;
-				if (ok1 && ok2) return void (await proceed());
-			}
+			if (saveState !== 'failed' && saveState !== 'conflict' && (await saveAll()))
+				return void (await proceed());
 			const ok = await askConfirm("Unsaved changes couldn't be saved. Leave and discard them?", {
 				ok: 'Leave',
 				cancel: 'Stay',
 				danger: true,
 			});
 			if (!ok) return;
+			dropUnsaved();
 			await proceed();
 		})();
 	});
 	/** card 17 fix: a title still inside the 500 ms window (or being saved now) is saved before a duplicate copies it */
-	async function flushTitle(): Promise<boolean> {
-		if (tt) {
-			clearTimeout(tt);
-			tt = null;
-			return queueTitleSave();
-		}
-		return titleChain;
+	function flushTitle(): Promise<boolean> {
+		return tt || titleState === 'failed' ? saveTitle() : titleSave;
 	}
+	/** save what is on screen before something is done with the page; false = something is still unsaved */
+	async function saveAll(): Promise<boolean> {
+		const [text, name] = await Promise.all([editor?.flush() ?? true, flushTitle()]);
+		return text && name;
+	}
+	function dropUnsaved() {
+		if (tt) clearTimeout(tt);
+		tt = null;
+		titleDirty = false;
+		editor?.discard();
+	}
+	const askWithout = (action: string) =>
+		askConfirm(`Unsaved changes couldn't be saved. ${action} without them?`, {
+			ok: action,
+			cancel: 'Stay',
+			danger: true,
+		});
 
 	/** card 28 (D-V4-44): build the file server-side (nothing is written) then download it, or show it on the phone.
 	 *  The whole body arrives before the download starts, so an error is a toast and never a partial file. */
@@ -303,11 +326,7 @@
 	async function pickIcon(icon: string | null) {
 		closeIcon();
 		try {
-			// same guard: a failed text save means this editor is stale; the icon PATCH would hand it
-			// the newest revision and the next keystroke would silently overwrite the other writer
-			if ((await editor?.flush()) === false) return;
-			const r = await patch<{ page: PageDTO; undo?: UndoRef }>(`/api/pages/${pg.id}`, { icon });
-			editor?.setRevision(r.page.revision);
+			const r = await line.save({ icon });
 			await invalidateAll();
 			await tick();
 			iconBtn?.focus(); // #583: invalidateAll replaces the empty "Add icon" button with the icon button
@@ -329,19 +348,20 @@
 		if (!canEdit || !online || coverBusy) return;
 		coverInput?.click();
 	}
-	async function saveCover(id: string | null) {
-		if ((await editor?.flush()) === false) return;
-		// a title still inside its 500 ms window would otherwise land after the cover PATCH with an old revision
-		if (!(await flushTitle())) return;
-		const r = await patch<{ page: PageDTO; undo: UndoRef }>(`/api/pages/${pg.id}`, {
-			coverAttachmentId: id,
-		});
-		editor?.setRevision(r.page.revision);
+	async function saveCover(pageId: string, id: string | null) {
+		// the upload may outlive the page on screen: never touch another page's line or focus
+		const open = () => !destroyed && pg.id === pageId;
+		const to = open()
+			? line
+			: saveLine(pageId, (await get<{ page: PageDTO }>(`/api/pages/${pageId}`)).page.revision);
+		const r = await to.save({ coverAttachmentId: id });
 		await invalidateAll().catch(() => {});
-		showToast(r.undo.label, {
-			undo: async () => void ((await undoLast(r.undo.id)) && (await invalidateAll())),
-		});
-		focusCover(id);
+		const u = r.undo;
+		if (u)
+			showToast(u.label, {
+				undo: async () => void ((await undoLast(u.id)) && (await invalidateAll())),
+			});
+		if (open()) focusCover(id);
 	}
 	async function uploadCover(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
@@ -349,7 +369,8 @@
 		input.value = '';
 		if (!f || !canEdit) return;
 		if (!online) return showToast("You're offline. Not saved.", { kind: 'error' });
-		coverBusy = true;
+		const pageId = pg.id;
+		coverBusyOn = pageId;
 		try {
 			// the cap can change on a deploy: never read it from the HTTP cache
 			const limRes = await fetch('/api/attachments', { cache: 'no-store', credentials: 'same-origin' });
@@ -371,25 +392,26 @@
 			});
 			const j = await r.json().catch(() => ({}));
 			if (!r.ok) throw new Error((j as { error?: { message?: string } }).error?.message ?? 'Upload failed');
-			await saveCover((j as { attachment: { id: string } }).attachment.id);
+			await saveCover(pageId, (j as { attachment: { id: string } }).attachment.id);
 		} catch (err) {
 			showError(err);
 			await invalidateAll().catch(() => {}); // show what the server really has
 		} finally {
-			coverBusy = false;
+			if (coverBusyOn === pageId) coverBusyOn = null;
 		}
 	}
 	async function removeCover() {
 		if (!canEdit || !pg.coverAttachmentId || coverBusy) return;
 		if (!online) return showToast("You're offline. Not saved.", { kind: 'error' });
-		coverBusy = true;
+		const pageId = pg.id;
+		coverBusyOn = pageId;
 		try {
-			await saveCover(null);
+			await saveCover(pageId, null);
 		} catch (e) {
 			showError(e);
 			await invalidateAll().catch(() => {});
 		} finally {
-			coverBusy = false;
+			if (coverBusyOn === pageId) coverBusyOn = null;
 		}
 	}
 
@@ -415,9 +437,10 @@
 	}
 	async function archive() {
 		menu = false;
+		const id = pg.id; // the page asked about, whatever is on screen after the await
+		if (!(await saveAll()) && !(await askWithout('Archive'))) return;
 		try {
-			await editor?.flush();
-			const r = await post<{ count: number; unpinned: number; undo: UndoRef }>(`/api/pages/${pg.id}/archive`);
+			const r = await post<{ count: number; unpinned: number; undo: UndoRef }>(`/api/pages/${id}/archive`);
 			await invalidateAll();
 			showToast(
 				`Archived${r.count > 1 ? ` with ${r.count - 1} subpages` : ''}${r.unpinned ? ' · removed from header pins' : ''}. Find it under Pages › Archive.`,
@@ -443,11 +466,11 @@
 	async function duplicatePage() {
 		if (duping) return; // C11: a double tap makes one copy
 		duping = true;
+		const id = pg.id;
 		try {
-			// copy what is on screen, never the last autosave: editor text, then the pending title
-			if ((await editor?.flush()) === false) return; // the editor shows its own conflict state
-			if (!(await flushTitle())) return;
-			const r = await post<{ page: PageDTO }>(`/api/pages/${pg.id}/duplicate`);
+			// copy what is on screen, never the last autosave
+			if (!(await saveAll())) return; // the status bar shows why
+			const r = await post<{ page: PageDTO }>(`/api/pages/${id}/duplicate`);
 			menu = false;
 			const copy = r.page.id;
 			showToast('Duplicated', {
@@ -498,18 +521,22 @@
 	}
 	async function trash() {
 		menu = false;
+		const id = pg.id;
+		if (!(await saveAll()) && !(await askWithout('Move to Trash'))) return;
+		leaving = pg.id === id; // asked (or saved) already: the leave guard stays quiet
 		try {
-			await editor?.flush();
-			const r = await del<{ batch: string }>(`/api/pages/${pg.id}`);
+			const r = await del<{ batch: string }>(`/api/pages/${id}`);
+			if (pg.id === id) dropUnsaved();
 			await invalidateAll();
 			await goto('/pages');
 			showToast('Moved to Trash', {
 				undo: async () => {
 					await post(`/api/pages/trash/${r.batch}/restore`);
-					await goto(`/pages/${pg.id}`, { invalidateAll: true });
+					await goto(`/pages/${id}`, { invalidateAll: true });
 				},
 			});
 		} catch (e) {
+			leaving = false;
 			showError(e);
 		}
 	}
@@ -926,9 +953,10 @@
 			<PageEditor
 				bind:this={editor}
 				page={pg}
+				{line}
 				todoReminders={data.todoReminders}
 				tz={data.user?.timezone ?? DEFAULT_TZ}
-				onstate={(s) => (saveState = s)}
+				onstate={(s) => (bodyState = s)}
 				onsaved={() => void refresh()}
 			/>
 		{/key}

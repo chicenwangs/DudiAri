@@ -240,7 +240,7 @@ test('C2 desktop: opening the copy in the editor shows the same paragraphs, head
 			},
 		],
 	};
-	const saved = await api(page, 'PATCH', `/api/pages/${src.id}`, { doc: d });
+	const saved = await api(page, 'PATCH', `/api/pages/${src.id}`, { revision: 1, doc: d });
 	expect(saved.status, JSON.stringify(saved.json)).toBe(200);
 
 	await page.goto(`/pages/${src.id}`);

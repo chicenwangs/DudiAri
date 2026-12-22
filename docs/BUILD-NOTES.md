@@ -3,6 +3,12 @@
 Caveman doc. Was P1-NOTES.md (renamed in v2 P1). Wins over REQUIREMENTS + TECHNICAL where they differ. History is in git log.
 Newest first. Latest release = v4.1.0 (2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
 
+## 4.1.1 (not released)
+
+- **Page saves (#665, #743, #744, #777):** title, text, icon and cover of an open page go through one save line (`lib/client/page-saves.ts`): one PATCH at a time, each with the revision the last one returned. A 409 after a lost reply is checked against the server and continued when it was our own write. The line belongs to the page it was made for, so a cover upload that ends after you left still lands on its own page.
+- Title and text have their own state; the bar shows the worse one. Trash and Archive save both first and ask when that fails. "Leave and discard" drops both.
+- `PATCH /api/pages/:id` needs `revision` (400 `revision_required` without it). A tab still running 4.1.0 gets that message when it sets an icon or cover, until it is reloaded.
+
 ## v4.1.0 (2026-12-11, reliability, offline, phone polish & hardening release, no migration)
 
 - **Keep & offline notes (#547, #615, #616, #617, #618, #629):** offline-created notes appear immediately on `/keep` with a `Waiting to sync` tag, can be reopened/edited or deleted offline (with Undo), and grey out server-only actions (Share, Duplicate, Archive) while unsynced; refused 4xx offline conflict copies and refused new offline notes stay on the device marked `Couldn't sync` (without auto-retrying) so text is never lost, with matching disabled action labels and error toast; checklist item delete offers Undo and the unfocused right side no longer triggers an invisible delete button; phone checklist layout reclaims width at 320 px and long unbroken words wrap without horizontal scroll; landscape toasts stay clear of the Keep Speak button and bottom bars.

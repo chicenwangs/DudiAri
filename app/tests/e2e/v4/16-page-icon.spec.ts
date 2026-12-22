@@ -138,7 +138,7 @@ test('C2 Remove keeps its own Enter: the highlighted emoji is not picked while R
 	page,
 }) => {
 	const id = await mkPage(page, `Icon c2b ${stamp()}`);
-	expect((await api(page, 'PATCH', `/api/pages/${id}`, { icon: '🎓' })).s).toBe(200);
+	expect((await api(page, 'PATCH', `/api/pages/${id}`, { revision: 1, icon: '🎓' })).s).toBe(200);
 	await page.goto(`/pages/${id}`);
 	await iconBtn(page).click();
 	const dlg = picker(page);
@@ -149,14 +149,14 @@ test('C2 Remove keeps its own Enter: the highlighted emoji is not picked while R
 	const sent = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().endsWith(`/api/pages/${id}`));
 	await page.keyboard.press('Enter');
 	// Remove ran (icon: null), not the highlighted emoji
-	expect((await sent).postDataJSON()).toEqual({ icon: null });
+	expect((await sent).postDataJSON()).toEqual({ icon: null, revision: expect.any(Number) });
 	await expect(page.getByRole('button', { name: 'Add icon' })).toBeVisible();
 });
 
 test('C4 the graph list row shows the icon with the title, like the canvas label', async ({ page }) => {
 	const title = `Icon c4 ${stamp()}`;
 	const id = await mkPage(page, title);
-	expect((await api(page, 'PATCH', `/api/pages/${id}`, { icon: '📗' })).s).toBe(200);
+	expect((await api(page, 'PATCH', `/api/pages/${id}`, { revision: 1, icon: '📗' })).s).toBe(200);
 	await page.goto('/pages/graph');
 	await page.getByRole('button', { name: 'Show as list instead' }).click();
 	const row = page.getByRole('list', { name: 'Pages and their links' }).getByRole('link', { name: title });
@@ -296,7 +296,7 @@ test('C9 a failed PATCH shows the error and re-reads the page instead of pretend
 	const id = await mkPage(page, `Icon c9 ${stamp()}`);
 	await page.goto(`/pages/${id}`);
 	// someone else (another tab) already set an icon: the open page has not seen it
-	expect((await api(page, 'PATCH', `/api/pages/${id}`, { icon: '📌' })).s).toBe(200);
+	expect((await api(page, 'PATCH', `/api/pages/${id}`, { revision: 1, icon: '📌' })).s).toBe(200);
 	await page.route(/\/api\/pages\/pg_[0-9a-z]+$/, (route) =>
 		route.request().method() === 'PATCH'
 			? route.fulfill({
@@ -319,7 +319,7 @@ test('C1 C7 a view-only page shows the icon but no entry or picker, and their ic
 	browser,
 }) => {
 	const id = await mkPage(page, `Icon c7 ${stamp()}`);
-	expect((await api(page, 'PATCH', `/api/pages/${id}`, { icon: '📄' })).s).toBe(200);
+	expect((await api(page, 'PATCH', `/api/pages/${id}`, { revision: 1, icon: '📄' })).s).toBe(200);
 	const owner = await partner(browser, page);
 	try {
 		expect((await api(page, 'POST', `/api/shares/page/${id}`, { username: owner.username, permission: 'view' })).s).toBe(200); // prettier-ignore
