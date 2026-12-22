@@ -65,14 +65,18 @@ async function makePage(
 	const created = (r.json as { page: DTO }).page;
 	keep.push(created.id);
 	if (opts.icon) {
-		const icon = await api(p, 'PATCH', `/api/pages/${created.id}`, { icon: opts.icon });
+		const icon = await api(p, 'PATCH', `/api/pages/${created.id}`, { revision: 1, icon: opts.icon });
 		expect(icon.status, JSON.stringify(icon.json)).toBe(200);
 	}
 	return created;
 }
 /** a page whose first block links `to` (one link edge) */
 async function linkPage(from: string, to: string, p: Page = page) {
-	const r = await api(p, 'PATCH', `/api/pages/${from}`, { doc: docOf(para(link(to))) });
+	const r = await api(p, 'PATCH', `/api/pages/${from}`, {
+		revision: ((await api(p, 'GET', `/api/pages/${from}`)).json as { page: DTO & { revision: number } }).page
+			.revision,
+		doc: docOf(para(link(to))),
+	});
 	expect(r.status, JSON.stringify(r.json)).toBe(200);
 }
 

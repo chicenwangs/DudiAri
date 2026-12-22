@@ -60,7 +60,7 @@ async function mkPage(page: Page, title: string, icon?: string) {
 	const r = await api(page, 'POST', '/api/pages', { parentId: null, title });
 	expect(r.s).toBe(201);
 	const id = (r.j as { page: { id: string } }).page.id;
-	if (icon) await api(page, 'PATCH', `/api/pages/${id}`, { icon });
+	if (icon) await api(page, 'PATCH', `/api/pages/${id}`, { revision: 1, icon });
 	return id;
 }
 const cover = (page: Page) => page.locator('.cover');
@@ -273,7 +273,9 @@ test('C1 C6 a view-only share sees the banner but no cover controls; their PATCH
 	const up = await uploadFile(page, 'shared.png');
 	expect(up.status).toBe(201);
 	const attId = up.id!;
-	expect((await api(page, 'PATCH', `/api/pages/${id}`, { coverAttachmentId: attId })).s).toBe(200);
+	expect((await api(page, 'PATCH', `/api/pages/${id}`, { revision: 1, coverAttachmentId: attId })).s).toBe(
+		200,
+	);
 
 	const viewer = await partner(browser, page);
 	try {

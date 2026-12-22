@@ -21,7 +21,7 @@ const api = (page: Page, m: string, p: string, b?: unknown) =>
 const mkPage = async (page: Page, title: string, icon?: string) => {
 	const r = await api(page, 'POST', '/api/pages', { parentId: null, title });
 	const id = (r.j as { page: { id: string } }).page.id;
-	if (icon) await api(page, 'PATCH', `/api/pages/${id}`, { icon });
+	if (icon) await api(page, 'PATCH', `/api/pages/${id}`, { revision: 1, icon });
 	return id;
 };
 const mk = async (page: Page) => {

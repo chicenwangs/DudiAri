@@ -272,7 +272,7 @@ test('C3 cover fallbacks: the page icon otherwise a neutral glyph; rows carry th
 	const pageRes = await api(page, 'POST', `/api/database-records/${f.ids[1]}/page`);
 	expect(pageRes.s, JSON.stringify(pageRes.j)).toBe(200);
 	const recPage = (pageRes.j as { pageId: string }).pageId;
-	expect((await api(page, 'PATCH', `/api/pages/${recPage}`, { icon: '🍿' })).s).toBe(200);
+	expect((await api(page, 'PATCH', `/api/pages/${recPage}`, { revision: 1, icon: '🍿' })).s).toBe(200);
 	const rows = (await api(page, 'GET', `/api/databases/${f.dbId}?limit=500`)).j as {
 		database: { rows: { id: string; icon: string | null; coverId: string | null; pageId: string | null }[] };
 	};
@@ -498,7 +498,7 @@ test.describe('route-mocked states', () => {
 		const rec = (await api(page, 'POST', `/api/database-records/${f.ids[0]}/page`)).j as {
 			pageId: string;
 		};
-		expect((await api(page, 'PATCH', `/api/pages/${rec.pageId}`, { icon: '🍿' })).s).toBe(200);
+		expect((await api(page, 'PATCH', `/api/pages/${rec.pageId}`, { revision: 1, icon: '🍿' })).s).toBe(200);
 		await mkGallery(page, f, {});
 		const cover = 'att_2222222222222222';
 		// card 31 sets pages.cover_attachment_id; this card only draws it, so inject it into the DTO

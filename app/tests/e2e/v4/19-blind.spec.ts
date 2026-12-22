@@ -90,7 +90,7 @@ async function makePage(
 	const created = (r.json as { page: DTO }).page;
 	keep.push(created.id);
 	if (content) {
-		const saved = await api(p, 'PATCH', `/api/pages/${created.id}`, { doc: docOf(...content) });
+		const saved = await api(p, 'PATCH', `/api/pages/${created.id}`, { revision: 1, doc: docOf(...content) });
 		expect(saved.status, JSON.stringify(saved.json)).toBe(200);
 	}
 	return created;
@@ -294,7 +294,7 @@ test('C1 desktop: [[ opens the picker in a paragraph, heading, list and to-do bu
 test('C2 desktop: empty query = header Recent, icon + title + faint parent, last opened first, the page being edited absent', async () => {
 	const parent = await makePage(PREFIX + 'C2 parent');
 	const child = await makePage(PREFIX + 'C2 child', undefined, parent.id);
-	expect((await api(page, 'PATCH', `/api/pages/${child.id}`, { icon: BOOKS })).status).toBe(200);
+	expect((await api(page, 'PATCH', `/api/pages/${child.id}`, { revision: 1, icon: BOOKS })).status).toBe(200);
 	const current = await makePage(PREFIX + 'C2 current');
 
 	// open parent, then child, then the page we edit: Recent order = child, parent (the editor page is left out)
@@ -476,7 +476,9 @@ test('C6 desktop: arrows move the highlight, Enter picks it, Esc closes; the foo
 // ---- C7 ----------------------------------------------------------------------------------------------------
 test('C7 desktop: the chip shows the target icon + title and opens it; a stored old link renders alike; a trashed target is Unavailable page', async () => {
 	const target = await makePage(PREFIX + 'C7 target');
-	expect((await api(page, 'PATCH', `/api/pages/${target.id}`, { icon: BOOKS })).status).toBe(200);
+	expect((await api(page, 'PATCH', `/api/pages/${target.id}`, { revision: 1, icon: BOOKS })).status).toBe(
+		200,
+	);
 	const current = await makePage(PREFIX + 'C7 current');
 	await page.goto(`/pages/${current.id}`);
 	await expect(editor()).toBeVisible();

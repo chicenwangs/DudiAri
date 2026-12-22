@@ -96,6 +96,10 @@ const act =
 	() =>
 		call(user, key, o);
 const on = (key: string, id: string, body?: unknown) => act(key, { params: { id }, body });
+const savePage = (fields: object) => {
+	const p = page();
+	return on('PATCH /api/pages/[id]', p.id, { ...fields, revision: p.revision });
+};
 
 const TEXT = 'typing: the editor has its own undo';
 const FOREVER = 'permanent delete: asks first and says it cannot be undone';
@@ -285,8 +289,8 @@ const TABLE: Record<string, Scenario | string> = {
 
 	// ---------- pages ----------
 	'POST /api/pages': needed(() => act('POST /api/pages', { body: { title: 'New' } })),
-	'PATCH /api/pages/[id]': existing(() => on('PATCH /api/pages/[id]', page().id, { title: 'Renamed' })),
-	'PATCH /api/pages/[id] #icon': existing(() => on('PATCH /api/pages/[id]', page().id, { icon: '*' })),
+	'PATCH /api/pages/[id]': existing(() => savePage({ title: 'Renamed' })),
+	'PATCH /api/pages/[id] #icon': existing(() => savePage({ icon: '*' })),
 	'PATCH /api/pages/[id] #text': TEXT,
 	'DELETE /api/pages/[id]': needed(() => on('DELETE /api/pages/[id]', richPage().id)),
 	'POST /api/pages/[id]/archive': existing(() => on('POST /api/pages/[id]/archive', page().id)),

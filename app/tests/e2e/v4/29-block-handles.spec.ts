@@ -44,7 +44,10 @@ async function mkPage(page: Page, title: string, content?: unknown[]) {
 	expect(r.s).toBe(201);
 	const id = (r.j as { page: { id: string } }).page.id;
 	if (content) {
-		const saved = await api(page, 'PATCH', `/api/pages/${id}`, { doc: { type: 'doc', content } });
+		const saved = await api(page, 'PATCH', `/api/pages/${id}`, {
+			revision: 1,
+			doc: { type: 'doc', content },
+		});
 		expect(saved.s, JSON.stringify(saved.j)).toBe(200);
 	}
 	return id;
@@ -471,6 +474,7 @@ test('C8 a database block is atomic: one handle for the block, none inside it, a
 		content: [{ type: 'text', text }],
 	});
 	const seeded = await api(page, 'PATCH', `/api/pages/${id}`, {
+		revision: 1,
 		doc: {
 			type: 'doc',
 			content: [
@@ -518,6 +522,7 @@ test('C1 C8 the blank paragraph TrailingNode appends after a last non-paragraph 
 	expect(made.s).toBe(201);
 	const databaseId = (made.j as { database: { id: string } }).database.id;
 	const seeded = await api(page, 'PATCH', `/api/pages/${id}`, {
+		revision: 1,
 		doc: {
 			type: 'doc',
 			content: [

@@ -33,7 +33,11 @@ export async function apiFetch<T>(
 			body: body !== undefined ? JSON.stringify(body) : undefined,
 			credentials: 'same-origin',
 		});
+		if (typeof window !== 'undefined')
+			window.dispatchEvent(new CustomEvent('lt:net', { detail: { ok: res.status < 500 } }));
 	} catch {
+		if (typeof window !== 'undefined')
+			window.dispatchEvent(new CustomEvent('lt:net', { detail: { ok: false } }));
 		// no network: say so plainly, never pretend it worked (FEATURES §10)
 		throw new ApiError(0, 'offline', "You're offline. Not saved.");
 	}
@@ -52,8 +56,9 @@ export async function apiFetch<T>(
 }
 
 export const get = <T>(p: string) => apiFetch<T>('GET', p);
-export const post = <T>(p: string, b: unknown = {}) => apiFetch<T>('POST', p, b);
-export const patch = <T>(p: string, b: unknown) => apiFetch<T>('PATCH', p, b);
+export const post = <T>(p: string, b: unknown = {}, h?: Record<string, string>) =>
+	apiFetch<T>('POST', p, b, h);
+export const patch = <T>(p: string, b: unknown, h?: Record<string, string>) => apiFetch<T>('PATCH', p, b, h);
 export const del = <T>(p: string, b?: unknown) => apiFetch<T>('DELETE', p, b);
 /** for a message's own Undo of a new page or copy: DELETE without a Ctrl+Z step (D-V4-23) */
 export const NO_UNDO = { 'x-no-undo': '1' };

@@ -8,7 +8,7 @@ import { undoable } from '$lib/server/undo';
 
 const schema = z
 	.object({
-		ids: z.array(z.string().max(40)).min(1).max(1000),
+		ids: z.array(z.string().max(40)).min(1).max(200),
 		archived: z.boolean().optional(),
 		trashed: z.boolean().optional(),
 	})

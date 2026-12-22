@@ -48,6 +48,7 @@ interface Node {
 	parentId: string | null;
 }
 interface DTO extends Node {
+	revision: number;
 	icon: string | null;
 	isTemplate: boolean;
 	archived: boolean;
@@ -100,7 +101,7 @@ async function makePage(
 	const created = (r.json as { page: DTO }).page;
 	(opts.keep ?? made).add(created.id);
 	if (opts.icon) {
-		const icon = await api(p, 'PATCH', `/api/pages/${created.id}`, { icon: opts.icon });
+		const icon = await api(p, 'PATCH', `/api/pages/${created.id}`, { revision: 1, icon: opts.icon });
 		expect(icon.status, JSON.stringify(icon.json)).toBe(200);
 	}
 	return created;
@@ -145,7 +146,10 @@ async function templatedDb() {
 			{ type: 'database', attrs: { databaseId: dbId } },
 		],
 	};
-	const saved = await api(page, 'PATCH', `/api/pages/${tpl.id}`, { doc });
+	const saved = await api(page, 'PATCH', `/api/pages/${tpl.id}`, {
+		revision: (await getPage(tpl.id)).revision,
+		doc,
+	});
 	expect(saved.status, JSON.stringify(saved.json)).toBe(200);
 	return { tpl, dbId };
 }
@@ -418,6 +422,7 @@ test('C5 desktop: From template creates "Untitled <name>" under Put under and op
 	expect(share.status, JSON.stringify(share.json)).toBe(200);
 	const child = await makePage(PREFIX + 'C5 child', { parentId: tpl.id });
 	const linkDoc = await api(page, 'PATCH', `/api/pages/${tpl.id}`, {
+		revision: (await getPage(tpl.id)).revision,
 		doc: {
 			type: 'doc',
 			content: [
@@ -481,9 +486,13 @@ test('C6 desktop: editing the template after a copy leaves the copy alone on rel
 	await expect(page.getByLabel('Page content')).toContainText(PREFIX + 'body text');
 
 	// edit the template: title, body, database title + schema
-	const t1 = await api(page, 'PATCH', `/api/pages/${tpl.id}`, { title: PREFIX + 'C6 template edited' });
+	const t1 = await api(page, 'PATCH', `/api/pages/${tpl.id}`, {
+		revision: (await getPage(tpl.id)).revision,
+		title: PREFIX + 'C6 template edited',
+	});
 	expect(t1.status).toBe(200);
 	const t2 = await api(page, 'PATCH', `/api/pages/${tpl.id}`, {
+		revision: (await getPage(tpl.id)).revision,
 		doc: {
 			type: 'doc',
 			content: [
@@ -518,9 +527,15 @@ test('C6 desktop: editing the template after a copy leaves the copy alone on rel
 	const tplBefore = await getPage(tpl.id);
 	const tplSchemaBefore = (await api(page, 'GET', `/api/databases/${dbId}`)).json as { database: DbDTO };
 	expect(
-		(await api(page, 'PATCH', `/api/pages/${copy.id}`, { title: PREFIX + 'C6 copy edited' })).status,
+		(
+			await api(page, 'PATCH', `/api/pages/${copy.id}`, {
+				revision: (await getPage(copy.id)).revision,
+				title: PREFIX + 'C6 copy edited',
+			})
+		).status,
 	).toBe(200);
 	const c2 = await api(page, 'PATCH', `/api/pages/${copy.id}`, {
+		revision: (await getPage(copy.id)).revision,
 		doc: {
 			type: 'doc',
 			content: [
@@ -590,6 +605,7 @@ test('C7 desktop: the copy is not a template and sits in the tree; a second copy
 test('C8 desktop: the header search finds a template by title and body and opens it with the pill; /api/pages/find returns it', async () => {
 	const tpl = await makeTemplate(PREFIX + 'C8 discoverable');
 	const body = await api(page, 'PATCH', `/api/pages/${tpl.id}`, {
+		revision: (await getPage(tpl.id)).revision,
 		doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'blind22c8haystack' }] }] }, // prettier-ignore
 	});
 	expect(body.status).toBe(200);

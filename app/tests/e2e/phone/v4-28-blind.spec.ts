@@ -34,6 +34,7 @@ test.beforeAll(async ({ browser }, info) => {
 			method: 'PATCH',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({
+				revision: 1,
 				doc: {
 					type: 'doc',
 					content: [

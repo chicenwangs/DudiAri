@@ -43,7 +43,7 @@ async function mkPage(page: Page, title: string, parentId: string | null = null,
 	const r = await api(page, 'POST', '/api/pages', { parentId, title });
 	expect(r.s).toBe(201);
 	const id = (r.j as { page: { id: string } }).page.id;
-	if (icon) expect((await api(page, 'PATCH', `/api/pages/${id}`, { icon })).s).toBe(200);
+	if (icon) expect((await api(page, 'PATCH', `/api/pages/${id}`, { revision: 1, icon })).s).toBe(200);
 	return id;
 }
 /** save `source` so it links `target` from its first block, with the text that becomes the snippet */
@@ -60,7 +60,15 @@ async function linkPage(page: Page, source: string, target: string, text = 'see 
 			},
 		],
 	};
-	expect((await api(page, 'PATCH', `/api/pages/${source}`, { doc })).s).toBe(200);
+	expect(
+		(
+			await api(page, 'PATCH', `/api/pages/${source}`, {
+				revision: ((await api(page, 'GET', `/api/pages/${source}`)).j as { page: { revision: number } }).page
+					.revision,
+				doc,
+			})
+		).s,
+	).toBe(200);
 }
 
 /** a second account, the way the e2e suite makes one: invite-only for a moment, one code, then /signup */

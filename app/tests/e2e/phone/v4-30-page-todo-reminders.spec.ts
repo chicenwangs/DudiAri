@@ -28,6 +28,7 @@ async function mkPage(title: string) {
 			method: 'PATCH',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({
+				revision: 1,
 				doc: {
 					type: 'doc',
 					content: [

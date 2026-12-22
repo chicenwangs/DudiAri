@@ -48,7 +48,9 @@ async function mkPage(
 	const r = await api(page, 'POST', '/api/pages', { parentId, title });
 	expect(r.s).toBe(201);
 	const id = (r.j as { page: { id: string } }).page.id;
-	expect((await api(page, 'PATCH', `/api/pages/${id}`, { doc: { type: 'doc', content } })).s).toBe(200);
+	expect(
+		(await api(page, 'PATCH', `/api/pages/${id}`, { revision: 1, doc: { type: 'doc', content } })).s,
+	).toBe(200);
 	return id;
 }
 const menu = (page: Page) => page.locator('.pagev .bar').getByRole('button', { name: 'Page menu' });

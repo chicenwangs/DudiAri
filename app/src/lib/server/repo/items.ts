@@ -358,20 +358,36 @@ export function insertFromIcs(calendarId: string, meId: string, x: IcsRow): stri
 	return id;
 }
 
-/** refresh title/time/rule (+exdates) of a live imported row in my calendar; never its date (C9) */
+/** refresh title/time/rule (+exdates) of a live imported row in my calendar; never its date (C9, #753) */
 export function updateFromIcs(
 	calendarId: string,
 	meId: string,
 	id: string,
 	x: Pick<IcsRow, 'title' | 'time' | 'rrule' | 'exdates'>,
 ): void {
+	const cur = db()
+		.select({
+			date: items.date,
+			parentId: items.parentId,
+			repeatFromCompletion: items.repeatFromCompletion,
+		})
+		.from(items)
+		.where(and(eq(items.id, id), eq(items.calendarId, calendarId), live))
+		.get();
+	if (!cur) return;
+	const scheduled = cur.date !== null;
+	const time = scheduled ? x.time : null;
+	const rrule = scheduled && !cur.parentId ? x.rrule : null;
+	const exdates = rrule && x.exdates.length ? x.exdates : null;
+	const repeatFromCompletion = cur.repeatFromCompletion && qualifiesFromCompletion(rrule);
 	db()
 		.update(items)
 		.set({
 			title: x.title,
-			time: x.time,
-			rrule: x.rrule,
-			exdates: x.exdates.length ? x.exdates : null,
+			time,
+			rrule,
+			exdates,
+			repeatFromCompletion,
 			updatedAt: nowUtcIso(),
 			updatedBy: meId,
 		})

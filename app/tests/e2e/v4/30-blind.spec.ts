@@ -114,7 +114,7 @@ async function makePage(title: string, content: Block[] = []): Promise<string> {
 	const r = await getJson<{ page: PageJson }>(page, 'POST', '/api/pages', { title });
 	made.push(r.page.id);
 	if (content.length)
-		await getJson(page, 'PATCH', `/api/pages/${r.page.id}`, { doc: { type: 'doc', content } });
+		await getJson(page, 'PATCH', `/api/pages/${r.page.id}`, { revision: 1, doc: { type: 'doc', content } });
 	return r.page.id;
 }
 

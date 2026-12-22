@@ -67,7 +67,7 @@ async function makePage(title: string, icon?: string): Promise<PageDTO> {
 	const created = (r.json as { page: PageDTO }).page;
 	made.push(created.id);
 	if (icon) {
-		const set = await api(page, 'PATCH', `/api/pages/${created.id}`, { icon });
+		const set = await api(page, 'PATCH', `/api/pages/${created.id}`, { revision: 1, icon });
 		expect(set.status, JSON.stringify(set.json)).toBe(200);
 		return { ...created, icon };
 	}
@@ -157,7 +157,7 @@ test('C1 desktop: faint "Add icon" beside the title, a 56 px icon button, and vi
 	expect(await add.evaluate((n) => getComputedStyle(n).fontSize)).toBe('13px');
 
 	// with an icon: 56 px button, accessible name keeps "Page icon" and the emoji
-	await api(page, 'PATCH', `/api/pages/${empty.id}`, { icon: '🎓' });
+	await api(page, 'PATCH', `/api/pages/${empty.id}`, { revision: 1, icon: '🎓' });
 	await page.reload();
 	const iconBtn = iconButton();
 	await expect(iconBtn).toBeVisible();
@@ -250,7 +250,7 @@ test('C2 the popover is 320 px with the 40 curated emoji in 8 × 5 cells of 36 p
 	await expect(dlg.locator('.cell.on')).toHaveText('📝');
 	const picked = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().endsWith(`/api/pages/${p.id}`));
 	await page.keyboard.press('Enter');
-	expect((await picked).postDataJSON()).toEqual({ icon: '📝' });
+	expect((await picked).postDataJSON()).toEqual({ icon: '📝', revision: expect.any(Number) });
 	await expect(dlg).toHaveCount(0);
 
 	// Esc closes and focus returns to the icon button
@@ -275,7 +275,7 @@ test('C3 picking sends PATCH { icon } that survives a reload; Remove sends icon:
 
 	const picked = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().endsWith(`/api/pages/${p.id}`));
 	await dlg.getByRole('button', { name: '🎓', exact: true }).click();
-	expect((await picked).postDataJSON()).toEqual({ icon: '🎓' });
+	expect((await picked).postDataJSON()).toEqual({ icon: '🎓', revision: expect.any(Number) });
 	await expect(picker()).toHaveCount(0);
 	await expect(iconButton()).toHaveAttribute('aria-label', 'Page icon 🎓');
 	expect((await getPage(p.id)).icon).toBe('🎓');
@@ -289,7 +289,7 @@ test('C3 picking sends PATCH { icon } that survives a reload; Remove sends icon:
 	await iconButton().click();
 	await expect(picker()).toBeVisible();
 	await picker().getByRole('button', { name: 'Remove' }).click();
-	expect((await removed).postDataJSON()).toEqual({ icon: null });
+	expect((await removed).postDataJSON()).toEqual({ icon: null, revision: expect.any(Number) });
 	await expect(page.getByRole('button', { name: 'Add icon' })).toBeVisible();
 	expect((await getPage(p.id)).icon).toBeNull();
 
@@ -345,7 +345,7 @@ test('C8 the Undo toast restores the previous icon (or none), and the revision s
 	await expect(page.getByRole('button', { name: 'Add icon' })).toBeVisible();
 
 	// removing an icon → "Icon removed · Undo" → the old icon is back
-	await api(page, 'PATCH', `/api/pages/${p.id}`, { icon: '📚' });
+	await api(page, 'PATCH', `/api/pages/${p.id}`, { revision: (await getPage(p.id)).revision, icon: '📚' });
 	await page.reload();
 	await iconButton().click();
 	await picker().getByRole('button', { name: 'Remove' }).click();

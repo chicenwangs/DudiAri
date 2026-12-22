@@ -3,15 +3,29 @@
 Caveman doc. Was P1-NOTES.md (renamed in v2 P1). Wins over REQUIREMENTS + TECHNICAL where they differ. History is in git log.
 Newest first. Latest release = v4.1.0 (2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
 
-## Next release (4.1.1): every change can be undone (PR 874, no migration)
+## v4.1.1 (in progress, safety fixes, no migration)
 
-- Every route and form action that changes data has an undo entry or a written reason (`tests/unit/undo-coverage.test.ts`; a new route with neither fails it).
-- New entries: Keep labels, binders, notes (colour/pin/label/binder changes, not typing), pages (create, Trash, restore), header pins, types, reminders (add, remove, done, snooze, tomorrow), planner Trash restore.
-- `POST /api/keep/notes/bulk`: select mode is one entry, all or nothing.
-- Undoing a create is refused (409) once something hangs on the row (subpages, shares, a database, a label or type in use).
-- Message Undo of a new page or copy sends `DELETE /api/pages/[id]?noUndo=1` (no Ctrl+Z step).
-- Block menu (desktop): Move up / Move down, Delete last; a deleted block shows a message with Undo.
-- No entry yet: database routes and templates with a database (PR 880). No redo.
+- **Offline queue & reliability (#664, #671, #739, #758, #773, #803, #818, #843, plus #242, #277, #308/#577, #630):**
+  - Every queued Keep note op and planner action op carries a stable `opId` (sent in `X-Idempotency-Key`, deduplicated server-side by an in-memory per-user TTL cache in `lib/server/idempotency.ts`, plus verify-before-copy on Keep 409 replays) and optional `meta` for future fields — lost replies never create duplicate notes, blocks, or false `(offline copy)` notes.
+  - Queue writes mirror synchronously to Android `OfflineStorePlugin` (`SharedPreferences.commit()`, cleared on sign-out) and IndexedDB (`durability: 'strict'`), and `hydrateOfflineQueue()` restores any queue entries missing from `localStorage` on startup before flushing.
+  - Refused 4xx Keep edits (including 404 trashed elsewhere and 403 revoked access) stay on the device marked `Couldn't sync` with an error toast, never flip the open editor to `Saved`, and offer `Save as new note`.
+  - Keep list and editor overlay queued edits onto existing notes (including shared notes) after an offline reload so pending edits stay visible and further edits build on them; when a queued note syncs while open, the editor adopts its server id and revision (so Delete trashes it and concurrent typing never hits a stale-revision 409).
+  - Stale Keep revisions always return 409 even when `editedAt` is newer, so an old tab's queued edit keeps both copies instead of overwriting a newer note.
+  - `pendingPatch` and `enqueueAction` normalize `%40` vs `@` in paths so offline repeating-occurrence ticks survive reloads and stack cleanly; dragging/resizing/editing planner blocks offline queues and stays visible across reloads.
+  - Service worker notifies pages when serving cached data (`lt:sw-offline`) and `+layout.svelte` probes `/healthz` so an unreachable server shows the offline badge even when `navigator.onLine` is true; `/export` endpoints and `Content-Disposition: attachment` downloads are never cached or served stale.
+  - Settings › Users, Devices, and Trash forms use `formEnhance()` so offline submits show an error toast instead of replacing the app.
+- **Calendar import & feed (#698, #703, #716, #724, #753, #847):** ICS import shifts weekly `BYDAY` (sorted `MO..SU`), monthly `BYMONTHDAY` (wrapping across 1–31), and date-only `UNTIL` by the day delta when UTC (upper- or lowercase `z`) or IANA `TZID` conversion crosses midnight in the user's zone (cross-midnight monthly `BYDAY` rules are skipped with a plain reason because `rrule.ts` cannot shift them without drift); truncated `VEVENT`s (including unclosed `VALARM` or EOF) are skipped with `missing END:VEVENT` without swallowing the next complete event (`events + skipped === total`); re-importing an `.ics` never writes `time`, `rrule`, or `exdates` onto an unscheduled (`date: null`) item or `rrule` onto a step, and clears `repeatFromCompletion` if the updated rule no longer qualifies; re-importing updates relative reminders via `recalcOwner`. The calendar feed emits `RDATE` (and wrapped `BYMONTHDAY` / `EXDATE` when `DTSTART` crosses UTC midnight) for clamped month-end (29–31) and yearly Feb 29 dates (checking both local and UTC dates, capping horizons at year 9999), matching `expandRRule`'s full step horizon and converting `COUNT` to `UNTIL` when needed so RFC 5545 clients match the app exactly; timed `UNTIL`, `EXDATE`, and `RDATE` align with `DTSTART`'s UTC offset so spring-forward clock changes never drop the last occurrence or resurrect skipped dates. No database migration.
+- **Page saves (#665, #743, #744, #777):** title, text, icon and cover of an open page go through one save line (`lib/client/page-saves.ts`): one PATCH at a time, each with the revision the last one returned. A 409 after a lost reply is checked against the server and continued when it was our own write (the whole page must match). Every visit of a page in one tab shares its queue, so leaving and coming back during a save is safe. The line belongs to the page it was made for, so a cover upload that ends after you left still lands on its own page.
+- Title and text have their own state; the bar shows the worse one. Trash and Archive save both first (and wait for an icon or cover on its way) and ask when that fails. "Leave and discard" drops both.
+- `PATCH /api/pages/:id` needs `revision` (400 `revision_required` without it). A tab still running 4.1.0 gets that message when it sets an icon or cover, until it is reloaded.
+- **Every change can be undone (#542, #755, #863, #864, #865):**
+  - Every route and form action that changes data has an undo entry or a written reason (`tests/unit/undo-coverage.test.ts`; a new route with neither fails it).
+  - New entries: Keep labels, binders, notes (colour/pin/label/binder changes, not typing), pages (create, Trash, restore), header pins, types, reminders (add, remove, done, snooze, tomorrow), planner Trash restore.
+  - `POST /api/keep/notes/bulk`: select mode is one entry, all or nothing.
+  - Undoing a create is refused (409) once something hangs on the row (subpages, shares, a database, a label or type in use).
+  - Message Undo of a new page or copy sends `DELETE /api/pages/[id]` with the header `x-no-undo: 1` (no Ctrl+Z step).
+  - Block menu (desktop): Move up / Move down, Delete last; a deleted block shows a message with Undo.
+  - No entry yet: database routes and templates with a database (PR 880). No redo.
 
 ## v4.1.0 (2026-12-11, reliability, offline, phone polish & hardening release, no migration)
 

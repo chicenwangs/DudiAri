@@ -95,7 +95,7 @@ async function makePage(
 	const created = (r.json as { page: DTO }).page;
 	keep.push(created.id);
 	if (content) {
-		const saved = await api(p, 'PATCH', `/api/pages/${created.id}`, { doc: docOf(...content) });
+		const saved = await api(p, 'PATCH', `/api/pages/${created.id}`, { revision: 1, doc: docOf(...content) });
 		expect(saved.status, JSON.stringify(saved.json)).toBe(200);
 	}
 	return created;
@@ -258,7 +258,9 @@ test('C2 desktop: Linked from (n) with a chevron after the last block under a --
 test('C3 desktop: row = icon + bold title link + one-line snippet with ellipsis; no icon no glyph; plain text with the target title bolded', async () => {
 	const target = await makePage(PREFIX + 'C3 target named Alpha');
 	const withIcon = await makePage(PREFIX + 'C3 icon source', [linked('See ', target.id)]);
-	expect((await api(page, 'PATCH', `/api/pages/${withIcon.id}`, { icon: BOOKS })).status).toBe(200);
+	expect((await api(page, 'PATCH', `/api/pages/${withIcon.id}`, { revision: 2, icon: BOOKS })).status).toBe(
+		200,
+	);
 	const noIcon = await makePage(PREFIX + 'C3 no icon source', [linked(`${LONG} `, target.id)]);
 	expect(noIcon.title).toBe(PREFIX + 'C3 no icon source');
 	expect(target.id).toBeTruthy();

@@ -60,6 +60,7 @@ async function makeGalleryPage(label: string) {
 	});
 	await getJson('PATCH', `/api/pages/${created.page.id}`, {
 		doc: { type: 'doc', content: [{ type: 'database', attrs: { databaseId: db.database.id } }] },
+		revision: 1,
 	});
 	for (const p of [
 		{ name: 'Status', type: 'select', config: { options: [{ id: 'opt_doing', label: 'Doing', color: 'event' }] } }, // prettier-ignore

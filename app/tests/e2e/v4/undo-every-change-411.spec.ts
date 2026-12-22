@@ -198,7 +198,7 @@ const texts = (page: Page) =>
 async function blockPage(page: Page) {
 	const id = await newPage(page, `blocks ${stamp()}`);
 	const doc = { type: 'doc', content: [para('one'), para('two'), para('three')] };
-	expect((await api(page, 'PATCH', `/api/pages/${id}`, { doc })).s).toBe(200);
+	expect((await api(page, 'PATCH', `/api/pages/${id}`, { doc, revision: 1 })).s).toBe(200);
 	await page.goto(`/pages/${id}`);
 	await expect.poll(() => texts(page)).toEqual(['one', 'two', 'three']);
 }
