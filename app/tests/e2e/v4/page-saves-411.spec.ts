@@ -668,3 +668,34 @@ test('Move to Trash saves a title typed while the first title save ran', async (
 	expect((await api(page, 'POST', `/api/pages/trash/${batch}/restore`)).s).toBe(200);
 	expect((await server(page, id)).title).toBe('Late title one two');
 });
+
+test('#665 typing back to a title that is still being saved is not Saved yet, and a reload asks', async ({
+	page,
+}) => {
+	const id = await open(page, 'Back');
+	const gates = [gate(), gate(), gate()];
+	const arrived = [gate(), gate(), gate()];
+	await onPatch(page, id, 'title', async (route, n) => {
+		arrived[n - 1]?.release();
+		await gates[n - 1]?.done;
+		await route.continue();
+	});
+	await typeTitle(page, 'a');
+	await arrived[0]!.done;
+	await page.keyboard.type('b');
+	await page.waitForTimeout(700); // past the title debounce: the second save is queued
+	await page.keyboard.press('Backspace');
+	gates[0]!.release();
+	await arrived[1]!.done; // so the first save has landed
+	await expect.soft(bar(page)).toHaveText('Saving…');
+	const asked = page.waitForEvent('dialog', { timeout: 3000 }).then(
+		async (d) => (await d.dismiss(), d.type()),
+		() => 'none',
+	);
+	await page.evaluate(() => location.reload()).catch(() => {});
+	expect.soft(await asked, 'question before the reload').toBe('beforeunload');
+	gates[1]!.release();
+	gates[2]!.release();
+	await expect(bar(page)).toHaveText('Saved');
+	expect((await server(page, id)).title).toBe('Backa');
+});
