@@ -161,6 +161,21 @@ describe('#775 the title of an imported toggle', () => {
 		if (inner.includes('more')) expect(text).toContain('more');
 		expect(JSON.stringify(toggle.content)).toContain('body');
 	});
+	it.each([
+		'1. Install',
+		'2024. A good year',
+		'# 1 rule',
+		'> 5 items',
+		'- minus 5',
+		'[Note]: important',
+		'---',
+		'a *b* `c`',
+	])('a title that looks like Markdown stays whole: %s', (title) => {
+		const p = parseMarkdown('t.md', `<details><summary>${title}</summary>\n\nbody\n\n</details>\n`);
+		const toggle = (p.pages[0].doc.content as { content: { content: { text: string }[] }[] }[])[0]!;
+		const text = (toggle.content[0]!.content ?? []).map((n) => n.text).join('');
+		expect(text).toBe(title.replace(/[*`]/g, ''));
+	});
 	it('a blank line inside the title loses nothing', () => {
 		const p = parseMarkdown(
 			't.md',
