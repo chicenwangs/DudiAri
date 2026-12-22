@@ -409,6 +409,7 @@
 		titleEl?.select();
 		grow(titleEl);
 	}
+	let titleSave: Promise<void> = Promise.resolve();
 	async function endTitle(commit: boolean) {
 		if (!editingTitle || !it) return;
 		editingTitle = false;
@@ -416,7 +417,7 @@
 		if (commit && t && t !== it.title) {
 			v = v && { ...v, item: { ...v.item, title: t } }; // optimistic
 			titleSending = t;
-			await save({ title: t });
+			await (titleSave = save({ title: t }));
 			titleSending = '';
 		}
 	}
@@ -498,7 +499,9 @@
 	onDestroy(() => {
 		gone = true;
 		if (saveTimer) void flushNotes();
-		void sending.finally(() => onSignedOut.delete(keepTyped)); // that last save can still meet a 401
+		void endTitle(true); // closed with Back while still typing: the field had no blur yet
+		// those last saves can still meet a 401
+		void Promise.allSettled([sending, titleSave]).then(() => onSignedOut.delete(keepTyped));
 	});
 	// the page is about to leave (session ended, another account): typed text joins the offline queue
 	function keepTyped(): boolean {

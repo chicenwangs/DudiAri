@@ -563,13 +563,14 @@ export function takeHeld(): void {
 	writeActions(take(readActions()));
 }
 
-/** 4.1.0 entries carry no account: a page load gives them to who is signed in on it, else holds them */
-export function claimQueue(): void {
+/** 4.1.0 entries carry no account: a page load gives them to who is signed in on it, else holds them.
+ *  true = another account than last time */
+export function claimQueue(): boolean {
 	const user = getTabUser() ?? HELD;
 	const claim = <T extends { user?: string }>(q: T[]) => q.map((o) => ({ ...o, user: o.user ?? user }));
 	if (read().some((o) => !o.user)) write(claim(read()));
 	if (readActions().some((o) => !o.user)) writeActions(claim(readActions()));
-	if (user === HELD) return; // 4.1.0 drafts keep the bare key until someone is signed in
+	if (user === HELD) return false; // 4.1.0 drafts keep the bare key until someone is signed in
 	try {
 		// they name nobody: the account last signed in here, else this one
 		const last = localStorage.getItem(LAST_USER_KEY) ?? user;
@@ -582,8 +583,13 @@ export function claimQueue(): void {
 		// recent searches show titles: not across accounts
 		if (last !== user) localStorage.removeItem('lt-search-recent');
 		localStorage.setItem(LAST_USER_KEY, user);
+		if (last === user) return false;
+		// nor the pages the account before kept for offline
+		if (typeof caches !== 'undefined') void caches.delete('lt-data-v1').catch(() => {});
+		return true;
 	} catch {
 		/* private mode */
+		return false;
 	}
 }
 

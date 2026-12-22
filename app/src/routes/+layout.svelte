@@ -45,7 +45,7 @@
 	import { askConfirm, dialog } from '$lib/client/dialog.svelte';
 	import { dropPush, resyncPush } from '$lib/client/push';
 	import { shareInbox, signOutNative } from '$lib/client/native';
-	import { hasShare } from '$lib/client/share';
+	import { dropShares, hasShare } from '$lib/client/share';
 	let { data, children } = $props();
 	// svelte-ignore state_referenced_locally
 	if (browser) initHours(data.hours);
@@ -159,7 +159,10 @@
 		navigator.serviceWorker?.register('/sw.js', { scope: '/' }).catch(() => {});
 		if (data.user && navigator.serviceWorker) void resyncPush().catch(() => {});
 		const wiped = settleSignOut(!!data.user);
-		claimQueue();
+		if (claimQueue())
+			void dropShares().then((n) => {
+				if (n) showToast('Text shared to the app before you signed in was removed. Share it again.');
+			});
 		// this tab's account is not the one signed in any more: store what is typed, take its text off the screen
 		const leave = () => {
 			if (leaveForOtherAccount()) location.replace('/');

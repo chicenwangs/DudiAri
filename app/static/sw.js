@@ -7,7 +7,7 @@ const DATA = 'lt-data-v1';
 const MAX_ENTRIES = 300;
 const MAX_AGE_MS = 14 * 86_400_000;
 const INBOX = '/api/reminders/inbox';
-const toSignIn = (url) => /^\/login(\/|$)/.test(new URL(url).pathname);
+const toSignIn = (url) => /^\/(login|signup)(\/|$)/.test(new URL(url).pathname);
 // #773: tell open pages when the SW had to fall back to cache while the device stayed online
 let swOffline = false;
 function notifyOffline(val, live = false) {
