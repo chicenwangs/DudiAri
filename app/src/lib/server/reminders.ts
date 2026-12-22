@@ -156,13 +156,35 @@ export function sourceInfo(ownerId: string, type: Source, rawId: string): Source
 		);
 	}
 	if (type !== 'database_record') return undefined; // page_todo has no resolver until card 30
-	const r = db().prepare(`SELECT r.page_id, d.page_id AS db_page FROM database_records r JOIN page_databases d ON d.id = r.database_id WHERE r.id = ? AND d.owner_id = ?`).get(id, ownerId) as { page_id: string | null; db_page: string } | undefined; // prettier-ignore
+	const r = db()
+		.prepare(
+			`SELECT r.page_id, p.id AS page_exists, p.deleted_at AS page_deleted,
+			        d.page_id AS db_page, dp.id AS db_page_exists, dp.deleted_at AS db_deleted
+			 FROM database_records r
+			 JOIN page_databases d ON d.id = r.database_id
+			 LEFT JOIN pages p ON p.id = r.page_id
+			 LEFT JOIN pages dp ON dp.id = d.page_id
+			 WHERE r.id = ? AND d.owner_id = ?`,
+		)
+		.get(id, ownerId) as
+		| {
+				page_id: string | null;
+				page_exists: string | null;
+				page_deleted: string | null;
+				db_page: string;
+				db_page_exists: string | null;
+				db_deleted: string | null;
+		  }
+		| undefined;
 	if (!r) return undefined;
+	// #688: trashed or purged record page or database host page stops reminders (archived stays live, D-16)
+	const pageLive = !r.page_id || (!!r.page_exists && !r.page_deleted);
+	const dbLive = !!r.db_page_exists && !r.db_deleted;
 	const t = db().prepare(`SELECT v.value_json FROM database_values v JOIN database_properties p ON p.id = v.property_id WHERE v.record_id = ? AND p.property_type = 'title'`).get(id) as { value_json: string } | undefined; // prettier-ignore
 	return {
 		title: t ? (JSON.parse(t.value_json) as string) : 'Record',
 		ref: null,
-		live: true,
+		live: dbLive && pageLive,
 		route: `/pages/${r.page_id ?? r.db_page}`,
 		kind: 'pages',
 	};

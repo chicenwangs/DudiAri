@@ -129,8 +129,9 @@ test('#688 database_record reminder disappears from /api/native after its page i
 	try {
 		const rec = await api(page, 'POST', `/api/databases/${dbId}/records`, { values: {} });
 		const recId = (rec.j as { row: { id: string } }).row.id;
-		const recPage = ((await api(page, 'POST', `/api/database-records/${recId}/page`, {})).j as { pageId: string })
-			.pageId;
+		const recPage = (
+			(await api(page, 'POST', `/api/database-records/${recId}/page`, {})).j as { pageId: string }
+		).pageId;
 		const at = new Date(Date.now() + 90 * 60_000).toISOString().slice(0, 19) + 'Z';
 		const remRes = await api(page, 'POST', '/api/reminders', {
 			source: 'database_record',
@@ -139,13 +140,15 @@ test('#688 database_record reminder disappears from /api/native after its page i
 		});
 		expect(remRes.s).toBe(201);
 
-		const before = ((await api(page, 'GET', '/api/native')).j as { reminders: { sourceId: string }[] }).reminders;
+		const before = ((await api(page, 'GET', '/api/native')).j as { reminders: { sourceId: string }[] })
+			.reminders;
 		expect(before.some((r) => r.sourceId === recId)).toBe(true);
 
 		const delRes = await api(page, 'DELETE', `/api/pages/${recPage}`);
 		expect(delRes.s).toBe(200);
 
-		const after = ((await api(page, 'GET', '/api/native')).j as { reminders: { sourceId: string }[] }).reminders;
+		const after = ((await api(page, 'GET', '/api/native')).j as { reminders: { sourceId: string }[] })
+			.reminders;
 		expect(after.some((r) => r.sourceId === recId)).toBe(false);
 	} finally {
 		await api(page, 'DELETE', `/api/pages/${dbPageId}`);
@@ -155,8 +158,16 @@ test('#688 database_record reminder disappears from /api/native after its page i
 test('#719 restoring one archived child from Archive leaves its parent archived', async ({ page }) => {
 	await signIn(page);
 	const suffix = Date.now().toString(36);
-	const pId = ((await api(page, 'POST', '/api/pages', { parentId: null, title: `ArcP-${suffix}` })).j as { page: { id: string } }).page.id;
-	const cId = ((await api(page, 'POST', '/api/pages', { parentId: pId, title: `ArcC-${suffix}` })).j as { page: { id: string } }).page.id;
+	const pId = (
+		(await api(page, 'POST', '/api/pages', { parentId: null, title: `ArcP-${suffix}` })).j as {
+			page: { id: string };
+		}
+	).page.id;
+	const cId = (
+		(await api(page, 'POST', '/api/pages', { parentId: pId, title: `ArcC-${suffix}` })).j as {
+			page: { id: string };
+		}
+	).page.id;
 	try {
 		await api(page, 'POST', `/api/pages/${pId}/archive`, {});
 		await page.goto('/pages/archive');
@@ -185,9 +196,21 @@ test('#180 X10-001 trashing an archived child, restoring from Trash, then Archiv
 }) => {
 	await signIn(page);
 	const suffix = Date.now().toString(36);
-	const pId = ((await api(page, 'POST', '/api/pages', { parentId: null, title: `X10P-${suffix}` })).j as { page: { id: string } }).page.id;
-	const cId = ((await api(page, 'POST', '/api/pages', { parentId: pId, title: `X10C-${suffix}` })).j as { page: { id: string } }).page.id;
-	const gId = ((await api(page, 'POST', '/api/pages', { parentId: cId, title: `X10G-${suffix}` })).j as { page: { id: string } }).page.id;
+	const pId = (
+		(await api(page, 'POST', '/api/pages', { parentId: null, title: `X10P-${suffix}` })).j as {
+			page: { id: string };
+		}
+	).page.id;
+	const cId = (
+		(await api(page, 'POST', '/api/pages', { parentId: pId, title: `X10C-${suffix}` })).j as {
+			page: { id: string };
+		}
+	).page.id;
+	const gId = (
+		(await api(page, 'POST', '/api/pages', { parentId: cId, title: `X10G-${suffix}` })).j as {
+			page: { id: string };
+		}
+	).page.id;
 	try {
 		await page.goto(`/pages/${pId}`);
 		await page.getByRole('button', { name: 'Page menu' }).click();
@@ -200,7 +223,10 @@ test('#180 X10-001 trashing an archived child, restoring from Trash, then Archiv
 		await expect(page).toHaveURL(/\/pages$/);
 
 		await page.goto('/pages/trash');
-		await page.locator('.row', { hasText: `X10C-${suffix}` }).getByRole('button', { name: 'Restore' }).click();
+		await page
+			.locator('.row', { hasText: `X10C-${suffix}` })
+			.getByRole('button', { name: 'Restore' })
+			.click();
 		await expect(page.getByRole('status').filter({ hasText: `Restored "X10C-${suffix}"` })).toBeVisible();
 
 		await page.goto('/pages/archive');
@@ -211,8 +237,9 @@ test('#180 X10-001 trashing an archived child, restoring from Trash, then Archiv
 			.click();
 		await expect(page.getByRole('status').filter({ hasText: /Restored 3 pages/ })).toBeVisible();
 
-		const tree = ((await api(page, 'GET', '/api/pages')).j as { tree: { id: string; parentId: string | null }[] })
-			.tree;
+		const tree = (
+			(await api(page, 'GET', '/api/pages')).j as { tree: { id: string; parentId: string | null }[] }
+		).tree;
 		expect(tree.find((n) => n.id === pId)?.parentId).toBeNull();
 		expect(tree.find((n) => n.id === cId)?.parentId).toBe(pId);
 		expect(tree.find((n) => n.id === gId)?.parentId).toBe(cId);

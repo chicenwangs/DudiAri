@@ -19,6 +19,14 @@ Newest first. Latest release = v4.1.0 (2026-12-11, QA-loop reliability, offline,
 - Title and text have their own state; the bar shows the worse one. Trash and Archive save both first (and wait for an icon or cover on its way) and ask when that fails. "Leave and discard" drops both.
 - `PATCH /api/pages/:id` needs `revision` (400 `revision_required` without it). A tab still running 4.1.0 gets that message when it sets an icon or cover, until it is reloaded.
 
+## v4.3 (in progress, trash and restore)
+
+- **Pages come back from Trash and Archive as they were (#674, #688, #719, #180):**
+  - Reopening a database record whose page is in Trash restores that same page in place (same ID, body content, backlinks, and `Row in` section) instead of creating a second page; a purged row still creates a fresh page. While trashed, `databases.get()` and `getRecord()` return `pageId: null`, so view-only grantees see `Open` disabled instead of hitting a 403.
+  - `database_record` reminders now check `pages.deleted_at` (and existence) on both the record page and the database host page, so trashing stops the reminder, removes it from `/api/native`, and blocks delivery; archived pages still remind (D-16), and restoring before due time re-schedules it.
+  - `restoreArchived` walks only descendants sharing the same `archived_batch`, so restoring one archived child from Archive leaves its parent archived and re-homes the child to root.
+  - `restoreTrashed` keeps an archived child's `parent_page_id` when its parent is also archived outside the trash batch, so restoring from Trash and then restoring the parent from Archive keeps the tree intact.
+
 ## v4.1.0 (2026-12-11, reliability, offline, phone polish & hardening release, no migration)
 
 - **Keep & offline notes (#547, #615, #616, #617, #618, #629):** offline-created notes appear immediately on `/keep` with a `Waiting to sync` tag, can be reopened/edited or deleted offline (with Undo), and grey out server-only actions (Share, Duplicate, Archive) while unsynced; refused 4xx offline conflict copies and refused new offline notes stay on the device marked `Couldn't sync` (without auto-retrying) so text is never lost, with matching disabled action labels and error toast; checklist item delete offers Undo and the unfocused right side no longer triggers an invisible delete button; phone checklist layout reclaims width at 320 px and long unbroken words wrap without horizontal scroll; landscape toasts stay clear of the Keep Speak button and bottom bars.

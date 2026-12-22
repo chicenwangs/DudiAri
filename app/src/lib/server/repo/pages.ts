@@ -543,7 +543,20 @@ export function restoreArchived(ownerId: string, id: string): number {
 	return txImmediate(() => {
 		const r = own(ownerId, id);
 		if (!r.archived_batch) return 0;
-		const ids = (db().prepare(`SELECT id FROM pages WHERE owner_id = ? AND archived_batch = ? AND deleted_at IS NULL`).all(ownerId, r.archived_batch) as { id: string }[]).map((x) => x.id); // prettier-ignore
+		// #719: walk descendants in the same archived batch only, never upward to an archived parent
+		const ids = (
+			db()
+				.prepare(
+					`WITH RECURSIVE t(id) AS (
+						SELECT ?
+						UNION ALL
+						SELECT p.id FROM pages p JOIN t ON p.parent_page_id = t.id
+						WHERE p.owner_id = ? AND p.deleted_at IS NULL AND p.archived_batch = ?
+					)
+					SELECT id FROM t`,
+				)
+				.all(id, ownerId, r.archived_batch) as { id: string }[]
+		).map((x) => x.id);
 		const now = nowUtcIso();
 		for (const p of ids) db().prepare(`UPDATE pages SET archived_at = NULL, archived_batch = NULL, updated_at = ? WHERE id = ?`).run(now, p);
 		const par = r.parent_page_id ? row(ownerId, r.parent_page_id) : undefined;
@@ -585,14 +598,15 @@ export function trash(ownerId: string, root: string | string[]): { batch: string
 }
 export function restoreTrashed(ownerId: string, batch: string): number {
 	return txImmediate(() => {
-		const ids = (db().prepare(`SELECT id, parent_page_id FROM pages WHERE owner_id = ? AND deleted_batch = ?`).all(ownerId, batch) as { id: string; parent_page_id: string | null }[]); // prettier-ignore
+		const ids = (db().prepare(`SELECT id, parent_page_id, archived_at FROM pages WHERE owner_id = ? AND deleted_batch = ?`).all(ownerId, batch) as { id: string; parent_page_id: string | null; archived_at: string | null }[]); // prettier-ignore
 		if (!ids.length) notFound();
-		// #180: all back first, then re-home only those whose parent is still gone (rows come in any order)
+		// #180: all back first, then re-home only those whose parent is still gone (rows come in any order);
+		// an archived child keeps its archived parent so restoring the archive batch preserves the tree
 		for (const p of ids) db().prepare(`UPDATE pages SET deleted_at = NULL, deleted_batch = NULL WHERE id = ?`).run(p.id);
 		const batchIds = new Set(ids.map((p) => p.id));
 		for (const p of ids) {
 			const par = p.parent_page_id ? row(ownerId, p.parent_page_id) : undefined;
-			if (p.parent_page_id && (!par || par.deleted_at || (par.archived_at && !batchIds.has(par.id)))) db().prepare(`UPDATE pages SET parent_page_id = NULL WHERE id = ?`).run(p.id);
+			if (p.parent_page_id && (!par || par.deleted_at || (!p.archived_at && par.archived_at && !batchIds.has(par.id)))) db().prepare(`UPDATE pages SET parent_page_id = NULL WHERE id = ?`).run(p.id);
 		}
 		for (const p of ids) reindex(ownerId, p.id);
 		// card 30: a restored page's to-do reminders that are still ahead come back on
@@ -600,6 +614,34 @@ export function restoreTrashed(ownerId: string, batch: string): number {
 		return ids.length;
 	});
 } // prettier-ignore
+
+/** #674: restore one trashed page in place (same id, body, and backlinks); re-home only if its parent is gone. */
+export function restoreOneTrashed(
+	ownerId: string,
+	id: string,
+	fallbackParentId: string | null = null,
+): boolean {
+	return txImmediate(() => {
+		const r = row(ownerId, id);
+		if (!r || !r.deleted_at) return false;
+		db()
+			.prepare(
+				`UPDATE pages SET deleted_at = NULL, deleted_batch = NULL, updated_at = ? WHERE id = ? AND owner_id = ?`,
+			)
+			.run(nowUtcIso(), id, ownerId);
+		const par = r.parent_page_id ? row(ownerId, r.parent_page_id) : undefined;
+		if (r.parent_page_id && (!par || par.deleted_at || (!r.archived_at && par.archived_at))) {
+			const fb = fallbackParentId ? row(ownerId, fallbackParentId) : undefined;
+			const target = fb && !fb.deleted_at && (r.archived_at || !fb.archived_at) ? fallbackParentId : null;
+			db()
+				.prepare(`UPDATE pages SET parent_page_id = ?, position = ? WHERE id = ?`)
+				.run(target, maxChildPos(ownerId, target), id);
+		}
+		reindex(ownerId, id);
+		recalcOwner(ownerId);
+		return true;
+	});
+}
 export function trashed(ownerId: string) {
 	return db()
 		.prepare(`SELECT deleted_batch AS batch, min(deleted_at) AS deletedAt, count(*) AS count, (SELECT title FROM pages q WHERE q.deleted_batch = p.deleted_batch AND (q.parent_page_id IS NULL OR q.parent_page_id NOT IN (SELECT id FROM pages r WHERE r.deleted_batch = p.deleted_batch)) LIMIT 1) AS title FROM pages p WHERE owner_id = ? AND deleted_at IS NOT NULL GROUP BY deleted_batch ORDER BY deletedAt DESC`)

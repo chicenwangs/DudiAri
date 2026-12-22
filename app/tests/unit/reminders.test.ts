@@ -198,15 +198,17 @@ describe('reminders', () => {
 		const { id: dbId, pageId: dbPageId } = dbs.create(me, { pageId: null, title: 'RemDB' });
 		const r = dbs.addRecord(me, dbId);
 		const recPageId = dbs.recordPage(me, r.id);
-		const at = '2026-11-13T03:30:00Z'; // 90 min after NOW
-		rem.add(me, 'database_record', r.id, { at }, NOW);
+		// use real Date.now() because pages.trash / pages.restoreTrashed run recalcOwner with Date.now()
+		const now = Date.now();
+		const at = new Date(now + 90 * 60_000).toISOString().slice(0, 19) + 'Z';
+		rem.add(me, 'database_record', r.id, { at }, now);
 
 		expect(rem.sourceInfo(me, 'database_record', r.id)?.live).toBe(true);
-		expect(rem.upcoming(me, NOW).map((x) => x.sourceId)).toContain(r.id);
+		expect(rem.upcoming(me, now).map((x) => x.sourceId)).toContain(r.id);
 
 		// archived record page still reminds (D-16)
 		pages.archive(me, recPageId);
-		rem.recalcOwner(me, NOW);
+		rem.recalcOwner(me, now);
 		expect(rem.sourceInfo(me, 'database_record', r.id)?.live).toBe(true);
 		expect(rem.list(me, 'database_record', r.id).map((x) => x.status)).toEqual(['scheduled']);
 		pages.restoreArchived(me, recPageId);
@@ -215,7 +217,7 @@ describe('reminders', () => {
 		const { batch } = pages.trash(me, recPageId);
 		expect(rem.sourceInfo(me, 'database_record', r.id)?.live).toBe(false);
 		expect(rem.list(me, 'database_record', r.id)).toEqual([]);
-		expect(rem.upcoming(me, NOW).map((x) => x.sourceId)).not.toContain(r.id);
+		expect(rem.upcoming(me, now).map((x) => x.sourceId)).not.toContain(r.id);
 		await tick(Date.parse(at) + 1000);
 		expect(rem.inbox(me)).toEqual([]);
 
@@ -226,17 +228,21 @@ describe('reminders', () => {
 
 		// trashing the DB host page also stops a record reminder even for a record without its own page
 		const rNoPage = dbs.addRecord(me, dbId);
-		rem.add(me, 'database_record', rNoPage.id, { at }, NOW);
+		rem.add(me, 'database_record', rNoPage.id, { at }, now);
 		const dbBatch = pages.trash(me, dbPageId).batch;
 		expect(rem.sourceInfo(me, 'database_record', rNoPage.id)?.live).toBe(false);
 		expect(rem.sourceInfo(me, 'database_record', r.id)?.live).toBe(false);
 		expect(rem.list(me, 'database_record', rNoPage.id)).toEqual([]);
-		expect(rem.upcoming(me, NOW)).toEqual([]);
+		expect(rem.upcoming(me, now)).toEqual([]);
 		pages.restoreTrashed(me, dbBatch);
 		expect(rem.sourceInfo(me, 'database_record', rNoPage.id)?.live).toBe(true);
 
-		// purged record page is also not live
+		// purging the record page sets database_records.page_id = NULL (FK onDelete set null),
+		// so the record reverts to its live database page route
 		handle().sqlite.prepare(`DELETE FROM pages WHERE id = ?`).run(recPageId);
-		expect(rem.sourceInfo(me, 'database_record', r.id)?.live).toBe(false);
+		expect(rem.sourceInfo(me, 'database_record', r.id)).toMatchObject({
+			live: true,
+			route: `/pages/${dbPageId}`,
+		});
 	});
 });

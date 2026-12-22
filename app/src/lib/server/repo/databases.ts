@@ -137,7 +137,7 @@ export function get(
 	const view = vs.find((v) => v.id === o.viewId) ?? vs[0];
 	// card 25: the record page's icon + cover ride along, so a gallery card needs no page fetch of its own
 	const recs = db()
-		.prepare(`SELECT r.id, r.page_id, r.revision, p.icon, p.cover_attachment_id AS coverId FROM database_records r LEFT JOIN pages p ON p.id = r.page_id AND p.deleted_at IS NULL WHERE r.database_id = ? ORDER BY r.position LIMIT ?`)
+		.prepare(`SELECT r.id, p.id AS page_id, r.revision, p.icon, p.cover_attachment_id AS coverId FROM database_records r LEFT JOIN pages p ON p.id = r.page_id AND p.deleted_at IS NULL WHERE r.database_id = ? ORDER BY r.position LIMIT ?`)
 		.all(id, MAX_RECORDS) as {
 		id: string;
 		page_id: string | null;
@@ -328,8 +328,16 @@ export function recordPage(ownerId: string, recordId: string, mayCreate: () => u
 	return txImmediate(() => {
 		const r = recordOf(ownerId, recordId);
 		if (r.page_id) {
-			const live = db().prepare(`SELECT 1 FROM pages WHERE id = ? AND deleted_at IS NULL`).get(r.page_id);
-			if (live) return r.page_id;
+			const existing = db()
+				.prepare(`SELECT deleted_at FROM pages WHERE id = ? AND owner_id = ?`)
+				.get(r.page_id, ownerId) as { deleted_at: string | null } | undefined;
+			if (existing && !existing.deleted_at) return r.page_id;
+			if (existing && existing.deleted_at) {
+				mayCreate(); // #674: restoring a trashed record page writes to the owner's account
+				const d = own(ownerId, r.database_id);
+				pages.restoreOneTrashed(ownerId, r.page_id, d.page_id);
+				return r.page_id;
+			}
 		}
 		mayCreate(); // making the page writes to the owner's account: a viewer may open it, not create it
 		const d = own(ownerId, r.database_id);
@@ -466,7 +474,7 @@ export function getRecord(ownerId: string, recordId: string): { props: DbProp[];
 		props: ps,
 		row: {
 			id: r.id,
-			pageId: r.page_id,
+			pageId: pg ? r.page_id : null,
 			revision: r.revision,
 			icon: pg?.icon ?? null,
 			coverId: pg?.coverId ?? null,
