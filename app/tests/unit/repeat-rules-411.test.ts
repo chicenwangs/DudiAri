@@ -7,7 +7,7 @@ import * as items from '../../src/lib/server/repo/items';
 import * as blocks from '../../src/lib/server/repo/blocks';
 import * as calendars from '../../src/lib/server/repo/calendars';
 import { undo, undoable } from '../../src/lib/server/undo';
-import { parseIcs } from '../../src/lib/server/ics-import';
+import { importIcs, parseIcs } from '../../src/lib/server/ics-import';
 import { expandRRule } from '../../src/lib/rrule';
 import { addDays, diffDays, localToUtc, utcToLocal } from '../../src/lib/time';
 
@@ -94,10 +94,10 @@ describe.each(['items', 'blocks'] as const)('#694 moving a date (%s)', (kind) =>
 		move(kind, id, d(2), d(5), 'following');
 		expect(dates(kind)).toEqual([d(0), d(1), d(5), d(6), d(7), d(10), d(11), d(12), d(13), d(14)]);
 	});
-	it('following to a later day that is already in the rule keeps the number of dates', () => {
+	it('following to a later day that is already in the rule moves every day, same number', () => {
 		const id = series(kind, MON, `${WEEKDAYS};UNTIL=${d(11)}`);
 		move(kind, id, d(2), d(4), 'following');
-		expect(dates(kind)).toEqual([d(0), d(1), d(4), d(7), d(8), d(9), d(10), d(11), d(14), d(15)]);
+		expect(dates(kind)).toEqual([d(0), d(1), d(4), d(5), d(6), d(9), d(10), d(11), d(12), d(13)]);
 	});
 	it('a deleted date stays deleted when the whole series moves', () => {
 		const id = series(kind, MON, 'FREQ=DAILY;COUNT=4');
@@ -112,12 +112,11 @@ describe.each(['items', 'blocks'] as const)('#694 moving a date (%s)', (kind) =>
 		// Sat Sun Mon Tue Wed .. without the new 4th date (Tue)
 		expect(dates(kind)).toEqual([d(5), d(6), d(7), d(9), d(12), d(13), d(14), d(15), d(16)]);
 	});
-	it('a deleted date stays on its day when the rule keeps its weekdays', () => {
+	it('a deleted date moves with its place, also when the new day was already listed', () => {
 		const id = series(kind, MON, `${WEEKDAYS};COUNT=6`);
-		skip(kind, id, d(7)); // next Monday
+		skip(kind, id, d(7)); // the 6th date
 		move(kind, id, d(0), d(1), 'all');
-		expect(dates(kind)).not.toContain(d(7));
-		expect(dates(kind)).toHaveLength(5);
+		expect(dates(kind)).toEqual([d(1), d(2), d(3), d(4), d(5)]);
 	});
 	it('every 2 weeks over the week border: the moved date is there', () => {
 		for (const scope of ['following', 'all'] as const) {
@@ -128,54 +127,6 @@ describe.each(['items', 'blocks'] as const)('#694 moving a date (%s)', (kind) =>
 			expect(dates(kind)).toHaveLength(12);
 		}
 	});
-
-	it('generated rules and moves: nothing before the split changes, the moved date is there, same number', () => {
-		const rules = [
-			'FREQ=DAILY',
-			'FREQ=DAILY;INTERVAL=3',
-			'FREQ=WEEKLY;BYDAY=MO',
-			WEEKDAYS,
-			'FREQ=WEEKLY;BYDAY=TU,TH',
-			'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR',
-			'FREQ=WEEKLY;INTERVAL=3;BYDAY=SA,SU',
-			'FREQ=MONTHLY;BYMONTHDAY=7',
-		];
-		const bad: string[] = [];
-		for (const base of rules)
-			for (const end of ['COUNT=9', 'UNTIL=2028-03-20'])
-				for (const delta of [1, 3, -2, 7, 10])
-					for (const scope of ['following', 'all'] as const)
-						for (const deleted of [false, true]) {
-							reset();
-							const rule = `${base};${end}`;
-							const first = expandRRule(MON, rule, [], MON, TO)[0] as string;
-							const id = series(kind, first, rule);
-							if (deleted) skip(kind, id, dates(kind)[3] ?? dates(kind)[2]!);
-							const before = dates(kind);
-							const occ = before[1]!;
-							const to = addDays(occ, delta);
-							const name = `${rule} ${scope} ${occ}->${to}${deleted ? ' deleted' : ''}`;
-							try {
-								move(kind, id, occ, to, scope);
-							} catch (e) {
-								bad.push(`${name}: ${(e as Error).message}`);
-								continue;
-							}
-							const after = dates(kind);
-							const split = to < occ ? to : occ;
-							if (!after.includes(to)) bad.push(`${name}: moved date missing ${after}`);
-							if (new Set(after).size !== after.length) bad.push(`${name}: doubled ${after}`);
-							if (scope === 'following' && split > first) {
-								const kept = (l: string[]) => l.filter((x) => x < split).join();
-								if (kept(after) !== kept(before)) bad.push(`${name}: before the split ${after}`);
-							}
-							// an earlier move keeps the end date of a rule whose days do not change (#596): more dates, not fewer
-							const fine =
-								end.startsWith('UNTIL') && delta < 0 ? after.length >= before.length : after.length === before.length; // prettier-ignore
-							if (!fine) bad.push(`${name}: ${before.length} dates became ${after.length}`);
-						}
-		expect(bad).toEqual([]);
-	}, 120_000);
 
 	it('an end date further away than one list of dates (2000) moves along, it is not pulled in', () => {
 		for (const scope of ['following', 'all'] as const) {
@@ -227,6 +178,215 @@ describe('#694 items: All from a later date', () => {
 		items.patch(me, `${i.id}@${d(7)}`, { date: d(8), endDate: d(9), scope: 'all' });
 		expect(items.mustOwn(me, i.id)).toMatchObject({ date: d(1), endDate: d(2) });
 		expect(itemDates()).toEqual([d(1), d(8), d(15)]);
+	});
+});
+
+describe.each(['items', 'blocks'] as const)('#694 a move keeps every place (%s)', (kind) => {
+	const day = (date: string) => `2031-03-${date}`;
+	const march = (...n: string[]) => n.map(day);
+	const all = () => {
+		const list = kind === 'items' ? itemDates('2000-01-01', '2100-01-01') : null;
+		if (list) return list;
+		return blocks
+			.inRange(cal, localToUtc('2000-01-01', '00:00', KL), localToUtc('2100-01-01', '00:00', KL))
+			.map((b) => utcToLocal(b.startAt, KL).date)
+			.sort();
+	};
+
+	it('onto a deleted date with "following": the moved date shows', () => {
+		const id = series(kind, day('03'), `${WEEKDAYS};COUNT=10`);
+		skip(kind, id, day('11'));
+		move(kind, id, day('10'), day('11'), 'following');
+		expect(all()).toEqual(march('03', '04', '05', '06', '07', '11', '13', '14', '15'));
+	});
+	it('MO,WE,FR moved Monday to Wednesday gives WE,FR,SU', () => {
+		const id = series(kind, day('03'), 'FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=9');
+		move(kind, id, day('03'), day('05'), 'all');
+		expect(all()).toEqual(march('05', '07', '09', '12', '14', '16', '19', '21', '23'));
+	});
+	it('every 2 weeks with an end date, "following" back over the week: same number', () => {
+		const id = series(kind, '2028-03-16', 'FREQ=WEEKLY;INTERVAL=2;BYDAY=WE,TH,FR,SA,SU;UNTIL=2028-04-13');
+		expect(all()).toHaveLength(11);
+		move(kind, id, '2028-03-30', '2028-03-26', 'following');
+		expect(all()).toContain('2028-03-26');
+		expect(all()).toHaveLength(11);
+	});
+	it('yearly "all" from a later date keeps the earlier years', () => {
+		const id = series(kind, '2020-02-28', 'FREQ=YEARLY;COUNT=8');
+		move(kind, id, '2026-02-28', '2026-03-01', 'all');
+		expect(all()).toEqual([0, 1, 2, 3, 4, 5, 6, 7].map((n) => `${2020 + n}-03-01`));
+	});
+	it('monthly "all" from a later date keeps the earlier months', () => {
+		const id = series(kind, '2028-01-28', 'FREQ=MONTHLY;COUNT=5');
+		move(kind, id, '2028-04-28', '2028-05-03', 'all');
+		expect(all()).toEqual(['2028-02-03', '2028-03-03', '2028-04-03', '2028-05-03', '2028-06-03']);
+	});
+	it('day 31 "all" from a short month keeps January and starts on a date of the rule', () => {
+		const id = series(kind, '2028-01-31', 'FREQ=MONTHLY;BYMONTHDAY=31;COUNT=5');
+		move(kind, id, '2028-04-30', '2028-04-29', 'all');
+		expect(all()).toEqual(['2028-01-29', '2028-02-29', '2028-03-29', '2028-04-29', '2028-05-29']);
+	});
+	it('a plain monthly day that gets clamped keeps the wanted day in later months', () => {
+		const id = series(kind, '2028-01-29', 'FREQ=MONTHLY;COUNT=5');
+		move(kind, id, '2028-04-29', '2028-05-31', 'all');
+		expect(all()).toEqual(['2028-02-29', '2028-03-31', '2028-04-30', '2028-05-31', '2028-06-30']);
+	});
+	it('yearly to 29 February: the earlier years stay, on the 28th', () => {
+		const id = series(kind, '2027-03-01', 'FREQ=YEARLY;COUNT=3');
+		move(kind, id, '2028-03-01', '2028-02-29', 'all');
+		expect(all()).toEqual(['2027-02-28', '2028-02-28', '2029-02-28']);
+	});
+	it('yearly from 29 February, "all" from a short year keeps the earlier years', () => {
+		const id = series(kind, '2024-02-29', 'FREQ=YEARLY;COUNT=4');
+		move(kind, id, '2027-02-28', '2027-03-01', 'all');
+		expect(all()).toEqual(['2024-03-01', '2025-03-01', '2026-03-01', '2027-03-01']);
+	});
+});
+
+// generated rules and moves, checked against places in the old list. SEED=n picks another run
+const CASES = Number(process.env.CASES ?? 60);
+describe.each(['items', 'blocks'] as const)('#694 generated moves (%s)', (kind) => {
+	it('keeps every place, shows the moved date, changes nothing before it, and Undo is exact', () => {
+		let seed = Number(process.env.SEED ?? 878);
+		const rnd = (n: number) => {
+			seed = (seed + 0x6d2b79f5) | 0;
+			let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+			t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+			return ((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n) | 0;
+		};
+		const pick = <T>(l: readonly T[]) => l[rnd(l.length)] as T;
+		const END = '2200-01-01';
+		const places = (first: string, rule: string) => expandRRule(first, rule, [], first, END);
+		const sql = () => handle().sqlite;
+		const rows = () => sql().prepare(`SELECT * FROM ${kind} ORDER BY id`).all() as Record<string, string>[];
+		const read = (r: Record<string, string>) => ({
+			first: kind === 'items' ? r.date! : utcToLocal(r.start_at!, KL).date,
+			rrule: r.rrule!,
+			ex: JSON.parse(r.exdates ?? '[]') as string[],
+		});
+		const bad: string[] = [];
+		for (let n = 0; n < CASES && bad.length < 8; n++) {
+			sql().prepare(`DELETE FROM ${kind}`).run();
+			const freq = pick(['DAILY', 'WEEKLY', 'MONTHLY', 'MONTHLY', 'YEARLY']);
+			const interval = 1 + rnd(3);
+			let base = `FREQ=${freq};INTERVAL=${interval}`;
+			let from = pick(['2028-01-03', '2028-01-29', '2028-01-30', '2028-01-31', '2028-02-29', '2027-02-28', '2028-03-16']); // prettier-ignore
+			if (freq === 'WEEKLY') {
+				const days = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'].filter(() => rnd(3) === 0);
+				if (days.length) base += `;BYDAY=${days.join(',')}`;
+			}
+			if (freq === 'MONTHLY') base += pick(['', '', `;BYMONTHDAY=${pick([7, 29, 30, 31])}`, `;BYDAY=${pick(['1MO', '3TU', '-1FR'])}`]); // prettier-ignore
+			from = places(from, base)[0] as string;
+			const end = pick(['COUNT', 'UNTIL', 'open']);
+			const size = 4 + rnd(9);
+			const rule =
+				end === 'open' ? base : end === 'COUNT' ? `${base};COUNT=${size}` : `${base};UNTIL=${addDays(places(from, base)[size - 1] as string, rnd(2))}`; // prettier-ignore
+			const id = series(kind, from, rule);
+			const old = places(from, rule);
+			const gone = old.slice(0, 8).filter(() => rnd(5) === 0).slice(0, old.length - 2); // prettier-ignore
+			if (gone.length) sql().prepare(`UPDATE ${kind} SET exdates = ?`).run(JSON.stringify(gone));
+			const seen = old.filter((x) => !gone.includes(x));
+			const occ = seen[rnd(Math.min(7, seen.length))] as string;
+			const mode = rnd(6);
+			let to = mode === 0 && gone.length ? pick(gone) : mode === 1 ? pick(seen) : addDays(occ, pick([1, -1, 2, -2, 3, 7, -7, 10, -10, 14, 28, 29, 31, -31, 365, 366, -365])); // prettier-ignore
+			if (to === occ) to = addDays(occ, 1);
+			const scope = pick(['following', 'all'] as const);
+			const split = to < occ ? to : occ;
+			const later = scope === 'following' && occ > from;
+			const cut = later && split > from; // else the whole series moves
+			const moved = cut ? old.filter((x) => x >= split) : old;
+			const at = later ? 0 : moved.indexOf(occ); // the place of `to` in the new list
+			const lost = later ? moved.indexOf(occ) : 0; // places the move went back over
+			const name = `#${n} ${from} ${rule} gone=${gone} ${scope} ${occ}->${to}`;
+			const before = rows();
+			let madeId: string;
+			try {
+				madeId = undoable(me, 'Move', [{ t: kind, id }], () => {
+					const made = move(kind, id, occ, to, scope);
+					return { result: made.id, created: made.id === id ? [] : [{ t: kind, id: made.id }] };
+				}).result;
+			} catch (e) {
+				bad.push(`${name}: ${(e as Error).message}`);
+				continue;
+			}
+			const stored = rows();
+			const now = read(stored.find((r) => r.id === madeId)!);
+			const list = places(now.first, now.rrule);
+			const fail = (what: string) => bad.push(`${name} => ${now.first} ${now.rrule} ex=${now.ex}: ${what}`);
+			if (list[0] !== now.first) fail('first date is not a date of the rule');
+			// one yearly rule cannot hold 29 February after a 28 February start
+			const feb = freq === 'YEARLY' && to.endsWith('-02-29') && list[at] === `${to.slice(0, 4)}-02-28`;
+			const want = feb ? list[at]! : to;
+			if (list[at] !== want || now.ex.includes(want)) fail('moved date is not there');
+			// a deleted date the move went back over keeps its own day, if the new list has it (#566)
+			const ex2 = [
+				...new Set(
+					gone.flatMap((x) => {
+						const j = moved.indexOf(x);
+						if (j < 0) return [];
+						if (j >= lost) return list[j - lost] && j - lost < 30 ? [list[j - lost]!] : [];
+						return x !== want && list.includes(x) ? [x] : [];
+					}),
+				),
+			].sort();
+			const near = (l: string[]) => l.filter((x) => x <= (list[29] ?? END)).join();
+			if (near(now.ex) !== near(ex2)) fail(`deleted dates, wanted ${ex2}`);
+			const total = moved.length - (gone.filter((x) => moved.includes(x)).length - ex2.length);
+			if (end !== 'open' && list.length !== total) fail(`${list.length} dates, wanted ${total}`);
+			if (cut) {
+				const half = read(stored.find((r) => r.id === id)!);
+				const shown = places(half.first, half.rrule).filter((x) => !half.ex.includes(x));
+				if (shown.join() !== seen.filter((x) => x < split).join()) fail(`before the moved part ${shown}`);
+			} else if (stored.length !== 1) fail('a second series');
+			undo(me);
+			if (JSON.stringify(rows()) !== JSON.stringify(before)) fail('Undo differs');
+		}
+		expect(bad).toEqual([]);
+	}, 120_000);
+});
+
+describe('#694 editing only the start date', () => {
+	it('keeps a list that already has the new weekday', () => {
+		const i = mkItem(MON, `${WEEKDAYS};COUNT=6`);
+		items.patch(me, i.id, { date: d(1) });
+		expect(items.mustOwn(me, i.id).rrule).toBe(`${WEEKDAYS};COUNT=6`);
+	});
+});
+
+describe('#694 counted from completion', () => {
+	it('a new date takes the day of month with it, so turning it off keeps the date', () => {
+		const i = mkItem('2028-01-03', 'FREQ=MONTHLY;BYMONTHDAY=3');
+		items.patch(me, i.id, { repeatFromCompletion: true });
+		items.patch(me, i.id, { date: '2028-01-10' });
+		items.patch(me, i.id, { repeatFromCompletion: false });
+		expect(items.mustOwn(me, i.id).rrule).toBe('FREQ=MONTHLY;BYMONTHDAY=10');
+		expect(itemDates('2028-01-01', '2028-03-01')).toEqual(['2028-01-10', '2028-02-10']);
+	});
+});
+
+describe('#709 an import does not take over a rule that would hide the row', () => {
+	const file = (title: string, hhmm: string) =>
+		[
+			'BEGIN:VCALENDAR',
+			'BEGIN:VEVENT',
+			'UID:daily',
+			`SUMMARY:${title}`,
+			`DTSTART:20280103T${hhmm}00`,
+			'RRULE:FREQ=DAILY;UNTIL=20280106T235959',
+			'EXDATE:20280104T090000',
+			'END:VEVENT',
+			'END:VCALENDAR',
+		].join('\r\n');
+
+	it('moved past its end, then imported again: still on the calendar', () => {
+		const user = usersRepo.safe(usersRepo.byId(me)!);
+		importIcs(user, parseIcs(file('Old', '0900'), KL), null);
+		const id = items.inRange(cal, FROM, TO)[0]!.seriesId!;
+		items.patch(me, id, { date: '2028-02-01', scope: 'all' });
+		const rule = items.mustOwn(me, id).rrule;
+		importIcs(user, parseIcs(file('New', '1100'), KL), null);
+		expect(items.mustOwn(me, id)).toMatchObject({ title: 'New', time: '11:00', rrule: rule, date: '2028-02-01', exdates: ['2028-02-02'] }); // prettier-ignore
+		expect(itemDates()).toEqual(['2028-02-01', '2028-02-03', '2028-02-04']);
 	});
 });
 
