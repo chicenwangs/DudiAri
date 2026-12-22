@@ -25,6 +25,46 @@ const fresh = (res) => {
 	const d = Date.parse(res?.headers.get('date') ?? '');
 	return !!res && (Number.isNaN(d) || Date.now() - d < MAX_AGE_MS);
 };
+// what a 404 for something stored takes with it: only what can belong to it, by kind (else just itself)
+const KINDS = [
+	[
+		/^\/(api\/)?(pages|databases|database-records)(\/|$)/,
+		/^\/(pages|api\/(pages|databases|database-records|attachments|search|graph|page-shortcuts))(\/|$)/,
+	],
+	[/^\/(api\/)?keep(\/|$)/, /^\/(keep|api\/(keep|attachments|search))(\/|$)/],
+];
+const plain = (url) => new URL(url).pathname.replace(/\/__data\.json$/, '') || '/';
+async function forget(store, url) {
+	const path = plain(url);
+	// stored under any address: a record may be stored by its API address and asked for by its page
+	const id = path.match(/\/(?:pages|databases|database-records|notes)\/([^/]+)/)?.[1];
+	const keys = await store.keys();
+	if (!keys.some((k) => plain(k.url) === path || plain(k.url).split('/').includes(id))) return;
+	const gone = KINDS.find(([asked]) => asked.test(path))?.[1];
+	for (const k of keys) {
+		const p = plain(k.url);
+		if (gone ? gone.test(p) : p === path) await store.delete(k);
+	}
+}
+// SvelteKit answers 200 and puts a failed load inside the data (first line; later lines are streamed values)
+async function failedLoad(res) {
+	try {
+		return JSON.parse((await res.text()).split('\n')[0]).nodes?.find((n) => n?.type === 'error');
+	} catch {
+		return undefined;
+	}
+}
+async function save(store, r, res) {
+	if (new URL(r.url).pathname.endsWith('/__data.json')) {
+		const failed = await failedLoad(res.clone());
+		if (failed) {
+			if (failed.status === 404) await forget(store, r.url);
+			return;
+		}
+	}
+	await store.put(r, res);
+	await trim(store);
+}
 async function trim(c) {
 	const keys = await c.keys(); // insertion order: oldest first
 	for (const k of keys.slice(0, Math.max(0, keys.length - MAX_ENTRIES))) await c.delete(k);
@@ -93,16 +133,7 @@ self.addEventListener('fetch', (e) => {
 				// session expired / revoked: what this device kept is no longer this viewer's to see (#205)
 				const signIn = toSignIn(res.url || r.url);
 				if (res.status === 401 || res.status === 403 || signIn) await caches.delete(DATA);
-				// something stored is deleted or taken away: what belongs to it is not tracked, so drop the whole copy
-				if (res.status === 404) {
-					const base = u.pathname.replace(/\/__data\.json$/, '') || '/';
-					const had = await Promise.all(
-						[r, base, `${base === '/' ? '' : base}/__data.json`].map((k) =>
-							store.match(k, { ignoreSearch: true, ignoreVary: true }),
-						),
-					);
-					if (had.some(Boolean)) await caches.delete(DATA);
-				}
+				if (res.status === 404) await forget(store, r.url);
 				const isDownload = (res.headers.get('content-disposition') ?? '')
 					.toLowerCase()
 					.includes('attachment');
@@ -113,11 +144,10 @@ self.addEventListener('fetch', (e) => {
 					!u.pathname.startsWith('/setup') &&
 					!signIn
 				) {
-					void store.put(r, res.clone());
+					e.waitUntil(save(store, r, res.clone()).catch(() => {}));
 					if (r.mode === 'navigate' && u.pathname === '/today' && !u.search) {
 						void store.put('/today', res.clone());
 					}
-					void trim(store);
 				}
 				return res;
 			} catch {

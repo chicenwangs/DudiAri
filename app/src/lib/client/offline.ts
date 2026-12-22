@@ -415,6 +415,18 @@ export function startQueueRetry(retry: () => void, everyMs = 30_000): () => void
 	};
 }
 
+/** my own delete: drop just that page's offline copies */
+export async function forgetStoredPage(id: string) {
+	if (typeof caches === 'undefined') return;
+	try {
+		const c = await caches.open('lt-data-v1');
+		for (const k of await c.keys())
+			if (new URL(k.url).pathname.split('/').slice(-3).includes(id)) await c.delete(k);
+	} catch {
+		/* storage unavailable */
+	}
+}
+
 export const wipe = () => {
 	write([]);
 	writeActions([]);

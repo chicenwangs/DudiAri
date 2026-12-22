@@ -6,7 +6,7 @@ Status: **Accepted (P8, 2026-11-14)**, rewritten 2026-11-23 to match the shipped
 - Service worker (`app/static/sw.js`) has two caches.
   - `lt-shell-v2`: hashed build files (`/_app/immutable/*`), manifest, icons, `/offline.html`.
   - `lt-data-v1`: last-seen page navigations, `__data.json` and GET `/api/*` (not `/api/reminders/inbox`, not `/healthz`), so the app opens with no signal. Capped at 300 entries and 14 days. Never `/login` or `/setup`.
-  - Sign-out wipes `lt-data-v1`; so does a 401 / 403 / redirect to `/login` (the device must not keep another viewer's data); so does a 404 for something stored (v4.1.1).
+  - Sign-out wipes `lt-data-v1`; so does a 401 / 403 / redirect to `/login` (the device must not keep another viewer's data); a 404 for something stored (also one inside a `__data.json` reply, which is never stored) drops only what can belong to it: pages / databases / records → all stored ones and files; Keep note → stored notes and files; else only itself (v4.1.1).
 - Navigation with no network and no cached copy → offline page. Writes with no network: Keep and planner (below) wait on the device; any other write → "You're offline. Not saved." (never fake success). Badge at the top: "offline", then "Waiting to sync".
 - Queues (`lib/client/offline.ts`, localStorage), sent in order when back online:
   - Keep notes: one entry per note (latest text, first base revision, `editedAt`).
