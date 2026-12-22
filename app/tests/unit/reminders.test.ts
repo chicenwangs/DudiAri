@@ -4,7 +4,10 @@ import { freshDb } from './helpers';
 import * as usersRepo from '../../src/lib/server/repo/users';
 import * as items from '../../src/lib/server/repo/items';
 import * as keep from '../../src/lib/server/repo/keep';
+import * as pages from '../../src/lib/server/repo/pages';
+import * as dbs from '../../src/lib/server/repo/databases';
 import * as rem from '../../src/lib/server/reminders';
+import { handle } from '../../src/lib/server/db';
 import { tick } from '../../src/lib/server/jobs';
 import { quickAdd } from '../../src/lib/server/quickadd-server';
 
@@ -189,5 +192,51 @@ describe('reminders', () => {
 		}).id;
 		expect(() => rem.add(other, 'planner_item', i.id, { offset: '1d' }, NOW)).toThrow(/Not found/);
 		expect(rem.list(other, 'planner_item', i.id)).toEqual([]);
+	});
+
+	it('#688 database_record reminder stops when its record page or DB page is trashed, survives archive, returns on restore', async () => {
+		const { id: dbId, pageId: dbPageId } = dbs.create(me, { pageId: null, title: 'RemDB' });
+		const r = dbs.addRecord(me, dbId);
+		const recPageId = dbs.recordPage(me, r.id);
+		const at = '2026-11-13T03:30:00Z'; // 90 min after NOW
+		rem.add(me, 'database_record', r.id, { at }, NOW);
+
+		expect(rem.sourceInfo(me, 'database_record', r.id)?.live).toBe(true);
+		expect(rem.upcoming(me, NOW).map((x) => x.sourceId)).toContain(r.id);
+
+		// archived record page still reminds (D-16)
+		pages.archive(me, recPageId);
+		rem.recalcOwner(me, NOW);
+		expect(rem.sourceInfo(me, 'database_record', r.id)?.live).toBe(true);
+		expect(rem.list(me, 'database_record', r.id).map((x) => x.status)).toEqual(['scheduled']);
+		pages.restoreArchived(me, recPageId);
+
+		// trashed record page stops reminder immediately (cancelled, hidden from upcoming, never sent)
+		const { batch } = pages.trash(me, recPageId);
+		expect(rem.sourceInfo(me, 'database_record', r.id)?.live).toBe(false);
+		expect(rem.list(me, 'database_record', r.id)).toEqual([]);
+		expect(rem.upcoming(me, NOW).map((x) => x.sourceId)).not.toContain(r.id);
+		await tick(Date.parse(at) + 1000);
+		expect(rem.inbox(me)).toEqual([]);
+
+		// restoring the record page before due time re-schedules it
+		pages.restoreTrashed(me, batch);
+		expect(rem.sourceInfo(me, 'database_record', r.id)?.live).toBe(true);
+		expect(rem.list(me, 'database_record', r.id).map((x) => x.status)).toEqual(['scheduled']);
+
+		// trashing the DB host page also stops a record reminder even for a record without its own page
+		const rNoPage = dbs.addRecord(me, dbId);
+		rem.add(me, 'database_record', rNoPage.id, { at }, NOW);
+		const dbBatch = pages.trash(me, dbPageId).batch;
+		expect(rem.sourceInfo(me, 'database_record', rNoPage.id)?.live).toBe(false);
+		expect(rem.sourceInfo(me, 'database_record', r.id)?.live).toBe(false);
+		expect(rem.list(me, 'database_record', rNoPage.id)).toEqual([]);
+		expect(rem.upcoming(me, NOW)).toEqual([]);
+		pages.restoreTrashed(me, dbBatch);
+		expect(rem.sourceInfo(me, 'database_record', rNoPage.id)?.live).toBe(true);
+
+		// purged record page is also not live
+		handle().sqlite.prepare(`DELETE FROM pages WHERE id = ?`).run(recPageId);
+		expect(rem.sourceInfo(me, 'database_record', r.id)?.live).toBe(false);
 	});
 });

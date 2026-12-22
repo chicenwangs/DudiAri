@@ -161,6 +161,57 @@ describe('Pages', () => {
 		expect(pages.get(me, b.id).parentId).toBeNull();
 	});
 
+	it('#719 restoring one archived child leaves its same-batch parent archived and re-homes child to root', () => {
+		const p = page('Parent');
+		const c = page('Child', p.id);
+		const g = page('Grandchild', c.id);
+		pages.archive(me, p.id);
+		expect(pages.restoreArchived(me, c.id)).toBe(2); // C + G only, never P
+		expect(pages.get(me, p.id).archived).toBe(true);
+		expect(pages.get(me, c.id).archived).toBe(false);
+		expect(pages.get(me, c.id).parentId).toBeNull();
+		expect(pages.get(me, g.id).archived).toBe(false);
+		expect(pages.get(me, g.id).parentId).toBe(c.id);
+
+		// restoring the parent still brings back its same-batch descendants as a tree
+		const p2 = page('P2');
+		const c2 = page('C2', p2.id);
+		const g2 = page('G2', c2.id);
+		pages.archive(me, p2.id);
+		expect(pages.restoreArchived(me, p2.id)).toBe(3);
+		expect(pages.get(me, c2.id).parentId).toBe(p2.id);
+		expect(pages.get(me, g2.id).parentId).toBe(c2.id);
+
+		// a separately archived child stays archived when the parent is restored
+		const p3 = page('P3');
+		const c3 = page('C3', p3.id);
+		pages.archive(me, c3.id);
+		pages.archive(me, p3.id);
+		expect(pages.restoreArchived(me, p3.id)).toBe(1);
+		expect(pages.get(me, p3.id).archived).toBe(false);
+		expect(pages.get(me, c3.id).archived).toBe(true);
+		expect(pages.get(me, c3.id).parentId).toBe(p3.id);
+	});
+
+	it('#180 X10-001: trashing an archived child, restoring from Trash, then Archive keeps the tree intact', () => {
+		const p = page('X10-P');
+		const c = page('X10-C', p.id);
+		const g = page('X10-G', c.id);
+		pages.archive(me, p.id);
+		const { batch } = pages.trash(me, c.id);
+		pages.restoreTrashed(me, batch);
+		// still archived under archived P: parent link must survive
+		expect(pages.get(me, c.id).archived).toBe(true);
+		expect(pages.get(me, c.id).parentId).toBe(p.id);
+		expect(pages.get(me, g.id).parentId).toBe(c.id);
+		// restoring P from Archive brings the whole P -> C -> G tree back intact
+		pages.restoreArchived(me, p.id);
+		const tree = pages.tree(me);
+		expect(tree.find((n) => n.id === p.id)?.parentId).toBeNull();
+		expect(tree.find((n) => n.id === c.id)?.parentId).toBe(p.id);
+		expect(tree.find((n) => n.id === g.id)?.parentId).toBe(c.id);
+	});
+
 	it('suggestions list stale pages but never archive anything', () => {
 		const a = page('Ancient');
 		expect(pages.suggestions(me, Date.now() + 91 * 86_400_000).map((s) => s.id)).toEqual([a.id]);

@@ -1,6 +1,7 @@
 // FEATURES PG-DB / PG-RECORDS / PG-SORTFILTER: PAGE-010..014, 021 (server side) + D-19.
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshDb } from './helpers';
+import { handle } from '../../src/lib/server/db';
 import * as usersRepo from '../../src/lib/server/repo/users';
 import * as pages from '../../src/lib/server/repo/pages';
 import * as dbs from '../../src/lib/server/repo/databases';
@@ -179,5 +180,44 @@ describe('Databases', () => {
 		const cfg2 = dbs.get(me, id, { viewId: cal.id }).views.find((v) => v.id === cal.id)?.config;
 		expect(cfg2?.dateProp).toBeUndefined();
 		expect(cfg2?.filters).toEqual([]);
+	});
+
+	it('#674 trashing a record page hides its stale pageId and reopening restores the same page identity', () => {
+		const { id, pageId: dbPageId } = dbs.create(me, { pageId: null, title: 'IdentityDB' });
+		const t = dbs.get(me, id).props[0]?.id ?? '';
+		const r = dbs.addRecord(me, id, { [t]: 'First row' });
+		const firstPageId = dbs.recordPage(me, r.id);
+		pages.update(me, firstPageId, {
+			doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'kept body' }] }] },
+		});
+
+		pages.trash(me, firstPageId);
+
+		// while trashed, reads do not advertise a stale pageId (view-only Open stays disabled)
+		expect(dbs.get(me, id).rows[0]?.pageId).toBeNull();
+		expect(dbs.getRecord(me, r.id).row.pageId).toBeNull();
+		expect(() =>
+			dbs.recordPage(me, r.id, () => {
+				throw new Error('read_only');
+			}),
+		).toThrow(/read_only/);
+		expect(() => pages.get(me, firstPageId)).toThrow(/Not found/);
+
+		// reopening with edit access restores the exact same page instead of making a second one
+		const reopenedId = dbs.recordPage(me, r.id);
+		expect(reopenedId).toBe(firstPageId);
+		const restored = pages.get(me, firstPageId);
+		expect(restored.parentId).toBe(dbPageId);
+		expect(JSON.stringify(restored.doc)).toContain('kept body');
+		expect(dbs.recordOfPage(me, firstPageId)?.recordId).toBe(r.id);
+		expect(dbs.get(me, id).rows[0]?.pageId).toBe(firstPageId);
+		expect(dbs.getRecord(me, r.id).row.pageId).toBe(firstPageId);
+
+		// if the trashed row has been purged completely, reopening creates a fresh page
+		handle().sqlite.prepare(`DELETE FROM pages WHERE id = ?`).run(firstPageId);
+		expect(dbs.get(me, id).rows[0]?.pageId).toBeNull();
+		const freshPageId = dbs.recordPage(me, r.id);
+		expect(freshPageId).not.toBe(firstPageId);
+		expect(dbs.recordOfPage(me, freshPageId)?.recordId).toBe(r.id);
 	});
 });
