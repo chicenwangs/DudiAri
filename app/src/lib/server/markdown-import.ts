@@ -2,7 +2,7 @@
 // dependency; no new package. One root page (file name) is always created under `Put under`, every `#` heading is
 // one child page of that root (siblings only), `##`/`###` become headings inside the child, and text before the
 // first `#` is the root's body. `[[Title]]` links resolve after every page exists; unsafe links become text.
-import { lexer, type Token, type Tokens } from 'marked';
+import { Lexer, lexer, type Token, type Tokens } from 'marked';
 import { txImmediate } from './db';
 import { bad } from './http';
 import * as pages from './repo/pages';
@@ -231,13 +231,6 @@ function quoteNode(t: Tokens.Blockquote): Node {
 	return { type: 'blockquote', content: content.length ? content : [{ type: 'paragraph' }] };
 }
 
-/** the lines of text in a block, however deep */
-function lines(n: Node): Node[][] {
-	const content = (n.content ?? []) as Node[];
-	if (!['paragraph', 'heading', 'codeBlock'].includes(n.type as string)) return content.flatMap(lines);
-	return content.length ? [content] : [];
-}
-
 /** a `<details>` open token: its summary and the raw text up to the matching `</details>` (marked may put the
  *  whole block in one HTML token when no blank line follows the summary — that body must not be lost) */
 function detailsParts(html: string): {
@@ -254,11 +247,8 @@ function detailsParts(html: string): {
 	const summaryRaw = s ? (s[1] ?? '') : '';
 	const rest = s ? after.slice((s.index ?? 0) + s[0].length) : after;
 	const close = rest.match(/<\/details\s*>/i);
-	const summaryTokens = summaryRaw ? (lexer(summaryRaw) as Token[]) : [];
-	// the title is one line: whatever blocks it was written as, their text stays
-	const summary = blocks(summaryTokens)
-		.flatMap(lines)
-		.flatMap((l, i) => (i ? [{ type: 'text', text: ' ' }, ...l] : l));
+	// one line of inline text: "1. Install" or "# 1 rule" is a title, not a list or a heading
+	const summary = inline(new Lexer().inlineTokens(summaryRaw.trim()));
 	return {
 		open: /\bopen\b/i.test(m[1] ?? ''),
 		summary,
