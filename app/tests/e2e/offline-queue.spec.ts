@@ -244,8 +244,12 @@ test('#758: offline tick of a repeating occurrence survives reload and second ti
 	// second tick must advance to done
 	await row2.locator('button.sq').click();
 	await expect(row2.locator('button.sq')).toHaveAttribute('aria-label', /Completed/);
-	const q = await page.evaluate(() => JSON.parse(localStorage.getItem('lt_action_queue') ?? '[]'));
-	expect(q[0]?.payload?.status).toBe('done');
+	// the row shows the tick at once; it is queued only when the request has failed
+	await expect
+		.poll(() =>
+			page.evaluate(() => JSON.parse(localStorage.getItem('lt_action_queue') ?? '[]')[0]?.payload?.status),
+		)
+		.toBe('done');
 
 	await page.context().setOffline(false);
 	await expect(page.locator('.toast')).toContainText(/synced/i, { timeout: 15_000 });
