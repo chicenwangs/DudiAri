@@ -21,6 +21,7 @@
 	import { typeName, typeOf, shownOnMonth } from '$lib/client/itemtypes.svelte';
 	import { colorsFor, typeClass } from '$lib/colors';
 	import { badge, entryColors, theirClasses } from '$lib/client/partner';
+	import { capSingleDayItems, syncMoreLink, watchMorePopover } from '$lib/fc-cap';
 	import OverlapToggle from './OverlapToggle.svelte';
 	import SlotCommand from './SlotCommand.svelte';
 	import type { ItemDTO, Status } from '$lib/types';
@@ -74,74 +75,46 @@
 	/** the square just ticked: only it plays the pop, once (every re-feed re-creates all squares) */
 	let popId: string | null = null;
 	// #546: cap single-day events fed to FullCalendar so burst days never build thousands of hidden DOM nodes.
-	const DAY_EVENT_CAP = 20;
 	let extraByDay: Record<string, number> = {};
+	let stopPopoverWatch: (() => void) | null = null;
+
+	function toEvent(i: ItemDTO, isMulti: boolean): EventInput | null {
+		const fc = itemToFc(i);
+		if (!fc) return null;
+		const c = entryColors(i);
+		return {
+			id: i.id,
+			title: i.title,
+			...fc,
+			allDay: true, // month grid: all chips are blocks; time shown in label (time kept on drag)
+			end: isMulti && (fc.allDay || i.endDate) ? fc.end : undefined,
+			editable: i.editable,
+			durationEditable: false,
+			backgroundColor: c.bg,
+			borderColor: c.line,
+			textColor: c.ink,
+			classNames: [
+				'lt-chip',
+				typeClass(i.type),
+				...(i.status === 'done' ? ['is-done'] : []),
+				...theirClasses(i),
+			],
+			extendedProps: { item: i },
+		};
+	}
 
 	function toEvents(list: ItemDTO[]): EventInput[] {
-		const out: EventInput[] = [];
-		const extra: Record<string, number> = {};
-		const singleByDay: Record<string, ItemDTO[]> = {};
-		for (const i of shownOnMonth(list)) {
-			if (!i.date) continue;
-			if (!i.endDate || i.endDate === i.date) {
-				(singleByDay[i.date] ??= []).push(i);
-				continue;
-			}
-			const fc = itemToFc(i);
-			if (!fc) continue;
-			const c = entryColors(i);
-			out.push({
-				id: i.id,
-				title: i.title,
-				...fc,
-				allDay: true, // month grid: all chips are blocks; time shown in label (time kept on drag)
-				end: fc.allDay ? fc.end : i.endDate ? fc.end : undefined,
-				editable: i.editable,
-				durationEditable: false,
-				backgroundColor: c.bg,
-				borderColor: c.line,
-				textColor: c.ink,
-				classNames: [
-					'lt-chip',
-					typeClass(i.type),
-					...(i.status === 'done' ? ['is-done'] : []),
-					...theirClasses(i),
-				],
-				extendedProps: { item: i },
-			});
-		}
-		for (const [day, bucket] of Object.entries(singleByDay)) {
-			if (bucket.length > DAY_EVENT_CAP) {
-				bucket.sort((a, b) => (a.time ?? '').localeCompare(b.time ?? '') || a.title.localeCompare(b.title));
-				extra[day] = bucket.length - DAY_EVENT_CAP;
-			}
-			const kept = bucket.length > DAY_EVENT_CAP ? bucket.slice(0, DAY_EVENT_CAP) : bucket;
-			for (const i of kept) {
-				const fc = itemToFc(i);
-				if (!fc) continue;
-				const c = entryColors(i);
-				out.push({
-					id: i.id,
-					title: i.title,
-					...fc,
-					allDay: true,
-					end: undefined,
-					editable: i.editable,
-					durationEditable: false,
-					backgroundColor: c.bg,
-					borderColor: c.line,
-					textColor: c.ink,
-					classNames: [
-						'lt-chip',
-						typeClass(i.type),
-						...(i.status === 'done' ? ['is-done'] : []),
-						...theirClasses(i),
-					],
-					extendedProps: { item: i },
-				});
-			}
-		}
+		const { multi, kept, extraByDay: extra } = capSingleDayItems(shownOnMonth(list));
 		extraByDay = extra;
+		const out: EventInput[] = [];
+		for (const i of multi) {
+			const ev = toEvent(i, true);
+			if (ev) out.push(ev);
+		}
+		for (const i of kept) {
+			const ev = toEvent(i, false);
+			if (ev) out.push(ev);
+		}
 		return out;
 	}
 
@@ -242,27 +215,15 @@
 			dayHeaderFormat: { weekday: 'short' },
 			// #245: FullCalendar puts aria-expanded/aria-controls on the "+N more" anchor; role=button makes them valid.
 			// Return empty Preact content so updating textContent in moreLinkDidMount/effect never doubles the label.
+			moreLinkHint: 'Show more events',
 			moreLinkContent: () => ({ domNodes: [] }),
 			moreLinkDidMount: (a) => {
 				a.el.setAttribute('role', 'button');
-				a.el.dataset.ltBase = String(a.num);
-				const key = a.el.closest('[data-date]')?.getAttribute('data-date');
-				const extra = key ? (extraByDay[key] ?? 0) : 0;
-				a.el.textContent = `+${a.num + extra} more`;
+				syncMoreLink(a.el, extraByDay, a.num);
 			},
 			moreLinkClick: (a) => {
-				const key = makeDate(a.date.getFullYear(), a.date.getMonth() + 1, a.date.getDate());
-				const extra = extraByDay[key] ?? 0;
-				if (extra > 0) {
-					setTimeout(() => {
-						const body = document.querySelector('.fc-popover-body');
-						if (!body || body.querySelector('.lt-more-note')) return;
-						const note = document.createElement('p');
-						note.className = 'lt-more-note';
-						note.textContent = `+${extra} more on this day`;
-						body.append(note);
-					}, 0);
-				}
+				stopPopoverWatch?.();
+				stopPopoverWatch = watchMorePopover(el, a, extraByDay);
 				return 'popover';
 			},
 			dayCellClassNames: (a) => {
@@ -334,7 +295,10 @@
 	}
 	const dayLabel = (d: string) => prettyDate(d).split(' ').slice(0, 3).join(' ');
 
-	onDestroy(() => cal?.destroy());
+	onDestroy(() => {
+		stopPopoverWatch?.();
+		cal?.destroy();
+	});
 
 	// re-feed on data change
 	$effect(() => {
@@ -345,11 +309,7 @@
 			cal?.addEventSource(evs);
 		});
 		for (const link of el.querySelectorAll<HTMLElement>('.fc-daygrid-more-link')) {
-			const key = link.closest('[data-date]')?.getAttribute('data-date');
-			const extra = key ? (extraByDay[key] ?? 0) : 0;
-			const base = Number(/\+(\d+)/.exec(link.dataset.ltBase ?? link.textContent ?? '')?.[1] ?? 0);
-			if (!link.dataset.ltBase && base) link.dataset.ltBase = String(base);
-			if (base) link.textContent = `+${base + extra} more`;
+			syncMoreLink(link, extraByDay);
 		}
 	});
 	$effect(() => {

@@ -42,12 +42,12 @@ export const load: PageServerLoad = ({ locals, url }) => {
 
 	const gridDays: string[] = [];
 	const gridBounds: Array<{ ds: number; de: number }> = [];
-	const blockedByDay = new Array<number>(42).fill(0);
 	const unbCount = new Map<string, number>();
 	for (let d = grid.from; d < grid.to; d = addDays(d, 1)) {
 		gridDays.push(d);
 		gridBounds.push(dayBoundsMs(d, me.timezone));
 	}
+	const blockedByDay = new Array<number>(gridDays.length).fill(0);
 	const lastGridDay = gridDays[gridDays.length - 1] ?? grid.from;
 	for (const b of mcal.blocks) {
 		const s = Date.parse(b.startAt);

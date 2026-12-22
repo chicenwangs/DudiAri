@@ -9,6 +9,7 @@
 	import interactionPlugin, { Draggable } from '@fullcalendar/interaction';
 	import { blockType, colorsFor, typeClass } from '$lib/colors';
 	import { badge, entryColors, theirClasses } from '$lib/client/partner';
+	import { capSingleDayItems, syncMoreLink, watchMorePopover } from '$lib/fc-cap';
 	import RollHandle from './RollHandle.svelte';
 	import { page } from '$app/state';
 	import { hoursState } from '$lib/client/hours.svelte';
@@ -163,74 +164,46 @@
 		minutes: s.length > 10 ? minutesOf(s.slice(11, 16)) : null,
 	});
 
-	const DAY_EVENT_CAP = 20;
 	let extraByDay: Record<string, number> = {};
+	let stopPopoverWatch: (() => void) | null = null;
+
+	function itemEvent(i: ItemDTO, isMulti: boolean): EventInput | null {
+		const fc = itemToFc(i);
+		if (!fc) return null;
+		const c = entryColors(i);
+		return {
+			id: `i:${i.id}`,
+			title: i.title,
+			start: i.date ?? undefined,
+			end: isMulti && i.endDate ? addDays(i.endDate, 1) : undefined,
+			allDay: true,
+			editable: i.editable,
+			durationEditable: false,
+			backgroundColor: c.bg,
+			borderColor: c.line,
+			textColor: c.ink,
+			classNames: [
+				'lt-chip',
+				typeClass(i.type),
+				...(i.status === 'done' ? ['is-done'] : []),
+				...theirClasses(i),
+			],
+			extendedProps: { kind: 'item', item: i },
+		};
+	}
 
 	function events(): EventInput[] {
-		const out: EventInput[] = [];
-		const extra: Record<string, number> = {};
-		const singleByDay: Record<string, ItemDTO[]> = {};
-		for (const i of items) {
-			if (!i.date) continue;
-			if (!i.endDate || i.endDate === i.date) {
-				(singleByDay[i.date] ??= []).push(i);
-				continue;
-			}
-			const fc = itemToFc(i);
-			if (!fc) continue;
-			const c = entryColors(i);
-			out.push({
-				id: `i:${i.id}`,
-				title: i.title,
-				start: i.date ?? undefined,
-				end: i.endDate ? addDays(i.endDate, 1) : undefined,
-				allDay: true,
-				editable: i.editable,
-				durationEditable: false,
-				backgroundColor: c.bg,
-				borderColor: c.line,
-				textColor: c.ink,
-				classNames: [
-					'lt-chip',
-					typeClass(i.type),
-					...(i.status === 'done' ? ['is-done'] : []),
-					...theirClasses(i),
-				],
-				extendedProps: { kind: 'item', item: i },
-			});
-		}
-		for (const [day, bucket] of Object.entries(singleByDay)) {
-			if (bucket.length > DAY_EVENT_CAP) {
-				bucket.sort((a, b) => (a.time ?? '').localeCompare(b.time ?? '') || a.title.localeCompare(b.title));
-				extra[day] = bucket.length - DAY_EVENT_CAP;
-			}
-			const kept = bucket.length > DAY_EVENT_CAP ? bucket.slice(0, DAY_EVENT_CAP) : bucket;
-			for (const i of kept) {
-				const fc = itemToFc(i);
-				if (!fc) continue;
-				const c = entryColors(i);
-				out.push({
-					id: `i:${i.id}`,
-					title: i.title,
-					start: i.date ?? undefined,
-					end: undefined,
-					allDay: true,
-					editable: i.editable,
-					durationEditable: false,
-					backgroundColor: c.bg,
-					borderColor: c.line,
-					textColor: c.ink,
-					classNames: [
-						'lt-chip',
-						typeClass(i.type),
-						...(i.status === 'done' ? ['is-done'] : []),
-						...theirClasses(i),
-					],
-					extendedProps: { kind: 'item', item: i },
-				});
-			}
-		}
+		const { multi, kept, extraByDay: extra } = capSingleDayItems(items);
 		extraByDay = extra;
+		const out: EventInput[] = [];
+		for (const i of multi) {
+			const ev = itemEvent(i, true);
+			if (ev) out.push(ev);
+		}
+		for (const i of kept) {
+			const ev = itemEvent(i, false);
+			if (ev) out.push(ev);
+		}
 		for (const b of blocks) {
 			const s = utcToLocal(b.startAt, tz);
 			const e = utcToLocal(b.endAt, tz);
@@ -297,13 +270,16 @@
 			allDayText: 'all day',
 			dayMaxEvents: 4,
 			// Return empty Preact content so updating textContent never doubles the label with FullCalendar's own text.
+			moreLinkHint: 'Show more events',
 			moreLinkContent: () => ({ domNodes: [] }),
 			moreLinkDidMount: (a) => {
 				a.el.setAttribute('role', 'button');
-				a.el.dataset.ltBase = String(a.num);
-				const key = a.el.closest('[data-date]')?.getAttribute('data-date');
-				const extra = key ? (extraByDay[key] ?? 0) : 0;
-				a.el.textContent = `+${a.num + extra} more`;
+				syncMoreLink(a.el, extraByDay, a.num);
+			},
+			moreLinkClick: (a) => {
+				stopPopoverWatch?.();
+				stopPopoverWatch = watchMorePopover(el, a, extraByDay);
+				return 'popover';
 			},
 			slotDuration: '00:30:00',
 			snapDuration: '00:15:00',
@@ -483,6 +459,7 @@
 	}
 
 	onDestroy(() => {
+		stopPopoverWatch?.();
 		cleanup.forEach((f) => f());
 		drag?.destroy();
 		cal?.destroy();
@@ -497,10 +474,7 @@
 			cal?.addEventSource(ev);
 		});
 		for (const link of el.querySelectorAll<HTMLElement>('.fc-daygrid-more-link')) {
-			const key = link.closest('[data-date]')?.getAttribute('data-date');
-			const extra = key ? (extraByDay[key] ?? 0) : 0;
-			const base = Number(link.dataset.ltBase ?? 0);
-			if (base) link.textContent = `+${base + extra} more`;
+			syncMoreLink(link, extraByDay);
 		}
 	});
 	$effect(() => {
@@ -743,6 +717,12 @@
 	}
 	.wk :global(.is-done .lt-title) {
 		text-decoration: line-through;
+	}
+	:global(.lt-more-note) {
+		margin: 6px 2px 2px;
+		font-size: 12px;
+		color: var(--quiet);
+		font-weight: 600;
 	}
 
 	/* card 06 (D-V4-07): print = black on white; the type colour survives only as a 3 px left border.
