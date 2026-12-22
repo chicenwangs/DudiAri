@@ -1060,6 +1060,7 @@ test('v2 P3 Pages: tree, slash menu, internal link survives rename, pin cap, arc
 	await page.goto(childUrl);
 	await expect(page.locator('.arch')).toContainText('Archived');
 	// Ctrl+K finds archived only with the toggle; finds a Keep note too
+	await page.waitForLoadState('networkidle'); // a key pressed before the page has started is lost
 	await page.keyboard.press('Control+k');
 	await page.keyboard.type('Legs');
 	await expect(page.getByRole('listbox', { name: 'Results' })).not.toContainText('Legs');
