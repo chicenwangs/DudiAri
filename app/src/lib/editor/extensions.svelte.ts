@@ -10,6 +10,7 @@ import {
 	type EditorState,
 	type Transaction,
 } from '@tiptap/pm/state';
+import { ReplaceAroundStep } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import { Suggestion, exitSuggestion } from '@tiptap/suggestion';
 import { mount, unmount } from 'svelte';
@@ -64,11 +65,15 @@ export const PageLink = Node.create<{
 						const at = old.doc.resolve(pos);
 						let to = pos;
 						let block = at.before();
-						for (const t of trs) {
-							to = t.mapping.map(to);
-							block = t.mapping.map(block, -1);
+						let turned = false;
+						// only the step that turns this very line into code counts: a moved or deleted line may map next to one
+						for (const step of trs.flatMap((t) => t.steps)) {
+							if (step instanceof ReplaceAroundStep && step.from === block)
+								turned = !!step.slice.content.firstChild?.type.spec.code;
+							to = step.getMap().map(to);
+							block = step.getMap().map(block, -1);
 						}
-						if (at.parent.type.spec.code || !state.doc.nodeAt(block)?.type.spec.code) return;
+						if (!turned) return;
 						const t = titles()[node.attrs.pageId];
 						names.push([to, t ? t.title || 'Untitled' : 'Unavailable page']);
 					});
