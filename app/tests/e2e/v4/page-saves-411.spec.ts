@@ -514,3 +514,25 @@ test('after undoing a rename, a lost reply to a text save is not a conflict', as
 	await expect(titleBox(page)).toHaveValue('Undone name');
 	await lostTextThenRetry(page, id);
 });
+
+test('Move to Trash while an icon waits for slow text keeps both', async ({ page }) => {
+	const id = await open(page, 'Icon behind text');
+	const text = await holdPatch(page, id, 'doc');
+	const icon = await holdPatch(page, id, 'icon');
+	await typeText(page, 'typed first');
+	await pickFirstIcon(page);
+	await text.arrived;
+	const deleted = page.waitForResponse((r) => r.request().method() === 'DELETE');
+	await menuClick(page, 'Move to Trash');
+	const sent = patched(page, 'icon');
+	text.release();
+	await icon.arrived;
+	// give a DELETE that does not wait for the icon the time to overtake it; a waiting one stays unsent
+	await Promise.race([deleted, page.waitForTimeout(1000)]);
+	icon.release();
+	expect.soft((await sent).status(), 'icon PATCH').toBe(200);
+	const { batch } = (await (await deleted).json()) as { batch: string };
+	expect((await api(page, 'POST', `/api/pages/trash/${batch}/restore`)).s).toBe(200);
+	expect((await server(page, id)).icon, 'icon').toBeTruthy();
+	expect(await serverText(page, id)).toContain('typed first');
+});

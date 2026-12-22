@@ -45,6 +45,10 @@
 		void pageId;
 		return untrack(() => saveLine(pg));
 	});
+	$effect(() => {
+		const fresh = pg;
+		untrack(() => line.sync(fresh));
+	});
 	/** C2: open by default at 1-5 rows, closed above 5 (a page change resets it) */
 	// svelte-ignore state_referenced_locally
 	let blOpen = $state(backlinks.length > 0 && backlinks.length <= 5);
@@ -258,7 +262,9 @@
 	/** save what is on screen before something is done with the page; false = something is still unsaved */
 	async function saveAll(): Promise<boolean> {
 		// idle(): an icon or cover on its way must land first; a failed one has shown its own toast
-		const [text, name] = await Promise.all([editor?.flush() ?? true, flushTitle(), line.idle()]);
+		const to = line;
+		const idle = picks.then(() => to.idle()); // a pick still behind the text is not queued yet
+		const [text, name] = await Promise.all([editor?.flush() ?? true, flushTitle(), idle]);
 		return text && name;
 	}
 	function dropUnsaved() {
@@ -325,10 +331,17 @@
 		menu = false; // opened from the phone ⋯ row: both layers close together
 		iconBtn?.focus();
 	}
+	let picks: Promise<unknown> = Promise.resolve(); // icon and cover saves not finished yet
+	/** text and title that are waiting go first: saved after an icon or cover, they would block its Undo */
+	function afterText(to: SaveLine, fields: Parameters<SaveLine['save']>[0]) {
+		const saved = Promise.all([editor?.flush(), flushTitle()]).then(() => to.save(fields));
+		picks = Promise.allSettled([picks, saved]);
+		return saved;
+	}
 	async function pickIcon(icon: string | null) {
 		closeIcon();
 		try {
-			const r = await line.save({ icon });
+			const r = await afterText(line, { icon });
 			await invalidateAll();
 			await tick();
 			iconBtn?.focus(); // #583: invalidateAll replaces the empty "Add icon" button with the icon button
@@ -353,12 +366,13 @@
 	async function saveCover(pageId: string, id: string | null) {
 		// the upload may outlive the page on screen: never touch another page's line or focus
 		const open = () => !destroyed && pg.id === pageId;
-		let to = open() ? line : null;
-		if (!to) {
+		let away: SaveLine | null = null;
+		if (!open()) {
 			const { page } = await get<{ page: PageDTO }>(`/api/pages/${pageId}`);
-			to = open() ? line : saveLine(page); // it may have been reopened meanwhile
+			if (!open()) away = saveLine(page); // it may have been reopened meanwhile
 		}
-		const r = await to.save({ coverAttachmentId: id });
+		const fields = { coverAttachmentId: id };
+		const r = await (away ? away.save(fields) : afterText(line, fields));
 		await invalidateAll().catch(() => {});
 		const u = r.undo;
 		if (u)

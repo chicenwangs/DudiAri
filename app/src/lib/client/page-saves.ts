@@ -69,6 +69,10 @@ export function saveLine(page: Known) {
 			queue.tail = next.catch(() => {});
 			return next;
 		},
+		/** Undo puts fields back without a new revision: a refresh of the same revision is what we now know */
+		sync(fresh: Known) {
+			if (fresh.id === page.id && fresh.revision === known.revision) known = fresh;
+		},
 		/** resolves when nothing of this page is running or queued */
 		async idle() {
 			let tail;

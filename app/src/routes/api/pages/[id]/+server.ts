@@ -1,4 +1,4 @@
-// GET page + doc · PATCH {title?, icon?, doc?, revision?} · DELETE = Trash (page + subpages, 30 d, restorable)
+// GET page + doc · PATCH {title?, icon?, doc?, revision} · DELETE = Trash (page + subpages, 30 d, restorable)
 import { json } from '@sveltejs/kit';
 import { api, ApiFail, body, me } from '$lib/server/http';
 import * as pages from '$lib/server/repo/pages';
