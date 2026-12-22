@@ -1,6 +1,6 @@
 // Repeating items (RFC 5545 RRULE subset, #72). Pure, shared client + server.
 // All dates are owner-local 'YYYY-MM-DD' (never new Date('YYYY-MM-DD')).
-import { addDays, addMonths, isDate, makeDate, prettyDate, weekdayOf } from './time';
+import { addDays, addMonths, diffDays, isDate, makeDate, prettyDate, weekdayOf } from './time';
 
 export const FREQS = ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'] as const;
 export type Freq = (typeof FREQS)[number];
@@ -239,6 +239,14 @@ export function expandRRule(
 
 	if (r.freq === 'DAILY') {
 		let cur = startDate;
+		// When there is no COUNT, we can jump straight to the first occurrence whose span can reach [from, to)
+		if (!r.count && startDate < from) {
+			const target = addDays(from, -spanDays);
+			if (target > startDate) {
+				const k = Math.floor(diffDays(startDate, target) / r.interval);
+				cur = addDays(startDate, k * r.interval);
+			}
+		}
 		for (let step = 0; step < 2000; step++) {
 			if (!consider(cur)) break;
 			cur = addDays(cur, r.interval);
@@ -251,9 +259,16 @@ export function expandRRule(
 					.sort((a, b) => a - b)
 			: [weekdayOf(startDate)];
 		const startMon = addDays(startDate, 1 - weekdayOf(startDate));
-		outer: for (let wk = 0; wk < 1000; wk++) {
+		let startWk = 0;
+		if (!r.count && startMon < from) {
+			const targetMon = addDays(from, -spanDays - 6);
+			if (targetMon > startMon) {
+				startWk = Math.floor(diffDays(startMon, targetMon) / (7 * r.interval));
+			}
+		}
+		outer: for (let wk = startWk; wk < startWk + 1000; wk++) {
 			const mon = addDays(startMon, wk * 7 * r.interval);
-			if (mon >= to && seen > 0) break;
+			if (mon >= to) break;
 			for (const wd of wds) {
 				const d = addDays(mon, wd - 1);
 				if (!consider(d)) break outer;
