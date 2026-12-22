@@ -176,7 +176,7 @@ test('#719 restoring one archived child from Archive leaves its parent archived'
 			.filter({ has: page.getByRole('link', { name: `ArcC-${suffix}`, exact: true }) })
 			.getByRole('button', { name: 'Restore' })
 			.click();
-		await expect(page.getByRole('status').filter({ hasText: /Restored 1 page/ })).toBeVisible();
+		await expect(page.locator('.toast').filter({ hasText: /Restored 1 page/ })).toBeVisible();
 
 		const pAfter = (await api(page, 'GET', `/api/pages/${pId}`)).j as { page: { archived: boolean } };
 		const cAfter = (await api(page, 'GET', `/api/pages/${cId}`)).j as {
@@ -215,7 +215,7 @@ test('#180 X10-001 trashing an archived child, restoring from Trash, then Archiv
 		await page.goto(`/pages/${pId}`);
 		await page.getByRole('button', { name: 'Page menu' }).click();
 		await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
-		await expect(page.getByRole('status').filter({ hasText: /Archived/ })).toBeVisible();
+		await expect(page.locator('.toast').filter({ hasText: /Archived/ })).toBeVisible();
 
 		await page.goto(`/pages/${cId}`);
 		await page.getByRole('button', { name: 'Page menu' }).click();
@@ -227,7 +227,7 @@ test('#180 X10-001 trashing an archived child, restoring from Trash, then Archiv
 			.locator('.row', { hasText: `X10C-${suffix}` })
 			.getByRole('button', { name: 'Restore' })
 			.click();
-		await expect(page.getByRole('status').filter({ hasText: `Restored "X10C-${suffix}"` })).toBeVisible();
+		await expect(page.locator('.toast').filter({ hasText: `Restored "X10C-${suffix}"` })).toBeVisible();
 
 		await page.goto('/pages/archive');
 		await page
@@ -235,7 +235,7 @@ test('#180 X10-001 trashing an archived child, restoring from Trash, then Archiv
 			.filter({ has: page.getByRole('link', { name: `X10P-${suffix}`, exact: true }) })
 			.getByRole('button', { name: 'Restore' })
 			.click();
-		await expect(page.getByRole('status').filter({ hasText: /Restored 3 pages/ })).toBeVisible();
+		await expect(page.locator('.toast').filter({ hasText: /Restored 3 pages/ })).toBeVisible();
 
 		const tree = (
 			(await api(page, 'GET', '/api/pages')).j as { tree: { id: string; parentId: string | null }[] }
