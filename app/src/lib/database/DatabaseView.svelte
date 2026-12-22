@@ -175,8 +175,12 @@
 		try {
 			await send(false);
 		} catch (e) {
-			if (!(e instanceof ApiError) || e.code !== 'values_lost') return (showError(e), false);
-			if (!(await askConfirm(`${e.message}\n\nGo ahead?`, { ok: 'Go ahead', danger: true }))) return false;
+			const rename = e instanceof ApiError && e.code === 'choices_renamed';
+			if (!(e instanceof ApiError) || (!rename && e.code !== 'values_lost')) return (showError(e), false);
+			const ask = rename
+				? askConfirm(e.message, { ok: 'Rename' })
+				: askConfirm(`${e.message}\n\nGo ahead?`, { ok: 'Go ahead', danger: true });
+			if (!(await ask)) return false;
 			try {
 				await send(true);
 			} catch (x) {
@@ -338,17 +342,25 @@
 		const ix = (p: DbProp) => (order.includes(p.id) ? order.indexOf(p.id) : 1e6);
 		return [...d.props].sort((a, b) => ix(a) - ix(b)).map((p) => p.id);
 	}
+	// names where the column goes (before / after its neighbour), so a failed earlier move is not replayed (#764)
 	function shift(id: string, dir: -1 | 1) {
+		const seen = orderedIds(cfg);
+		const next = seen[seen.indexOf(id) + dir];
+		if (!next) return;
 		void saveView((c) => {
-			const ids = orderedIds(c);
-			const i = ids.indexOf(id);
-			const j = i + dir;
-			if (j < 0 || j >= ids.length) return {};
-			[ids[i], ids[j]] = [ids[j] as string, ids[i] as string];
+			const ids = orderedIds(c).filter((x) => x !== id);
+			const at = ids.indexOf(next);
+			if (at < 0) return {};
+			ids.splice(dir < 0 ? at : at + 1, 0, id);
 			return { order: ids };
 		});
 		if (openProp && !narrow) void tick().then(placeMenu);
 	}
+	// this block's own root: one page can hold several databases with the same column names
+	let root = $state<HTMLElement | undefined>(undefined);
+	const header = (name: string) =>
+		[...(root?.querySelectorAll<HTMLElement>('button.th') ?? [])].find((b) => b.getAttribute('aria-label') === `Column ${name}`); // prettier-ignore
+
 	async function addProp(type: PropType) {
 		const name = np.trim() || TYPE_LABEL[type].replace(/^\S+ /, '');
 		np = '';
@@ -356,7 +368,7 @@
 		if (!(await run(() => post(`/api/databases/${databaseId}/properties`, { name, type })))) return;
 		showToast(`Added column "${name}"`);
 		await tick();
-		[...document.querySelectorAll<HTMLElement>('button.th')].find((b) => b.getAttribute('aria-label') === `Column ${name}`)?.focus(); // prettier-ignore
+		header(name)?.focus();
 	}
 	/** one click: a Status select (To do / Doing / Done) for a board, a Date column for a calendar */
 	async function quickAdd(kind: 'status' | 'date') {
@@ -410,7 +422,7 @@
 		if (!openPropAnchor || narrow) return;
 		const live = document.contains(openPropAnchor)
 			? openPropAnchor
-			: document.querySelector<HTMLElement>('.tools button');
+			: root?.querySelector<HTMLElement>('.tools button');
 		if (!live) return;
 		const r = live.getBoundingClientRect();
 		const vw = window.innerWidth;
@@ -463,22 +475,29 @@
 	}
 	// a toolbar panel takes layout space: closing it on pointerdown would move the target before the click lands
 	let closePanel = false;
+	const KEEPS = '[role="alertdialog"], .dlg, .pmenu, .panel, .tool, .tabs, button.th, .toast';
 	function onWindowDown(e: PointerEvent) {
 		closePanel = false;
 		if (!openProp && !panel) return;
 		const t = e.target as Element | null;
 		if (!t) return;
-		if (t.closest('[role="alertdialog"], .dlg, .pmenu, .panel, .tool, .tabs, button.th, .toast')) return;
+		if (t.closest(KEEPS)) return;
 		if (openProp && !narrow) {
 			// commit any pending text edit inside the column popover before unmounting it
 			const act = document.activeElement;
 			if (act instanceof HTMLInputElement && act.closest('.pmenu')) act.blur();
 			closePropMenu();
 		}
-		closePanel = !!panel && !t.closest('.scrim');
+		// only the main button ends in a click; another one must not arm a later keyboard click
+		closePanel = e.button === 0 && !!panel && !t.closest('.scrim');
 	}
-	function onWindowClick() {
-		if (closePanel) panel = null;
+	/** a press released inside a panel is not an outside click */
+	function onWindowUp(e: PointerEvent) {
+		if ((e.target as Element | null)?.closest(KEEPS)) closePanel = false;
+	}
+	function onWindowClick(e: MouseEvent) {
+		// detail 0 = keyboard: a press whose release never clicked (outside the window) stays harmless
+		if (closePanel && e.detail) panel = null;
 		closePanel = false;
 	}
 
@@ -558,6 +577,7 @@
 <svelte:window
 	onkeydown={onWindowKey}
 	onpointerdown={onWindowDown}
+	onpointerup={onWindowUp}
 	onclick={onWindowClick}
 	onresize={() => openProp && !narrow && placeMenu()}
 />
@@ -654,7 +674,7 @@
 		</div>
 	{/if}
 {:else}
-	<section class="dbv" aria-label="Database {d.title || 'Untitled'}" data-db={d.id}>
+	<section class="dbv" aria-label="Database {d.title || 'Untitled'}" data-db={d.id} bind:this={root}>
 		{#if owner}
 			<input
 				class="dbtitle"
@@ -871,10 +891,8 @@
 							onclick={(e) => {
 								const anchor = narrow
 									? e.currentTarget
-									: ([...document.querySelectorAll<HTMLElement>('button.th')].find(
-											(b) => b.getAttribute('aria-label') === `Column ${p.name}`,
-										) ??
-										document.querySelector<HTMLElement>('.tools button[aria-expanded="true"]') ??
+									: (header(p.name) ??
+										root?.querySelector<HTMLElement>('.tools button[aria-expanded="true"]') ??
 										e.currentTarget);
 								panel = null;
 								void openColMenu(p.id, anchor);
