@@ -2,7 +2,7 @@
 
 A self-hosted planner, notebook and wiki in one app. It runs as a single service with one SQLite file — no separate database, queue or external service to manage.
 
-**[Download the latest release](https://github.com/chicenwangs/lifetracker/releases/latest)** · **[Docker image: `ghcr.io/chicenwangs/lifetracker`](https://github.com/chicenwangs/lifetracker/pkgs/container/lifetracker)** · **Current version: 4.1.0**
+**[Download the latest release](https://github.com/chicenwangs/DudiAri/releases/latest)** · **[Docker image: `ghcr.io/chicenwangs/lifetracker`](https://github.com/chicenwangs/DudiAri/pkgs/container/lifetracker)** · **Current version: 4.1.0**
 
 ![Life Tracker](https://img.shields.io/badge/version-4.1.0-blue) ![Tests](https://img.shields.io/badge/tests-980%20unit%20%7C%20544%20desktop%20%7C%20688%20phone-green)
 
@@ -64,12 +64,12 @@ A self-hosted planner, notebook and wiki in one app. It runs as a single service
 
 ## Download
 
-| What                                  | Link                                                                                                             |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Latest release, deploy bundle and APK | [GitHub Releases](https://github.com/chicenwangs/lifetracker/releases/latest)                                    |
-| Docker image                          | `ghcr.io/chicenwangs/lifetracker:4.1.0`                                                                          |
-| Android APK                           | `life-tracker-4.1.0.apk` on the [v4.1.0 release](https://github.com/chicenwangs/lifetracker/releases/tag/v4.1.0) |
-| Deploy bundle                         | `deploy-v4.1.0.tar.gz` on the release page                                                                       |
+| What                                  | Link                                                                                                         |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Latest release, deploy bundle and APK | [GitHub Releases](https://github.com/chicenwangs/DudiAri/releases/latest)                                    |
+| Docker image                          | `ghcr.io/chicenwangs/lifetracker:4.1.0`                                                                      |
+| Android APK                           | `life-tracker-4.1.0.apk` on the [v4.1.0 release](https://github.com/chicenwangs/DudiAri/releases/tag/v4.1.0) |
+| Deploy bundle                         | `deploy-v4.1.0.tar.gz` on the release page                                                                   |
 
 The published APK points at the project's hosted instance. To use the Android app with your own server, build it from source after setting your server URL in `mobile/capacitor.config.json` and `mobile/android/app/src/main/res/values/strings.xml`.
 
@@ -82,7 +82,7 @@ You need Docker Engine with the Compose plugin. The image is private unless acce
 ```bash
 sudo mkdir -p /opt/life-tracker && sudo chown $USER /opt/life-tracker && cd /opt/life-tracker
 curl -L -o deploy.tar.gz \
-  https://github.com/chicenwangs/lifetracker/releases/download/v4.1.0/deploy-v4.1.0.tar.gz
+  https://github.com/chicenwangs/DudiAri/releases/download/v4.1.0/deploy-v4.1.0.tar.gz
 tar -xzf deploy.tar.gz
 cp .env.example .env && chmod 600 .env
 mkdir -p data && sudo chown -R 1000:1000 data && sudo chmod 700 data   # the container runs as uid 1000
@@ -115,8 +115,8 @@ Before any upgrade, run `sudo ./backup.sh`. To upgrade, set the new `APP_VERSION
 Requires **Node 22**.
 
 ```bash
-git clone https://github.com/chicenwangs/lifetracker.git
-cd lifetracker
+git clone https://github.com/chicenwangs/DudiAri.git
+cd DudiAri
 mkdir -p data/seed
 cp .env.example app/.env
 ```
