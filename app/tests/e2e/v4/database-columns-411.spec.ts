@@ -971,7 +971,8 @@ test('#666 a failed save on one record page does not show its error on another r
 	await page.goto(`/pages/${a.pageId}`);
 	const summary = page.getByLabel('Tags', { exact: true });
 	await summary.click();
-	await summary.locator('..').getByRole('checkbox', { name: 'Red' }).check();
+	// click, not check(): the failed save unticks the box again
+	await summary.locator('..').getByRole('checkbox', { name: 'Red' }).click();
 	const retry = page.locator('.rec').getByRole('button', { name: 'Retry' });
 	await expect(retry).toBeVisible();
 	await clientGoto(page, b.pageId);
@@ -1189,4 +1190,88 @@ test('#764 move a column left then right, first save fails: the last click wins'
 	await expect(heads).toHaveText(['Name', 'Notes', 'Extra', 'Last']);
 	await page.reload();
 	await expect(heads).toHaveText(['Name', 'Notes', 'Extra', 'Last']);
+});
+
+test('#725 Cancel on one column’s rename question leaves the other column’s box alone', async ({ page }) => {
+	const db = await makeDb(page, 'TwoSelects');
+	const statusId = await addProp(page, db.id, 'Status', 'select', workHome);
+	await addProp(page, db.id, 'Area', 'select', {
+		options: [
+			{ id: 'n', label: 'North', color: 'work' },
+			{ id: 's', label: 'South', color: 'hobby' },
+		],
+	});
+	await addRecord(page, db.id, { [statusId]: 'o1' });
+	await page.goto(`/pages/${db.pageId}`);
+	await page.getByRole('button', { name: 'Column Status' }).click();
+	const choices = page.getByLabel('Choices, separated by commas');
+	await choices.fill('Job, Home');
+	await page.getByRole('button', { name: 'Column Area' }).click();
+	const ask = page.getByRole('alertdialog');
+	await ask.getByRole('button', { name: 'Cancel' }).click();
+	await expect(ask).toHaveCount(0);
+	await expect(page.getByRole('group', { name: 'Area column settings' })).toBeVisible();
+	await expect(choices).toHaveValue('North, South');
+});
+
+for (const how of ['the server answers 500', 'the connection drops after Rename']) {
+	test(`#725 typed choices stay in the box when ${how}`, async ({ page }) => {
+		const db = await makeDb(page, 'KeepTyped');
+		const propId = await addProp(page, db.id, 'Status', 'select', workHome);
+		await addRecord(page, db.id, { [propId]: 'o2' });
+		await page.goto(`/pages/${db.pageId}`);
+		const rename = how.endsWith('Rename');
+		await page.route(`**/api/database-properties/${propId}`, async (route) => {
+			if (rename && !route.request().postDataJSON().confirm) return route.continue();
+			if (rename) return route.abort();
+			await route.fulfill({
+				status: 500,
+				contentType: 'application/json',
+				body: JSON.stringify({ error: { code: 'internal', message: 'Failed save' } }),
+			});
+		});
+		await page.getByRole('button', { name: 'Column Status' }).click();
+		const choices = page.getByLabel('Choices, separated by commas');
+		const typed = rename ? 'Work, Dentist' : 'Work, Home, Gym';
+		await choices.fill(typed);
+		await choices.blur();
+		if (rename) await page.getByRole('alertdialog').getByRole('button', { name: 'Rename' }).click();
+		await expect(page.locator('.toast')).toBeVisible();
+		await expect(choices).toHaveValue(typed);
+		expect((await storedProp(page, db.id, propId)).config).toEqual(workHome);
+	});
+}
+
+test('#541 the column menu is placed again when it grows', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 630 });
+	const db = await makeDb(page, 'Grow');
+	await addProp(page, db.id, 'Notes', 'text');
+	await page.goto(`/pages/${db.pageId}`);
+	await page.getByRole('button', { name: 'Column Notes' }).click();
+	const menu = page.getByRole('group', { name: 'Notes column settings' });
+	const remove = menu.getByRole('button', { name: 'Delete…' });
+	await expect(remove).toBeInViewport({ ratio: 1 });
+	await menu.getByLabel('Type').selectOption('select');
+	await expect(menu.getByLabel('Choices, separated by commas')).toBeAttached();
+	await expect(remove).toBeInViewport({ ratio: 1 });
+});
+
+test('#725 the Type box shows the saved type again when a type change is cancelled or fails', async ({
+	page,
+}) => {
+	const db = await makeDb(page, 'TypeBox');
+	const propId = await addProp(page, db.id, 'Status', 'select', workHome);
+	await addRecord(page, db.id, { [propId]: 'o2' });
+	await page.goto(`/pages/${db.pageId}`);
+	await page.getByRole('button', { name: 'Column Status' }).click();
+	const type = page.getByRole('group', { name: 'Status column settings' }).getByLabel('Type');
+	await type.selectOption('number');
+	const ask = page.getByRole('alertdialog');
+	await ask.getByRole('button', { name: 'Cancel' }).click();
+	await expect(ask).toHaveCount(0);
+	await expect(type).toHaveValue('select');
+	await page.route(`**/api/database-properties/${propId}`, (r) => r.abort());
+	await type.selectOption('number');
+	await expect(page.locator('.toast')).toBeVisible();
+	await expect(type).toHaveValue('select');
 });
