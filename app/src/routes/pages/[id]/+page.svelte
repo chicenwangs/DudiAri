@@ -1,6 +1,7 @@
 <!-- One page: breadcrumbs, title, ⋯ menu (pin, move, export markdown, archive, delete, copy link), "Archived · Restore" bar, editor. -->
 <script lang="ts">
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	import { backCloses, leave } from '$lib/client/layers';
 	import { modal } from '$lib/client/modal';
 	import { beforeNavigate, goto } from '$app/navigation';
@@ -41,8 +42,8 @@
 	// one save line per page: a refresh of the same page must not hand it a newer revision
 	const pageId = $derived(pg.id);
 	const line = $derived.by(() => {
-		const id = pageId;
-		return untrack(() => saveLine(id, pg.revision));
+		void pageId;
+		return untrack(() => saveLine(pg));
 	});
 	/** C2: open by default at 1-5 rows, closed above 5 (a page change resets it) */
 	// svelte-ignore state_referenced_locally
@@ -66,8 +67,8 @@
 	let coverBtn: HTMLButtonElement | undefined = $state();
 	let coverArea: HTMLDivElement | undefined = $state();
 	let coverInput: HTMLInputElement | undefined = $state();
-	let coverBusyOn = $state<string | null>(null); // the page whose cover is being saved
-	const coverBusy = $derived(coverBusyOn === pg.id);
+	const coverBusyOn = new SvelteSet<string>(); // the pages whose cover is being saved
+	const coverBusy = $derived(coverBusyOn.has(pg.id));
 	const coverUrl = $derived(pg.coverAttachmentId ? `/api/attachments/${pg.coverAttachmentId}` : null);
 	const mine = $derived(pg.access === 'owner');
 	const canEdit = $derived(pg.access !== 'view');
@@ -256,7 +257,8 @@
 	}
 	/** save what is on screen before something is done with the page; false = something is still unsaved */
 	async function saveAll(): Promise<boolean> {
-		const [text, name] = await Promise.all([editor?.flush() ?? true, flushTitle()]);
+		// idle(): an icon or cover on its way must land first; a failed one has shown its own toast
+		const [text, name] = await Promise.all([editor?.flush() ?? true, flushTitle(), line.idle()]);
 		return text && name;
 	}
 	function dropUnsaved() {
@@ -351,9 +353,11 @@
 	async function saveCover(pageId: string, id: string | null) {
 		// the upload may outlive the page on screen: never touch another page's line or focus
 		const open = () => !destroyed && pg.id === pageId;
-		const to = open()
-			? line
-			: saveLine(pageId, (await get<{ page: PageDTO }>(`/api/pages/${pageId}`)).page.revision);
+		let to = open() ? line : null;
+		if (!to) {
+			const { page } = await get<{ page: PageDTO }>(`/api/pages/${pageId}`);
+			to = open() ? line : saveLine(page); // it may have been reopened meanwhile
+		}
 		const r = await to.save({ coverAttachmentId: id });
 		await invalidateAll().catch(() => {});
 		const u = r.undo;
@@ -370,7 +374,7 @@
 		if (!f || !canEdit) return;
 		if (!online) return showToast("You're offline. Not saved.", { kind: 'error' });
 		const pageId = pg.id;
-		coverBusyOn = pageId;
+		coverBusyOn.add(pageId);
 		try {
 			// the cap can change on a deploy: never read it from the HTTP cache
 			const limRes = await fetch('/api/attachments', { cache: 'no-store', credentials: 'same-origin' });
@@ -397,21 +401,21 @@
 			showError(err);
 			await invalidateAll().catch(() => {}); // show what the server really has
 		} finally {
-			if (coverBusyOn === pageId) coverBusyOn = null;
+			coverBusyOn.delete(pageId);
 		}
 	}
 	async function removeCover() {
 		if (!canEdit || !pg.coverAttachmentId || coverBusy) return;
 		if (!online) return showToast("You're offline. Not saved.", { kind: 'error' });
 		const pageId = pg.id;
-		coverBusyOn = pageId;
+		coverBusyOn.add(pageId);
 		try {
 			await saveCover(pageId, null);
 		} catch (e) {
 			showError(e);
 			await invalidateAll().catch(() => {});
 		} finally {
-			if (coverBusyOn === pageId) coverBusyOn = null;
+			coverBusyOn.delete(pageId);
 		}
 	}
 

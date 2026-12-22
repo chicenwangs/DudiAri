@@ -5,8 +5,8 @@ Newest first. Latest release = v4.1.0 (2026-12-11, QA-loop reliability, offline,
 
 ## 4.1.1 (not released)
 
-- **Page saves (#665, #743, #744, #777):** title, text, icon and cover of an open page go through one save line (`lib/client/page-saves.ts`): one PATCH at a time, each with the revision the last one returned. A 409 after a lost reply is checked against the server and continued when it was our own write. The line belongs to the page it was made for, so a cover upload that ends after you left still lands on its own page.
-- Title and text have their own state; the bar shows the worse one. Trash and Archive save both first and ask when that fails. "Leave and discard" drops both.
+- **Page saves (#665, #743, #744, #777):** title, text, icon and cover of an open page go through one save line (`lib/client/page-saves.ts`): one PATCH at a time, each with the revision the last one returned. A 409 after a lost reply is checked against the server and continued when it was our own write (the whole page must match). Every visit of a page in one tab shares its queue, so leaving and coming back during a save is safe. The line belongs to the page it was made for, so a cover upload that ends after you left still lands on its own page.
+- Title and text have their own state; the bar shows the worse one. Trash and Archive save both first (and wait for an icon or cover on its way) and ask when that fails. "Leave and discard" drops both.
 - `PATCH /api/pages/:id` needs `revision` (400 `revision_required` without it). A tab still running 4.1.0 gets that message when it sets an icon or cover, until it is reloaded.
 
 ## v4.1.0 (2026-12-11, reliability, offline, phone polish & hardening release, no migration)

@@ -49,7 +49,7 @@ const patches = () => log.filter((l) => l.method === 'PATCH');
 /** a save line for the page as the server has it now */
 function lineOf(over: Partial<typeof server> = {}) {
 	const p = { id: pageId, ...structuredClone(server), ...over };
-	return saveLine(p.id, p.revision); // phase B: saveLine(p)
+	return saveLine(p);
 }
 
 beforeEach(() => {
@@ -114,6 +114,14 @@ describe('saveLine', () => {
 		other('Theirs');
 		await expect(line.save({ title: 'A' })).rejects.toMatchObject({ status: 409 });
 		expect(server).toMatchObject({ title: 'Theirs', revision: 2 });
+	});
+
+	it('a line that never saves leaves nothing behind (the server makes one per page view)', () => {
+		const set = vi.spyOn(Map.prototype, 'set');
+		lineOf();
+		const kept = set.mock.calls.filter(([key]) => key === pageId);
+		set.mockRestore();
+		expect(kept).toEqual([]);
 	});
 
 	it('a plain 409 with nothing unanswered rejects with no GET', async () => {

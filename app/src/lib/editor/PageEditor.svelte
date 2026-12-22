@@ -705,7 +705,7 @@
 	export async function flush(): Promise<boolean> {
 		if (timer) clearTimeout(timer);
 		timer = null;
-		if (inflight) await inflight;
+		while (inflight) await inflight; // another waiter may have started a newer save
 		if (!pending || !editor) return true;
 		pending = false;
 		const doc = editor.getJSON() as PageDTO['doc'];

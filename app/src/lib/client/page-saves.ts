@@ -9,22 +9,43 @@ type Fields = {
 	doc?: PageDTO['doc'];
 };
 type Saved = { page: PageDTO; undo?: UndoRef; todoCancelled?: string[] };
+type Known = Pick<PageDTO, 'id' | 'revision' | 'title' | 'icon' | 'coverAttachmentId' | 'doc'>;
 export type SaveLine = ReturnType<typeof saveLine>;
 
-const holds = (page: PageDTO, f: Fields) =>
-	(Object.keys(f) as (keyof Fields)[]).every((k) => JSON.stringify(page[k]) === JSON.stringify(f[k]));
+type Queue = { tail: Promise<unknown>; saved?: Known };
+/** per page, shared by all its lines (each visit makes one): the queue and the last page this tab saved */
+const shared = new Map<string, Queue>();
 
-export function saveLine(id: string, revision: number) {
-	const url = `/api/pages/${id}`;
-	let tail: Promise<unknown> = Promise.resolve();
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const holds = (page: Known, f: Fields) =>
+	(Object.keys(f) as (keyof Fields)[]).every((k) => same(page[k], f[k]));
+const content = (p: Known) => [p.title, p.icon, p.coverAttachmentId, p.doc];
+
+export function saveLine(page: Known) {
+	const url = `/api/pages/${page.id}`;
+	/** what the text and title on this line's screen are based on */
+	let known = page;
 	/** sent with no answer (same revision each, so the server stored at most one) */
 	let lost: Fields[] = [];
+	const take = (p: Known) => {
+		known = p;
+		lost = [];
+	};
 
-	async function send(fields: Fields, editSession?: string): Promise<Saved> {
+	async function send(queue: Queue, fields: Fields, editSession?: string): Promise<Saved> {
+		const { saved } = queue;
+		// another visit's icon or cover save: same title and text, so only the revision moved for us
+		if (
+			saved &&
+			saved.revision > known.revision &&
+			same(saved.title, known.title) &&
+			same(saved.doc, known.doc)
+		)
+			take(saved);
 		try {
-			const r = await patch<Saved>(url, { ...fields, revision, ...(editSession ? { editSession } : {}) });
-			revision = r.page.revision;
-			lost = [];
+			const body = { ...fields, revision: known.revision, ...(editSession ? { editSession } : {}) };
+			const r = await patch<Saved>(url, body);
+			take((queue.saved = r.page));
 			return r;
 		} catch (e) {
 			const status = e instanceof ApiError ? e.status : -1;
@@ -32,18 +53,26 @@ export function saveLine(id: string, revision: number) {
 			// #594: a 409 after a lost reply may be our own write
 			if (status !== 409 || !lost.length) throw e;
 			const cur = await get<{ page: PageDTO }>(url).catch(() => null);
-			if (cur?.page.revision !== revision + 1 || !lost.some((f) => holds(cur.page, f))) throw e;
-			revision = cur.page.revision;
-			lost = [];
-			return holds(cur.page, fields) ? cur : send(fields, editSession);
+			// all of it must match: an unchanged field alone does not prove the write was ours
+			if (!cur || !lost.some((f) => same(content(cur.page), content({ ...known, ...f })))) throw e;
+			take((queue.saved = cur.page));
+			return holds(cur.page, fields) ? cur : send(queue, fields, editSession);
 		}
 	}
 
 	return {
 		save(fields: Fields, editSession?: string): Promise<Saved> {
-			const next = tail.then(() => send(fields, editSession));
-			tail = next.catch(() => {});
+			// made by the first save, not by the line: server rendering makes lines too and never saves
+			const queue = shared.get(page.id) ?? { tail: Promise.resolve() };
+			shared.set(page.id, queue);
+			const next = queue.tail.then(() => send(queue, fields, editSession));
+			queue.tail = next.catch(() => {});
 			return next;
+		},
+		/** resolves when nothing of this page is running or queued */
+		async idle() {
+			let tail;
+			while (tail !== (tail = shared.get(page.id)?.tail)) await tail;
 		},
 	};
 }
