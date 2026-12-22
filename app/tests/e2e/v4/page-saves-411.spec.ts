@@ -101,7 +101,8 @@ test.beforeEach(async ({ page }) => {
 	made.length = 0;
 	await signIn(page);
 });
-test.afterEach(async ({ page }) => {
+test.afterEach(async ({ page, context }) => {
+	await context.setOffline(false);
 	await page.unrouteAll({ behavior: 'ignoreErrors' });
 	for (const id of made) await api(page, 'DELETE', `/api/pages/${id}`);
 });
@@ -535,4 +536,135 @@ test('Move to Trash while an icon waits for slow text keeps both', async ({ page
 	expect((await api(page, 'POST', `/api/pages/trash/${batch}/restore`)).s).toBe(200);
 	expect((await server(page, id)).icon, 'icon').toBeTruthy();
 	expect(await serverText(page, id)).toContain('typed first');
+});
+
+/** every dialog is recorded and dismissed: a beforeunload means the page tried to load again */
+function dialogs(page: Page) {
+	const seen: string[] = [];
+	page.on('dialog', (d) => {
+		seen.push(d.type());
+		void d.dismiss();
+	});
+	return seen;
+}
+
+test('offline: an icon pick keeps the unsaved text, and Retry saves it', async ({ page, context }) => {
+	const id = await open(page, 'Offline icon');
+	const seen = dialogs(page);
+	await context.setOffline(true);
+	await typeText(page, 'offline words');
+	await pickFirstIcon(page);
+	await expect(bar(page)).toContainText('Save failed');
+	await page.waitForTimeout(1000); // time for a refresh that should not happen
+	expect(seen).toEqual([]);
+	await expect(page.locator('.pm')).toContainText('offline words');
+	await context.setOffline(false);
+	await page.getByRole('button', { name: 'Save failed · Retry' }).click();
+	await expect(bar(page)).toHaveText('Saved');
+	expect(await serverText(page, id)).toContain('offline words');
+});
+
+const removeCoverClick = async (page: Page) => {
+	await page.locator('.cover').hover();
+	await page.getByRole('button', { name: 'Remove', exact: true }).click();
+};
+for (const [what, change] of [
+	['an icon pick', pickFirstIcon],
+	['a cover removal', removeCoverClick],
+] as const) {
+	test(`${what} on a page trashed elsewhere keeps the unsaved text on screen`, async ({ page }) => {
+		const id = await open(page, 'Gone');
+		const added = patched(page, 'coverAttachmentId');
+		await upload(page);
+		await added;
+		await page.reload();
+		await page.waitForLoadState('networkidle');
+		if (what === 'an icon pick') await expect(page.getByRole('button', { name: 'Add icon' })).toBeVisible();
+		await onPatch(page, id, 'doc', (route, n) => (n === 1 ? route.abort() : route.continue()));
+		await typeText(page, 'unsaved words');
+		await expect(bar(page)).toContainText('Save failed');
+		expect((await api(page, 'DELETE', `/api/pages/${id}`)).s).toBe(200);
+		const answered = page.waitForResponse((r) => r.request().method() === 'PATCH');
+		await change(page);
+		expect((await answered).status()).toBe(404);
+		await page.waitForTimeout(1000); // time for a refresh that should not happen
+		await expect(page.locator('.pm')).toContainText('unsaved words');
+	});
+}
+
+test('an icon save with no answer does not refresh the page', async ({ page }) => {
+	const id = await open(page, 'No answer');
+	await onPatch(page, id, 'icon', (route) => route.abort());
+	let loads = 0;
+	page.on('request', (r) => void (r.url().includes('__data.json') && loads++));
+	const failed = page.waitForEvent('requestfailed');
+	await pickFirstIcon(page);
+	await failed;
+	await page.waitForTimeout(1000); // time for a refresh that should not happen
+	expect(loads).toBe(0);
+});
+
+test('an icon save that fails after text was typed does not refresh it away', async ({ page }) => {
+	const id = await open(page, 'Late failure');
+	const slow = await holdPatch(page, id, 'icon');
+	await pickFirstIcon(page);
+	await slow.arrived;
+	expect((await api(page, 'DELETE', `/api/pages/${id}`)).s).toBe(200);
+	await typeText(page, 'typed meanwhile');
+	const answered = patched(page, 'icon');
+	slow.release();
+	expect((await answered).status()).toBe(404);
+	await page.waitForTimeout(1000); // time for a refresh that should not happen
+	await expect(page.locator('.pm')).toContainText('typed meanwhile');
+});
+
+for (const [action, isIt] of [
+	['Move to Trash', (r: Request) => r.method() === 'DELETE'],
+	['Archive', (r: Request) => r.url().endsWith('/archive')],
+] as const) {
+	for (const clicks of [1, 2]) {
+		test(`${action} clicked ${clicks}x during slow saves: one request, and what was typed meanwhile is saved`, async ({
+			page,
+		}) => {
+			const id = await open(page, 'Twice');
+			const gates = [gate(), gate()];
+			const arrived = [gate(), gate()];
+			await onPatch(page, id, 'doc', async (route, n) => {
+				arrived[n - 1]?.release();
+				await gates[n - 1]?.done;
+				await route.continue();
+			});
+			let sent = 0;
+			page.on('request', (r) => void (isIt(r) && sent++));
+			await typeText(page, 'one');
+			await arrived[0]!.done;
+			const answered = page.waitForResponse((r) => isIt(r.request()));
+			for (let i = 0; i < clicks; i++) await menuClick(page, action);
+			await typeText(page, ' two');
+			gates[0]!.release();
+			await arrived[1]!.done;
+			await page.keyboard.type(' three');
+			gates[1]!.release();
+			const reply = (await (await answered).json()) as { batch?: string };
+			await page.waitForTimeout(1500); // past the text debounce: a second request or a late save has happened
+			expect.soft(sent, 'requests').toBe(1);
+			if (reply.batch)
+				expect((await api(page, 'POST', `/api/pages/trash/${reply.batch}/restore`)).s).toBe(200);
+			expect(await serverText(page, id)).toContain('one two three');
+		});
+	}
+}
+
+test('Move to Trash saves a title typed while the first title save ran', async ({ page }) => {
+	const id = await open(page, 'Late title');
+	const slow = await holdPatch(page, id, 'title');
+	const deleted = page.waitForResponse((r) => r.request().method() === 'DELETE');
+	await typeTitle(page, ' one');
+	await menuClick(page, 'Move to Trash');
+	await slow.arrived;
+	await typeTitle(page, ' two');
+	slow.release();
+	const { batch } = (await (await deleted).json()) as { batch: string };
+	expect((await api(page, 'POST', `/api/pages/trash/${batch}/restore`)).s).toBe(200);
+	expect((await server(page, id)).title).toBe('Late title one two');
 });

@@ -31,7 +31,8 @@ async function typeTitle(page: Page, more: string) {
 }
 
 test.beforeEach(({ page }) => signIn(page));
-test.afterEach(async ({ page }) => {
+test.afterEach(async ({ page, context }) => {
+	await context.setOffline(false);
 	await page.unrouteAll({ behavior: 'ignoreErrors' });
 	await api(page, 'DELETE', `/api/pages/${id}`);
 });
@@ -65,4 +66,28 @@ test('#777 slow title save, then typing in the text: both saved, no conflict', a
 	await expect(page.locator('.pagev .state')).toHaveText('Saved');
 	expect((await server(page)).title).toBe('Phone slow title');
 	expect(JSON.stringify((await server(page)).doc)).toContain('body words');
+});
+
+test('offline: an icon pick keeps the unsaved text, and Retry saves it', async ({ page, context }) => {
+	await open(page, 'Phone offline');
+	const seen: string[] = [];
+	page.on('dialog', (d) => {
+		seen.push(d.type());
+		void d.dismiss();
+	});
+	await context.setOffline(true);
+	await page.locator('.pm').tap();
+	await page.keyboard.type('offline words');
+	await page.getByRole('button', { name: 'Page menu' }).tap();
+	await page.getByRole('menuitem', { name: 'Add icon' }).tap();
+	const picker = page.getByRole('dialog', { name: 'Icon' });
+	await picker.getByRole('group', { name: 'Emoji' }).getByRole('button').first().tap();
+	await expect(page.locator('.pagev .state')).toContainText('Save failed');
+	await page.waitForTimeout(1000); // time for a refresh that should not happen
+	expect(seen).toEqual([]);
+	await expect(page.locator('.pm')).toContainText('offline words');
+	await context.setOffline(false);
+	await page.getByRole('button', { name: 'Save failed · Retry' }).tap();
+	await expect(page.locator('.pagev .state')).toHaveText('Saved');
+	expect(JSON.stringify((await server(page)).doc)).toContain('offline words');
 });
