@@ -28,19 +28,25 @@ public class SyncWorker extends Worker {
     public Result doWork() {
         Context c = getApplicationContext();
         Reminders.flushQueue(c);
-        JSONObject j = Native.get(c, Native.base(c) + "/api/native", true);
-        if (j == null) {
-            // offline: widgets keep the last copy, alarms already set stay set. Signed out (server up, no data):
-            // nothing private stays (#201)
-            boolean signedOut = Native.get(c, Native.base(c) + "/healthz", false) != null;
-            if (signedOut) SessionPlugin.wipe(c);
-            else c.getSharedPreferences(Native.PREFS, 0).edit().putBoolean("signedOut", false).apply();
-        } else {
-            c.getSharedPreferences(Native.PREFS, 0).edit().putString("sync", j.toString()).putBoolean("signedOut", false).apply();
-            Reminders.schedule(c, j.optJSONArray("reminders"), j.optJSONObject("digest"));
+        Native.Reply r = Native.fetch(Native.base(c) + "/api/native", true);
+        Answer a = judge(r.status, r.body);
+        // signed out: nothing private stays (#201). The queued actions wait for the next sign-in (#742).
+        if (a == Answer.SIGNED_OUT) SessionPlugin.wipe(c, true);
+        else if (a == Answer.GOOD) {
+            c.getSharedPreferences(Native.PREFS, 0).edit().putString("sync", r.body.toString()).putBoolean("signedOut", false).apply();
+            Reminders.schedule(c, r.body.optJSONArray("reminders"), r.body.optJSONObject("digest"));
         }
+        // anything else: widgets keep the last copy, alarms already set stay set (#738)
         Widgets.updateAll(c);
         return Result.success();
+    }
+
+    enum Answer { GOOD, SIGNED_OUT, KEEP }
+
+    static Answer judge(int status, JSONObject body) {
+        if (status == 401) return Answer.SIGNED_OUT;
+        boolean whole = body != null && body.has("day") && body.optJSONArray("reminders") != null;
+        return status == 200 && whole ? Answer.GOOD : Answer.KEEP;
     }
 
     private static Constraints online() {
