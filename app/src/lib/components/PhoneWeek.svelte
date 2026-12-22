@@ -1,6 +1,7 @@
 <!-- Phone Week (FEATURES §10): agenda, one section per day. Tap a day = that day's Today; tap an item = its page.
      #96: swipe a row right = done, left = delete; hold + drag it onto another day = move; ⋯ = the same by tap. -->
 <script lang="ts">
+	import { showMore } from '$lib/client/showMore';
 	import { shown } from '$lib/client/itemtypes.svelte';
 	import { entryColors } from '$lib/client/partner';
 	import { addDays, clipBoundsMs, dayBoundsMs, hhmm, prettyDate } from '$lib/time';
@@ -22,6 +23,12 @@
 
 	const ROW_CAP = 20;
 	let expandedDays = $state<Record<string, boolean>>({});
+	// another week closes every opened day; a derived, so a refresh of the same week keeps them
+	const week = $derived(from);
+	$effect(() => {
+		void week;
+		expandedDays = {};
+	});
 	type Row = { key: string; time: string; label: string; href: string | null; x: ItemDTO | BlockDTO };
 	const days = $derived.by(() => {
 		const dates: string[] = [];
@@ -144,7 +151,10 @@
 				</div>
 			{:else}<span class="hint">Nothing planned</span>{/each}
 			{#if moreRows > 0}
-				<button class="morebtn" type="button" onclick={() => (expandedDays[d.date] = true)}
+				<button
+					class="morebtn"
+					type="button"
+					onclick={(e) => showMore(e.currentTarget, '.rw', () => (expandedDays[d.date] = true))}
 					>{moreRows} more</button
 				>
 			{/if}

@@ -1,5 +1,6 @@
 <!-- FR-H12. Due chips (not done). HTML5-draggable onto planner -> 60-min linked block. -->
 <script lang="ts">
+	import { showMore } from '$lib/client/showMore';
 	import { colorsFor } from '$lib/colors';
 	import type { ItemDTO } from '$lib/types';
 	import { openItem } from '$lib/client/peek.svelte';
@@ -40,7 +41,11 @@
 		<span class="muted none">Nothing due.</span>
 	{/each}
 	{#if more > 0}
-		<button class="morebtn" type="button" onclick={() => (expanded = true)}>{more} more</button>
+		<button
+			class="morebtn"
+			type="button"
+			onclick={(e) => showMore(e.currentTarget, '.chip', () => (expanded = true))}>{more} more</button
+		>
 	{/if}
 </div>
 

@@ -165,6 +165,8 @@
 	});
 
 	let extraByDay: Record<string, number> = {};
+	/** paper has no popover: every day is fed and shown whole */
+	let printing = false;
 	/** days shown whole after "N more" in the popover */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- feed() is called by hand; reactive would feed twice and drop focus
 	const opened = new Set<string>();
@@ -196,7 +198,15 @@
 	}
 
 	function events(): EventInput[] {
-		const { multi, kept, extraByDay: extra } = capSingleDayItems(items, DAY_EVENT_CAP + 1, opened); // one over: FC then shows its link
+		const {
+			multi,
+			kept,
+			extraByDay: extra,
+		} = capSingleDayItems(
+			items,
+			printing ? Infinity : DAY_EVENT_CAP + 1, // one over: FC then shows its link
+			opened,
+		);
 		extraByDay = extra;
 		const out: EventInput[] = [];
 		for (const i of multi) {
@@ -431,13 +441,31 @@
 		// layout in without a window resize, so re-measure once the print media state is applied (D-V4-18)
 		const relayoutNow = () => cal?.updateSize();
 		const relayout = () => requestAnimationFrame(relayoutNow);
+		const setPrint = (on: boolean) => {
+			if (on === printing) return;
+			printing = on;
+			cal?.setOption('dayMaxEvents', on ? false : DAY_EVENT_CAP);
+			feed();
+		};
+		const beforePrint = () => {
+			setPrint(true);
+			relayoutNow();
+		};
+		const afterPrint = () => setPrint(false);
 		const printMedia = matchMedia('print');
-		printMedia.addEventListener('change', relayout);
-		addEventListener('beforeprint', relayoutNow);
+		const onMedia = () => {
+			setPrint(printMedia.matches);
+			relayout();
+		};
+		printMedia.addEventListener('change', onMedia);
+		addEventListener('beforeprint', beforePrint);
+		addEventListener('afterprint', afterPrint);
 		cleanup.push(() => {
-			printMedia.removeEventListener('change', relayout);
-			removeEventListener('beforeprint', relayoutNow);
+			printMedia.removeEventListener('change', onMedia);
+			removeEventListener('beforeprint', beforePrint);
+			removeEventListener('afterprint', afterPrint);
 		});
+		setPrint(printMedia.matches); // opened straight into print
 		if (dragSource) {
 			drag = new Draggable(dragSource, {
 				itemSelector: '[data-lt-item]',

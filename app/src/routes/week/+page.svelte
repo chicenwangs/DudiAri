@@ -2,6 +2,7 @@
      Right column (top to bottom): month heatmap with this week highlighted · Not scheduled (all-day items with
      no block; drag onto the grid to block time, drag a block here to unschedule it) · stats. -->
 <script lang="ts">
+	import { showMore } from '$lib/client/showMore';
 	import GestureHint from '$lib/components/GestureHint.svelte';
 	import CalSwitch from '$lib/components/CalSwitch.svelte';
 	import { peerSwipe } from '$lib/client/peerSwipe';
@@ -439,7 +440,10 @@
 				<span class="muted">Every all-day item this week has time blocked.</span>
 			{/each}
 			{#if moreNotBlocked > 0}
-				<button class="morebtn" type="button" onclick={() => (showAllNotSch = true)}
+				<button
+					class="morebtn"
+					type="button"
+					onclick={(e) => showMore(e.currentTarget, '.row', () => (showAllNotSch = true))}
 					>{moreNotBlocked} more</button
 				>
 			{/if}

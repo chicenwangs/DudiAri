@@ -1,6 +1,7 @@
 <!-- Phone Month (Calendar tab, #95): 6 x 7 grid, a dot per thing that day (type colour, max 3 + count). Tap a day =
      select it: its agenda shows below, you stay in Calendar. Swipe the grid for the month before / after. -->
 <script lang="ts">
+	import { showMore } from '$lib/client/showMore';
 	import GestureHint from '$lib/components/GestureHint.svelte';
 	import { shown, shownOnMonth } from '$lib/client/itemtypes.svelte';
 	import { entryColors } from '$lib/client/partner';
@@ -170,7 +171,12 @@
 			<p class="muted">Nothing planned.</p>
 		{/each}
 		{#if moreAgenda > 0}
-			<button class="morebtn" type="button" onclick={() => (showAllAgenda = true)}>{moreAgenda} more</button>
+			<button
+				class="morebtn"
+				type="button"
+				onclick={(e) => showMore(e.currentTarget, '.rw', () => (showAllAgenda = true))}
+				>{moreAgenda} more</button
+			>
 		{/if}
 		<a class="btn sm" href="/today?d={sel}">Open in Today</a>
 		{#if acting}

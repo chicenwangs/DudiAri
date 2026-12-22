@@ -2,6 +2,7 @@
      now (owner 2026-11-14). Hold a row ~0.5 s = delete with Undo. No "To do today" list (owner 2026-11-16).
      Glance + capture; planning stays on the PC. Works on desktop too. -->
 <script lang="ts">
+	import { showMore } from '$lib/client/showMore';
 	import GestureHint from '$lib/components/GestureHint.svelte';
 	import ActionSheet from '$lib/components/ActionSheet.svelte';
 	import SlippedList from '$lib/components/SlippedList.svelte';
@@ -230,7 +231,9 @@
 		void listDay;
 		showAllEntries = false;
 	});
-	const visibleEntries = $derived(showAllEntries ? entries : entries.slice(0, ENTRY_CAP));
+	// never cut off the row the list scrolls to
+	const shownCount = $derived(Math.max(ENTRY_CAP, entries.findIndex((e) => e.key === nowKey) + 1));
+	const visibleEntries = $derived(showAllEntries ? entries : entries.slice(0, shownCount));
 	const moreEntries = $derived(entries.length - visibleEntries.length);
 
 	// ---------- week strip + day swipe (#94, G3 / G7) ----------
@@ -388,7 +391,10 @@
 						</div>
 					{/each}
 					{#if moreEntries > 0}
-						<button class="morebtn" type="button" onclick={() => (showAllEntries = true)}
+						<button
+							class="morebtn"
+							type="button"
+							onclick={(e) => showMore(e.currentTarget, '.ent', () => (showAllEntries = true))}
 							>{moreEntries} more</button
 						>
 					{/if}
