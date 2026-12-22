@@ -185,16 +185,17 @@
 	}
 	/** card 20 (SHOULD 2): one route refresh at a time; a save landing during a running load rides it */
 	const refresh = () => (refreshing() ? Promise.resolve() : invalidateAll().catch(() => {}));
+	let titleSends = 0;
 	async function sendTitle(): Promise<boolean> {
 		const to = line;
-		const sent = title;
+		const n = ++titleSends;
 		titleState = 'saving';
 		try {
-			const r = await to.save({ title: sent }, pendingEditId ?? undefined);
+			const r = await to.save({ title }, pendingEditId ?? undefined);
 			if (to !== shownLine) return true;
 			serverTitle = r.page.title;
-			// more typed meanwhile: its own save is still to come
-			if (title === sent) {
+			// more typed meanwhile: its own save is still to come (the text alone can't tell: it may be typed back)
+			if (n === titleSends && !tt) {
 				titleDirty = false;
 				titleState = 'saved';
 			}
