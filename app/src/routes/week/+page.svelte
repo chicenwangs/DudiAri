@@ -43,6 +43,12 @@
 	let slotSeq = 0;
 	const NOT_SCH_CAP = 20;
 	let showAllNotSch = $state(false);
+	// a derived, so a refresh of the same week does not collapse the list
+	const listWeek = $derived(data.from);
+	$effect(() => {
+		void listWeek;
+		showAllNotSch = false;
+	});
 	const visibleNotBlocked = $derived(showAllNotSch ? data.notBlocked : data.notBlocked.slice(0, NOT_SCH_CAP));
 	const moreNotBlocked = $derived(data.notBlocked.length - visibleNotBlocked.length);
 	const tz = $derived(data.user?.timezone ?? 'Asia/Kuala_Lumpur');

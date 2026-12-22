@@ -224,8 +224,10 @@
 	const nowKey = $derived(isToday ? (current ?? next ?? entries.at(-1))?.key : entries[0]?.key);
 	const ENTRY_CAP = 20;
 	let showAllEntries = $state(false);
+	// a derived, so a refresh of the same day does not collapse the list
+	const listDay = $derived(data.day);
 	$effect(() => {
-		void data.day;
+		void listDay;
 		showAllEntries = false;
 	});
 	const visibleEntries = $derived(showAllEntries ? entries : entries.slice(0, ENTRY_CAP));

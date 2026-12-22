@@ -9,7 +9,7 @@
 	import interactionPlugin, { Draggable } from '@fullcalendar/interaction';
 	import { blockType, colorsFor, typeClass } from '$lib/colors';
 	import { badge, entryColors, theirClasses } from '$lib/client/partner';
-	import { capSingleDayItems, syncMoreLink, watchMorePopover } from '$lib/fc-cap';
+	import { capSingleDayItems, DAY_EVENT_CAP, moreLinkOptions, watchMore } from '$lib/fc-cap';
 	import RollHandle from './RollHandle.svelte';
 	import { page } from '$app/state';
 	import { hoursState } from '$lib/client/hours.svelte';
@@ -165,7 +165,10 @@
 	});
 
 	let extraByDay: Record<string, number> = {};
-	let stopPopoverWatch: (() => void) | null = null;
+	/** days shown whole after "N more" in the popover */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- feed() is called by hand; reactive would feed twice and drop focus
+	const opened = new Set<string>();
+	let more: ReturnType<typeof watchMore> | null = null;
 
 	function itemEvent(i: ItemDTO, isMulti: boolean): EventInput | null {
 		const fc = itemToFc(i);
@@ -193,7 +196,7 @@
 	}
 
 	function events(): EventInput[] {
-		const { multi, kept, extraByDay: extra } = capSingleDayItems(items);
+		const { multi, kept, extraByDay: extra } = capSingleDayItems(items, DAY_EVENT_CAP + 1, opened); // one over: FC then shows its link
 		extraByDay = extra;
 		const out: EventInput[] = [];
 		for (const i of multi) {
@@ -268,19 +271,8 @@
 			expandRows: false,
 			allDaySlot: true,
 			allDayText: 'all day',
-			dayMaxEvents: 4,
-			// Return empty Preact content so updating textContent never doubles the label with FullCalendar's own text.
-			moreLinkHint: 'Show more events',
-			moreLinkContent: () => ({ domNodes: [] }),
-			moreLinkDidMount: (a) => {
-				a.el.setAttribute('role', 'button');
-				syncMoreLink(a.el, extraByDay, a.num);
-			},
-			moreLinkClick: (a) => {
-				stopPopoverWatch?.();
-				stopPopoverWatch = watchMorePopover(el, a, extraByDay);
-				return 'popover';
-			},
+			dayMaxEvents: DAY_EVENT_CAP,
+			...moreLinkOptions,
 			slotDuration: '00:30:00',
 			snapDuration: '00:15:00',
 			slotLabelInterval: '01:00',
@@ -306,6 +298,7 @@
 				wrap.className = 'lt-inner';
 				if (p.kind === 'item' && p.item) {
 					const it = p.item;
+					wrap.dataset.ltId = it.id;
 					const c = colorsFor(it.type);
 					if (it.theirs && it.owner) wrap.append(badge(it.owner));
 					else wrap.append(square(it.id, it.status, c.ink, it.title, () => oncycleitem(it.id)));
@@ -421,6 +414,15 @@
 			},
 		});
 		cal.render();
+		more = watchMore(
+			el,
+			() => extraByDay,
+			(day) => {
+				opened.add(day);
+				feed();
+			},
+		);
+		more.sync();
 		remeasure();
 		const ro = new ResizeObserver(remeasure);
 		ro.observe(el);
@@ -459,24 +461,21 @@
 	}
 
 	onDestroy(() => {
-		stopPopoverWatch?.();
+		more?.stop();
 		cleanup.forEach((f) => f());
 		drag?.destroy();
 		cal?.destroy();
 	});
 
-	$effect(() => {
-		void items;
-		void blocks;
+	function feed() {
 		const ev = events();
 		cal?.batchRendering(() => {
 			cal?.removeAllEvents();
 			cal?.addEventSource(ev);
 		});
-		for (const link of el.querySelectorAll<HTMLElement>('.fc-daygrid-more-link')) {
-			syncMoreLink(link, extraByDay);
-		}
-	});
+		more?.sync();
+	}
+	$effect(feed);
 	$effect(() => {
 		cal?.gotoDate(from);
 	});
@@ -719,10 +718,18 @@
 		text-decoration: line-through;
 	}
 	:global(.lt-more-note) {
+		display: block;
+		min-height: 24px;
 		margin: 6px 2px 2px;
+		padding: 0 10px;
+		border-radius: 6px;
+		border: 1px solid var(--border);
+		background: var(--card);
+		color: var(--ink);
+		font: inherit;
 		font-size: 12px;
-		color: var(--quiet);
 		font-weight: 600;
+		cursor: pointer;
 	}
 
 	/* card 06 (D-V4-07): print = black on white; the type colour survives only as a 3 px left border.

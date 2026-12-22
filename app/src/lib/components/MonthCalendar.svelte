@@ -21,7 +21,7 @@
 	import { typeName, typeOf, shownOnMonth } from '$lib/client/itemtypes.svelte';
 	import { colorsFor, typeClass } from '$lib/colors';
 	import { badge, entryColors, theirClasses } from '$lib/client/partner';
-	import { capSingleDayItems, syncMoreLink, watchMorePopover } from '$lib/fc-cap';
+	import { capSingleDayItems, DAY_EVENT_CAP, moreLinkOptions, watchMore } from '$lib/fc-cap';
 	import OverlapToggle from './OverlapToggle.svelte';
 	import SlotCommand from './SlotCommand.svelte';
 	import type { ItemDTO, Status } from '$lib/types';
@@ -76,7 +76,10 @@
 	let popId: string | null = null;
 	// #546: cap single-day events fed to FullCalendar so burst days never build thousands of hidden DOM nodes.
 	let extraByDay: Record<string, number> = {};
-	let stopPopoverWatch: (() => void) | null = null;
+	/** days shown whole after "N more" in the popover */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- feed() is called by hand; reactive would feed twice and drop focus
+	const opened = new Set<string>();
+	let more: ReturnType<typeof watchMore> | null = null;
 
 	function toEvent(i: ItemDTO, isMulti: boolean): EventInput | null {
 		const fc = itemToFc(i);
@@ -104,7 +107,7 @@
 	}
 
 	function toEvents(list: ItemDTO[]): EventInput[] {
-		const { multi, kept, extraByDay: extra } = capSingleDayItems(shownOnMonth(list));
+		const { multi, kept, extraByDay: extra } = capSingleDayItems(shownOnMonth(list), DAY_EVENT_CAP, opened);
 		extraByDay = extra;
 		const out: EventInput[] = [];
 		for (const i of multi) {
@@ -123,6 +126,7 @@
 		const c = colorsFor(it.type);
 		const wrap = document.createElement('div');
 		wrap.className = 'lt-inner';
+		wrap.dataset.ltId = it.id;
 		if (it.theirs && it.owner) {
 			// shared, read-only: badge + text, no square / link / delete
 			const t = document.createElement('span');
@@ -213,19 +217,7 @@
 			eventContent: content,
 			eventOrder: 'start,title',
 			dayHeaderFormat: { weekday: 'short' },
-			// #245: FullCalendar puts aria-expanded/aria-controls on the "+N more" anchor; role=button makes them valid.
-			// Return empty Preact content so updating textContent in moreLinkDidMount/effect never doubles the label.
-			moreLinkHint: 'Show more events',
-			moreLinkContent: () => ({ domNodes: [] }),
-			moreLinkDidMount: (a) => {
-				a.el.setAttribute('role', 'button');
-				syncMoreLink(a.el, extraByDay, a.num);
-			},
-			moreLinkClick: (a) => {
-				stopPopoverWatch?.();
-				stopPopoverWatch = watchMorePopover(el, a, extraByDay);
-				return 'popover';
-			},
+			...moreLinkOptions,
 			dayCellClassNames: (a) => {
 				const d = a.date;
 				const s = makeDate(d.getFullYear(), d.getMonth() + 1, d.getDate());
@@ -268,6 +260,15 @@
 			},
 		});
 		cal.render();
+		more = watchMore(
+			el,
+			() => extraByDay,
+			(day) => {
+				opened.add(day);
+				feed();
+			},
+		);
+		more.sync();
 	});
 
 	// ---------- double-click a day -> command box (like dragging empty time on Week) ----------
@@ -296,22 +297,21 @@
 	const dayLabel = (d: string) => prettyDate(d).split(' ').slice(0, 3).join(' ');
 
 	onDestroy(() => {
-		stopPopoverWatch?.();
+		more?.stop();
 		cal?.destroy();
 	});
 
-	// re-feed on data change
-	$effect(() => {
+	function feed() {
 		const evs = toEvents(items);
 		if (!cal) return;
 		cal.batchRendering(() => {
 			cal?.removeAllEvents();
 			cal?.addEventSource(evs);
 		});
-		for (const link of el.querySelectorAll<HTMLElement>('.fc-daygrid-more-link')) {
-			syncMoreLink(link, extraByDay);
-		}
-	});
+		more?.sync();
+	}
+	// re-feed on data change
+	$effect(feed);
 	$effect(() => {
 		cal?.gotoDate(makeDate(year, month, 1));
 	});
@@ -635,10 +635,18 @@
 		margin-left: 6px;
 	}
 	:global(.lt-more-note) {
+		display: block;
+		min-height: 24px;
 		margin: 6px 2px 2px;
+		padding: 0 10px;
+		border-radius: 6px;
+		border: 1px solid var(--border);
+		background: var(--card);
+		color: var(--ink);
+		font: inherit;
 		font-size: 12px;
-		color: var(--quiet);
 		font-weight: 600;
+		cursor: pointer;
 	}
 	.grid :global(.fc-event-dragging) {
 		box-shadow: 0 6px 16px rgb(0 0 0 / 0.2);

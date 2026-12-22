@@ -1,9 +1,15 @@
-// Shared FullCalendar single-day capping, honest +N more labels/tooltips, and popover notes (#546).
+// Shared FullCalendar single-day capping, honest +N more labels, and the popover's "N more" button (#546).
+import { prettyDate } from '$lib/time';
 import type { ItemDTO } from '$lib/types';
 
 export const DAY_EVENT_CAP = 20;
 
-export function capSingleDayItems(items: ItemDTO[]): {
+/** `open` = days the user asked to see whole: no limit there */
+export function capSingleDayItems(
+	items: ItemDTO[],
+	limit: number,
+	open: ReadonlySet<string>,
+): {
 	multi: ItemDTO[];
 	kept: ItemDTO[];
 	extraByDay: Record<string, number>;
@@ -21,10 +27,10 @@ export function capSingleDayItems(items: ItemDTO[]): {
 		}
 	}
 	for (const [day, bucket] of Object.entries(singleByDay)) {
-		if (bucket.length > DAY_EVENT_CAP) {
+		if (bucket.length > limit && !open.has(day)) {
 			bucket.sort((a, b) => (a.time ?? '').localeCompare(b.time ?? '') || a.title.localeCompare(b.title));
-			extraByDay[day] = bucket.length - DAY_EVENT_CAP;
-			kept.push(...bucket.slice(0, DAY_EVENT_CAP));
+			extraByDay[day] = bucket.length - limit;
+			kept.push(...bucket.slice(0, limit));
 		} else {
 			kept.push(...bucket);
 		}
@@ -32,93 +38,81 @@ export function capSingleDayItems(items: ItemDTO[]): {
 	return { multi, kept, extraByDay };
 }
 
-export function syncMoreLink(
-	link: HTMLElement,
-	extraByDay: Record<string, number>,
-	baseNum?: number,
-): number {
-	const base =
-		baseNum ?? (Number(link.dataset.ltBase) || Number(/\+(\d+)/.exec(link.textContent ?? '')?.[1] ?? 0));
-	if (!base) return 0;
-	link.dataset.ltBase = String(base);
-	const key = link.closest('[data-date]')?.getAttribute('data-date');
-	const extra = key ? (extraByDay[key] ?? 0) : 0;
-	const total = base + extra;
-	link.textContent = `+${total} more`;
-	link.title = `Show ${total} more events`;
-	return total;
-}
+/** FullCalendar options: the link holds only FC's own count; watchMore writes the label (it can't double) */
+export const moreLinkOptions = {
+	// #245: FullCalendar puts aria-expanded/aria-controls on the "+N more" anchor; role=button makes them valid
+	moreLinkHint: 'Show more events',
+	moreLinkContent: (a: { num: number }) => {
+		const s = document.createElement('span');
+		s.dataset.num = String(a.num);
+		return { domNodes: [s] };
+	},
+	moreLinkDidMount: (a: { el: HTMLElement }) => a.el.setAttribute('role', 'button'),
+};
 
-export function moreLinkDateKey(arg: { date: Date; jsEvent?: Event }): string {
-	const target = arg.jsEvent?.target as HTMLElement | null;
-	const attr = target?.closest?.('[data-date]')?.getAttribute('data-date');
-	if (attr && /^\d{4}-\d{2}-\d{2}$/.test(attr)) return attr;
-	const d = arg.date;
-	return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
-}
-
-export function watchMorePopover(
+/**
+ * Keeps the "+N more" links and the open popover in step with what was left out of the feed.
+ * `expand(day)` must feed that day whole. Event content carries `data-lt-id`.
+ */
+export function watchMore(
 	container: HTMLElement,
-	arg: { date: Date; hiddenSegs?: unknown[]; jsEvent?: Event },
-	extraByDay: Record<string, number>,
-): () => void {
-	const link = (arg.jsEvent?.target as HTMLElement | null)?.closest<HTMLElement>('.fc-more-link') ?? null;
-	const key = moreLinkDateKey(arg);
-	const extra = extraByDay[key] ?? 0;
-	const base = Number(link?.dataset.ltBase ?? 0) || arg.hiddenSegs?.length || 0;
-	const total = base + extra;
-	if (!link && extra <= 0) return () => {};
+	extraByDay: () => Record<string, number>,
+	expand: (day: string) => void,
+): { sync: () => void; stop: () => void } {
+	const popover = () => container.querySelector<HTMLElement>('.fc-popover');
+	const shownIds = () =>
+		[...(popover()?.querySelectorAll<HTMLElement>('[data-lt-id]') ?? [])].map((el) => el.dataset.ltId);
 
-	let done = false;
-	const apply = (): boolean => {
-		if (done) return true;
-		if (link && total > 0) {
-			const wantTitle = `Show ${total} more events`;
-			if (link.title !== wantTitle) link.title = wantTitle;
+	function showAll(day: string) {
+		const before = new Set(shownIds());
+		expand(day);
+		sync();
+		const pop = popover();
+		if (!pop) return;
+		const added = [...pop.querySelectorAll<HTMLElement>('[data-lt-id]')].find(
+			(el) => !before.has(el.dataset.ltId),
+		);
+		const target = added?.querySelector<HTMLElement>('a[href], button');
+		if (target) return target.focus();
+		pop.tabIndex = -1;
+		pop.focus();
+	}
+
+	// only writes on a difference: the observer below sees our own changes too
+	function sync() {
+		const extra = extraByDay();
+		for (const link of container.querySelectorAll<HTMLElement>('.fc-daygrid-more-link')) {
+			const s = link.querySelector<HTMLElement>('[data-num]');
+			if (!s) continue;
+			const day = link.closest<HTMLElement>('[data-date]')?.dataset.date ?? '';
+			const total = Number(s.dataset.num) + (extra[day] ?? 0);
+			if (s.textContent !== `+${total} more`) s.textContent = `+${total} more`;
+			const title = `Show ${total} more events`;
+			if (link.title !== title) link.title = title;
 		}
-		if (extra <= 0) return Boolean(link?.getAttribute('aria-controls'));
-		const popId = link?.getAttribute('aria-controls');
-		if (link && !popId) return false;
-		const pop = popId ? document.getElementById(popId) : container.querySelector('.fc-popover');
+		const pop = popover();
 		const body = pop?.querySelector('.fc-popover-body');
-		if (!body) return false;
-		let note = body.querySelector<HTMLElement>('.lt-more-note');
-		if (!note) {
-			note = document.createElement('p');
-			note.className = 'lt-more-note';
-			body.append(note);
+		if (!pop || !body) return;
+		const day = pop.dataset.date ?? '';
+		let btn = body.querySelector<HTMLButtonElement>('.lt-more-note');
+		const n = extra[day];
+		if (!n) return btn?.remove();
+		if (!btn) {
+			btn = document.createElement('button');
+			btn.type = 'button';
+			btn.className = 'lt-more-note';
+			// not a click on the day: FullCalendar must not see the press
+			for (const type of ['mousedown', 'pointerdown', 'touchstart'])
+				btn.addEventListener(type, (e) => e.stopPropagation());
+			btn.addEventListener('click', () => showAll(day));
 		}
-		note.textContent = `+${extra} more on this day`;
-		return true;
-	};
+		if (btn.textContent !== `${n} more`) btn.textContent = `${n} more`;
+		const label = `${n} more on ${prettyDate(day)}`;
+		if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
+		if (body.lastElementChild !== btn) body.append(btn); // new events land after it
+	}
 
-	let obs: MutationObserver | null = null;
-	let timer: ReturnType<typeof setTimeout> | null = null;
-	const stop = () => {
-		if (done) return;
-		done = true;
-		obs?.disconnect();
-		obs = null;
-		if (timer) clearTimeout(timer);
-		timer = null;
-	};
-
-	const raf = requestAnimationFrame(() => {
-		if (apply()) stop();
-	});
-	obs = new MutationObserver(() => {
-		if (apply()) stop();
-	});
-	obs.observe(container, {
-		childList: true,
-		subtree: true,
-		attributes: true,
-		attributeFilter: ['aria-controls'],
-	});
-	timer = setTimeout(stop, 1000);
-
-	return () => {
-		cancelAnimationFrame(raf);
-		stop();
-	};
+	const obs = new MutationObserver(sync);
+	obs.observe(container, { childList: true, subtree: true });
+	return { sync, stop: () => obs.disconnect() };
 }

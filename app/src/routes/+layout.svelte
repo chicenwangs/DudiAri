@@ -43,6 +43,7 @@
 		navTimer = undefined;
 		navBar = false;
 	}
+	// reminder notification tap (#112): /today?item=<id> opens that item's sheet over the screen
 	afterNavigate(() => {
 		clearNavBar();
 		const item = new URLSearchParams(location.search).get('item');
