@@ -18,7 +18,7 @@
 	import { onUndoKey } from '$lib/client/undo.svelte';
 	import { watchInbox } from '$lib/client/inbox';
 	import { onMount } from 'svelte';
-	import { afterNavigate, beforeNavigate, replaceState } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto, replaceState } from '$app/navigation';
 	import { navigating } from '$app/state';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { leavingPage } from '$lib/client/layers';
@@ -34,7 +34,8 @@
 	} from '$lib/client/offline';
 	import { showToast } from '$lib/client/toast.svelte';
 	import { dropPush, resyncPush } from '$lib/client/push';
-	import { signOutNative } from '$lib/client/native';
+	import { shareInbox, signOutNative } from '$lib/client/native';
+	import { hasShare } from '$lib/client/share';
 	let { data, children } = $props();
 	// svelte-ignore state_referenced_locally
 	if (browser) initHours(data.hours);
@@ -61,6 +62,19 @@
 			replaceState(u.pathname + u.search + u.hash, {});
 			openItem(item);
 		});
+	});
+
+	// #732: something another app sent is waiting in the Android app: Keep opens it (signed in only)
+	async function toShare() {
+		if (data.user && (await hasShare()) && location.pathname !== '/keep') await goto('/keep');
+	}
+	afterNavigate(() => void setTimeout(toShare)); // also after signing in
+	onMount(() => {
+		if (!shareInbox()) return;
+		// tells the app this server takes shares through the plugin, not through the address
+		document.cookie = 'lt_share=1; path=/; max-age=2592000; samesite=lax';
+		addEventListener('lt:share', toShare);
+		return () => removeEventListener('lt:share', toShare);
 	});
 
 	// PWA + offline (FEATURES §10, DESIGN §17, #105): shell + last-seen data cache via the service worker,
