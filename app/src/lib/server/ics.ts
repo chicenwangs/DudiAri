@@ -1,7 +1,7 @@
 // Read-only calendar feed (card 07, D-V4-08 / D-V4-25 / D-V4-37). Pure: no DB, no clock of its own.
 // One VEVENT per series. Timed values are UTC instants (no TZID / VTIMEZONE); all-day values are VALUE=DATE.
-import { addDays, diffDays, localToUtc, toIsoZ } from '$lib/time';
-import { parseRRule } from '$lib/rrule';
+import { addDays, diffDays, localToUtc, makeDate, todayLocal, toIsoZ } from '$lib/time';
+import { expandRRule, parseRRule, type ParsedRRule } from '$lib/rrule';
 import type { ItemDTO } from '$lib/types';
 
 const PRODID = '-//Life Tracker//Calendar feed//EN';
@@ -30,6 +30,10 @@ const esc = (s: string): string =>
 const icsDate = (d: string): string => d.replace(/-/g, '');
 /** 2026-11-13T10:00:00Z -> 20261113T100000Z (localToUtc/toIsoZ output) */
 const icsStamp = (iso: string): string => iso.replace(/[-:]/g, '');
+/** instant on local date `d` keeping DTSTART's fixed UTC offset (matches RFC 5545 24h UTC stepping) */
+const sameOffsetIso = (start: string, startIso: string, d: string): string =>
+	toIsoZ(Date.parse(startIso) + diffDays(start, d) * 86_400_000);
+const daysInMonth = (y: number, m: number): number => new Date(Date.UTC(y, m, 0)).getUTCDate();
 
 /** every physical line at most 75 octets; continuation lines start with one space (which counts) */
 function fold(line: string): string {
@@ -46,8 +50,138 @@ function fold(line: string): string {
 	return out.join('\r\n');
 }
 
+/** #716: keep the final occurrence across spring-forward by never placing UNTIL before DTSTART + N*24h UTC */
+function untilStamp(start: string, startIso: string, until: string, time: string, tz: string): string {
+	const untilLocal = localToUtc(until, time, tz);
+	const untilSame = sameOffsetIso(start, startIso, until);
+	return icsStamp(Date.parse(untilLocal) >= Date.parse(untilSame) ? untilLocal : untilSame);
+}
+
+/** UTC calendar dates RFC 5545 generates for FREQ=MONTHLY;BYMONTHDAY=target in [startUtc, endUtc] */
+function rfcMonthlyDates(startUtc: string, target: number, interval: number, endUtc: string): string[] {
+	const y0 = Number(startUtc.slice(0, 4));
+	const m0 = Number(startUtc.slice(5, 7));
+	const out: string[] = [];
+	for (let k = 0; k < 600; k++) {
+		const tot = y0 * 12 + (m0 - 1) + k * interval;
+		const y = Math.floor(tot / 12);
+		if (y > 9999) break;
+		const m = (tot % 12) + 1;
+		if (target > daysInMonth(y, m)) continue;
+		const d = makeDate(y, m, target);
+		if (d < startUtc) continue;
+		if (d > endUtc) break;
+		out.push(d);
+	}
+	return out;
+}
+
+/** UTC calendar dates RFC 5545 generates for FREQ=YEARLY in [startUtc, endUtc] (skips non-leap Feb 29) */
+function rfcYearlyDates(startUtc: string, interval: number, endUtc: string): string[] {
+	const y0 = Number(startUtc.slice(0, 4));
+	const m0 = Number(startUtc.slice(5, 7));
+	const d0 = Number(startUtc.slice(8, 10));
+	const out: string[] = [];
+	for (let k = 0; k < 200; k++) {
+		const y = y0 + k * interval;
+		if (y > 9999) break;
+		if (d0 > daysInMonth(y, m0)) continue;
+		const d = makeDate(y, m0, d0);
+		if (d > endUtc) break;
+		out.push(d);
+	}
+	return out;
+}
+
+interface FeedAdjust {
+	bymonthday?: number;
+	rdates: string[];
+	extraExdates: string[];
+	untilOverride?: string;
+}
+
+/** #724: reconcile RFC 5545 monthly/yearly UTC expansion with app clamping and UTC-midnight shifts */
+function feedAdjust(
+	start: string,
+	startIso: string,
+	rawRule: string,
+	rule: ParsedRRule,
+	exdates: readonly string[],
+	maxDate: string,
+	allDay: boolean,
+	tz: string,
+	now: number,
+): FeedAdjust {
+	const none: FeedAdjust = { bymonthday: rule.bymonthday, rdates: [], extraExdates: [] };
+	const startDay = Number(start.slice(8, 10));
+	const isMonthlyDom = rule.freq === 'MONTHLY' && !rule.byday?.length;
+	const localTarget = isMonthlyDom ? (rule.bymonthday ?? startDay) : 0;
+	const startRef = allDay ? start : startIso.slice(0, 10);
+	const utcShift = allDay ? 0 : diffDays(start, startRef);
+	const isYearlyLeap =
+		rule.freq === 'YEARLY' && (start.slice(5, 10) === '02-29' || startRef.slice(5, 10) === '02-29');
+
+	if (!isYearlyLeap && !(isMonthlyDom && (localTarget >= 29 || utcShift !== 0))) return none;
+
+	// expandRRule already caps iterations (200 yearly / 600 monthly) and stops at COUNT; '9999-12-31' avoids 5-digit ISO years
+	const all = rule.count
+		? expandRRule(start, rawRule, [], start, '9999-12-31')
+		: expandRRule(
+				start,
+				rawRule,
+				[],
+				start,
+				addDays(rule.until ?? (maxDate > start ? maxDate : addDays(todayLocal(tz, now), 366)), 1),
+			);
+	const last = all.at(-1);
+	if (!last) return none;
+	const endLocal = rule.until ?? last;
+	const endRef = allDay ? endLocal : sameOffsetIso(start, startIso, endLocal).slice(0, 10);
+
+	const utcStartDay = Number(startRef.slice(8, 10));
+	const moved = localTarget + utcShift;
+	const utcTarget = isMonthlyDom
+		? localTarget === startDay
+			? utcStartDay
+			: moved > 31
+				? moved - 31
+				: moved < 1
+					? 31 + moved
+					: moved
+		: 0;
+	const rfcDates = isMonthlyDom
+		? rfcMonthlyDates(startRef, utcTarget, rule.interval, endRef)
+		: rfcYearlyDates(startRef, rule.interval, endRef);
+
+	const toRef = (d: string) => (allDay ? d : sameOffsetIso(start, startIso, d).slice(0, 10));
+	const ex = new Set(exdates);
+	const appAllRef = all.map(toRef);
+	const appAllSet = new Set(appAllRef);
+	const rfcSet = new Set(rfcDates);
+	const rdates = all.flatMap((d, i) => {
+		const ref = appAllRef[i];
+		return ref && !ex.has(d) && !rfcSet.has(ref) ? [ref] : [];
+	});
+	const extraExdates = rfcDates.filter((d) => !appAllSet.has(d));
+	const needsUntil = !!rule.count && (extraExdates.length > 0 || appAllRef.some((d) => !rfcSet.has(d)));
+
+	return {
+		bymonthday: rule.bymonthday ? (isMonthlyDom ? utcTarget : rule.bymonthday) : undefined,
+		rdates,
+		extraExdates,
+		untilOverride: needsUntil ? all.at(-1) : undefined,
+	};
+}
+
 /** one VEVENT for a series: DTSTART = its series date (a one-off: its date), UID = the series id */
-function event(key: string, r: ItemDTO, input: FeedInput, stamp: string): string[] {
+function event(
+	key: string,
+	r: ItemDTO,
+	maxDate: string,
+	input: FeedInput,
+	stamp: string,
+	now: number,
+): string[] {
 	const start = r.seriesDate ?? r.date;
 	if (!start) return [];
 	// card 09 C10 (D-V4-27): a from-completion series is one event at its date — no RRULE, no EXDATE
@@ -55,34 +189,55 @@ function event(key: string, r: ItemDTO, input: FeedInput, stamp: string): string
 	const allDay = !r.time;
 	const span = r.date && r.endDate ? diffDays(r.date, r.endDate) : 0;
 	const lines = ['BEGIN:VEVENT', `UID:${key}@lifetracker`, `DTSTAMP:${stamp}`];
+	let startIso = '';
 	if (allDay) {
 		lines.push(`DTSTART;VALUE=DATE:${icsDate(start)}`);
 		if (r.endDate) lines.push(`DTEND;VALUE=DATE:${icsDate(addDays(start, span + 1))}`);
 	} else {
-		const s = localToUtc(start, r.time as string, input.timezone);
+		startIso = localToUtc(start, r.time as string, input.timezone);
 		const min = input.blockMin?.(key) ?? DEFAULT_MIN;
-		lines.push(`DTSTART:${icsStamp(s)}`, `DTEND:${icsStamp(toIsoZ(Date.parse(s) + min * 60_000))}`);
+		lines.push(
+			`DTSTART:${icsStamp(startIso)}`,
+			`DTEND:${icsStamp(toIsoZ(Date.parse(startIso) + min * 60_000))}`,
+		);
 	}
+	const utcTimeSuffix = allDay ? '' : `T${icsStamp(startIso).slice(9)}`;
+	const exLines = new Set<string>();
 	const rule = once ? null : parseRRule(r.rrule);
-	if (rule) {
+	if (rule && r.rrule) {
+		const adj = feedAdjust(
+			start,
+			startIso,
+			r.rrule,
+			rule,
+			r.exdates ?? [],
+			maxDate,
+			allDay,
+			input.timezone,
+			now,
+		);
+		const effUntil = adj.untilOverride ?? rule.until;
 		const parts = [`FREQ=${rule.freq}`];
 		if (rule.interval > 1) parts.push(`INTERVAL=${rule.interval}`);
 		if (rule.byday?.length) parts.push(`BYDAY=${rule.byday.join(',')}`);
-		if (rule.bymonthday) parts.push(`BYMONTHDAY=${rule.bymonthday}`);
-		if (rule.until)
+		if (adj.bymonthday) parts.push(`BYMONTHDAY=${adj.bymonthday}`);
+		if (effUntil)
 			parts.push(
-				`UNTIL=${allDay ? icsDate(rule.until) : icsStamp(localToUtc(rule.until, r.time as string, input.timezone))}`,
+				`UNTIL=${allDay ? icsDate(effUntil) : untilStamp(start, startIso, effUntil, r.time as string, input.timezone)}`,
 			);
 		else if (rule.count) parts.push(`COUNT=${rule.count}`);
 		lines.push(`RRULE:${parts.join(';')}`);
+		for (const d of adj.rdates)
+			lines.push(allDay ? `RDATE;VALUE=DATE:${icsDate(d)}` : `RDATE:${icsDate(d)}${utcTimeSuffix}`);
+		for (const d of adj.extraExdates)
+			exLines.add(allDay ? `EXDATE;VALUE=DATE:${icsDate(d)}` : `EXDATE:${icsDate(d)}${utcTimeSuffix}`);
 	}
 	if (!once)
 		for (const d of r.exdates ?? [])
-			lines.push(
-				allDay
-					? `EXDATE;VALUE=DATE:${icsDate(d)}`
-					: `EXDATE:${icsStamp(localToUtc(d, r.time as string, input.timezone))}`,
+			exLines.add(
+				allDay ? `EXDATE;VALUE=DATE:${icsDate(d)}` : `EXDATE:${icsStamp(sameOffsetIso(start, startIso, d))}`,
 			);
+	lines.push(...exLines);
 	lines.push(`SUMMARY:${r.private ? 'Busy' : esc(r.title)}`);
 	const notes = input.notes.get(key);
 	if (!r.private && notes) lines.push(`DESCRIPTION:${esc(notes)}`);
@@ -92,16 +247,18 @@ function event(key: string, r: ItemDTO, input: FeedInput, stamp: string): string
 
 /** the whole feed: one VEVENT per series, grouped by seriesId (a one-off: its id) */
 export function buildIcs(input: FeedInput, now: number = Date.now()): string {
-	const seen = new Map<string, ItemDTO>();
+	const seen = new Map<string, { r: ItemDTO; maxDate: string }>();
 	for (const r of input.rows) {
 		const key = r.seriesId ?? r.id;
-		if (!seen.has(key)) seen.set(key, r);
+		const prev = seen.get(key);
+		if (!prev) seen.set(key, { r, maxDate: r.date ?? '' });
+		else if (r.date && r.date > prev.maxDate) prev.maxDate = r.date;
 	}
 	const stamp = icsStamp(toIsoZ(now));
 	const events = [...seen]
-		.map(([key, r]) => ({ key, r, start: r.seriesDate ?? r.date ?? '' }))
+		.map(([key, { r, maxDate }]) => ({ key, r, maxDate, start: r.seriesDate ?? r.date ?? '' }))
 		.sort((a, b) => (a.start === b.start ? a.key.localeCompare(b.key) : a.start < b.start ? -1 : 1))
-		.map(({ key, r }) => event(key, r, input, stamp));
+		.map(({ key, r, maxDate }) => event(key, r, maxDate, input, stamp, now));
 	const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', `PRODID:${PRODID}`, ...events.flat(), 'END:VCALENDAR'];
 	return lines.map(fold).join('\r\n') + '\r\n';
 }

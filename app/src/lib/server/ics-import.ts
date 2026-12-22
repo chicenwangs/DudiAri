@@ -2,10 +2,11 @@
 // One VEVENT = one ordinary planner item. Nothing is fetched and nothing is guessed: a value we cannot
 // understand skips that event with a plain-words reason instead of importing something wrong.
 import { TZDate } from '@date-fns/tz';
-import { addDays, isDate, toIsoZ, utcToLocal } from '$lib/time';
-import { formatRRule, parseRRule } from '$lib/rrule';
+import { addDays, diffDays, isDate, toIsoZ, utcToLocal } from '$lib/time';
+import { WD_CODES, formatRRule, parseRRule, type ParsedRRule, type WdCode } from '$lib/rrule';
 import { undoable, type Target, type UndoRef } from './undo';
 import { bad } from './http';
+import { recalcOwner } from './reminders';
 import * as calendarsRepo from './repo/calendars';
 import * as itemsRepo from './repo/items';
 import * as itemTypesRepo from './repo/itemtypes';
@@ -104,7 +105,7 @@ function knownZone(tz: string): boolean {
 	}
 }
 
-type Dt = { ok: true; date: string; time: string | null } | { ok: false; reason: string };
+type Dt = { ok: true; date: string; time: string | null; shift: number } | { ok: false; reason: string };
 
 /** DTSTART/DTEND/EXDATE value -> the user's local date (+ time), D-V4-12 / D-V4-29 */
 function parseDt(p: Prop, tz: string): Dt {
@@ -112,7 +113,9 @@ function parseDt(p: Prop, tz: string): Dt {
 	const d = /^(\d{4})(\d{2})(\d{2})$/.exec(v);
 	if (d) {
 		const date = `${d[1]}-${d[2]}-${d[3]}`;
-		return isDate(date) ? { ok: true, date, time: null } : { ok: false, reason: 'start date not understood' };
+		return isDate(date)
+			? { ok: true, date, time: null, shift: 0 }
+			: { ok: false, reason: 'start date not understood' };
 	}
 	const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?(Z)?$/i.exec(v);
 	if (!m) return { ok: false, reason: 'start date not understood' };
@@ -122,7 +125,7 @@ function parseDt(p: Prop, tz: string): Dt {
 	if (m[7]) {
 		// UTC instant -> the user's zone
 		const loc = utcToLocal(toIsoZ(Date.parse(`${date}T${m[4]}:${m[5]}:00Z`)), tz);
-		return { ok: true, date: loc.date, time: loc.time };
+		return { ok: true, date: loc.date, time: loc.time, shift: diffDays(date, loc.date) };
 	}
 	const tzid = p.params.TZID;
 	if (tzid) {
@@ -137,10 +140,10 @@ function parseDt(p: Prop, tz: string): Dt {
 			tzid,
 		).getTime();
 		const loc = utcToLocal(toIsoZ(ms), tz);
-		return { ok: true, date: loc.date, time: loc.time };
+		return { ok: true, date: loc.date, time: loc.time, shift: diffDays(date, loc.date) };
 	}
 	// floating: already the user's wall clock
-	return { ok: true, date, time: `${m[4]}:${m[5]}` };
+	return { ok: true, date, time: `${m[4]}:${m[5]}`, shift: 0 };
 }
 
 /** plain-words reason for a rule parseRRule refused (C5) */
@@ -178,8 +181,32 @@ function ruleReason(parts: string[]): string {
 	return 'repeat rule not supported';
 }
 
-/** C5: a UTC UNTIL instant becomes the user's local date before parseRRule sees it */
-function ruleOf(raw: string, tz: string): { rrule: string | null; reason?: string } {
+const shiftWd = (wd: string, shift: number): WdCode =>
+	WD_CODES[(((WD_CODES.indexOf(wd as WdCode) + shift) % 7) + 7) % 7] as WdCode;
+
+/** shift weekday / month-day when DTSTART moved across midnight into the user's zone (#698) */
+function shiftRRule(r: ParsedRRule, shift: number): { rule: ParsedRRule } | { reason: string } {
+	if (!shift) return { rule: r };
+	if (r.freq === 'WEEKLY' && r.byday?.length) {
+		const shifted = [...new Set(r.byday.map((tok) => shiftWd(tok.slice(-2), shift)))].sort(
+			(a, b) => WD_CODES.indexOf(a) - WD_CODES.indexOf(b),
+		);
+		return { rule: { ...r, byday: shifted } };
+	}
+	if (r.freq === 'MONTHLY' && r.byday?.length) {
+		// rrule.ts treats bare monthly BYDAY as 1st weekday, and multi/ordinal tokens cannot be shifted without drift
+		return { reason: 'repeat rule shifts across midnight, not supported' };
+	}
+	if (r.freq === 'MONTHLY' && r.bymonthday) {
+		const moved = r.bymonthday + shift;
+		const wrapped = moved > 31 ? moved - 31 : moved < 1 ? 31 + moved : moved;
+		return { rule: { ...r, bymonthday: wrapped } };
+	}
+	return { rule: r };
+}
+
+/** C5: a UTC UNTIL instant becomes the user's local date before parseRRule sees it; #698 shifts rule fields when DTSTART crosses midnight */
+function ruleOf(raw: string, tz: string, dayShift = 0): { rrule: string | null; reason?: string } {
 	const parts = raw.trim().split(';').filter(Boolean);
 	const prepared: string[] = [];
 	for (const p of parts) {
@@ -187,7 +214,7 @@ function ruleOf(raw: string, tz: string): { rrule: string | null; reason?: strin
 		if (eq < 0) return { rrule: null, reason: 'repeat rule not supported' };
 		const k = p.slice(0, eq).trim().toUpperCase();
 		const v = p.slice(eq + 1).trim();
-		const t = /^(\d{8})T(\d{2})(\d{2})(\d{2})Z$/.exec(v);
+		const t = /^(\d{8})T(\d{2})(\d{2})(\d{2})Z$/i.exec(v);
 		if (k === 'UNTIL' && t) {
 			const d8 = t[1] ?? '';
 			const date = `${d8.slice(0, 4)}-${d8.slice(4, 6)}-${d8.slice(6, 8)}`;
@@ -200,10 +227,26 @@ function ruleOf(raw: string, tz: string): { rrule: string | null; reason?: strin
 			prepared.push(`UNTIL=${utcToLocal(toIsoZ(ms), tz).date.replace(/-/g, '')}`);
 			continue;
 		}
+		if (k === 'UNTIL' && dayShift !== 0) {
+			const d = /^(\d{4})(\d{2})(\d{2})(?:T\d{6})?$/.exec(v);
+			if (d) {
+				const date = `${d[1]}-${d[2]}-${d[3]}`;
+				if (isDate(date)) {
+					prepared.push(`UNTIL=${addDays(date, dayShift).replace(/-/g, '')}`);
+					continue;
+				}
+			}
+		}
 		prepared.push(`${k}=${v}`);
 	}
 	const parsed = parseRRule(prepared.join(';'));
-	return parsed ? { rrule: formatRRule(parsed) } : { rrule: null, reason: ruleReason(parts) };
+	if (!parsed) return { rrule: null, reason: ruleReason(parts) };
+	if (dayShift) {
+		const shifted = shiftRRule(parsed, dayShift);
+		if ('reason' in shifted) return { rrule: null, reason: shifted.reason };
+		return { rrule: formatRRule(shifted.rule) };
+	}
+	return { rrule: formatRRule(parsed) };
 }
 
 function exdatesOf(props: Prop[], tz: string): string[] {
@@ -235,7 +278,7 @@ function addEvent(props: Prop[], tz: string, seen: Set<string>, out: IcsParse): 
 	let rrule: string | null = null;
 	const ruleProp = get('RRULE');
 	if (ruleProp?.value.trim()) {
-		const r = ruleOf(ruleProp.value, tz);
+		const r = ruleOf(ruleProp.value, tz, start.shift);
 		if (!r.rrule)
 			return void out.skipped.push({ title: title0, reason: r.reason ?? 'repeat rule not supported' });
 		// SHOULD 3: a rule that ends before its start has no occurrence: never import an invisible series
@@ -278,6 +321,11 @@ function addEvent(props: Prop[], tz: string, seen: Set<string>, out: IcsParse): 
 	if (rrule) out.repeating++;
 }
 
+function skipTruncated(props: Prop[], out: IcsParse): void {
+	const rawTitle = unescape(props.find((p) => p.name === 'SUMMARY')?.value ?? '').trim() || 'Untitled';
+	out.skipped.push({ title: cut(rawTitle, MAX_TITLE), reason: 'missing END:VEVENT' });
+}
+
 /** C3: parse one file. Pure: no DB, no clock, no network. */
 export function parseIcs(raw: string, tz: string): IcsParse {
 	const out: IcsParse = { total: 0, events: [], skipped: [], repeating: 0, shortened: 0 };
@@ -290,24 +338,45 @@ export function parseIcs(raw: string, tz: string): IcsParse {
 		if (!p) continue;
 		if (p.name === 'BEGIN') {
 			const kind = p.value.trim().toUpperCase();
-			stack.push(kind);
 			if (kind === 'VEVENT') {
+				if (current) {
+					// #703: an unclosed VEVENT (plus any unclosed nested component) must not swallow the next one
+					skipTruncated(current, out);
+					const openEv = stack.lastIndexOf('VEVENT');
+					if (openEv >= 0) stack.length = openEv;
+				}
 				out.total++;
-				if (!current) current = [];
+				current = [];
+				stack.push('VEVENT');
+				continue;
 			}
+			stack.push(kind);
 			continue;
 		}
 		if (p.name === 'END') {
-			const kind = stack.pop() ?? p.value.trim().toUpperCase();
+			const kind = p.value.trim().toUpperCase();
+			const idx = stack.lastIndexOf(kind);
 			if (kind === 'VEVENT' && current) {
 				addEvent(current, tz, seen, out);
 				current = null;
+				if (idx >= 0) stack.length = idx;
+				continue;
 			}
+			if (kind === 'VCALENDAR') {
+				if (current) {
+					skipTruncated(current, out);
+					current = null;
+				}
+				if (idx >= 0) stack.length = idx;
+				continue;
+			}
+			if (idx >= 0) stack.length = idx;
 			continue;
 		}
 		// only the VEVENT's own properties: VALARM/VTODO/VJOURNAL and VTIMEZONE are ignored (C3)
 		if (current && stack[stack.length - 1] === 'VEVENT') current.push(p);
 	}
+	if (current) skipTruncated(current, out);
 	return out;
 }
 
@@ -383,5 +452,7 @@ export function importIcs(me: App.SafeUser, parsed: IcsParse, type: string | nul
 		}
 		return { result: null, created };
 	});
+	// #847: keep relative reminders aligned when re-import changes an item's time or repeat rule
+	if (updated > 0) recalcOwner(me.id);
 	return { events: parsed.events.length, imported, updated, undo: r.undo };
 }
