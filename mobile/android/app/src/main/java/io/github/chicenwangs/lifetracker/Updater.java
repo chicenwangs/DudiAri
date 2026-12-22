@@ -27,7 +27,7 @@ import java.net.URL;
 final class Updater {
     private Updater() {}
 
-    static final String LATEST = "https://api.github.com/repos/chicenwangs/lifetracker/releases/latest";
+    static final String LATEST = ReleaseSource.LATEST;
     private static final long EVERY_MS = 6 * 3_600_000L;
 
     /** {version, apkUrl} of the newest release with an APK, or null (offline, none yet) */
@@ -39,8 +39,8 @@ final class Updater {
         for (int i = 0; assets != null && i < assets.length(); i++) {
             JSONObject x = assets.optJSONObject(i);
             String url = x == null ? "" : x.optString("browser_download_url");
-            // only GitHub's own download host (it redirects to its file CDN)
-            if (x != null && x.optString("name").endsWith(".apk") && url.startsWith("https://github.com/chicenwangs/lifetracker/releases/download/"))
+            // only this repo's GitHub release downloads, old or new repo name (ReleaseSource)
+            if (x != null && x.optString("name").endsWith(".apk") && ReleaseSource.isReleaseApk(url))
                 return new String[] {v, url};
         }
         return null;
