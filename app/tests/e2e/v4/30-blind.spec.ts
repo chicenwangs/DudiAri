@@ -600,7 +600,7 @@ test('C11 desktop: loading shows None yet. with no spinner, an empty to-do has n
 	}
 });
 
-test('C12 desktop: adding and removing a reminder write no undo-journal row; only the tick cancel does', async () => {
+test('C12 desktop: adding and removing a reminder write one undo-journal row each', async () => {
 	const n = nid();
 	const id = await makePage(`Blind30 c12 ${stamp}`, [taskList(taskItem(n, 'No journal')), para('end')]);
 	await page.goto(`/pages/${id}`);
@@ -611,7 +611,7 @@ test('C12 desktop: adding and removing a reminder write no undo-journal row; onl
 	await fillExact(dlg, nextNine());
 	await expect(chip()).toHaveCount(1);
 	await closePicker();
-	expect(journalCount(), 'adding a reminder journals nothing').toBe(before);
+	expect(journalCount(), 'adding a reminder is one entry').toBe(before + 1);
 
 	await chip().click();
 	await expect(dialog()).toBeVisible();
@@ -620,5 +620,5 @@ test('C12 desktop: adding and removing a reminder write no undo-journal row; onl
 		.click();
 	await expect(chip()).toHaveCount(0);
 	await closePicker();
-	expect(journalCount(), 'removing a reminder journals nothing').toBe(before);
+	expect(journalCount(), 'removing a reminder is one entry').toBe(before + 2);
 });

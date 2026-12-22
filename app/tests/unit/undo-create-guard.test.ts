@@ -51,6 +51,22 @@ describe('undo of a create is refused when it is in use', () => {
 		await refused(c);
 	});
 
+	it('a page that got a database', async () => {
+		const c = await create('POST /api/pages', { title: 'P' });
+		handle()
+			.sqlite.prepare(
+				`INSERT INTO page_databases (id, owner_id, page_id, title, created_at, updated_at) VALUES ('pdb_x', ?, ?, 'T', '2030', '2030')`,
+			)
+			.run(me, c.made.body.page.id);
+		await refused(c);
+	});
+
+	it('a note that was shared', async () => {
+		const c = await create('POST /api/keep/notes', { title: 'n' });
+		shares.put('note', me, c.made.body.note.id, { username: 'partner', permission: 'view' });
+		await refused(c);
+	});
+
 	it('a label that a note uses', async () => {
 		const c = await create('POST /api/keep/labels', { name: 'home' });
 		keep.create(me, { title: 'n', labels: [c.made.body.label.id] });
@@ -68,6 +84,28 @@ describe('undo of a create is refused when it is in use', () => {
 		items.create(me, items.itemCreateSchema.parse({ title: 'run', type: c.made.body.type.key }));
 		await refused(c);
 	});
+});
+
+it('a later write that only re-stamps a reminder does not block its undo', async () => {
+	const item = await call(user, 'POST /api/items', { body: { title: 'a', date: '2030-01-15' } });
+	const r = await call(user, 'POST /api/reminders', {
+		body: { source: 'planner_item', sourceId: item.body.item.id, at: '2030-01-10T01:00:00Z' },
+	});
+	handle().sqlite.prepare(`UPDATE reminders SET updated_at = '2030-01-01T00:00:00Z'`).run();
+	expect((await call(user, 'POST /api/undo', { body: { id: r.undo?.id } })).status).toBe(200);
+});
+
+it('the message Undo of a new page leaves nothing for Ctrl+Z', async () => {
+	const c = await create('POST /api/pages', { title: 'P' });
+	const del = await call(user, 'DELETE /api/pages/[id]', {
+		params: { id: c.made.body.page.id },
+		headers: { 'x-no-undo': '1' },
+	});
+	expect(del.status).toBe(200);
+	// Ctrl+Z goes on to the action before the create, with no refusal in between
+	const next = await call(user, 'POST /api/undo', { body: {} });
+	expect(next.status).toBe(200);
+	expect(next.body.label).toContain('older');
 });
 
 describe('another user cannot play back my entry', () => {

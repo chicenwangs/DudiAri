@@ -146,7 +146,7 @@ test('C1 C12 a top-level block gets a 24 px handle named for it, faint then ink 
 	await expect(page.locator('.pm table .bh')).toHaveCount(0);
 });
 
-test('C2 the ⋮⋮ menu has exactly Delete · Duplicate · Turn into; Colour only on a callout; Esc returns focus; arrows + Enter work', async ({
+test('C2 the ⋮⋮ menu has exactly Move down · Duplicate · Turn into · Delete; Colour only on a callout; Esc returns focus; arrows + Enter work', async ({
 	page,
 }) => {
 	const id = await mkPage(page, `Handles c2 ${stamp()}`, [
@@ -158,11 +158,9 @@ test('C2 the ⋮⋮ menu has exactly Delete · Duplicate · Turn into; Colour on
 	await handleAt(page, 0).click();
 	const menu = blockMenu(page);
 	await expect(menu).toBeVisible();
-	expect((await menu.getByRole('menuitem').allInnerTexts()).map((t) => t.trim())).toEqual([
-		'Delete',
-		'Duplicate',
-		'Turn into ▸',
-	]);
+	expect(
+		(await menu.getByRole('menuitem').allInnerTexts()).map((t) => t.trim().replace(/\s+/g, ' ')),
+	).toEqual(['Move down Alt+↓', 'Duplicate', 'Turn into ▸', 'Delete']);
 	for (const item of await menu.getByRole('menuitem').all()) {
 		const box = (await item.boundingBox())!;
 		expect(box.height).toBeGreaterThanOrEqual(24);
@@ -199,7 +197,9 @@ test('C2 the ⋮⋮ menu has exactly Delete · Duplicate · Turn into; Colour on
 	await expect(menu.getByRole('menuitem').nth(1)).toBeFocused();
 	await page.keyboard.press('ArrowUp');
 	await expect(menu.getByRole('menuitem').first()).toBeFocused();
-	await page.keyboard.press('Enter'); // Delete
+	await page.keyboard.press('ArrowUp'); // wraps to the last row, Delete
+	await expect(menu.getByRole('menuitem', { name: 'Delete' })).toBeFocused();
+	await page.keyboard.press('Enter');
 	await expect(page.locator('.pm > .callout')).toHaveCount(1);
 	await expect(page.locator('.pm > p', { hasText: 'Plain block' })).toHaveCount(0);
 	await page.keyboard.press('Control+z');
@@ -208,12 +208,9 @@ test('C2 the ⋮⋮ menu has exactly Delete · Duplicate · Turn into; Colour on
 
 	// a callout adds Colour, and its four tones are exactly Grey/Blue/Yellow/Red
 	await handleAt(page, 1).click();
-	expect((await menu.getByRole('menuitem').allInnerTexts()).map((t) => t.trim())).toEqual([
-		'Delete',
-		'Duplicate',
-		'Turn into ▸',
-		'Colour ▸',
-	]);
+	expect(
+		(await menu.getByRole('menuitem').allInnerTexts()).map((t) => t.trim().replace(/\s+/g, ' ')),
+	).toEqual(['Move up Alt+↑', 'Move down Alt+↓', 'Duplicate', 'Turn into ▸', 'Colour ▸', 'Delete']); // prettier-ignore
 	await menu.getByRole('menuitem', { name: 'Colour' }).click();
 	const tones = page.getByRole('menu', { name: 'Colour' }).getByRole('menuitem');
 	expect((await tones.allInnerTexts()).map((t) => t.trim())).toEqual(['Grey', 'Blue', 'Yellow', 'Red']);
@@ -493,12 +490,11 @@ test('C8 a database block is atomic: one handle for the block, none inside it, a
 	await expect(page.locator('.gutter .bh')).toHaveCount(3);
 	await expect(page.locator('.pm section[data-db] .bh')).toHaveCount(0);
 
-	// a database block keeps Delete · Duplicate only: Turn into would throw the records link away
+	// a database block keeps Move · Duplicate · Delete only: Turn into would throw the records link away
 	await handleAt(page, 1).click();
-	expect((await blockMenu(page).getByRole('menuitem').allInnerTexts()).map((t) => t.trim())).toEqual([
-		'Delete',
-		'Duplicate',
-	]);
+	expect(
+		(await blockMenu(page).getByRole('menuitem').allInnerTexts()).map((t) => t.trim().replace(/\s+/g, ' ')),
+	).toEqual(['Move up Alt+↑', 'Move down Alt+↓', 'Duplicate', 'Delete']);
 	await page.keyboard.press('Escape');
 
 	// the atomic database moves like any block (drag its handle to the top)

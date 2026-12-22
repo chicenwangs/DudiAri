@@ -37,18 +37,28 @@ export interface Reply {
 export async function call(
 	user: App.SafeUser,
 	key: string,
-	o: { params?: Record<string, string>; body?: unknown; query?: string; form?: Record<string, string> } = {},
+	o: {
+		params?: Record<string, string>;
+		body?: unknown;
+		query?: string;
+		headers?: Record<string, string>;
+		form?: Record<string, string | Blob>;
+	} = {},
 ): Promise<Reply> {
 	const fn = routes.get(key);
 	if (!fn) throw new Error(`no such route: ${key}`);
 	const [method, path] = key.split(' ') as [string, string];
 	const url = new URL(`http://localhost:5173${path}${o.query ?? ''}`);
 	const init: RequestInit = { method: method === 'ACTION' ? 'POST' : method };
-	if (o.form) init.body = new URLSearchParams(o.form);
-	else if (o.body !== undefined) {
+	if (o.form) {
+		const fd = new FormData();
+		for (const [k, v] of Object.entries(o.form)) fd.append(k, v);
+		init.body = fd;
+	} else if (o.body !== undefined) {
 		init.body = JSON.stringify(o.body);
 		init.headers = { 'content-type': 'application/json' };
 	}
+	if (o.headers) init.headers = { ...(init.headers as Record<string, string>), ...o.headers };
 	const res = await fn({
 		locals: { user },
 		params: o.params ?? {},

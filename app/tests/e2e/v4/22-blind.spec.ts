@@ -618,7 +618,7 @@ test('C8 desktop: the header search finds a template by title and body and opens
 });
 
 // ---- C9 ----------------------------------------------------------------------------------------------------
-test('C9 desktop: the flag toast Undo sets the flag back; Created from template · Undo trashes the copy and no journal row is written', async () => {
+test('C9 desktop: the flag toast Undo sets the flag back; Created from template · Undo trashes the copy and adds no journal row of its own', async () => {
 	const p = await makePage(PREFIX + 'C9 flag');
 	await page.goto(`/pages/${p.id}`);
 
@@ -651,7 +651,7 @@ test('C9 desktop: the flag toast Undo sets the flag back; Created from template 
 	expect((await offUndo).status()).toBe(200);
 	expect((await getPage(p.id)).isTemplate).toBe(true);
 
-	// from template: toast, Undo = DELETE to Trash, no journal row
+	// from template (no database): one journal row for the create; the toast Undo = DELETE to Trash, no new row
 	await makeTemplate(PREFIX + 'C9 template');
 	await page.goto('/pages');
 	const before = journalCount();
@@ -673,7 +673,7 @@ test('C9 desktop: the flag toast Undo sets the flag back; Created from template 
 	const copy = ((await res.json()) as { page: DTO }).page;
 	made.add(copy.id);
 	await expect(page.locator('.toast')).toContainText('Created from template');
-	expect(journalCount()).toBe(before);
+	expect(journalCount()).toBe(before + 1);
 
 	const deleted = page.waitForResponse(
 		(r) => r.request().method() === 'DELETE' && r.url().endsWith(`/api/pages/${copy.id}`),
@@ -682,7 +682,7 @@ test('C9 desktop: the flag toast Undo sets the flag back; Created from template 
 	expect((await deleted).status()).toBe(200);
 	// the copy's own route is left first (the page is in Trash now): no 404 under the toast
 	await expect(page).toHaveURL(/\/pages$/);
-	expect(journalCount()).toBe(before);
+	expect(journalCount()).toBe(before + 1);
 	expect((await api(page, 'GET', `/api/pages/${copy.id}`)).status).toBe(404);
 	await page.goto('/pages/trash');
 	await expect(page.locator('.row', { hasText: 'Untitled ' + PREFIX + 'C9 template' })).toBeVisible();

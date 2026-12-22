@@ -77,6 +77,16 @@ function richPage() {
 	return p;
 }
 const reminder = () => reminders.add(me, 'planner_item', item().id, { offset: '1d' });
+const done = (id: string) => on('POST /api/reminders/[id]', id, { action: 'done' });
+const ICS = [
+	'BEGIN:VCALENDAR',
+	'BEGIN:VEVENT',
+	'UID:one@test',
+	'SUMMARY:Lecture',
+	'DTSTART:20300115T020000Z',
+	'END:VEVENT',
+	'END:VCALENDAR',
+].join('\r\n');
 const dbRecord = () => {
 	const d = dbs.create(me, { pageId: null, title: 'Table' });
 	return dbs.addRecord(me, d.id);
@@ -142,7 +152,14 @@ const TABLE: Record<string, Scenario | string> = {
 		const ids = itemtypes.list(me).map((t) => t.id);
 		return act('POST /api/item-types/reorder', { body: { ids: ids.reverse() } });
 	}),
-	'PATCH /api/item-types/[id]': SETTING,
+	'PATCH /api/item-types/[id]': needed(() => {
+		const t = itemtypes.create(me, { name: 'Gym', bg: '#123456' });
+		return on('PATCH /api/item-types/[id]', t.id, { name: 'Run', bg: '#654321' });
+	}),
+	'PATCH /api/item-types/[id] #default': needed(() => {
+		const t = itemtypes.create(me, { name: 'Gym', bg: '#123456' });
+		return on('PATCH /api/item-types/[id]', t.id, { isDefault: true });
+	}),
 	'DELETE /api/item-types/[id]': existing(() => {
 		const t = itemtypes.create(me, { name: 'Gym', bg: '#123456' });
 		return on('DELETE /api/item-types/[id]', t.id, { moveTo: null });
@@ -154,9 +171,25 @@ const TABLE: Record<string, Scenario | string> = {
 		return act('POST /api/reminders', { body: { source: 'planner_item', sourceId: i.id, offset: '1d' } });
 	}),
 	'DELETE /api/reminders/[id]': needed(() => on('DELETE /api/reminders/[id]', reminder().id)),
-	'POST /api/reminders/[id]': existing(() =>
-		on('POST /api/reminders/[id]', reminder().id, { action: 'done' }),
+	'POST /api/reminders/[id]': needed(() => done(reminder().id)),
+	'POST /api/reminders/[id] #done block': needed(() =>
+		done(reminders.add(me, 'planner_block', block().id, { offset: '1d' }).id),
 	),
+	'POST /api/reminders/[id] #done note': needed(() =>
+		done(reminders.add(me, 'keep_note', note().id, { at: AT }).id),
+	),
+	'POST /api/reminders/[id] #done page to-do': needed(() => {
+		const p = page();
+		pages.update(me, p.id, { doc: todoDoc });
+		return done(reminders.add(me, 'page_todo', todoSourceId(p.id, 'abcd1234'), { at: AT }).id);
+	}),
+	'POST /api/reminders/[id] #done record': needed(() =>
+		done(reminders.add(me, 'database_record', dbRecord().id, { at: AT }).id),
+	),
+	'POST /api/reminders/[id] #done repeating': needed(() => {
+		const i = item({ rrule: 'FREQ=DAILY' });
+		return done(reminders.add(me, 'planner_item', i.id, { offset: '1d' }).id);
+	}),
 	'POST /api/reminders/[id] #snooze10': needed(() =>
 		on('POST /api/reminders/[id]', reminder().id, { action: 'snooze10' }),
 	),
@@ -282,9 +315,10 @@ const TABLE: Record<string, Scenario | string> = {
 	'PUT /api/page-shortcuts': needed(() => {
 		const a = page('a').id;
 		const b = page('b').id;
-		pages.setPins(me, [a]);
+		pages.setPins(me, [a, b]); // the two swap places
 		return act('PUT /api/page-shortcuts', { body: { ids: [b, a] } });
 	}),
+	'POST /api/pages/[id]/from-template #with database': DB_880,
 	'POST /api/pages/[id]/duplicate': OWN_TOAST,
 	'POST /api/pages/import': OWN_TOAST,
 	'DELETE /api/pages/import': TOAST_ITSELF,
@@ -324,7 +358,13 @@ const TABLE: Record<string, Scenario | string> = {
 	'ACTION /settings/calendar-feed?create': ACCESS,
 	'ACTION /settings/calendar-feed?rotate': ACCESS,
 	'ACTION /settings/calendar-feed?off': ACCESS,
-	'ACTION /settings/import?default': 'file import by the admin: preview first, then an explicit Import',
+	'ACTION /settings/import?default': existing(() =>
+		act('ACTION /settings/import?default', {
+			form: { ics: 'import', file: new File([ICS], 'a.ics') },
+		}),
+	),
+	'ACTION /settings/import?default #v1 files':
+		'admin re-reads the v1 seed files: adds or updates by their own ids, run on purpose',
 	'ACTION /settings/sessions?revoke': ACCESS,
 	'ACTION /settings/sessions?others': ACCESS,
 	'ACTION /settings/sharing?make': ACCESS,
@@ -345,6 +385,12 @@ describe('undo coverage', () => {
 	it('typing in a note makes no entry, though the editor sends every field', async () => {
 		const n = keep.create(me, { title: 'Note', body: 'text' });
 		const r = await on('PATCH /api/keep/notes/[id]', n.id, editorSave(n, { body: 'text more' }))();
+		expect([r.status, entries(me)]).toEqual([200, 0]);
+	});
+
+	it('the Month calendar switch makes no entry: the switch itself sets it back', async () => {
+		const t = itemtypes.create(me, { name: 'Gym', bg: '#123456' });
+		const r = await on('PATCH /api/item-types/[id]', t.id, { onCalendar: false })();
 		expect([r.status, entries(me)]).toEqual([200, 0]);
 	});
 

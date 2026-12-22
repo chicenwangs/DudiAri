@@ -118,6 +118,16 @@ function dbRows<T>(sql: string, ...args: unknown[]): T[] {
 		db.close();
 	}
 }
+const clearJournal = (username: string) => {
+	const db = new Database(join(process.env.E2E_DIR as string, 'app.db'));
+	try {
+		db.prepare('DELETE FROM undo_actions WHERE user_id = (SELECT id FROM users WHERE username = ?)').run(
+			username,
+		);
+	} finally {
+		db.close();
+	}
+};
 const journalCount = (username?: string): number =>
 	dbRows<{ n: number }>(
 		username
@@ -438,7 +448,9 @@ test('C9 desktop: opening or collapsing the panel writes no row, no journal entr
 	await ensurePartner();
 	const target = await makePage(PREFIX + 'C9 target', undefined, partner, partnerMade);
 	await makePage(PREFIX + 'C9 source', [linked('read only ', target.id)], partner, partnerMade);
-	// the partner performed no undoable action: a clean journal for the check
+	// making the pages is journaled (every change can be undone): empty the partner's list, so what follows
+	// is only about the panel
+	clearJournal(partnerUser);
 	const before = journalCount(partnerUser);
 	expect(before).toBe(0);
 	const linksBefore = dbRows<{ n: number }>('SELECT count(*) AS n FROM page_links')[0]!.n;
