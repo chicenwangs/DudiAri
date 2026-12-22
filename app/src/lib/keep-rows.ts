@@ -2,10 +2,10 @@
 export const ROW_MAX = 1000;
 export const ROWS_MAX = 500;
 export const BODY_MAX = 20000;
+const DEPTH_MAX = 4;
 
 /** one row per non-blank line, "[x] " = ticked; a long line is split so that no text is lost (#681) */
 export function textToRows(body: string): { text: string; checked: boolean }[] {
-	const graphemes = new Intl.Segmenter();
 	const out: { text: string; checked: boolean }[] = [];
 	for (const line of body.split('\n')) {
 		if (!line.trim()) continue;
@@ -14,7 +14,8 @@ export function textToRows(body: string): { text: string; checked: boolean }[] {
 		while (rest.length > ROW_MAX) {
 			// after the last space that fits, else before the character (emoji) that crosses the limit
 			let cut = rest.lastIndexOf(' ', ROW_MAX - 1) + 1;
-			if (!rest.slice(0, cut).trim()) cut = graphemes.segment(rest).containing(ROW_MAX)?.index || ROW_MAX;
+			if (!rest.slice(0, cut).trim())
+				cut = new Intl.Segmenter().segment(rest).containing(ROW_MAX)?.index || ROW_MAX;
 			out.push({ text: rest.slice(0, cut), checked });
 			rest = rest.slice(cut);
 		}
@@ -31,15 +32,22 @@ export function restoreRows<T extends { id: string; parentId: string | null }>(
 ): void {
 	const head = removed[0];
 	if (!head) return;
+	const level = (rows: T[], id: string | null): number => {
+		const row = id && rows.find((x) => x.id === id);
+		return row ? 1 + level(rows, row.parentId) : 0;
+	};
+	const deep = Math.max(...removed.map((x) => level(removed, x.id)));
+	while (head.parentId && level(items, head.parentId) + deep > DEPTH_MAX)
+		head.parentId = items.find((x) => x.id === head.parentId)?.parentId ?? null;
 	const p = items.findIndex((x) => x.id === head.parentId);
 	if (p >= 0) {
 		const family = new Set([head.parentId]);
 		let end = p + 1;
 		for (let x = items[end]; x && family.has(x.parentId); x = items[++end]) family.add(x.id);
 		at = Math.min(Math.max(at, p + 1), end);
-	} else {
-		head.parentId = null;
-		while (items[at]?.parentId) at++; // never between another row and its children
-	}
+	} else head.parentId = null;
+	const d = level(items, head.parentId);
+	// never inside another row's subtree: move on past the deeper rows
+	for (let x = items[at]; x && level(items, x.parentId) > d; x = items[++at]);
 	items.splice(at, 0, ...removed);
 }

@@ -340,9 +340,22 @@
 		while (j < items.length && depthOf(j) > d) j++;
 		return [i, j] as const;
 	};
+	/** true = over the server's limit: say so, and the caller changes nothing (`undo` = still on offer) */
+	const tooManyRows = (count: number, undo?: () => void) => {
+		if (count <= ROWS_MAX) return false;
+		showToast(`A checklist holds ${ROWS_MAX} rows at most.`, { kind: 'error', undo });
+		return true;
+	};
+	const tooLong = (text: string, undo?: () => void) => {
+		if (text.length <= BODY_MAX) return false;
+		showToast(
+			`Too long for plain text (${BODY_MAX.toLocaleString('en')} characters at most). Nothing changed.`,
+			{ kind: 'error', undo },
+		);
+		return true;
+	};
 	async function addItem(after = items.length - 1) {
-		if (items.length >= ROWS_MAX)
-			return void showToast(`A checklist holds ${ROWS_MAX} rows at most.`, { kind: 'error' });
+		if (tooManyRows(items.length + 1)) return;
 		const parentId = after >= 0 ? (items[after]?.parentId ?? null) : null;
 		const at = after >= 0 ? subtree(after)[1] : items.length;
 		items.splice(at, 0, { id: uid(), text: '', checked: false, parentId }); // unique: a queued note reopens with its rows
@@ -498,18 +511,21 @@
 		changed();
 		// #616: offer Undo when deleting a non-empty checklist item
 		if (removed.some((x) => x.text.trim())) {
-			showToast('Item removed', {
-				undo: () => {
-					if (type === 'checklist') restoreRows(items, removed, a);
-					else {
-						// the note was switched to plain text: the lines go back where the rows were (#760)
-						const lines = body ? body.split('\n') : [];
-						lines.splice(a, 0, ...removed.map(toLine));
-						body = lines.join('\n');
-					}
-					changed();
-				},
-			});
+			const undo = () => {
+				if (type === 'checklist') {
+					if (tooManyRows(items.length + removed.length, undo)) return;
+					restoreRows(items, removed, a);
+				} else {
+					// the note was switched to plain text: the lines go back where the rows were (#760)
+					const lines = body ? body.split('\n') : [];
+					lines.splice(a, 0, ...removed.map(toLine));
+					const text = lines.join('\n');
+					if (tooLong(text, undo)) return;
+					body = text;
+				}
+				changed();
+			};
+			showToast('Item removed', { undo });
 		}
 	}
 	const toLine = (i: ChecklistItem) => (i.checked ? '[x] ' : '') + i.text;
@@ -517,11 +533,7 @@
 	function toChecklist() {
 		if (type === 'checklist') {
 			const text = items.map(toLine).join('\n');
-			if (text.length > BODY_MAX)
-				return showToast(
-					`Too long for plain text (${BODY_MAX.toLocaleString('en')} characters at most). Nothing changed.`,
-					{ kind: 'error' },
-				);
+			if (tooLong(text)) return;
 			body = text;
 			items = [];
 			type = 'text';
