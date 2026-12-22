@@ -25,6 +25,7 @@ export const PATCH = api(async (e) => {
 	let page: PageDTO;
 	let undo: UndoRef | undefined;
 	let todoCancelled: string[] | undefined;
+	let todoReminders: ReturnType<typeof pages.updateWithTodoReminders>['todoReminders'];
 	if (p.coverAttachmentId !== undefined) {
 		// card 31 (D-V4-22 special case): the cover + its page_cover ref are one journal entry; revision is kept
 		const cover = p.coverAttachmentId;
@@ -53,6 +54,7 @@ export const PATCH = api(async (e) => {
 		page = saved.page;
 		undo = saved.undo;
 		todoCancelled = saved.todoCancelled;
+		todoReminders = saved.todoReminders;
 	} else {
 		// card 16 (D-V4-22): an icon change is one undo entry over the pages row; undo keeps `revision`
 		const title = pages.get(owner, id, false).title || 'Untitled';
@@ -63,7 +65,12 @@ export const PATCH = api(async (e) => {
 		undo = r.undo;
 	}
 	if (p.title !== undefined) syncTitleFromPage(page.id, p.title); // record page: the title value follows
-	return json({ page, ...(undo ? { undo } : {}), ...(todoCancelled ? { todoCancelled } : {}) });
+	return json({
+		page,
+		...(undo ? { undo } : {}),
+		...(todoCancelled ? { todoCancelled } : {}),
+		...(todoReminders ? { todoReminders } : {}),
+	});
 });
 export const DELETE = api((e) => {
 	const u = me(e);

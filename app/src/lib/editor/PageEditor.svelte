@@ -743,6 +743,10 @@
 		try {
 			const r = await saves.save({ doc });
 			if (r.todoCancelled?.length) settleTodos(r.todoCancelled, r.undo);
+			if (r.todoReminders) {
+				todos = r.todoReminders;
+				refreshChips();
+			}
 			report(pending ? 'saving' : 'saved');
 			onsaved?.(r.page);
 			return true;

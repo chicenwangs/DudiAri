@@ -216,9 +216,11 @@ export function gc(now: number = Date.now()): void {
 		.prepare(
 			`SELECT id, storage_key FROM attachments a
 			 WHERE (status IN ('uploading','failed') AND created_at < ?)
-			    OR (status = 'ready' AND created_at < ? AND NOT EXISTS (SELECT 1 FROM attachment_refs r WHERE r.attachment_id = a.id))`,
+			    OR (status = 'ready' AND created_at < ? AND NOT EXISTS (SELECT 1 FROM attachment_refs r WHERE r.attachment_id = a.id)
+			      AND NOT EXISTS (SELECT 1 FROM undo_actions u, json_each(u.rows) j
+			        WHERE u.undone_at IS NULL AND u.expires_at > ? AND j.value ->> '$.before.attachment_id' = a.id))`,
 		)
-		.all(stale, orphan) as { id: string; storage_key: string }[];
+		.all(stale, orphan, nowUtcIso(now)) as { id: string; storage_key: string }[];
 	for (const d of dead) {
 		fs.rmSync(pathOf(d.storage_key), { force: true });
 		db().prepare(`DELETE FROM attachments WHERE id = ?`).run(d.id);

@@ -8,7 +8,8 @@ import { undoable } from '$lib/server/undo';
 
 const schema = z
 	.object({
-		ids: z.array(z.string().max(40)).min(1).max(200),
+		// 1000 = the whole list (keep.list), so one selection is always one entry
+		ids: z.array(z.string().max(40)).min(1).max(1000),
 		archived: z.boolean().optional(),
 		trashed: z.boolean().optional(),
 	})

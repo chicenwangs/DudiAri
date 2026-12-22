@@ -211,20 +211,21 @@ export function pageTodoReminders(ownerId: string, pageId: string): Record<strin
 	return out;
 }
 
-/** card 30 C11: a page save only diffs to-dos when this page actually has open to-do reminders */
+/** card 30 C11: a page save only diffs to-dos when this page has to-do reminders open, or cancelled by a delete */
 export function hasOpenTodoReminders(ownerId: string, pageId: string): boolean {
 	const prefix = `${pageId}:`;
 	return !!db()
 		.prepare(
-			`SELECT 1 FROM reminders WHERE owner_id = ? AND source_type = 'page_todo' AND status IN ('scheduled','processing') AND substr(source_id, 1, ?) = ? LIMIT 1`,
+			`SELECT 1 FROM reminders WHERE owner_id = ? AND source_type = 'page_todo' AND (status IN ('scheduled','processing') OR (status = 'cancelled' AND seen_at IS NULL AND due_at > ?)) AND substr(source_id, 1, ?) = ? LIMIT 1`,
 		)
-		.get(ownerId, prefix.length, prefix);
+		.get(ownerId, nowUtcIso(), prefix.length, prefix);
 }
 
 /**
  * Card 30 C4/C5: after a page save, cancel the page's open to-do reminders whose block is gone or ticked.
  * A tick is one undo entry (the toast Undo restores the same rules as scheduled) when `journal` is on;
- * a deleted block is not undoable beyond the editor's own page undo. Runs inside the page save transaction.
+ * a to-do that was deleted and comes back unticked gets its reminders again, if still ahead. Runs inside the
+ * page save transaction.
  */
 export function syncPageTodos(
 	ownerId: string,
@@ -233,7 +234,7 @@ export function syncPageTodos(
 	before: Map<string, boolean>,
 	actor: string,
 	journal = true,
-): { cancelled: string[]; undo?: UndoRef } {
+): { cancelled: string[]; undo?: UndoRef; restored?: boolean } {
 	const prefix = `${pageId}:`;
 	const rows = db()
 		.prepare(
@@ -254,7 +255,17 @@ export function syncPageTodos(
 			cancelled.push(nodeId);
 		}
 	}
-	if (gone.length) cancelIds(ownerId, gone);
+	const t = nowUtcIso();
+	// no seen_at (unlike cancelIds): that marks the ones a returning to-do (editor Undo, paste) switches on again
+	const drop = db().prepare(`UPDATE reminders SET status = 'cancelled', updated_at = ? WHERE id = ?`);
+	for (const id of gone) drop.run(t, id);
+	const revive = db().prepare(
+		`UPDATE reminders SET status = 'scheduled', updated_at = ? WHERE owner_id = ? AND source_type = 'page_todo' AND source_id = ? AND status = 'cancelled' AND seen_at IS NULL AND due_at > ?`,
+	);
+	let restored = false;
+	for (const [nodeId, checked] of todos)
+		if (!checked && !before.has(nodeId) && revive.run(t, ownerId, prefix + nodeId, t).changes)
+			restored = true;
 	let undo: UndoRef | undefined;
 	if (ticked.length) {
 		if (journal && actor === ownerId) {
@@ -267,7 +278,7 @@ export function syncPageTodos(
 			).undo;
 		} else cancelIds(ownerId, ticked);
 	}
-	return { cancelled: [...new Set(cancelled)], undo };
+	return { cancelled: [...new Set(cancelled)], undo, restored };
 }
 
 export const addSchema = z
@@ -581,12 +592,9 @@ export function actWithUndo(
 	const ofSource = () =>
 		(db().prepare(`SELECT id FROM reminders WHERE owner_id = ? AND source_type = ? AND source_id = ?`).all(ownerId, r.source_type, r.source_id) as { id: string }[]).map((x) => x.id); // prettier-ignore
 	const had = ofSource();
-	/** the next one(s) of a repeating chain, made by this action */
-	const moveOn = () => {
-		advanceRepeating(id, ownerId, now); // #185: before this row is rewritten
-		return ofSource().filter((x) => !had.includes(x));
-	};
-	const targets: Target[] = had.map((rid) => ({ t: 'reminders', id: rid }));
+	// Done settles the source's other reminders too; a postpone changes only this row, so another one firing
+	// meanwhile must not refuse its Undo
+	const targets: Target[] = (action === 'done' ? had : [id]).map((rid) => ({ t: 'reminders', id: rid }));
 	if (action === 'done' && r.source_type === 'planner_item') targets.push({ t: 'items', id: r.source_id });
 	if (action === 'done' && r.source_type === 'planner_block') targets.push({ t: 'blocks', id: r.source_id });
 	const title = sourceInfo(ownerId, r.source_type, r.source_id)?.title ?? 'item';
@@ -597,8 +605,10 @@ export function actWithUndo(
 				? `Status "${title}"`
 				: `Reminder done "${title}"`;
 	const made = undoable(ownerId, label, targets, () => {
-		const chain = moveOn();
-		const out = { ...apply(ownerId, r, action, now), chain };
+		advanceRepeating(id, ownerId, now); // #185: before this row is rewritten
+		const applied = apply(ownerId, r, action, now);
+		// listed afterwards: a completion makes new reminders too (afterCompletion)
+		const out = { ...applied, chain: ofSource().filter((x) => !had.includes(x)) };
 		return {
 			result: out.reminder,
 			created: [

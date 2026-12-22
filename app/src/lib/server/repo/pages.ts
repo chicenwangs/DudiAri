@@ -8,7 +8,7 @@ import { ApiFail, bad, notFound } from '../http';
 import * as fts from '../search';
 import * as attachments from '../attachments';
 import { accessOf, level } from './shares';
-import { recalcOwner, hasOpenTodoReminders, syncPageTodos } from '../reminders';
+import { recalcOwner, hasOpenTodoReminders, pageTodoReminders, syncPageTodos } from '../reminders';
 import { undoable, type Target, type UndoRef } from '../undo';
 import { NODE_ID } from '$lib/block-ids';
 import { nowUtcIso } from '$lib/time';
@@ -330,7 +330,13 @@ function savedTodoState(id: string): Map<string, boolean> {
 	return todoState({ content: rows.map((r) => JSON.parse(r.content_json)) });
 }
 
-type SaveResult = { page: PageDTO; undo?: UndoRef; todoCancelled?: string[] };
+type SaveResult = {
+	page: PageDTO;
+	undo?: UndoRef;
+	todoCancelled?: string[];
+	/** the page's to-do reminders, sent when a save switched some back on */
+	todoReminders?: ReturnType<typeof pageTodoReminders>;
+};
 
 /** actor = who saves (owner, or someone with an edit share) */
 function save(
@@ -354,7 +360,7 @@ function save(
 				'This page changed somewhere else. Your text is kept: copy it, then reload.',
 			);
 		const now = nowUtcIso();
-		// card 30 C4/C5: only a current-client save with open to-do reminders needs the diff; a doc with no
+		// card 30 C4/C5: only a current-client save with to-do reminders to settle needs the diff; a doc with no
 		// block ids at all is a stale client, not "every to-do was deleted"
 		const canDiff = !!p.doc && hasAnyBlockId(p.doc) && hasOpenTodoReminders(ownerId, id);
 		const todoBefore = canDiff ? savedTodoState(id) : new Map<string, boolean>();
@@ -417,8 +423,9 @@ function save(
 		const todo =
 			canDiff && p.doc
 				? syncPageTodos(ownerId, id, todoState(p.doc), todoBefore, actor, journalTodo)
-				: { cancelled: [] };
+				: { cancelled: [], restored: false };
 		return {
+			todoReminders: todo.restored && actor === ownerId ? pageTodoReminders(ownerId, id) : undefined,
 			page: get(ownerId, id, false, actor),
 			undo: todo.undo,
 			todoCancelled: todo.cancelled.length ? todo.cancelled : undefined,

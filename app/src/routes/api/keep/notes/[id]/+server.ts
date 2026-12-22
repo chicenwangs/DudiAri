@@ -6,7 +6,7 @@ import { api, body, me, notFound } from '$lib/server/http';
 import * as keep from '$lib/server/repo/keep';
 import { level, need } from '$lib/server/repo/shares';
 import { recalcOwner } from '$lib/server/reminders';
-import { undoable, retire, type UndoRef } from '$lib/server/undo';
+import { noteSave, undoable, retire, type UndoRef } from '$lib/server/undo';
 
 export const GET = api((e) => {
 	const u = me(e);
@@ -61,13 +61,9 @@ export const PATCH = api(async (e) => {
 		undo = r.undo;
 	} else {
 		const save = () => keep.update(owner, id, owner === u.id ? p : { title: p.title, body: p.body, type: p.type, items: p.items, revision: p.revision, editedAt: p.editedAt }); // prettier-ignore
-		// colour, pin, labels, binders: an entry only for what really changes; typing makes none
-		const changed = !retireId && owner === u.id ? keep.flagTargets(owner, id, p) : [];
-		if (changed.length) {
-			const r = undoable(u.id, 'Change note', changed, () => ({ result: save() }));
-			note = r.result;
-			undo = r.undo;
-		} else note = save();
+		// the owner's own save is in the undo list (typing too); someone editing a shared note has no entry
+		if (!retireId && owner === u.id) ({ result: note, undo } = noteSave(u.id, id, save));
+		else note = save();
 		if (retireId && owner === u.id) retire(u.id, retireId);
 	}
 	recalcOwner(owner);

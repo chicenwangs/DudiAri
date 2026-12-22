@@ -22,7 +22,7 @@
 		stopDictation,
 	} from '$lib/client/speech';
 	import { showError, showToast } from '$lib/client/toast.svelte';
-	import { undoLast } from '$lib/client/undo.svelte';
+	import { openEditors, undoLast } from '$lib/client/undo.svelte';
 	import type { BinderDTO, ChecklistItem, LabelDTO, NoteDTO, UndoRef } from '$lib/types';
 	import { uid } from '$lib/client/uid';
 
@@ -193,6 +193,31 @@
 			}
 		})();
 		await saving;
+	}
+	/** an Undo ran while the note is open: take the server's copy, or the next autosave writes the undone text back */
+	async function reload() {
+		if (!id || deleted || saveState === 'failed' || saveState === 'offline') return;
+		try {
+			const n = (await get<{ note: NoteDTO }>(`/api/keep/notes/${id}`)).note;
+			revision = n.revision;
+			if (dirty) return; // typed while the undo ran: that text wins
+			type = n.type;
+			title = n.title;
+			body = n.body;
+			color = n.color;
+			pinned = n.pinned;
+			items = n.items.map((i) => ({ ...i }));
+			images = n.images;
+			if (!shared) {
+				noteLabels = n.labels;
+				noteBinders = n.binders;
+			}
+			saveState = 'idle';
+		} catch (e) {
+			if (!(e instanceof ApiError && e.status === 404)) return showError(e);
+			deleted = true; // the undone step was "Add note"
+			onclose();
+		}
 	}
 	/** #664: save a refused offline edit as a brand-new note so the user never loses text */
 	async function saveAsNewNote() {
@@ -414,12 +439,15 @@
 			if (queuedFailed && saveState === 'offline') saveState = 'failed';
 		};
 		syncFailed();
+		const editor = { save: flush, reload };
+		openEditors.add(editor);
 		window.addEventListener('lt:queue', syncFailed);
 		syncKeepBot();
 		const ro = noteEl ? new ResizeObserver(syncKeepBot) : null;
 		if (noteEl) ro?.observe(noteEl);
 		window.addEventListener('resize', syncKeepBot);
 		return () => {
+			openEditors.delete(editor);
 			window.removeEventListener('lt:queue', syncFailed);
 			ro?.disconnect();
 			window.removeEventListener('resize', syncKeepBot);

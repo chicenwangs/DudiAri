@@ -9,7 +9,7 @@ import { need, needDb, needRecord } from './repo/shares';
 import { newId } from './crypto';
 import * as fts from './search';
 import { reindex as reindexPage } from './repo/pages';
-import { reindex as reindexKeep } from './repo/keep';
+import { noteRows, reindex as reindexKeep } from './repo/keep';
 import { isoPlus, nowUtcIso } from '$lib/time';
 
 /** tables the journal may touch. Never sessions, users, grants, share codes. Restore runs in this order, parents
@@ -165,6 +165,85 @@ export function undoable<T>(
 	})();
 } // prettier-ignore
 
+/** saves of one note closer together than this are one entry */
+const MERGE_MS = 120_000;
+/** a row without the stamps every save moves */
+const content = (row: Row | null) => JSON.stringify(row && { ...row, revision: 0, updated_at: 0 });
+
+/** A Keep note's revision only goes up, also on undo: entries that left it at `from` are told its new stamp,
+ *  because it holds what they left again. */
+function rebaseNote(userId: string, noteId: string, from: unknown, skip = ''): void {
+	const cur = get('keep_notes', noteId);
+	if (!cur) return;
+	const hits = db()
+		.prepare(
+			`SELECT id, rows FROM undo_actions WHERE user_id = ? AND undone_at IS NULL AND id <> ? AND instr(rows, ?) > 0`,
+		)
+		.all(userId, skip, noteId) as { id: string; rows: string }[];
+	for (const a of hits) {
+		const rows = JSON.parse(a.rows) as Snap[];
+		for (const s of rows)
+			if (s.t === 'keep_notes' && s.id === noteId && s.after && s.after.revision === from)
+				s.after = { ...s.after, revision: cur.revision, updated_at: cur.updated_at };
+		db().prepare(`UPDATE undo_actions SET rows = ? WHERE id = ?`).run(JSON.stringify(rows), a.id);
+	}
+}
+
+/**
+ * A save of a Keep note by its owner. Saves of one note within MERGE_MS of each other join the newest entry
+ * (first `before`, every row either save touched, newest `after`), unless someone else changed the note in
+ * between. A save that changes nothing makes no entry.
+ */
+export function noteSave<T>(userId: string, noteId: string, fn: () => T): { result: T; undo?: UndoRef } {
+	return db().transaction(() => {
+		const now = nowUtcIso();
+		const key = `note:${noteId}`;
+		const prev = db()
+			.prepare(
+				`SELECT id, rows, created_at FROM undo_actions WHERE user_id = ? AND undone_at IS NULL AND expires_at > ?
+				 ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+			)
+			.get(userId, now) as { id: string; rows: string; created_at: string } | undefined;
+		const had = prev ? (JSON.parse(prev.rows) as Snap[]) : [];
+		const join =
+			prev &&
+			had[0]?.key === key &&
+			prev.created_at > isoPlus(now, -MERGE_MS) &&
+			had.every((s) => comparable(s.t, get(s.t, s.id) ?? null) === comparable(s.t, s.after))
+				? prev
+				: undefined;
+		const rows = new Map((join ? had : []).map((s) => [`${s.t}:${s.id}`, s]));
+		const add = (before: (x: Target) => Row | null) => {
+			for (const x of noteRows(noteId))
+				if (!rows.has(`${x.t}:${x.id}`))
+					rows.set(`${x.t}:${x.id}`, { ...x, key, before: before(x), after: null });
+		};
+		const was = get('keep_notes', noteId);
+		add((x) => get(x.t, x.id) ?? null);
+		const result = fn();
+		add(() => null);
+		const out = [...rows.values()]
+			.map((s) => ({ ...s, after: get(s.t, s.id) ?? null }))
+			.filter((s) => s.before || s.after);
+		if (out.every((s) => content(s.before) === content(s.after))) {
+			if (join) db().prepare(`UPDATE undo_actions SET undone_at = ? WHERE id = ?`).run(now, join.id);
+			const first = join ? had[0]?.before : was;
+			rebaseNote(userId, noteId, first?.revision);
+			return { result };
+		}
+		const id = join ? join.id : newId('und');
+		const label = `Edit "${get('keep_notes', noteId)?.title || 'note'}"`;
+		db()
+			.prepare(
+				`INSERT INTO undo_actions (id, user_id, label, rows, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)
+				 ON CONFLICT (id) DO UPDATE SET label = excluded.label, rows = excluded.rows,
+				 created_at = excluded.created_at, expires_at = excluded.expires_at`,
+			)
+			.run(id, userId, label, JSON.stringify(out), now, isoPlus(now, EXPIRES_MS));
+		return { result, undo: { id, label } };
+	})();
+}
+
 /** D-V4-22: two `pages` columns must not be written back by an undo. `revision` would 409 the next
  *  editor save (the editor holds the newer one), and `last_opened_at` is read-state: restoring an old
  *  value would move the page backwards in Recents. Everything else is restored. */
@@ -252,6 +331,7 @@ export function undo(userId: string, id?: string): { label: string } {
 					throw new ApiFail(409, 'cant_undo', `Can't undo safely: "${a.label}" was changed since.`);
 				}
 			}
+			const notes = rows.filter((r) => r.t === 'keep_notes' && r.before).map((r) => ({ r, cur: get(r.t, r.id) }));
 			// parents before children on re-insert (a step needs its item), children first on delete
 			const order = (t: Table) => TABLES.indexOf(t);
 			try {
@@ -259,7 +339,7 @@ export function undo(userId: string, id?: string): { label: string } {
 					// pins: slots are unique, so clear them all before any goes back
 					if (!r.before || r.t === 'page_shortcuts') delRow(r.t, r.id);
 				// is_default: only one type may be the default, so the one losing it is written first
-				for (const r of [...rows].sort((x, y) => (x.t === y.t ? Number(!!x.before?.parent_id) - Number(!!y.before?.parent_id) || Number(x.before?.is_default ?? 0) - Number(y.before?.is_default ?? 0) : order(x.t) - order(y.t)))) {
+				for (const r of [...rows].sort((x, y) => (x.t === y.t ? (x.t === 'keep_checklist_items' ? Number(x.before?.position) - Number(y.before?.position) : 0) || Number(!!x.before?.parent_id) - Number(!!y.before?.parent_id) || Number(x.before?.is_default ?? 0) - Number(y.before?.is_default ?? 0) : order(x.t) - order(y.t)))) {
 					if (!r.before) continue;
 					const values =
 						r.t === 'items'
@@ -276,6 +356,12 @@ export function undo(userId: string, id?: string): { label: string } {
 						const all = Object.keys(values);
 						db().prepare(`INSERT INTO ${r.t} (${all.map((c) => `"${c}"`).join(', ')}) VALUES (${all.map((c) => `@${c}`).join(', ')})`).run(values);
 					}
+				}
+				// an open editor or a queued edit must see a newer note, never an old revision again
+				for (const { r, cur } of notes) {
+					if (!cur) continue;
+					db().prepare(`UPDATE keep_notes SET revision = ?, updated_at = ? WHERE id = ?`).run(Number(cur.revision) + 1, now, r.id);
+					if (cur.revision === r.after?.revision) rebaseNote(userId, r.id, r.before?.revision, a.id);
 				}
 				// #542 #575: keep FTS search index aligned after restoring or removing pages and Keep notes
 				for (const r of rows) {

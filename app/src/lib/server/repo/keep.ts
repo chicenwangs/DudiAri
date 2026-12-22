@@ -185,8 +185,12 @@ function writeParts(ownerId: string, id: string, p: NoteInput, freshIds = false)
 				.run(id, b, maxPos(`SELECT max(position) AS m FROM keep_note_binders WHERE binder_id = ?`, b)); // new in a binder = on top
 	}
 	if (p.images) {
-		attachments.dropRefs('keep_note', id); // the file stays while anything else uses it; GC handles the rest
-		for (const a of p.images) attachments.addRef(ownerId, a, 'keep_note', id);
+		const had = db().prepare(`SELECT attachment_id AS a FROM attachment_refs WHERE source_type = 'keep_note' AND source_id = ? ORDER BY created_at, rowid`).all(id) as { a: string }[];
+		// rewritten only when they differ: a text save must not give every picture a new ref row
+		if (had.map((r) => r.a).join() !== [...new Set(p.images)].join()) {
+			attachments.dropRefs('keep_note', id); // the file stays while anything else uses it; GC handles the rest
+			for (const a of p.images) attachments.addRef(ownerId, a, 'keep_note', id);
+		}
 	}
 } // prettier-ignore
 
@@ -399,25 +403,3 @@ export const binderLinks = (id: string) =>
 	targets('keep_note_binders', `SELECT note_id || ':' || binder_id AS id FROM keep_note_binders WHERE binder_id = ?`, id); // prettier-ignore
 export const binderOrder = (ownerId: string) =>
 	targets('keep_binders', `SELECT id FROM keep_binders WHERE owner_id = ?`, ownerId, ['position']);
-
-/** what a save changes apart from the text (the editor sends every field on every save); [] = typing only */
-export function flagTargets(ownerId: string, id: string, p: NoteInput): Target[] {
-	const cur = get(ownerId, id);
-	const cols = [
-		p.color !== undefined && p.color !== cur.color && 'color',
-		((p.pinned !== undefined && p.pinned !== cur.pinned) || (cur.pinned && (p.archived || p.trashed))) && 'pinned', // prettier-ignore
-		p.archived !== undefined && p.archived !== cur.archived && 'archived_at',
-		p.trashed !== undefined && p.trashed !== cur.trashed && 'deleted_at',
-	].filter((c): c is string => !!c);
-	const changed = (t: Target['t'], had: string[], next: string[] | undefined): Target[] =>
-		next
-			? [...had.filter((x) => !next.includes(x)), ...new Set(next.filter((x) => !had.includes(x)))].map(
-					(x) => ({ t, id: `${id}:${x}` }),
-				)
-			: [];
-	return [
-		...(cols.length ? [{ t: 'keep_notes' as const, id, cols }] : []),
-		...changed('keep_note_labels', cur.labels, p.labels),
-		...changed('keep_note_binders', cur.binders, p.binders),
-	];
-}

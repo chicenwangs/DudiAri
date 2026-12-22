@@ -197,18 +197,16 @@
 	async function bulk(p: Record<string, unknown>, msg: string) {
 		// a note still waiting to sync is not on the server yet
 		const ids = picked.filter((id) => !notes.find((n) => n.id === id)?._queuedKey);
+		const skipped = picked.length - ids.length;
+		const waiting = skipped ? ` · ${skipped} skipped, waiting to sync` : '';
+		if (!ids.length) return showToast(`Nothing done${waiting}`);
 		try {
-			const refs: UndoRef[] = [];
-			for (let i = 0; i < ids.length; i += 200)
-				refs.push((await post<{ undo: UndoRef }>('/api/keep/notes/bulk', { ids: ids.slice(i, i + 200), ...p })).undo); // prettier-ignore
+			const { undo } = await post<{ undo: UndoRef }>('/api/keep/notes/bulk', { ids, ...p });
 			picked = [];
 			selecting = false;
 			await refresh();
-			showToast(`${msg} ${ids.length}`, {
-				undo: async () => {
-					for (const u of refs.reverse()) await undoLast(u.id);
-					await refresh();
-				},
+			showToast(`${msg} ${ids.length}${waiting}`, {
+				undo: async () => void ((await undoLast(undo.id)) && (await refresh())),
 			});
 		} catch (e) {
 			showError(e);

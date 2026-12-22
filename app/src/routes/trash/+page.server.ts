@@ -63,6 +63,6 @@ export const actions: Actions = {
 		if (!targets.length) return fail(404, { message: 'Not found' });
 		const r = undoable(me, 'Restore from Trash', targets, () => ({ result: items.restore(me, batch) }));
 		recalcOwner(me);
-		return { restored: r.result };
+		return { restored: r.result, undo: r.undo };
 	},
 };

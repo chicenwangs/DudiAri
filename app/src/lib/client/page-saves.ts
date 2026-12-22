@@ -1,6 +1,6 @@
 // One save line per open page: title, text, icon and cover share one revision, so they must go out one at a time.
 import { ApiError, get, patch } from './api';
-import type { PageDTO, UndoRef } from '$lib/types';
+import type { PageDTO, UndoRef, ReminderDTO } from '$lib/types';
 
 type Fields = {
 	title?: string;
@@ -8,7 +8,12 @@ type Fields = {
 	coverAttachmentId?: string | null;
 	doc?: PageDTO['doc'];
 };
-type Saved = { page: PageDTO; undo?: UndoRef; todoCancelled?: string[] };
+type Saved = {
+	page: PageDTO;
+	undo?: UndoRef;
+	todoCancelled?: string[];
+	todoReminders?: Record<string, ReminderDTO[]>;
+};
 type Known = Pick<PageDTO, 'id' | 'revision' | 'title' | 'icon' | 'coverAttachmentId' | 'doc'>;
 export type SaveLine = ReturnType<typeof saveLine>;
 
