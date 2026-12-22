@@ -20,7 +20,7 @@ npm run dev                # http://localhost:5173, reads app/.env
 ```
 
 - `app/.env` (copy of `.env.example`) points `DATABASE_PATH=../data/app.db` — that is the owner's real data. **Do not test against it.**
-- Test copy: `DATABASE_PATH=../data/qa/app.db` (+ `ORIGIN=http://localhost:<port>` matching the port). Sweep DB login: username `phone`, password `dyzw_qid3LlYwGbj` (in `data/qa/TEST-LOGIN.txt`).
+- Test copy: `DATABASE_PATH=../data/qa/app.db` (+ `ORIGIN=http://localhost:<port>` matching the port). Login: in `data/qa/TEST-LOGIN.txt` (local file, gitignored).
 - Other scripts: `npm run check` (svelte-check), `npm run lint` (prettier + eslint), `npm run test:unit`, `npm run test:e2e`, `npm run test:e2e:phone`.
 - API dev server: `npm run dev -- --host 127.0.0.1 --port 4174 --strictPort`.
 
