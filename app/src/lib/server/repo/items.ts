@@ -11,13 +11,14 @@ import * as itemTypesRepo from './itemtypes';
 import { addDays, diffDays, nowUtcIso, todayLocal, DEFAULT_TZ } from '$lib/time';
 import {
 	baseItemId,
-	countBefore,
+	endsBeforeFirst,
 	expandRRule,
 	formatRRule,
 	nextFromCompletion,
 	parseExdates,
 	parseRRule,
 	qualifiesFromCompletion,
+	moveSeries,
 	retargetRRule,
 	splitOccId,
 	withUntil,
@@ -214,10 +215,10 @@ function checkDates(date: string | null, endDate: string | null) {
 	if (endDate && date && endDate < date) bad('end date before date');
 }
 
-/** a repeat that ends before its first date has no occurrences: the item would vanish from every calendar */
-function checkRuleEnd(date: string | null, rrule: string | null | undefined) {
-	const until = parseRRule(rrule)?.until;
-	if (until && date && until < date) bad('repeat end before start', 'bad_repeat_end');
+/** a repeat whose end leaves no date: the row would vanish from every calendar (#709) */
+export function checkRuleEnd(date: string | null, rrule: string | null | undefined) {
+	if (date && endsBeforeFirst(date, rrule))
+		bad('repeat end leaves no date: pick a later end date', 'bad_repeat_end');
 }
 
 const zRRule = z
@@ -369,6 +370,8 @@ export function updateFromIcs(
 		.select({
 			date: items.date,
 			parentId: items.parentId,
+			rrule: items.rrule,
+			exdates: items.exdates,
 			repeatFromCompletion: items.repeatFromCompletion,
 		})
 		.from(items)
@@ -377,8 +380,10 @@ export function updateFromIcs(
 	if (!cur) return;
 	const scheduled = cur.date !== null;
 	const time = scheduled ? x.time : null;
-	const rrule = scheduled && !cur.parentId ? x.rrule : null;
-	const exdates = rrule && x.exdates.length ? x.exdates : null;
+	// #709: the row keeps its date, so a file rule that ends before it would hide it: keep the row's own
+	const hides = scheduled && endsBeforeFirst(cur.date as string, x.rrule);
+	const rrule = hides ? cur.rrule : scheduled && !cur.parentId ? x.rrule : null;
+	const exdates = hides ? cur.exdates : rrule && x.exdates.length ? x.exdates : null;
 	const repeatFromCompletion = cur.repeatFromCompletion && qualifiesFromCompletion(rrule);
 	db()
 		.update(items)
@@ -607,25 +612,18 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 			const cut = addDays(newDate && newDate < targetOcc ? newDate : targetOcc, -1);
 			// review: a new date at/before the series start = the whole series moves (the all path below)
 			if (cut >= cur.date) {
-				// #155: the new half keeps what is left of a COUNT and the dates the user already deleted;
-				// #164: a moved start date takes the rule's weekday / day of month with it
+				// #155: the new half keeps what is left of a COUNT and the dates the user already deleted (#694)
 				let newRule = fields.rrule !== undefined ? fields.rrule : (cur.rrule as string);
+				let newStart = newDate;
 				let newEx: string[] = [];
 				if (fields.rrule === undefined && newDate) {
-					let nr = cur.rrule as string;
-					const r = parseRRule(nr);
-					if (r?.count)
-						nr = formatRRule({
-							...r,
-							count: Math.max(1, r.count - countBefore(cur.date, nr, addDays(cut, 1))),
-						});
-					newRule = retargetRRule(nr, targetOcc, newDate);
-					const shift = diffDays(targetOcc, newDate);
-					// review: keep every deleted date from the new start on; shift only the following half's
 					const earliest = newDate < targetOcc ? newDate : targetOcc;
-					newEx = parseExdates(cur.exdates)
-						.filter((d) => d >= earliest)
-						.map((d) => (d >= targetOcc ? addDays(d, shift) : d));
+					const ex = parseExdates(cur.exdates);
+					const m = moveSeries(cur.rrule, cur.date, earliest, targetOcc, newDate, newDate, ex, true);
+					newRule = m.rrule;
+					newStart = m.start;
+					newEx = m.exdates;
+					if (newEnd && newStart) newEnd = addDays(newEnd, diffDays(newDate, newStart));
 				}
 				return handle().sqlite.transaction(() => {
 					db()
@@ -643,7 +641,7 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 							title: fields.title ?? cur.title,
 							type: fields.type !== undefined ? fields.type : cur.type,
 							status: fields.status ?? cur.status,
-							date: newDate,
+							date: newStart,
 							time: fields.time !== undefined ? fields.time : newDate === null ? null : cur.time,
 							endDate: newEnd,
 							notes: fields.notes !== undefined ? fields.notes : cur.notes,
@@ -659,17 +657,18 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 		}
 	}
 
-	let date = fields.date !== undefined ? fields.date : cur.date;
-	let endDate = fields.endDate !== undefined ? fields.endDate : cur.endDate;
+	const series = !!cur.rrule && !!cur.date && !cur.repeatFromCompletion;
+	// #694: an edit of all items made on a later date gives that date's days: move the series by as much
+	// ("following" that falls through to here moves the series start to the new date itself)
+	const occ = (series && occDate) || cur.date;
+	const back = series && occDate && scope !== 'following' ? diffDays(occDate, cur.date as string) : 0;
+	const shifted = (d: string | null) => d && addDays(d, back);
+	let date = fields.date !== undefined ? shifted(fields.date) : cur.date;
+	let endDate = fields.endDate !== undefined ? shifted(fields.endDate) : cur.endDate;
+	let exdates: string[] | undefined;
 	// #296: "Does not repeat" must not put the series back on a date it already detached into its own row
 	// (card 09: old EXDATEs are dormant while the series counts from completion)
-	if (
-		fields.rrule === null &&
-		fields.date === undefined &&
-		cur.rrule &&
-		cur.date &&
-		!cur.repeatFromCompletion
-	) {
+	if (series && cur.rrule && cur.date && fields.rrule === null && fields.date === undefined) {
 		const ex = parseExdates(cur.exdates);
 		if (ex.includes(cur.date)) {
 			const span = cur.endDate ? diffDays(cur.date, cur.endDate) : 0;
@@ -681,19 +680,31 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 	}
 	// moving date without explicit endDate keeps the span
 	if (fields.date !== undefined && fields.endDate === undefined && cur.date && cur.endDate && fields.date) {
-		endDate = addDays(fields.date, diffDays(cur.date, cur.endDate));
+		endDate = addDays(date as string, diffDays(cur.date, cur.endDate));
+	}
+	let rrule = fields.rrule !== undefined ? fields.rrule : date === null ? null : cur.rrule;
+	// #164: moving a whole series' date moves its weekday / day of month, deleted dates and end too
+	const to = fields.date;
+	// counted from completion there is one date: the rule follows it, so turning the flag off keeps it
+	if (cur.repeatFromCompletion && fields.rrule === undefined && rrule && cur.date && to)
+		rrule = retargetRRule(rrule, cur.date, to);
+	if (series && fields.rrule === undefined && rrule && cur.date && occ && to && to !== occ) {
+		const ex = parseExdates(cur.exdates);
+		const moveEnd = !!(occDate || scope);
+		const m = moveSeries(rrule, cur.date, cur.date, occ, to, date as string, ex, moveEnd);
+		if (endDate) endDate = addDays(endDate, diffDays(date as string, m.start));
+		date = m.start;
+		rrule = m.rrule;
+		exdates = m.exdates;
 	}
 	if (date === null) endDate = null;
 	if (endDate === date) endDate = null;
 	const time = fields.time !== undefined ? fields.time : date === null ? null : cur.time;
-	let rrule = fields.rrule !== undefined ? fields.rrule : date === null ? null : cur.rrule;
-	// #164: moving a whole series' date moves its weekday / day of month too
-	if (fields.rrule === undefined && rrule && cur.date && date && date !== cur.date)
-		rrule = retargetRRule(rrule, cur.date, date);
 	checkDates(date, endDate);
 	if (time && !date) bad('time needs a date');
 	if (rrule && !date) bad('repeat needs a date');
-	checkRuleEnd(date, rrule);
+	// an old row with a rule that gives no date can still be edited in its other fields
+	if (date !== cur.date || rrule !== cur.rrule) checkRuleEnd(date, rrule);
 	if (fields.parentId !== undefined) checkParent(meId, fields.parentId, id);
 	if (fields.parentId && steps(meId, id).length) bad('an item with steps cannot become a step');
 	if ((fields.parentId ?? cur.parentId) && rrule) bad('steps cannot repeat');
@@ -710,7 +721,7 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 			endDate,
 			rrule,
 			repeatFromCompletion,
-			...(rrule === null ? { exdates: null } : {}),
+			...(rrule === null ? { exdates: null } : exdates ? { exdates } : {}),
 			...(fields.status ? statusStamps(cur, fields.status, now) : {}),
 			updatedAt: now,
 			updatedBy: meId,

@@ -1,4 +1,5 @@
 // Browser fetch helper. Same-origin JSON. Throws ApiError with server message.
+import { requestLimit, tooBigMessage } from '$lib/page-rules';
 export class ApiError extends Error {
 	constructor(
 		public status: number,
@@ -26,11 +27,17 @@ export async function apiFetch<T>(
 		...(body !== undefined ? { 'content-type': 'application/json' } : {}),
 		...extraHeaders,
 	};
+	const json = body !== undefined ? JSON.stringify(body) : undefined;
+	// the server refuses a big body without reading it, which looks like a dropped connection: say why here
+	const route = path.replace(/\?.*/, '');
+	const limit = requestLimit(method, route);
+	if (json && json.length * 3 > limit && new TextEncoder().encode(json).length > limit)
+		throw new ApiError(413, 'too_large', tooBigMessage(method, route));
 	try {
 		res = await fetch(path, {
 			method,
 			headers: Object.keys(headers).length ? headers : undefined,
-			body: body !== undefined ? JSON.stringify(body) : undefined,
+			body: json,
 			credentials: 'same-origin',
 		});
 		if (typeof window !== 'undefined')

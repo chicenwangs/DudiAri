@@ -5,9 +5,10 @@ Read this first. One page of truth; deeper docs at the end. Caveman style: short
 ## What this is
 
 - Self-hosted Notion replacement for one household (owner + partner, 2–5 users). Calendar + day planner + notes (Keep) + wiki (Pages, databases, graph) + reminders + sharing.
-- Repo `github.com/chicenwangs/lifetracker` (public). Local: `C:\Users\jeremy josh\Desktop\life-tracker`. Branch `main`.
+- Repo `github.com/chicenwangs/DudiAri` (public). Local: `C:\Users\jeremy josh\Desktop\life-tracker`. Branch `main`.
 - Latest release: **v4.1.0** (released & live 2026-12-11, merge `b8145f9`; QA-loop reliability, offline, phone polish & hardening fixes; no database migration). `app/package.json` = 4.1.0. **Owner tags and deploys; agents never tag, release or deploy.**
 - Live: `https://planner.jeremyjosh.org` (homelab Docker Compose + Cloudflare Tunnel) — **v4.1.0 live** (deployed 2026-12-11). **Owner deploys. Agents never deploy and never touch live data.**
+- **A published release deploys itself to production, majors included** (within about 5 minutes, no approval on the server). What it needs: `docs/DEPLOYMENT.md` §What the updater needs.
 - Android app ships per release (`life-tracker-X.Y.Z.apk`), Capacitor 8 shell in `mobile/`.
 - v4 sprint (2026-11-26 →): `sprint/v4/SPRINT.md`. Plan: `docs/v4/PLAN.md` (§7 owner decisions), `BREAKDOWN.md`, `DESIGN.md`, `wireframes/v4/index.html`. Decisions: `sprint/v4/DECISIONS.md` (O-1…O-12 + D-V4-01…58, all in PRD §12). One release v4.0.0.
 
@@ -20,7 +21,7 @@ npm run dev                # http://localhost:5173, reads app/.env
 ```
 
 - `app/.env` (copy of `.env.example`) points `DATABASE_PATH=../data/app.db` — that is the owner's real data. **Do not test against it.**
-- Test copy: `DATABASE_PATH=../data/qa/app.db` (+ `ORIGIN=http://localhost:<port>` matching the port). Sweep DB login: username `phone`, password `dyzw_qid3LlYwGbj` (in `data/qa/TEST-LOGIN.txt`).
+- Test copy: `DATABASE_PATH=../data/qa/app.db` (+ `ORIGIN=http://localhost:<port>` matching the port). Login: in `data/qa/TEST-LOGIN.txt` (local file, gitignored).
 - Other scripts: `npm run check` (svelte-check), `npm run lint` (prettier + eslint), `npm run test:unit`, `npm run test:e2e`, `npm run test:e2e:phone`.
 - API dev server: `npm run dev -- --host 127.0.0.1 --port 4174 --strictPort`.
 

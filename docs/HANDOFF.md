@@ -1,6 +1,6 @@
 # HANDOFF — current state (2026-12-11, v4.1.0 live)
 
-Caveman doc. Read `AGENTS.md` first (one page), then this. Repo `github.com/chicenwangs/lifetracker`, branch `main`, PC copy `Desktop\life-tracker`.
+Caveman doc. Read `AGENTS.md` first (one page), then this. Repo `github.com/chicenwangs/DudiAri`, branch `main`, PC copy `Desktop\life-tracker`.
 
 ## Now
 
@@ -32,7 +32,7 @@ $env:DATABASE_PATH='../data/qa/app.db'; $env:ORIGIN='http://localhost:4174'
 npm run dev -- --host 127.0.0.1 --port 4174 --strictPort
 ```
 
-Login: `phone` / `dyzw_qid3LlYwGbj` (`data/qa/TEST-LOGIN.txt`). `data/` is gitignored and never pushed.
+Login: in `data/qa/TEST-LOGIN.txt`. `data/` is gitignored and never pushed.
 
 ## Env facts (bit us before)
 

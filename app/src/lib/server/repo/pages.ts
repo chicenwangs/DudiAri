@@ -11,6 +11,16 @@ import { accessOf, level } from './shares';
 import { recalcOwner, hasOpenTodoReminders, syncPageTodos } from '../reminders';
 import { undoable, type Target, type UndoRef } from '../undo';
 import { NODE_ID } from '$lib/block-ids';
+import {
+	docBytes,
+	HEADING_LEVELS,
+	IMAGE_SRC,
+	MAX_DOC_BYTES,
+	PAGE_TOO_BIG,
+	SAFE_HREF,
+	safeRel,
+	safeTarget,
+} from '$lib/page-rules';
 import { nowUtcIso } from '$lib/time';
 import type { PageDTO, PageNode, BacklinkDTO } from '$lib/types';
 
@@ -18,7 +28,7 @@ export const MAX_PINS = 3;
 export const TRASH_DAYS = 30; // D-18
 export const SUGGEST_DAYS = 90; // PG-1b
 /** card 27 (Markdown import) measures each page against the same cap a normal save enforces */
-export const MAX_DOC_BYTES = 1_000_000;
+export { MAX_DOC_BYTES };
 /** the most top-level blocks one page may hold: the same cap `patchSchema` enforces on every save */
 export const MAX_BLOCKS = 5000;
 
@@ -103,6 +113,46 @@ export function exportDescendants(ownerId: string, id: string, viewer: string): 
 }
 
 // ---------- read ----------
+type Stored = { type?: string; text?: string; attrs?: Record<string, unknown>; marks?: unknown[]; content?: Stored[] }; // prettier-ignore
+const NEEDS_BLOCK = ['blockquote', 'callout', 'tableCell', 'tableHeader'];
+const NEEDS_PARAGRAPH_FIRST = ['listItem', 'taskItem', 'toggle'];
+/** #775 #839: older versions stored empty texts, empty containers and headings under H3, which the editor cannot hold */
+function heal(n: Stored): Stored {
+	if (n.type === 'heading' && n.attrs && Number(n.attrs.level) > 3) n.attrs.level = 3;
+	if (n.content) n.content = n.content.filter((c) => c.type !== 'text' || c.text !== '').map(heal);
+	const type = n.type ?? '';
+	if (
+		(NEEDS_BLOCK.includes(type) && !n.content?.length) ||
+		(NEEDS_PARAGRAPH_FIRST.includes(type) && n.content?.[0]?.type !== 'paragraph')
+	)
+		n.content = [{ type: 'paragraph' }, ...(n.content ?? [])];
+	return n;
+}
+
+/** #851: an old Image block whose file is not a picture is read as a File block, what the editor inserts for a file.
+ *  Only a file this page already makes readable to its viewers: no other name is ever shown. */
+function filesAsLinks(pageId: string, doc: Stored): void {
+	const ids = [...imagesIn(doc)];
+	if (!ids.length) return;
+	const rows = db().prepare(`SELECT a.id, a.original_name AS name FROM attachments a JOIN attachment_refs r ON r.attachment_id = a.id AND r.source_type = 'page_block' AND r.source_id = ? WHERE a.status = 'ready' AND a.deleted_at IS NULL AND a.id IN (${ids.map(() => '?').join(',')})`).all(pageId, ...ids) as { id: string; name: string }[]; // prettier-ignore
+	const files = new Map(rows.filter((f) => !attachments.isInlineName(f.name)).map((f) => [f.id, f.name]));
+	const walk = (n: Stored): Stored => {
+		const id = n.type === 'image' ? String(n.attrs?.src).replace('/api/attachments/', '') : '';
+		const name = files.get(id);
+		if (name !== undefined) {
+			const link = { type: 'link', attrs: { href: `/api/attachments/${id}`, target: '_blank', rel: 'noopener noreferrer nofollow', class: null, title: null } }; // prettier-ignore
+			return {
+				type: 'paragraph',
+				...(n.attrs?.id ? { attrs: { id: n.attrs.id } } : {}),
+				content: [{ type: 'text', text: `📎 ${name}`, marks: [link] }],
+			};
+		}
+		if (n.content) n.content = n.content.map(walk);
+		return n;
+	};
+	walk(doc);
+}
+
 /** viewer = who is looking (default: the owner). A shared viewer only sees crumbs + link titles they could open. */
 export function get(ownerId: string, id: string, opened = true, viewer = ownerId): PageDTO {
 	const r = own(ownerId, id);
@@ -110,7 +160,11 @@ export function get(ownerId: string, id: string, opened = true, viewer = ownerId
 	if (opened && viewer === ownerId)
 		db().prepare(`UPDATE pages SET last_opened_at = ? WHERE id = ?`).run(nowUtcIso(), id);
 	const blocks = db().prepare(`SELECT content_json FROM page_blocks WHERE page_id = ? ORDER BY position`).all(id) as { content_json: string }[]; // prettier-ignore
-	const doc = { type: 'doc' as const, content: blocks.map((b) => JSON.parse(b.content_json) as unknown) };
+	const doc = {
+		type: 'doc' as const,
+		content: blocks.map((b) => heal(JSON.parse(b.content_json) as Stored)) as unknown[],
+	};
+	filesAsLinks(id, doc as Stored);
 	// breadcrumbs: parents up to the root
 	const crumbs: { id: string; title: string }[] = [];
 	for (let p = r.parent_page_id, n = 0; p && n < 50; n++) {
@@ -182,8 +236,6 @@ const MARKS: Record<string, string[]> = {
 	code: [],
 	link: ['href', 'target', 'rel', 'class', 'title'],
 };
-const SAFE_HREF = /^(https?:\/\/|mailto:|\/api\/attachments\/att_[0-9a-z]+$)/i;
-
 function check(n: unknown, depth: number): void {
 	if (depth > 40) bad('Page is nested too deep.');
 	if (!n || typeof n !== 'object' || Array.isArray(n)) bad('bad block');
@@ -201,11 +253,15 @@ function check(n: unknown, depth: number): void {
 	}
 	if (node.type === 'image') {
 		const { src, alt } = node.attrs ?? {};
-		if (typeof src !== 'string' || !/^\/api\/attachments\/att_[0-9a-z]+$/.test(src)) bad('Images must be uploaded files.');
+		if (typeof src !== 'string' || !IMAGE_SRC.test(src)) bad('Images must be uploaded files.');
 		if (typeof alt !== 'string' || !alt.trim()) bad('Images need alt text.', 'alt_required');
 	}
 	if (node.type === 'pageLink' && !/^pg_[0-9a-z]+$/.test(String(node.attrs?.pageId ?? ''))) bad('bad page link');
 	if (node.type === 'database' && !/^pdb_[0-9a-z]+$/.test(String(node.attrs?.databaseId ?? ''))) bad('bad database'); // the viewer's browser fetches /api/databases/<id>
+	if (node.type === 'heading') {
+		const level = node.attrs?.level;
+		if (level !== undefined && !HEADING_LEVELS.includes(level as number)) bad('bad heading level');
+	}
 	// card 18: a callout is four tones + one emoji, a toggle's open state is a boolean, a TOC carries no attrs
 	if (node.type === 'callout') {
 		const { emoji, tone } = node.attrs ?? {};
@@ -222,11 +278,9 @@ function check(n: unknown, depth: number): void {
 			for (const k of Object.keys(m.attrs ?? {})) if (!ma?.includes(k)) bad(`unknown attribute ${k}`);
 			if (m.type === 'link') {
 				if (!SAFE_HREF.test(String(m.attrs?.href ?? ''))) bad('Links must start with http(s):// or mailto:.', 'bad_link');
-				// stored values beat the editor's defaults: no rel=opener (tabnabbing), no class (a.pl = same-tab nav)
+				// stored values beat the editor's defaults
 				const { target, rel, class: cls } = m.attrs ?? {};
-				if ((target ?? null) !== null && target !== '_blank') bad('bad link');
-				if ((rel ?? null) !== null && !/^(noopener|noreferrer|nofollow)( (noopener|noreferrer|nofollow))*$/.test(String(rel))) bad('bad link');
-				if ((cls ?? null) !== null) bad('bad link');
+				if (!safeTarget(target) || !safeRel(rel) || (cls ?? null) !== null) bad('bad link');
 			}
 		}
 	}
@@ -242,6 +296,29 @@ function linksIn(n: unknown, out = new Set<string>()): Set<string> {
 	if (node.type === 'pageLink' && node.attrs?.pageId) out.add(node.attrs.pageId);
 	for (const c of node.content ?? []) linksIn(c, out);
 	return out;
+}
+
+/** #851: the file ids shown by image blocks */
+function imagesIn(n: unknown, out = new Set<string>()): Set<string> {
+	const node = n as { type?: string; attrs?: { src?: unknown }; content?: unknown[] } | null;
+	if (node?.type === 'image') out.add(String(node.attrs?.src).replace('/api/attachments/', ''));
+	for (const c of node?.content ?? []) imagesIn(c, out);
+	return out;
+}
+
+/** #851: a new image block must show a picture. One the stored page already has stays, so old pages can be saved.
+ *  Only files the actor could attach are judged: another person's id answers the same whatever it is. */
+function checkImages(pageId: string, doc: unknown, actor: string): void {
+	const added = [...imagesIn(doc)];
+	if (!added.length) return;
+	const rows = db().prepare(`SELECT content_json FROM page_blocks WHERE page_id = ?`).all(pageId) as { content_json: string }[]; // prettier-ignore
+	const stored = imagesIn({ content: rows.map((r) => JSON.parse(r.content_json) as unknown) });
+	const file = db().prepare(`SELECT original_name AS name FROM attachments WHERE id = ? AND (owner_id = ? OR id IN (SELECT attachment_id FROM attachment_refs WHERE source_type = 'page_block' AND source_id = ?))`); // prettier-ignore
+	for (const a of added) {
+		if (stored.has(a)) continue;
+		const f = file.get(a, actor, pageId) as { name: string } | undefined;
+		if (f && !attachments.isInlineName(f.name)) bad('Images must be PNG, JPG, GIF or WebP.', 'bad_image');
+	}
 }
 
 /** card 27: a produced document is checked before anything is written, the same way a normal save checks it */
@@ -341,9 +418,8 @@ function save(
 	journalTodo = true,
 ): SaveResult {
 	if (p.doc) {
-		if (JSON.stringify(p.doc).length > MAX_DOC_BYTES)
-			bad('This page is too big to save (1 MB max). Split it.', 'too_large');
-		check(p.doc, 0);
+		check(p.doc, 0); // first: it bounds the depth docBytes walks
+		if (docBytes(p.doc) > MAX_DOC_BYTES) bad(PAGE_TOO_BIG, 'too_large');
 	}
 	return txImmediate(() => {
 		const cur = own(ownerId, id);
@@ -382,6 +458,7 @@ function save(
 			}
 		}
 		if (p.doc) {
+			checkImages(id, p.doc, actor);
 			db().prepare(`DELETE FROM page_blocks WHERE page_id = ?`).run(id);
 			db().prepare(`DELETE FROM page_links WHERE source_page_id = ?`).run(id);
 			const ins = db().prepare(`INSERT INTO page_blocks (id, page_id, block_type, position, content_json, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`); // prettier-ignore

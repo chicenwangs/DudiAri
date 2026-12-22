@@ -1060,6 +1060,7 @@ test('v2 P3 Pages: tree, slash menu, internal link survives rename, pin cap, arc
 	await page.goto(childUrl);
 	await expect(page.locator('.arch')).toContainText('Archived');
 	// Ctrl+K finds archived only with the toggle; finds a Keep note too
+	await page.waitForLoadState('networkidle'); // a key pressed before the page has started is lost
 	await page.keyboard.press('Control+k');
 	await page.keyboard.type('Legs');
 	await expect(page.getByRole('listbox', { name: 'Results' })).not.toContainText('Legs');
@@ -1725,7 +1726,9 @@ test('owner test pass 2026-11-16: chips, popups, Keep, Pages undo + dark, pins, 
 	await page.keyboard.press('Control+End');
 	await page.keyboard.press('Enter');
 	await page.keyboard.type('/code');
+	await expect(page.getByRole('listbox', { name: 'Insert block' })).toContainText('Code');
 	await page.keyboard.press('Enter');
+	await expect(page.locator('.pm pre')).toHaveCount(1);
 	await page.keyboard.type('x = 1');
 	await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
 	expect(await page.locator('.pm pre').evaluate((el) => getComputedStyle(el).color)).toBe('rgb(0, 0, 61)');
