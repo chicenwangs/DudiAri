@@ -587,3 +587,24 @@ test('Week prints every all-day item, and the screen is capped again afterwards'
 		await deleteAll(page, ids);
 	}
 });
+
+test('a day with more than 20 items shows the same first items as a day with fewer', async ({ page }) => {
+	await signIn(page);
+	const date = '2038-04-14';
+	let ids: string[] = [];
+	try {
+		// titles go up while the times go down: the cell lists by title, not by time
+		const two = (n: number) => String(n).padStart(2, '0');
+		const all = titles('order', 25).sort();
+		ids = await makeItems(
+			page,
+			all.map((title, i) => ({ title, date, time: `${two(23 - Math.floor(i / 2))}:${i % 2 ? '00' : '30'}` })),
+		);
+		await page.goto(`/?m=2038-04&d=${date}`, { waitUntil: 'networkidle' });
+		const chips = cellOf(page, date).locator('.fc-daygrid-event:visible');
+		await expect(chips).toHaveCount(4);
+		for (let i = 0; i < 4; i++) await expect(chips.nth(i)).toContainText(all[i] as string);
+	} finally {
+		await deleteAll(page, ids);
+	}
+});
