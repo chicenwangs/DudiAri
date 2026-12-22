@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { restoreRows, textToRows } from '../../src/lib/keep-rows';
+import { regroup, restoreRows, textToRows } from '../../src/lib/keep-rows';
 
 const texts = (body: string) => textToRows(body).map((r) => r.text);
 
@@ -100,5 +100,35 @@ describe('restoreRows (#760)', () => {
 			['b', 'x'],
 			['b1', 'b'],
 		]);
+	});
+});
+
+describe('regroup: a row belongs to the row it is shown under', () => {
+	const r = (id: string, parentId: string | null = null) => ({ id, parentId });
+	const parents = (l: { id: string; parentId: string | null }[]) => {
+		regroup(l);
+		return l.map((x) => x.parentId);
+	};
+	it('later siblings of a row that left the group go under it', () => {
+		expect(parents([r('p'), r('c1'), r('c2', 'p'), r('c3', 'p')])).toEqual([null, null, 'c1', 'c1']);
+	});
+	it('deeper rows keep their level', () => {
+		expect(parents([r('p'), r('c1'), r('x', 'c1'), r('c2', 'p'), r('y', 'c2')])).toEqual([
+			null,
+			null,
+			'c1',
+			'c1',
+			'c2',
+		]);
+	});
+	it('leaves a good list alone, also with an unknown parent', () => {
+		expect(parents([r('p'), r('a', 'p'), r('b', 'a'), r('c', 'p'), r('q')])).toEqual([
+			null,
+			'p',
+			'a',
+			'p',
+			null,
+		]);
+		expect(parents([r('a', 'gone'), r('b')])).toEqual([null, null]);
 	});
 });

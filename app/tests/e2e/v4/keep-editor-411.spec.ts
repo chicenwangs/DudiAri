@@ -322,3 +322,79 @@ test('a checklist written offline, closed, opened again takes a new row and sync
 	await k.both(page, await k.findId(page, t), ['one', 'two', 'three!']);
 	noErrors();
 });
+
+test('a row moved out of its group takes the rows shown under it along, and the note saves', async ({
+	page,
+}) => {
+	const id = await k.checklist(page, ['p', 'c1', 'c2']);
+	const r = k.rows(page);
+	await r.nth(1).press('Tab');
+	await r.nth(2).press('Tab');
+	await k.both(page, id, ['p', '> c1', '> c2']);
+	await r.nth(1).press('Shift+Tab');
+	await k.both(page, id, ['p', 'c1', '> c2']);
+	await r.nth(1).press('Alt+ArrowUp');
+	await k.both(page, id, ['c1', '> c2', 'p']);
+	noErrors();
+});
+
+test('text typed while "Save as new note" runs is saved', async ({ page }) => {
+	const id = await k.checklist(page, ['alpha', 'bravo']);
+	await page.context().setOffline(true);
+	await k.rows(page).nth(0).fill('alpha 2');
+	await expect(k.state(page)).toContainText('Offline');
+	await page.context().setOffline(false);
+	await page.route(`**/api/keep/notes/${id}`, (route) =>
+		route.request().method() === 'PATCH'
+			? route.fulfill({ status: 404, contentType: 'application/json', body: '{"message":"Not found"}' })
+			: route.fallback(),
+	);
+	await page.evaluate(() => dispatchEvent(new Event('online')));
+	const again = k.editor(page).getByRole('button', { name: 'Save as new note' });
+	await expect(again).toBeVisible();
+	const h = await k.hold(page, 'POST');
+	const made = page.waitForResponse(
+		(r) => r.request().method() === 'POST' && r.url().endsWith('/api/keep/notes'),
+	);
+	await again.click();
+	await h.held;
+	await k.rows(page).nth(0).press('End');
+	await page.keyboard.type(' late');
+	await page.waitForTimeout(800); // the autosave timer has fired
+	h.release();
+	const fresh = ((await (await made).json()) as { note: { id: string } }).note.id;
+	expect(fresh).not.toBe(id);
+	await k.both(page, fresh, ['alpha 2 late', 'bravo']);
+	noErrors();
+});
+
+test('Undo after closing and opening the note again: the open note shows the row and still saves', async ({
+	page,
+}) => {
+	const id = await k.checklist(page, ['a', 'b', 'c']);
+	await k.rows(page).nth(1).focus();
+	await del(page, 'b');
+	await k.saved(page);
+	await k.editor(page).getByRole('button', { name: 'Close', exact: true }).click();
+	await expect(k.editor(page)).toBeHidden();
+	const { title } = (await k.api(page, 'GET', `/api/keep/notes/${id}`)).note;
+	await page.getByRole('button', { name: `Open note ${title}` }).click();
+	await expect(k.rows(page)).toHaveCount(2);
+	await k.undo(page);
+	await expect.poll(() => k.onScreen(page)).toEqual(['a', 'b', 'c']);
+	await k.rows(page).nth(2).press('End');
+	await page.keyboard.type(' later');
+	await k.both(page, id, ['a', 'b', 'c later']);
+	noErrors();
+});
+
+test('Undo puts the row under the row it followed, also with new rows above', async ({ page }) => {
+	const id = await k.checklist(page, ['a', 'b', 'c']);
+	await k.rows(page).nth(2).focus();
+	await del(page, 'c');
+	await k.rows(page).nth(0).press('Enter');
+	await page.keyboard.type('new');
+	await k.undo(page);
+	await k.both(page, id, ['a', 'new', 'b', 'c']);
+	noErrors();
+});
