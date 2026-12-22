@@ -1,5 +1,13 @@
 <!-- Keep note editor (FEATURES §5 K-NOTE, K-CHECK, K-IMG, K-LABEL, K-BINDER, K-PIN). Autosave ~600 ms + on close.
      A new note is only created once it has content; an empty one is simply dropped on close. -->
+<script module lang="ts">
+	import type { ChecklistItem as Item, NoteDTO } from '$lib/types';
+	type Deleted = { rows: Item[]; above: string | undefined; at: number; undo: () => void; saved?: NoteDTO };
+	/** the editors on screen: an Undo from one that was closed since hands its rows to the same note here */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing renders from it
+	const editors = new Set<{ key: () => string; takeBack: (d: Deleted) => boolean }>();
+</script>
+
 <script lang="ts">
 	const OFFLINE = "Offline: will save when you're back"; // one line: tests match it whole
 	import { askConfirm } from '$lib/client/dialog.svelte';
@@ -23,8 +31,9 @@
 	} from '$lib/client/speech';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
-	import type { BinderDTO, ChecklistItem, LabelDTO, NoteDTO, UndoRef } from '$lib/types';
+	import type { BinderDTO, ChecklistItem, LabelDTO, UndoRef } from '$lib/types';
 	import { uid } from '$lib/client/uid';
+	import { BODY_MAX, putBack, regroup, ROWS_MAX, textToRows, toLine } from '$lib/keep-rows';
 
 	let {
 		note,
@@ -40,8 +49,8 @@
 	}: {
 		/** null = new note */
 		note: NoteDTO | null;
-		/** initial title/body when opened from Android / PWA Share Target (#117) */
-		seed?: { title: string; body: string };
+		/** initial title/body when opened from Android / PWA Share Target (#117); id + done: from the app's inbox */
+		seed?: { title: string; body: string; id?: string; done?: () => void };
 		labels: LabelDTO[];
 		binders: BinderDTO[];
 		colors: readonly string[];
@@ -73,6 +82,8 @@
 	const initialQueuedKey = queuedKey;
 	// svelte-ignore state_referenced_locally
 	const initialQueuedExisting = queuedExisting;
+	// svelte-ignore state_referenced_locally
+	const sharedAs = shared; // a save that ends after another note took this one's place must not read its prop
 	// #818: if an existing note has a pending offline edit in the queue, always open from that queued text
 	const initialOp = initialQueuedKey
 		? queuedOp(initialQueuedKey)
@@ -94,9 +105,12 @@
 		initPayload.color !== undefined ? ((initPayload.color as string | null) ?? null) : (start?.color ?? null),
 	);
 	let pinned = $state(initPayload.pinned !== undefined ? !!initPayload.pinned : (start?.pinned ?? false));
-	let items = $state<(ChecklistItem & { open?: boolean })[]>(
-		(Array.isArray(initPayload.items) ? initPayload.items : (start?.items ?? [])).map((i) => ({ ...i })),
-	);
+	const grouped = (list: ChecklistItem[]) => {
+		const own: (ChecklistItem & { open?: boolean })[] = list.map((i) => ({ ...i }));
+		regroup(own);
+		return own;
+	};
+	let items = $state(grouped(Array.isArray(initPayload.items) ? initPayload.items : (start?.items ?? [])));
 	let noteLabels = $state<string[]>(
 		Array.isArray(initPayload.labels) ? initPayload.labels : (start?.labels ?? []),
 	);
@@ -112,7 +126,7 @@
 	const newNoteId =
 		isQueuedNew && start?.id && /^kn_[0-9a-z]{8,40}$/.test(start.id)
 			? start.id
-			: `kn_${uid().replaceAll('-', '').slice(0, 26)}`; // same id on every create attempt: no duplicate (#308 #309)
+			: `kn_${initialSeed?.id ?? uid().replaceAll('-', '').slice(0, 26)}`; // same id on every create attempt: no duplicate (#308 #309)
 	let queuedFailed = $state(!!initialOp?.failed);
 	let lastSaveStatus = 0;
 	const unsyncedLabel = $derived(queuedFailed ? "Couldn't sync" : 'Waiting to sync');
@@ -120,18 +134,31 @@
 	let dirty = false;
 	let deleted = false;
 	let saving: Promise<void> | null = null;
-	let tmp = 0;
-	const BODY_MAX = 20000; // the textarea's cap; a dictated insert never goes past it (C8)
+	let lastSaved: NoteDTO | undefined; // the server's copy as of this editor's last save
+	// a row keeps its id on screen for good (#729 #740); this says what the server calls it
+	let serverIds: Record<string, string> = {};
+	let copied = false; // "Save as new note": the row ids of the old note stay with the old note
+	const serverId = (row: string) => (serverIds[row] ??= copied ? uid() : row);
+	const rows = () =>
+		items.map(({ id, text, checked, parentId }) => ({
+			id: serverId(id),
+			text,
+			checked,
+			parentId: parentId ? serverId(parentId) : parentId,
+		}));
+	/** the reply lists the rows in the order they were SENT, whatever is on screen by now */
+	const remember = (sent: string[], saved: ChecklistItem[]) =>
+		sent.forEach((row, i) => saved[i] && (serverIds[row] = saved[i].id));
 
 	const hasContent = () =>
 		!!(title.trim() || body.trim() || items.some((i) => i.text.trim()) || images.length);
-	const payload = () => shared ? { type, title, body, items: items.map(({ id, text, checked, parentId }) => ({ id, text, checked, parentId })) } : ({
+	const payload = () => sharedAs ? { type, title, body, items: rows() } : ({
 		type,
 		title,
 		body,
 		color: color as never,
 		pinned,
-		items: items.map(({ id, text, checked, parentId }) => ({ id, text, checked, parentId })),
+		items: rows(),
 		labels: noteLabels,
 		binders: noteBinders,
 		images: images.map((i) => i.id),
@@ -153,25 +180,23 @@
 		dirty = false;
 		if (!id && !hasContent()) {
 			saveState = 'idle';
+			initialSeed?.done?.();
 			return;
 		}
 		saving = (async () => {
 			try {
+				const sent = items.map((i) => i.id);
 				const r = id
 					? await patch<{ note: NoteDTO }>(`/api/keep/notes/${id}`, { ...payload(), revision })
 					: await post<{ note: NoteDTO }>('/api/keep/notes', { ...payload(), id: newNoteId });
 				id = r.note.id;
 				revision = r.note.revision;
+				lastSaved = r.note;
 				// #547: clear any superseded offline draft so a later queue retry cannot overwrite this save
 				dropQueued(localKey);
 				dropQueued(r.note.id);
-				// server ids for new checklist rows, kept in place so typing isn't disturbed; children follow (#171)
-				const ids = new Map(items.map((it, i) => [it.id, r.note.items[i]?.id ?? it.id]));
-				items = items.map((it) => ({
-					...it,
-					id: ids.get(it.id) ?? it.id,
-					parentId: it.parentId ? (ids.get(it.parentId) ?? it.parentId) : it.parentId,
-				}));
+				initialSeed?.done?.();
+				remember(sent, r.note.items);
 				saveState = dirty ? 'saving' : 'saved';
 				queuedFailed = false;
 				lastSaveStatus = 0;
@@ -180,6 +205,7 @@
 				if (isOffline(e)) {
 					// D-06: kept on this device, sent when back online (clash = both copies kept)
 					enqueue({ key: id ?? localKey, noteId: id, revision, payload: id ? payload() : { ...payload(), id: newNoteId } }); // prettier-ignore
+					initialSeed?.done?.();
 					saveState = 'offline';
 					queuedFailed = false;
 					return;
@@ -197,35 +223,48 @@
 	/** #664: save a refused offline edit as a brand-new note so the user never loses text */
 	async function saveAsNewNote() {
 		if (deleted || !hasContent()) return;
+		if (timer) clearTimeout(timer);
+		timer = null;
+		if (saving) await saving;
 		const freshId = `kn_${uid().replaceAll('-', '').slice(0, 26)}`;
 		saveState = 'saving';
-		try {
-			const r = await post<{ note: NoteDTO }>('/api/keep/notes', {
-				type,
-				title,
-				body,
-				color: color as never,
-				pinned,
-				items: items.map(({ id, text, checked, parentId }) => ({ id, text, checked, parentId })),
-				labels: shared ? [] : noteLabels,
-				binders: shared ? [] : noteBinders,
-				images: shared ? [] : images.map((i) => i.id),
-				id: freshId,
-			});
-			const oldKey = id ?? localKey;
-			dropQueued(oldKey);
-			dropQueued(localKey);
-			id = r.note.id;
-			revision = r.note.revision;
-			queuedFailed = false;
-			dirty = false;
-			saveState = 'saved';
-			onchanged();
-			showToast('Saved as new note');
-		} catch (e) {
-			saveState = 'failed';
-			showError(e);
-		}
+		dirty = false; // typing from here on goes to the new note with the next save
+		const sent = items.map((i) => i.id);
+		saving = (async () => {
+			try {
+				const r = await post<{ note: NoteDTO }>('/api/keep/notes', {
+					type,
+					title,
+					body,
+					color: color as never,
+					pinned,
+					items: rows(),
+					labels: shared ? [] : noteLabels,
+					binders: shared ? [] : noteBinders,
+					images: shared ? [] : images.map((i) => i.id),
+					id: freshId,
+				});
+				const oldKey = id ?? localKey;
+				dropQueued(oldKey);
+				dropQueued(localKey);
+				id = r.note.id;
+				revision = r.note.revision;
+				serverIds = {};
+				copied = true;
+				remember(sent, r.note.items);
+				queuedFailed = false;
+				saveState = dirty ? 'saving' : 'saved';
+				onchanged();
+				showToast('Saved as new note');
+			} catch (e) {
+				dirty = true;
+				saveState = 'failed';
+				showError(e);
+			} finally {
+				saving = null;
+			}
+		})();
+		await saving;
 	}
 	// the queue sent our text (back online): pick up the synced id (#739), revision (even while typing), or refused state (#664)
 	$effect(() => {
@@ -272,8 +311,9 @@
 			!(await askConfirm('Saving failed. Close and lose the last changes?', { ok: 'Close', danger: true }))
 		)
 			return;
-		onclose();
+		if (!gone) onclose(); // gone: a newer share already took its place
 	}
+	let closing: Promise<void> | null = null; // the last save of a closed editor, or its queueing
 	// Shared text / link (#117): opens filled in, saved when you close it (Back too) or type, like any new note.
 	// Not on open: a link to /keep?text=… must not plant a note nobody looked at.
 	$effect(() => {
@@ -282,8 +322,8 @@
 			// #664: if the note is already kept locally as refused (Couldn't sync) with no new edits, leave it failed
 			if (deleted || (queuedFailed && !dirty)) return;
 			// closed without close() (Android Back unmounts it, #209): a save that still fails waits on this device
-			if (dirty || saveState === 'failed')
-				void flush().then(() => {
+			if (dirty || saving || saveState === 'failed')
+				closing = flush().then(() => {
 					if (deleted || saveState !== 'failed') return;
 					const refused = lastSaveStatus === 403 || lastSaveStatus === 404 || queuedFailed;
 					enqueue({
@@ -293,6 +333,7 @@
 						...(refused ? { failed: true } : {}),
 						payload: id ? payload() : { ...payload(), id: newNoteId },
 					});
+					initialSeed?.done?.();
 					showToast(
 						refused
 							? "Couldn't sync note · kept on this device"
@@ -330,10 +371,33 @@
 		while (j < items.length && depthOf(j) > d) j++;
 		return [i, j] as const;
 	};
+	/** true = over the server's limit: say so, and the caller changes nothing (`undo` = still on offer) */
+	const tooManyRows = (count: number, undo?: () => void) => {
+		if (count <= ROWS_MAX) return false;
+		showToast(`A checklist holds ${ROWS_MAX} rows at most.`, { kind: 'error', undo });
+		return true;
+	};
+	/** `putBack`, with the refusal said out loud */
+	function fit(note: Parameters<typeof putBack<Item>>[0], d: Deleted) {
+		const r = putBack(note, d.rows, d.above, d.at);
+		if (r === 'rows') tooManyRows(ROWS_MAX + 1, d.undo);
+		else if (r === 'long') tooLong(' '.repeat(BODY_MAX + 1), d.undo);
+		else return r;
+		return null;
+	}
+	const tooLong = (text: string, undo?: () => void) => {
+		if (text.length <= BODY_MAX) return false;
+		showToast(
+			`Too long for plain text (${BODY_MAX.toLocaleString('en')} characters at most). Nothing changed.`,
+			{ kind: 'error', undo },
+		);
+		return true;
+	};
 	async function addItem(after = items.length - 1) {
+		if (tooManyRows(items.length + 1)) return;
 		const parentId = after >= 0 ? (items[after]?.parentId ?? null) : null;
 		const at = after >= 0 ? subtree(after)[1] : items.length;
-		items.splice(at, 0, { id: `t${++tmp}`, text: '', checked: false, parentId });
+		items.splice(at, 0, { id: uid(), text: '', checked: false, parentId }); // unique: a queued note reopens with its rows
 		changed();
 		await tick();
 		(document.getElementById(`ci-${at}`) as HTMLInputElement | null)?.focus();
@@ -354,6 +418,7 @@
 		} else {
 			if (!it.parentId) return false;
 			it.parentId = items.find((x) => x.id === it.parentId)?.parentId ?? null;
+			regroup(items);
 		}
 		changed();
 		return true; // false = nothing to indent: Tab moves focus on instead of trapping it (#281)
@@ -406,6 +471,8 @@
 		root.style.setProperty('--keep-bot', `${Math.max(bot, 76)}px`);
 	}
 	onMount(() => {
+		const me = { key: noteKey, takeBack };
+		editors.add(me);
 		phone = isPhone();
 		canSpeak = canDictate(); // C4: a browser has no plugin, so no mic
 		const syncFailed = () => {
@@ -420,6 +487,7 @@
 		if (noteEl) ro?.observe(noteEl);
 		window.addEventListener('resize', syncKeepBot);
 		return () => {
+			editors.delete(me);
 			window.removeEventListener('lt:queue', syncFailed);
 			ro?.disconnect();
 			window.removeEventListener('resize', syncKeepBot);
@@ -482,33 +550,110 @@
 
 	function removeItem(i: number) {
 		const [a, b] = subtree(i);
+		const above = items[a - 1]?.id;
 		const removed = items.splice(a, b - a);
 		changed();
 		// #616: offer Undo when deleting a non-empty checklist item
 		if (removed.some((x) => x.text.trim())) {
-			showToast('Item removed', {
-				undo: () => {
-					items.splice(a, 0, ...removed);
-					changed();
-				},
-			});
+			let used = false; // a second press adds nothing; a refused one stays on offer
+			const undo = async () => {
+				if (used) return;
+				used = true;
+				const d = { rows: removed, above, at: a, undo };
+				used = gone ? await takeBackClosed(d) : takeBack(d);
+			};
+			showToast('Item removed', { undo });
 		}
 	}
+	/** opened while the closed editor's save was on its way: untouched here, so take what that save stored */
+	function catchUp(n: NoteDTO) {
+		if (n.id !== id || n.revision <= revision || (saveState !== 'idle' && saveState !== 'saved')) return;
+		({ type, title, body, color, revision, images } = n);
+		pinned = !!n.pinned;
+		items = grouped(n.items);
+		noteLabels = n.labels;
+		noteBinders = n.binders;
+	}
+	function takeBack(d: Deleted) {
+		if (d.saved) catchUp(d.saved);
+		const r = fit({ type, items, body }, d);
+		if (!r) return false;
+		({ items, body } = r);
+		changed();
+		return true;
+	}
+	/** #616: an offline-made note is known by the id it will get, so both editors name it alike */
+	const noteKey = () => id ?? newNoteId;
+	/**
+	 * Undo after this editor was closed. What it holds is old, so it never saves that: the rows go into the editor
+	 * that has the note open now, else into the queued draft, else into the server's copy.
+	 */
+	async function takeBackClosed(d: Deleted): Promise<boolean> {
+		await closing;
+		await saving;
+		// another editor knows the rows only by what the server calls them
+		const theirs: Deleted = {
+			...d,
+			saved: lastSaved,
+			above: d.above && serverId(d.above),
+			rows: d.rows.map((x) => ({
+				id: serverId(x.id),
+				text: x.text,
+				checked: x.checked,
+				parentId: x.parentId && serverId(x.parentId),
+			})),
+		};
+		const reopened = () => [...editors].find((e) => e.key() === noteKey());
+		let editor = reopened();
+		if (editor) return editor.takeBack(theirs);
+		const op = queuedOp(noteKey()) ?? queuedOp(localKey);
+		if (op) {
+			const r = fit({ type, items: rows(), body, ...op.payload }, theirs);
+			if (!r) return false;
+			enqueue({ ...op, editedAt: undefined, payload: { ...op.payload, ...r } });
+		} else {
+			try {
+				const n = (await get<{ note: NoteDTO }>(`/api/keep/notes/${noteKey()}`)).note;
+				editor = reopened(); // opened while we asked
+				if (editor) return editor.takeBack(theirs);
+				const r = fit(n, theirs);
+				if (!r) return false;
+				const p = { type: n.type, title: n.title, ...r, revision: n.revision };
+				await patch(`/api/keep/notes/${n.id}`, p);
+			} catch (e) {
+				if (!isOffline(e)) {
+					showToast(e instanceof Error ? e.message : 'Something went wrong', { kind: 'error', undo: d.undo });
+					return false;
+				}
+				// with no revision to check against, a queued create could replace newer text
+				if (!id) {
+					showToast("You're offline. Undo again when you're back online.", { kind: 'error', undo: d.undo });
+					return false;
+				}
+				// no fresh copy to be had: what this editor last saved waits on this device
+				const r = fit({ type, items: rows(), body }, theirs);
+				if (!r) return false;
+				enqueue({ key: id, noteId: id, revision, payload: { ...payload(), ...r } });
+			}
+		}
+		onchanged();
+		return true;
+	}
+	// past the server's limits the switch is refused: a note that can never save is worse (#681)
 	function toChecklist() {
 		if (type === 'checklist') {
-			body = items.map((i) => (i.checked ? '[x] ' : '') + i.text).join('\n');
+			const text = items.map(toLine).join('\n');
+			if (tooLong(text)) return;
+			body = text;
 			items = [];
 			type = 'text';
 		} else {
-			items = body
-				.split('\n')
-				.filter((l) => l.trim())
-				.map((l) => ({
-					id: `t${++tmp}`,
-					text: l.replace(/^\[x\] /, ''),
-					checked: l.startsWith('[x] '),
-					parentId: null,
-				}));
+			const found = textToRows(body);
+			if (found.length > ROWS_MAX)
+				return showToast(`Too many lines for a checklist (${ROWS_MAX} rows at most). Nothing changed.`, {
+					kind: 'error',
+				});
+			items = found.map((r) => ({ id: uid(), ...r, parentId: null }));
 			body = '';
 			type = 'checklist';
 		}
@@ -619,6 +764,7 @@
 		if (p.trashed && (!id || queuedFailed)) {
 			const hadEdits = dirty;
 			deleted = true;
+			initialSeed?.done?.();
 			dirty = false;
 			if (timer) {
 				clearTimeout(timer);
