@@ -492,6 +492,10 @@ test('#725 typing duplicate labels in Choices preview causes zero page errors an
 	await choices.fill('Alpha, Alpha');
 	await expect(page.locator('.prev .pchip')).toHaveCount(1);
 	expect(errors).toEqual([]);
+	// Closing with Escape clears draft preview chips on reopen
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'Column Status' }).click();
+	await expect(page.locator('.prev .pchip')).toHaveCount(0);
 });
 
 test('#764 slow failing view PATCH 1 is not silently applied by queued PATCH 2', async ({ page }) => {

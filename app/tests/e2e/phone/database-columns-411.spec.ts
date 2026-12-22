@@ -139,10 +139,11 @@ test('#541 DB-2 phone can rename, retype, set Select choices, move, hide, and de
 		})
 		.toContain(propId);
 
-	// Reopen, Retype to text, and Delete
+	// Reopen, verify button reads Show (not Hide), Retype to text, and Delete
 	await page.getByRole('button', { name: 'Show/hide columns' }).click();
 	await colsPanel.getByRole('button', { name: 'Edit Stage' }).click();
 	await expect(sheet2).toBeVisible();
+	await expect(sheet2.getByRole('button', { name: 'Show', exact: true })).toBeVisible();
 	await sheet2.getByLabel('Type').selectOption('text');
 	await expect
 		.poll(async () => {
