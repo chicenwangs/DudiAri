@@ -121,8 +121,41 @@ export function utcToLocal(iso: string, tz: string): { date: string; time: strin
 	const minutes = t.getHours() * 60 + t.getMinutes();
 	return { date: format(t, 'yyyy-MM-dd'), time: hhmm(minutes), minutes };
 }
+const dayBoundsCache = new Map<string, { ds: number; de: number }>();
+const DAY_BOUNDS_CACHE_MAX = 1024;
+
+/** Cached epoch-ms bounds [ds, de) for local `date` in `tz`. DST-safe because key is (tz, date). */
+export function dayBoundsMs(date: string, tz: string): { ds: number; de: number } {
+	const key = `${tz}|${date}`;
+	const hit = dayBoundsCache.get(key);
+	if (hit) return hit;
+	if (dayBoundsCache.size >= DAY_BOUNDS_CACHE_MAX) dayBoundsCache.clear();
+	const val = {
+		ds: Date.parse(localToUtc(date, 0, tz)),
+		de: Date.parse(localToUtc(addDays(date, 1), 0, tz)),
+	};
+	dayBoundsCache.set(key, val);
+	return val;
+}
+
 export function dayBoundsUtc(date: string, tz: string): { start: string; end: string } {
 	return { start: localToUtc(date, 0, tz), end: localToUtc(addDays(date, 1), 0, tz) };
+}
+
+/** Piece of a pre-parsed [s, e) ms interval that falls on pre-parsed [ds, de) ms day bounds. */
+export function clipBoundsMs(
+	s: number,
+	e: number,
+	ds: number,
+	de: number,
+): { top: number; bottom: number; clippedStart: boolean; clippedEnd: boolean } | null {
+	if (e <= ds || s >= de) return null;
+	return {
+		top: Math.round((Math.max(s, ds) - ds) / MIN),
+		bottom: Math.round((Math.min(e, de) - ds) / MIN),
+		clippedStart: s < ds,
+		clippedEnd: e > de,
+	};
 }
 
 /** Piece of a block that falls on local `date`. Minutes from that day's 00:00. null = not on day. */
@@ -132,18 +165,8 @@ export function clipToDay(
 	date: string,
 	tz: string,
 ): { top: number; bottom: number; clippedStart: boolean; clippedEnd: boolean } | null {
-	const { start, end } = dayBoundsUtc(date, tz);
-	const s = Date.parse(startZ);
-	const e = Date.parse(endZ);
-	const ds = Date.parse(start);
-	const de = Date.parse(end);
-	if (e <= ds || s >= de) return null;
-	return {
-		top: Math.round((Math.max(s, ds) - ds) / MIN),
-		bottom: Math.round((Math.min(e, de) - ds) / MIN),
-		clippedStart: s < ds,
-		clippedEnd: e > de,
-	};
+	const { ds, de } = dayBoundsMs(date, tz);
+	return clipBoundsMs(Date.parse(startZ), Date.parse(endZ), ds, de);
 }
 
 // ---------- planner snap ----------

@@ -1,7 +1,7 @@
 import type { PageServerLoad } from './$types';
 import { getCalendar } from '$lib/server/calendar';
 import * as itemsRepo from '$lib/server/repo/items';
-import { addDays, isDate, monthGridRange, todayLocal } from '$lib/time';
+import { addDays, isDate, localToUtc, monthGridRange, todayLocal } from '$lib/time';
 import { itemSpans, planDay } from '$lib/planahead';
 
 export const load: PageServerLoad = ({ locals, url }) => {
@@ -23,15 +23,45 @@ export const load: PageServerLoad = ({ locals, url }) => {
 	const year = Number(mm.slice(0, 4));
 	const month = Number(mm.slice(5, 7));
 	const range = monthGridRange(year, month, me.region === 'us' ? 7 : 1);
+	const month_ = getCalendar(me, range.from, range.to);
+	const inMonth = day >= range.from && day < range.to;
+	// Reuse month_ when the selected day falls inside it: avoids two extra full range + step-count passes
+	const planner = inMonth
+		? (() => {
+				const fromZ = localToUtc(addDays(day, -1), 0, me.timezone);
+				const toZ = localToUtc(addDays(day, 2), 0, me.timezone);
+				return {
+					items: month_.items.filter((i) => i.date && i.date <= day && (i.endDate ?? i.date) >= day),
+					blocks: month_.blocks.filter((b) => b.startAt < toZ && b.endAt > fromZ),
+				};
+			})()
+		: getCalendar(me, day, addDays(day, 1));
+	const due = inMonth
+		? month_.items
+				.filter(
+					(i) =>
+						!i.theirs &&
+						!i.parentId &&
+						(i.status === 'todo' || i.status === 'doing') &&
+						i.date &&
+						i.date <= day &&
+						(i.endDate ?? i.date) >= day,
+				)
+				.sort((a, b) => {
+					if ((a.time === null) !== (b.time === null)) return a.time === null ? -1 : 1;
+					if (a.time && b.time && a.time !== b.time) return a.time < b.time ? -1 : 1;
+					return a.title.localeCompare(b.title);
+				})
+		: itemsRepo.withCounts(itemsRepo.dueOn(me.id, day));
 	return {
 		today,
 		day,
 		planAhead,
 		year,
 		month,
-		month_: getCalendar(me, range.from, range.to),
-		planner: getCalendar(me, day, addDays(day, 1)),
-		due: itemsRepo.withCounts(itemsRepo.dueOn(me.id, day)),
+		month_,
+		planner,
+		due,
 		// card 04: overdue one-off items, always from the real today (never the planner's ?d= day)
 		slipped: itemsRepo.slipped(me.id, today),
 	};

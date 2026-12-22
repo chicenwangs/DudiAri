@@ -2,6 +2,7 @@
      now (owner 2026-11-14). Hold a row ~0.5 s = delete with Undo. No "To do today" list (owner 2026-11-16).
      Glance + capture; planning stays on the PC. Works on desktop too. -->
 <script lang="ts">
+	import { showMore } from '$lib/client/showMore';
 	import GestureHint from '$lib/components/GestureHint.svelte';
 	import ActionSheet from '$lib/components/ActionSheet.svelte';
 	import SlippedList from '$lib/components/SlippedList.svelte';
@@ -222,6 +223,18 @@
 	});
 	/** row nearest "now" (or the first upcoming); on other days the first row */
 	const nowKey = $derived(isToday ? (current ?? next ?? entries.at(-1))?.key : entries[0]?.key);
+	const ENTRY_CAP = 20;
+	let showAllEntries = $state(false);
+	// a derived, so a refresh of the same day does not collapse the list
+	const listDay = $derived(data.day);
+	$effect(() => {
+		void listDay;
+		showAllEntries = false;
+	});
+	// never cut off the row the list scrolls to
+	const shownCount = $derived(Math.max(ENTRY_CAP, entries.findIndex((e) => e.key === nowKey) + 1));
+	const visibleEntries = $derived(showAllEntries ? entries : entries.slice(0, shownCount));
+	const moreEntries = $derived(entries.length - visibleEntries.length);
 
 	// ---------- week strip + day swipe (#94, G3 / G7) ----------
 	const go = (d: string) => goto(`/today?d=${d}`, { keepFocus: true, noScroll: true });
@@ -320,7 +333,7 @@
 		<section class="card tl" aria-label="Timeline">
 			{#if entries.length}
 				<div class="wheel" bind:this={wheel}>
-					{#each entries as e (e.key)}
+					{#each visibleEntries as e (e.key)}
 						{@const c = e.block ? entryColors(e.block) : colorsFor(e.item?.type)}
 						{@const past = isToday && e.end <= nowMin}
 						<div
@@ -377,6 +390,14 @@
 							</div>
 						</div>
 					{/each}
+					{#if moreEntries > 0}
+						<button
+							class="morebtn"
+							type="button"
+							onclick={(e) => showMore(e.currentTarget, '.ent', () => (showAllEntries = true))}
+							>{moreEntries} more</button
+						>
+					{/if}
 				</div>
 			{:else}
 				<div class="empty lt-enter">
@@ -601,5 +622,18 @@
 	.empty {
 		text-align: center;
 		padding: 24px 0;
+	}
+	.morebtn {
+		min-height: 48px;
+		padding: 0 14px;
+		border-radius: 10px;
+		border: 1.5px solid var(--border);
+		background: var(--card);
+		color: var(--ink);
+		font: inherit;
+		font-size: 13px;
+		font-weight: 600;
+		cursor: pointer;
+		align-self: flex-start;
 	}
 </style>
