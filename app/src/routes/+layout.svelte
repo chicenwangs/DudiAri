@@ -24,11 +24,13 @@
 	import { invalidateAll } from '$lib/client/refresh';
 	import { leavingPage } from '$lib/client/layers';
 	import Tour from '$lib/components/Tour.svelte';
-	import { patch, setTabUser, getTabUser } from '$lib/client/api';
+	import { patch, setTabUser, getTabUser, leaveForOtherAccount } from '$lib/client/api';
 	import {
 		claimQueue,
 		closeQueue,
 		declineHeld,
+		dropDrafts,
+		LAST_USER_KEY,
 		heldToAsk,
 		takeHeld,
 		SIGNED_OUT_KEY,
@@ -106,8 +108,9 @@
 				: '',
 	);
 	/** work saved before the update by nobody we know: ask once per account, never showing it */
+	let askedHeld = false; // closed without an answer = asked again at the next page load, not in this visit
 	async function askHeld() {
-		if (!data.user || !navigator.onLine || serverDown || tourOn || dialog.current) return;
+		if (askedHeld || !data.user || !navigator.onLine || serverDown || tourOn || dialog.current) return;
 		if (/^\/(login|setup|signup)/.test(location.pathname)) return;
 		// not over another dialog, and not while typing: Enter would answer
 		if (document.querySelector('[aria-modal="true"]')) return;
@@ -115,14 +118,15 @@
 		const n = heldToAsk();
 		if (!n) return;
 		const [what, them] = n === 1 ? ['change', 'it'] : ['changes', 'them'];
+		askedHeld = true;
 		const yes = await askConfirm(
 			`${n} ${what} made on this device before the update ${n === 1 ? 'is' : 'are'} waiting. Did you make ${them}?`,
-			{ ok: `Yes, send ${them}`, cancel: 'No' },
+			{ ok: `Yes, send ${them}`, cancel: 'No', focusCancel: true, onCancel: declineHeld },
 		);
 		if (yes) {
 			takeHeld();
 			void back();
-		} else if (!dialog.current) declineHeld(); // replaced by another question = not answered
+		}
 	}
 	afterNavigate(() => void setTimeout(askHeld));
 	async function back() {
@@ -156,17 +160,33 @@
 		if (data.user && navigator.serviceWorker) void resyncPush().catch(() => {});
 		const wiped = settleSignOut(!!data.user);
 		claimQueue();
-		// signed out in another tab: clear this one and leave
-		const signedOut = (e: StorageEvent) => {
+		// this tab's account is not the one signed in any more: store what is typed, take its text off the screen
+		const leave = () => {
+			if (leaveForOtherAccount()) location.replace('/');
+			else showToast("Signed out, and this device can't store your text. Copy it, then sign in again.", { kind: 'error' }); // prettier-ignore
+		};
+		const otherAccount = (now: string | null) => !!now && !!getTabUser() && now !== getTabUser();
+		const elsewhere = (e: StorageEvent) => {
+			if (e.key === LAST_USER_KEY && otherAccount(e.newValue)) return leave();
+			// signed out in another tab: clear this one and leave
+			const gone = e.key === SIGNED_OUT_KEY ? e.newValue?.split(' ')[0] : undefined;
 			const user = getTabUser();
-			if (e.key !== SIGNED_OUT_KEY || (user && !e.newValue?.startsWith(`${user} `))) return;
-			for (const k of ['lt_add_plan_draft', 'lt_add_note_draft', 'lt_qa_draft']) sessionStorage.removeItem(k);
+			if (!gone || (user && user !== gone)) return;
 			Object.assign(addSheet, { open: false, text: '' }); // closed first: an open sheet writes its draft back
+			dropDrafts(gone);
 			if (!user) return;
 			closeQueue();
 			location.replace('/login');
 		};
-		addEventListener('storage', signedOut);
+		addEventListener('storage', elsewhere);
+		// a form posts as whoever the cookie says: none leaves a tab of another account
+		const otherTab = (e: SubmitEvent) => {
+			if (!otherAccount(localStorage.getItem(LAST_USER_KEY))) return;
+			e.preventDefault();
+			e.stopImmediatePropagation();
+			leave();
+		};
+		addEventListener('submit', otherTab, true);
 		online = navigator.onLine;
 		waiting = queued();
 		const probeServer = async () => {
@@ -268,7 +288,8 @@
 			clearInterval(probeTimer);
 			navigator.serviceWorker?.removeEventListener('message', onSwMsg);
 			visualViewport?.removeEventListener('resize', keep);
-			removeEventListener('storage', signedOut);
+			removeEventListener('storage', elsewhere);
+			removeEventListener('submit', otherTab, true);
 			removeEventListener('offline', off);
 			removeEventListener('online', on);
 			removeEventListener('lt:queue', syncCount);

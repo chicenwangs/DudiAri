@@ -18,8 +18,13 @@ export const NO_REPLY = 'No reply from the server. The record may be saved: chec
 
 /** whose page this is, set once per page load (#704): the server refuses it once the cookie is another account's */
 let tabUser: string | null = null;
-export const setTabUser = (id: string | null) => void (tabUser = id);
+export const setTabUser = (id: string | null) => {
+	tabUser = id;
+	stale = false;
+};
 export const getTabUser = () => tabUser;
+/** where `user`'s own copy of a sessionStorage draft lives: a tab can outlive its account */
+export const ownKey = (key: string, user = tabUser) => (user ? `${key}:${user}` : key);
 
 /** run before the page leaves for /login; false = something typed could not be stored */
 export const onSignedOut = new Set<() => unknown>();
@@ -35,12 +40,31 @@ function keepTyped(): boolean {
 	return ok;
 }
 
+const CANT_STORE = "Signed out, and this device can't store your text. Copy it, then sign in again.";
+let stale = false;
+/** another account signed in while this tab was open: it sends nothing more. false = text could not be stored */
+export function leaveForOtherAccount(): boolean {
+	stale = true;
+	return keepTyped();
+}
+const refuseIfStale = () => {
+	if (stale) throw new ApiError(401, 'unauthorized', CANT_STORE);
+};
+
+/** fetch for what apiFetch cannot send (files, keepalive): every /api request says whose page it is */
+export async function apiRaw(path: string, init: RequestInit = {}): Promise<Response> {
+	refuseIfStale();
+	const headers = { ...(init.headers as Record<string, string> | undefined), ...(tabUser ? { 'x-lt-user': tabUser } : {}) }; // prettier-ignore
+	return fetch(path, { ...init, headers });
+}
+
 export async function apiFetch<T>(
 	method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
 	path: string,
 	body?: unknown,
 	extraHeaders?: Record<string, string>,
 ): Promise<T> {
+	refuseIfStale();
 	let res: Response;
 	const headers: Record<string, string> = {
 		...(body !== undefined ? { 'content-type': 'application/json' } : {}),
@@ -71,8 +95,7 @@ export async function apiFetch<T>(
 	if (res.status === 401) {
 		// #205: signed out on the server: this device's offline copies go too (the offline queue stays for after sign-in)
 		if (typeof caches !== 'undefined') await caches.delete('lt-data-v1').catch(() => {});
-		if (!keepTyped())
-			throw new ApiError(401, 'unauthorized', "Signed out, and this device can't store your text. Copy it, then sign in again."); // prettier-ignore
+		if (!keepTyped()) throw new ApiError(401, 'unauthorized', CANT_STORE);
 		location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
 		throw new ApiError(401, 'unauthorized', 'Log in first');
 	}

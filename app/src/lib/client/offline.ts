@@ -2,7 +2,7 @@
 // and sync in order when back online. Conflict rule (owner 2026-11-17): the server wins, the latest edit wins —
 // each offline edit carries its `editedAt` timestamp and base `revision`; stale edits keep both copies (D-06).
 // Each queued op carries a stable `opId` sent in X-Idempotency-Key (#843, #577/#308) and optional `meta` for future fields.
-import { ApiError, get, getTabUser, patch, post } from './api';
+import { ApiError, get, getTabUser, ownKey, patch, post } from './api';
 import { offlineStore } from './native';
 import { uid } from './uid';
 import type { ChecklistItem, NoteDTO } from '$lib/types';
@@ -242,7 +242,7 @@ const keepForLater = (e: unknown) =>
 
 /** one entry per note: a later edit merges payload, updates editedAt + opId, and keeps first base revision (ADR-009) */
 export function enqueue(op: Op): boolean {
-	if (closed) return true;
+	if (closed) return false;
 	const q = read();
 	const editedAt = op.editedAt ?? nowIso();
 	const opId = op.opId ?? newOpId();
@@ -262,7 +262,7 @@ export function enqueue(op: Op): boolean {
 
 /** queue a planner add, tick or field edit made while offline (#105) */
 export function enqueueAction(op: Omit<ActionOp, 'editedAt'> & { editedAt?: string }): boolean {
-	if (closed) return true;
+	if (closed) return false;
 	const q = readActions();
 	const editedAt = op.editedAt ?? nowIso();
 	const opId = op.opId ?? newOpId();
@@ -478,10 +478,12 @@ export function pageDraft(id: string): PageDraft | null {
 }
 /** `revision` = what the text is based on; a field still kept from an older one keeps that (never overwrite) */
 export function keepPageDraft(id: string, revision: number, fields: Omit<PageDraft, 'revision'>): boolean {
-	if (closed) return true;
+	if (closed) return false;
 	const old = pageDraft(id);
+	// a newer draft is still waiting for its page: text from an older copy must not replace it
+	if (old && old.revision > revision) return false;
 	const older = old && Object.keys(old).some((k) => k !== 'revision' && !(k in fields));
-	const next = { ...old, ...fields, revision: older ? Math.min(old.revision, revision) : revision };
+	const next = { ...old, ...fields, revision: older ? old.revision : revision };
 	try {
 		localStorage.setItem(draftKey(id), JSON.stringify(next));
 		return true;
@@ -498,6 +500,17 @@ export function dropPageDraft(id: string): void {
 }
 
 // ---------- sign-out ----------
+/** the account of the latest signed-in page load: tabs of another account leave when it changes */
+export const LAST_USER_KEY = 'lt_last_user';
+const DRAFT_KEYS = ['lt_add_plan_draft', 'lt_add_note_draft', 'lt_qa_draft'];
+/** that account's unsent add drafts in this tab, nobody else's */
+export function dropDrafts(user: string | undefined): void {
+	try {
+		for (const k of DRAFT_KEYS) sessionStorage.removeItem(ownKey(k, user ?? ''));
+	} catch {
+		/* private mode */
+	}
+}
 /** other tabs listen for this key and clear themselves (#701) */
 export const SIGNED_OUT_KEY = 'lt_signed_out';
 let closed = false;
@@ -545,13 +558,17 @@ export function claimQueue(): void {
 	if (read().some((o) => !o.user)) write(claim(read()));
 	if (readActions().some((o) => !o.user)) writeActions(claim(readActions()));
 	try {
-		for (const k of ['lt_add_plan_draft', 'lt_add_note_draft'])
-			if (sessionStorage.getItem(k) && !sessionStorage.getItem(`${k}_by`))
-				sessionStorage.setItem(`${k}_by`, user);
+		// 4.1.0 drafts have the bare key: same rule as the queue entries
+		for (const k of DRAFT_KEYS) {
+			const old = sessionStorage.getItem(k);
+			if (old === null) continue;
+			if (sessionStorage.getItem(ownKey(k, user)) === null) sessionStorage.setItem(ownKey(k, user), old);
+			sessionStorage.removeItem(k);
+		}
 		// recent searches show titles: not across accounts
 		if (user === HELD) return;
-		if ((localStorage.getItem('lt_last_user') ?? user) !== user) localStorage.removeItem('lt-search-recent');
-		localStorage.setItem('lt_last_user', user);
+		if ((localStorage.getItem(LAST_USER_KEY) ?? user) !== user) localStorage.removeItem('lt-search-recent');
+		localStorage.setItem(LAST_USER_KEY, user);
 	} catch {
 		/* private mode */
 	}
@@ -569,9 +586,7 @@ export const wipe = (user: string | undefined = getTabUser() ?? undefined) => {
 	if (native && !keep.length && !keepActions.length) void native.clear().catch(() => {});
 	try {
 		localStorage.removeItem('lt-search-recent');
-		sessionStorage.removeItem('lt_add_plan_draft');
-		sessionStorage.removeItem('lt_add_note_draft');
-		sessionStorage.removeItem('lt_qa_draft');
+		dropDrafts(user);
 		for (let i = localStorage.length - 1; i >= 0; i--) {
 			const k = localStorage.key(i);
 			if (k?.startsWith(`${PAGE_DRAFT}${user ?? ''}:`)) localStorage.removeItem(k);

@@ -72,7 +72,7 @@
 		type RescheduleKind,
 	} from '$lib/client/reschedule';
 	import { undoLast } from '$lib/client/undo.svelte';
-	import { get, patch, post, ApiError } from '$lib/client/api';
+	import { get, patch, post, ApiError, apiRaw } from '$lib/client/api';
 	import { enqueueAction, isOffline } from '$lib/client/offline';
 	import { backCloses } from '$lib/client/layers';
 	import { calendarBus } from '$lib/client/bus.svelte';
@@ -498,7 +498,7 @@
 	function onUnload() {
 		if (!saveTimer || !it) return;
 		// keepalive: the request outlives the page
-		void fetch(`/api/items/${it.id}`, {
+		void apiRaw(`/api/items/${it.id}`, {
 			method: 'PATCH',
 			keepalive: true,
 			headers: { 'content-type': 'application/json' },
@@ -506,7 +506,7 @@
 				notes: notesDraft.trim() === '' ? null : notesDraft,
 				...(notesScope ? { scope: notesScope } : {}),
 			}),
-		});
+		}).catch(() => {});
 	}
 	async function endNotes() {
 		// failed save: stay in the editor so the draft isn't lost

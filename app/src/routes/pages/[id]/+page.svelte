@@ -8,7 +8,7 @@
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { askConfirm } from '$lib/client/dialog.svelte';
 	import { invalidateAll, refreshing } from '$lib/client/refresh';
-	import { del, get, patch, post, apiFetch, ApiError, NO_UNDO, onSignedOut } from '$lib/client/api';
+	import { del, get, patch, post, apiFetch, ApiError, NO_UNDO, onSignedOut, apiRaw } from '$lib/client/api';
 	import { dropPageDraft, pageDraft } from '$lib/client/offline';
 	import { takeFocusTitle, takeStarterHint } from '$lib/client/newPage';
 	import { showError, showToast } from '$lib/client/toast.svelte';
@@ -348,7 +348,7 @@
 		exporting = true;
 		menu = false;
 		try {
-			const res = await fetch(`/api/pages/${pg.id}/export${hasChildren ? '?tree=1' : ''}`, {
+			const res = await apiRaw(`/api/pages/${pg.id}/export${hasChildren ? '?tree=1' : ''}`, {
 				credentials: 'same-origin',
 			});
 			if (!res.ok) {
@@ -463,7 +463,7 @@
 		coverBusyOn.add(pageId);
 		try {
 			// the cap can change on a deploy: never read it from the HTTP cache
-			const limRes = await fetch('/api/attachments', { cache: 'no-store', credentials: 'same-origin' });
+			const limRes = await apiRaw('/api/attachments', { cache: 'no-store', credentials: 'same-origin' });
 			if (!limRes.ok) throw new Error('Could not read the upload limits');
 			const lim = (await limRes.json()) as { maxBytes: number; inlineTypes: string[] };
 			const ext = (/\.([a-z0-9]+)$/i.exec(f.name)?.[1] ?? '').toLowerCase();
@@ -475,7 +475,7 @@
 				return showToast(`Files can be up to ${Math.round(lim.maxBytes / 1048576)} MB.`, {
 					kind: 'error',
 				});
-			const r = await fetch(`/api/attachments?name=${encodeURIComponent(f.name)}`, {
+			const r = await apiRaw(`/api/attachments?name=${encodeURIComponent(f.name)}`, {
 				method: 'POST',
 				headers: { 'content-type': f.type || 'application/octet-stream' },
 				body: f,

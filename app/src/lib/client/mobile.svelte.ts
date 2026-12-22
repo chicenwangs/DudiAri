@@ -1,7 +1,7 @@
 // Phone "+ Add" sheet state (FEATURES §10). One sheet for the whole app, opened from the bottom bar or Today.
 // Back closes it: BottomSheet gives it a history entry (layers.ts, #91).
 // #93: `day` = the day on screen (no day typed -> that day); `from` = where the + was, the sheet grows from it.
-import { getTabUser } from './api';
+import { ownKey } from './api';
 import { peek } from './peek.svelte';
 
 export const PLAN_DRAFT = 'lt_add_plan_draft';
@@ -36,12 +36,9 @@ export function closeAdd() {
 	addSheet.open = false;
 }
 
-/** a tab's sessionStorage outlives its account: `_by` says whose the text is */
 export function readDraft(key: string): string {
 	try {
-		const by = sessionStorage.getItem(`${key}_by`);
-		if (by && by !== getTabUser()) return '';
-		return sessionStorage.getItem(key) ?? '';
+		return sessionStorage.getItem(ownKey(key)) ?? '';
 	} catch {
 		return '';
 	}
@@ -49,10 +46,8 @@ export function readDraft(key: string): string {
 
 export function writeDraft(key: string, value: string): boolean {
 	try {
-		const user = getTabUser();
-		if (value && user) sessionStorage.setItem(`${key}_by`, user);
-		if (value) sessionStorage.setItem(key, value);
-		else sessionStorage.removeItem(key);
+		if (value) sessionStorage.setItem(ownKey(key), value);
+		else sessionStorage.removeItem(ownKey(key));
 		return true;
 	} catch {
 		return false; // private mode / full
@@ -61,7 +56,7 @@ export function writeDraft(key: string, value: string): boolean {
 
 export function clearDraft(key: string): void {
 	try {
-		sessionStorage.removeItem(key);
+		sessionStorage.removeItem(ownKey(key));
 	} catch {
 		/* private mode */
 	}

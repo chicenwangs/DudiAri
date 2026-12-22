@@ -5,7 +5,7 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { ApiError, del } from '$lib/client/api';
+	import { ApiError, del, apiRaw } from '$lib/client/api';
 	import { backCloses, leave } from '$lib/client/layers';
 	import { modal } from '$lib/client/modal';
 	import { isPhone } from '$lib/client/phone';
@@ -116,7 +116,7 @@ Rules:
 		if (parentId) fd.set('parentId', parentId);
 		let res: Response;
 		try {
-			res = await fetch('/api/pages/import', { method: 'POST', body: fd, credentials: 'same-origin' });
+			res = await apiRaw('/api/pages/import', { method: 'POST', body: fd, credentials: 'same-origin' });
 		} catch {
 			throw new ApiError(0, 'offline', "You're offline. Not saved.");
 		}

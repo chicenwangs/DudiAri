@@ -18,7 +18,7 @@
 	import BottomSheet from './BottomSheet.svelte';
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { apiFetch, ApiError, onSignedOut, get, patch, post } from '$lib/client/api';
+	import { apiFetch, ApiError, onSignedOut, get, patch, post, apiRaw } from '$lib/client/api';
 	import { isPhone } from '$lib/client/phone';
 	import { dropQueued, enqueue, isOffline, noteQueued, queuedOp, syncedNote } from '$lib/client/offline';
 	import {
@@ -715,7 +715,7 @@
 	let uploading = $state(0);
 	async function addImages(files: FileList | null) {
 		if (!files?.length) return;
-		limits ??= await fetch('/api/attachments')
+		limits ??= await apiRaw('/api/attachments')
 			.then((r) => r.json())
 			.catch(() => null); // offline: skip the size pre-check, the upload below reports it (#311)
 		for (const f of Array.from(files)) {
@@ -732,7 +732,7 @@
 			}
 			uploading++;
 			try {
-				const r = await fetch(`/api/attachments?name=${encodeURIComponent(f.name)}`, {
+				const r = await apiRaw(`/api/attachments?name=${encodeURIComponent(f.name)}`, {
 					method: 'POST',
 					headers: { 'content-type': f.type || 'application/octet-stream' },
 					body: f,
