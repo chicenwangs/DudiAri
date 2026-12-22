@@ -233,7 +233,8 @@ test('#725 renaming a select choice keeps its id, color, and every record value'
 	await input.fill('Works, Home');
 	await input.blur();
 
-	// Should NOT need a 409 values_lost confirm dialog
+	// both records use Work, so the rename is asked first
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Rename' }).click();
 	await expect
 		.poll(async () => {
 			const r = await api(page, 'GET', `/api/databases/${db.id}`);
@@ -1053,4 +1054,139 @@ test('#764 And/Or clicked twice, first save fails: the second click wins', async
 	await expect.poll(() => state.done).toBe(2);
 	await expect(conj).toHaveText('All filters must match');
 	expect((await viewConfig(page, db)).conj ?? 'and').toBe('and');
+});
+
+const storedProp = async (page: Page, dbId: string, propId: string) =>
+	(
+		(await api(page, 'GET', `/api/databases/${dbId}`)).j as {
+			database: { props: { id: string; name: string; config: { options?: { label: string }[] } }[] };
+		}
+	).database.props.find((p) => p.id === propId)!;
+
+const workHome = {
+	options: [
+		{ id: 'o1', label: 'Work', color: 'work' },
+		{ id: 'o2', label: 'Home', color: 'hobby' },
+	],
+};
+
+test('renaming a Select column through the menu keeps its choices and the record value', async ({ page }) => {
+	const db = await makeDb(page, 'RenameCol');
+	const propId = await addProp(page, db.id, 'Status', 'select', workHome);
+	const recId = await addRecord(page, db.id, { [propId]: 'o2' });
+	await page.goto(`/pages/${db.pageId}`);
+	await page.getByRole('button', { name: 'Column Status' }).click();
+	const name = page.getByRole('group', { name: 'Status column settings' }).getByLabel('Name');
+	await name.fill('State');
+	await name.blur();
+	await expect.poll(async () => (await storedProp(page, db.id, propId)).name).toBe('State');
+	expect((await storedProp(page, db.id, propId)).config).toEqual(workHome);
+	expect((await values(page, recId))[propId]).toBe('o2');
+});
+
+test('#725 replacing a used choice asks first; Cancel saves nothing, Rename saves', async ({ page }) => {
+	const db = await makeDb(page, 'AskRename');
+	const propId = await addProp(page, db.id, 'Status', 'select', workHome);
+	const recId = await addRecord(page, db.id, { [propId]: 'o2' });
+	await page.goto(`/pages/${db.pageId}`);
+	await page.getByRole('button', { name: 'Column Status' }).click();
+	const choices = page.getByLabel('Choices, separated by commas');
+	const ask = page.getByRole('alertdialog');
+	await choices.fill('Work, Dentist');
+	await choices.blur();
+	await expect(ask).toContainText('Rename "Home" to "Dentist"? 1 record uses it and will show the new name.');
+	await ask.getByRole('button', { name: 'Cancel' }).click();
+	await expect(choices).toHaveValue('Work, Home');
+	expect((await storedProp(page, db.id, propId)).config).toEqual(workHome);
+
+	await choices.fill('Work, Dentist');
+	await choices.blur();
+	await ask.getByRole('button', { name: 'Rename' }).click();
+	await expect(page.locator('.toast', { hasText: 'Saved' })).toBeVisible();
+	await expect(ask).toHaveCount(0);
+	expect((await storedProp(page, db.id, propId)).config.options?.map((o) => o.label)).toEqual([
+		'Work',
+		'Dentist',
+	]);
+	expect((await values(page, recId))[propId]).toBe('o2');
+});
+
+test('#541 with two databases on one page, Edit opens the menu at its own header', async ({ page }) => {
+	const first = await makeDb(page, 'TwoDbA');
+	const made = await api(page, 'POST', '/api/databases', {
+		pageId: first.pageId,
+		title: `TwoDbB ${stamp()}`,
+	});
+	expect(made.s, JSON.stringify(made.j)).toBe(201);
+	const second = (made.j as { database: { id: string } }).database.id;
+	await addProp(page, first.id, 'Notes', 'text');
+	await addProp(page, second, 'Notes', 'text');
+	const got = await api(page, 'GET', `/api/pages/${first.pageId}`);
+	const revision = (got.j as { page: { revision: number } }).page.revision;
+	const content = [first.id, second].map((databaseId) => ({ type: 'database', attrs: { databaseId } }));
+	const saved = await api(page, 'PATCH', `/api/pages/${first.pageId}`, {
+		revision,
+		doc: { type: 'doc', content },
+	});
+	expect(saved.s, JSON.stringify(saved.j)).toBe(200);
+	await page.goto(`/pages/${first.pageId}`);
+	const own = page.locator(`section[data-db="${second}"]`);
+	await own.getByRole('button', { name: 'Show/hide columns' }).click();
+	await own.getByRole('button', { name: 'Edit Notes' }).click();
+	await expect(page.getByRole('group', { name: 'Notes column settings' })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(own.getByRole('button', { name: 'Column Notes' })).toBeFocused();
+});
+
+test('#541 a press outside a panel released inside it does not close it', async ({ page }) => {
+	const db = await makeDb(page, 'DragIn');
+	await addProp(page, db.id, 'Notes', 'text');
+	await page.goto(`/pages/${db.pageId}`);
+	await page.getByRole('button', { name: 'Show/hide columns' }).click();
+	const panel = page.getByRole('group', { name: 'Columns' });
+	const box = (await panel.boundingBox())!;
+	await page.mouse.move(10, 10);
+	await page.mouse.down();
+	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 5 });
+	await page.mouse.up();
+	await expect(panel).toBeVisible();
+	// a plain outside click still closes it
+	await page.mouse.click(10, 10);
+	await expect(panel).toHaveCount(0);
+});
+
+for (const button of ['right', 'middle'] as const) {
+	test(`#541 a ${button} click outside does not close the panel on a later keyboard click`, async ({
+		page,
+	}) => {
+		const db = await makeDb(page, 'OtherButton');
+		await addProp(page, db.id, 'Notes', 'text');
+		await page.goto(`/pages/${db.pageId}`);
+		await page.getByRole('button', { name: 'Show/hide columns' }).click();
+		const panel = page.getByRole('group', { name: 'Columns' });
+		const notes = panel.locator('label', { hasText: 'Notes' }).locator('input[type=checkbox]');
+		if (button === 'right') await page.mouse.click(10, 10, { button });
+		// a real middle click starts Chromium's autoscroll, which can swallow the next key
+		else await page.locator('body').dispatchEvent('pointerdown', { button: 1 });
+		await notes.press('Space');
+		await expect(notes).not.toBeChecked();
+		await expect(panel).toBeVisible();
+	});
+}
+
+test('#764 move a column left then right, first save fails: the last click wins', async ({ page }) => {
+	const db = await makeDb(page, 'MoveFail');
+	for (const n of ['Notes', 'Extra', 'Last']) await addProp(page, db.id, n, 'text');
+	await page.goto(`/pages/${db.pageId}`);
+	const heads = page.locator('section.dbv th button.th[aria-label^="Column "]');
+	await expect(heads).toHaveText(['Name', 'Notes', 'Extra', 'Last']);
+	await page.getByRole('button', { name: 'Show/hide columns' }).click();
+	const state = await failFirstViewPatch(page, db.viewId);
+	await page.getByRole('button', { name: 'Move Extra left' }).click();
+	await expect(heads).toHaveText(['Name', 'Extra', 'Notes', 'Last']);
+	await page.getByRole('button', { name: 'Move Extra right' }).click();
+	await expect.poll(() => state.done).toBe(2);
+	await expect(heads).toHaveText(['Name', 'Notes', 'Extra', 'Last']);
+	await page.reload();
+	await expect(heads).toHaveText(['Name', 'Notes', 'Extra', 'Last']);
 });

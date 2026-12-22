@@ -316,4 +316,82 @@ describe('Databases', () => {
 		expect(ids(blank, 'Blank')).toEqual(['new1']);
 		expect(ids(blank, 'Filled')).toEqual(['new1']);
 	});
+
+	const patchProp = (id: string, body: unknown) => dbs.patchProp(me, id, dbs.propPatchSchema.parse(body));
+	const choiceDb = () => {
+		const { id } = dbs.create(me, { pageId: null, title: 'C' });
+		const p = prop(id, 'Status', 'select', ['Work', 'Home', 'Gym']); // ids o0 o1 o2
+		const stored = () => dbs.get(me, id).props.find((x) => x.id === p.id)!;
+		const rows = () => dbs.get(me, id).rows.map((r) => r.values[p.id]);
+		const add = (v: unknown) => dbs.addRecord(me, id, { [p.id]: v });
+		const labels = (...l: string[]) => ({
+			options: l.map((label, i) => ({ id: `o${i}`, label, color: 'work' })),
+		});
+		return { p, stored, rows, add, labels };
+	};
+
+	it('a PATCH without config keeps the choices: rename, move, retype select to multi and back', () => {
+		const { p, stored, rows, add, labels } = choiceDb();
+		add('o1');
+		patchProp(p.id, { name: 'State' });
+		patchProp(p.id, { position: 5 });
+		expect(stored().config).toEqual(labels('Work', 'Home', 'Gym'));
+		expect(rows()).toEqual(['o1']);
+		const empty = choiceDb();
+		patchProp(empty.p.id, { type: 'multi_select' });
+		patchProp(empty.p.id, { type: 'select' });
+		expect(empty.stored().config).toEqual(empty.labels('Work', 'Home', 'Gym'));
+	});
+
+	it('retype to a non-choice type and back keeps values and choices (D-19)', () => {
+		const { p, stored, rows, add, labels } = choiceDb();
+		add('o1');
+		patchProp(p.id, { type: 'text' });
+		expect(stored().config).toEqual(labels('Work', 'Home', 'Gym'));
+		patchProp(p.id, { type: 'select' });
+		expect(stored().config).toEqual(labels('Work', 'Home', 'Gym'));
+		expect(rows()).toEqual(['o1']);
+	});
+
+	it('renaming a used choice asks first; confirm saves it', () => {
+		const { p, stored, add, labels } = choiceDb();
+		add('o1');
+		const config = labels('Work', 'Dentist', 'Gym');
+		expect(() => patchProp(p.id, { config })).toThrow(
+			'Rename "Home" to "Dentist"? 1 record uses it and will show the new name.',
+		);
+		expect(stored().config).toEqual(labels('Work', 'Home', 'Gym'));
+		patchProp(p.id, { config, confirm: true });
+		expect(stored().config).toEqual(config);
+	});
+
+	it('renaming several used choices is one question; unused choices are not named', () => {
+		const { p, add, labels } = choiceDb();
+		add('o0');
+		add('o1');
+		add('o1');
+		expect(() => patchProp(p.id, { config: labels('Job', 'Dentist', 'Pool') })).toThrow(
+			'Rename "Work" to "Job" and "Home" to "Dentist"? 3 records use them and will show the new names.',
+		);
+		patchProp(p.id, { config: labels('Work', 'Home', 'Pool') }); // nobody is on Gym
+	});
+
+	it('a rename asks about lost values only when the same edit removes a choice', () => {
+		const { p, add, labels } = choiceDb();
+		add('o1');
+		add('o2');
+		const gone = labels('Work', 'Dentist');
+		let msg = '';
+		try {
+			patchProp(p.id, { config: gone });
+		} catch (e) {
+			msg = (e as Error).message;
+		}
+		expect(msg).toContain('Rename "Home" to "Dentist"?');
+		expect(msg).toContain("1 value won't fit");
+		patchProp(p.id, { config: gone, confirm: true }); // o2 is now a stale value
+		expect(() => patchProp(p.id, { config: labels('Work', 'Doctor') })).toThrow(
+			/^Rename "Dentist" to "Doctor"\? 1 record uses it and will show the new name\.$/,
+		);
+	});
 });
