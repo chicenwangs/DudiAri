@@ -25,6 +25,7 @@
 	import { undoLast } from '$lib/client/undo.svelte';
 	import type { BinderDTO, ChecklistItem, LabelDTO, NoteDTO, UndoRef } from '$lib/types';
 	import { uid } from '$lib/client/uid';
+	import { BODY_MAX, restoreRows, ROWS_MAX, textToRows } from '$lib/keep-rows';
 
 	let {
 		note,
@@ -120,18 +121,29 @@
 	let dirty = false;
 	let deleted = false;
 	let saving: Promise<void> | null = null;
-	let tmp = 0;
-	const BODY_MAX = 20000; // the textarea's cap; a dictated insert never goes past it (C8)
+	// a row keeps its id on screen for good (#729 #740); this says what the server calls it
+	let serverIds: Record<string, string> = {};
+	const serverId = (row: string) => serverIds[row] ?? row;
+	const rows = () =>
+		items.map(({ id, text, checked, parentId }) => ({
+			id: serverId(id),
+			text,
+			checked,
+			parentId: parentId ? serverId(parentId) : parentId,
+		}));
+	/** the reply lists the rows in the order they were SENT, whatever is on screen by now */
+	const remember = (sent: string[], saved: ChecklistItem[]) =>
+		sent.forEach((row, i) => saved[i] && (serverIds[row] = saved[i].id));
 
 	const hasContent = () =>
 		!!(title.trim() || body.trim() || items.some((i) => i.text.trim()) || images.length);
-	const payload = () => shared ? { type, title, body, items: items.map(({ id, text, checked, parentId }) => ({ id, text, checked, parentId })) } : ({
+	const payload = () => shared ? { type, title, body, items: rows() } : ({
 		type,
 		title,
 		body,
 		color: color as never,
 		pinned,
-		items: items.map(({ id, text, checked, parentId }) => ({ id, text, checked, parentId })),
+		items: rows(),
 		labels: noteLabels,
 		binders: noteBinders,
 		images: images.map((i) => i.id),
@@ -157,6 +169,7 @@
 		}
 		saving = (async () => {
 			try {
+				const sent = items.map((i) => i.id);
 				const r = id
 					? await patch<{ note: NoteDTO }>(`/api/keep/notes/${id}`, { ...payload(), revision })
 					: await post<{ note: NoteDTO }>('/api/keep/notes', { ...payload(), id: newNoteId });
@@ -165,13 +178,7 @@
 				// #547: clear any superseded offline draft so a later queue retry cannot overwrite this save
 				dropQueued(localKey);
 				dropQueued(r.note.id);
-				// server ids for new checklist rows, kept in place so typing isn't disturbed; children follow (#171)
-				const ids = new Map(items.map((it, i) => [it.id, r.note.items[i]?.id ?? it.id]));
-				items = items.map((it) => ({
-					...it,
-					id: ids.get(it.id) ?? it.id,
-					parentId: it.parentId ? (ids.get(it.parentId) ?? it.parentId) : it.parentId,
-				}));
+				remember(sent, r.note.items);
 				saveState = dirty ? 'saving' : 'saved';
 				queuedFailed = false;
 				lastSaveStatus = 0;
@@ -199,6 +206,7 @@
 		if (deleted || !hasContent()) return;
 		const freshId = `kn_${uid().replaceAll('-', '').slice(0, 26)}`;
 		saveState = 'saving';
+		const sent = items.map((i) => i.id);
 		try {
 			const r = await post<{ note: NoteDTO }>('/api/keep/notes', {
 				type,
@@ -206,7 +214,7 @@
 				body,
 				color: color as never,
 				pinned,
-				items: items.map(({ id, text, checked, parentId }) => ({ id, text, checked, parentId })),
+				items: rows(),
 				labels: shared ? [] : noteLabels,
 				binders: shared ? [] : noteBinders,
 				images: shared ? [] : images.map((i) => i.id),
@@ -217,6 +225,8 @@
 			dropQueued(localKey);
 			id = r.note.id;
 			revision = r.note.revision;
+			serverIds = {}; // the old note's row ids belong to the old note
+			remember(sent, r.note.items);
 			queuedFailed = false;
 			dirty = false;
 			saveState = 'saved';
@@ -331,9 +341,11 @@
 		return [i, j] as const;
 	};
 	async function addItem(after = items.length - 1) {
+		if (items.length >= ROWS_MAX)
+			return void showToast(`A checklist holds ${ROWS_MAX} rows at most.`, { kind: 'error' });
 		const parentId = after >= 0 ? (items[after]?.parentId ?? null) : null;
 		const at = after >= 0 ? subtree(after)[1] : items.length;
-		items.splice(at, 0, { id: `t${++tmp}`, text: '', checked: false, parentId });
+		items.splice(at, 0, { id: uid(), text: '', checked: false, parentId }); // unique: a queued note reopens with its rows
 		changed();
 		await tick();
 		(document.getElementById(`ci-${at}`) as HTMLInputElement | null)?.focus();
@@ -488,27 +500,38 @@
 		if (removed.some((x) => x.text.trim())) {
 			showToast('Item removed', {
 				undo: () => {
-					items.splice(a, 0, ...removed);
+					if (type === 'checklist') restoreRows(items, removed, a);
+					else {
+						// the note was switched to plain text: the lines go back where the rows were (#760)
+						const lines = body ? body.split('\n') : [];
+						lines.splice(a, 0, ...removed.map(toLine));
+						body = lines.join('\n');
+					}
 					changed();
 				},
 			});
 		}
 	}
+	const toLine = (i: ChecklistItem) => (i.checked ? '[x] ' : '') + i.text;
+	// past the server's limits the switch is refused: a note that can never save is worse (#681)
 	function toChecklist() {
 		if (type === 'checklist') {
-			body = items.map((i) => (i.checked ? '[x] ' : '') + i.text).join('\n');
+			const text = items.map(toLine).join('\n');
+			if (text.length > BODY_MAX)
+				return showToast(
+					`Too long for plain text (${BODY_MAX.toLocaleString('en')} characters at most). Nothing changed.`,
+					{ kind: 'error' },
+				);
+			body = text;
 			items = [];
 			type = 'text';
 		} else {
-			items = body
-				.split('\n')
-				.filter((l) => l.trim())
-				.map((l) => ({
-					id: `t${++tmp}`,
-					text: l.replace(/^\[x\] /, ''),
-					checked: l.startsWith('[x] '),
-					parentId: null,
-				}));
+			const found = textToRows(body);
+			if (found.length > ROWS_MAX)
+				return showToast(`Too many lines for a checklist (${ROWS_MAX} rows at most). Nothing changed.`, {
+					kind: 'error',
+				});
+			items = found.map((r) => ({ id: uid(), ...r, parentId: null }));
 			body = '';
 			type = 'checklist';
 		}
