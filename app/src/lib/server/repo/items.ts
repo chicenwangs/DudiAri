@@ -19,6 +19,7 @@ import {
 	parseRRule,
 	qualifiesFromCompletion,
 	moveSeries,
+	retargetRRule,
 	splitOccId,
 	withUntil,
 } from '$lib/rrule';
@@ -369,6 +370,8 @@ export function updateFromIcs(
 		.select({
 			date: items.date,
 			parentId: items.parentId,
+			rrule: items.rrule,
+			exdates: items.exdates,
 			repeatFromCompletion: items.repeatFromCompletion,
 		})
 		.from(items)
@@ -377,8 +380,10 @@ export function updateFromIcs(
 	if (!cur) return;
 	const scheduled = cur.date !== null;
 	const time = scheduled ? x.time : null;
-	const rrule = scheduled && !cur.parentId ? x.rrule : null;
-	const exdates = rrule && x.exdates.length ? x.exdates : null;
+	// #709: the row keeps its date, so a file rule that ends before it would hide it: keep the row's own
+	const hides = scheduled && endsBeforeFirst(cur.date as string, x.rrule);
+	const rrule = hides ? cur.rrule : scheduled && !cur.parentId ? x.rrule : null;
+	const exdates = hides ? cur.exdates : rrule && x.exdates.length ? x.exdates : null;
 	const repeatFromCompletion = cur.repeatFromCompletion && qualifiesFromCompletion(rrule);
 	db()
 		.update(items)
@@ -680,6 +685,9 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 	let rrule = fields.rrule !== undefined ? fields.rrule : date === null ? null : cur.rrule;
 	// #164: moving a whole series' date moves its weekday / day of month, deleted dates and end too
 	const to = fields.date;
+	// counted from completion there is one date: the rule follows it, so turning the flag off keeps it
+	if (cur.repeatFromCompletion && fields.rrule === undefined && rrule && cur.date && to)
+		rrule = retargetRRule(rrule, cur.date, to);
 	if (series && fields.rrule === undefined && rrule && cur.date && occ && to && to !== occ) {
 		const ex = parseExdates(cur.exdates);
 		const moveEnd = !!(occDate || scope);
