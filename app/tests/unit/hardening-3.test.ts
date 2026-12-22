@@ -11,6 +11,9 @@ import * as keep from '../../src/lib/server/repo/keep';
 import * as dbs from '../../src/lib/server/repo/databases';
 import * as shares from '../../src/lib/server/repo/shares';
 import * as items from '../../src/lib/server/repo/items';
+import * as blocks from '../../src/lib/server/repo/blocks';
+import * as keys from '../../src/lib/server/repo/sharekeys';
+import { getCalendar } from '../../src/lib/server/calendar';
 import * as rem from '../../src/lib/server/reminders';
 import { runDigests, tick } from '../../src/lib/server/jobs';
 import { filterBlock, filterItem, type Access } from '../../src/lib/server/access';
@@ -150,12 +153,62 @@ describe('Keep secret is Busy also with "Hide completely"', () => {
 	it('linked block, with and without Blocks visible', () => {
 		const b = { id: 'blk_1', label: 'Gift', startAt: 'a', endAt: 'b', type: null, status: 'todo' } as never;
 		for (const visible of [a.visible, new Set(['Work' as const])]) {
-			const f = filterBlock(b, { type: 'Work', private: true, title: 'Gift' }, { ...a, visible }, 'me')!;
+			const linked = { type: 'Work' as const, private: true, secret: true, title: 'Gift' };
+			const f = filterBlock(b, linked, { ...a, visible }, 'me')!;
 			expect([f.label, f.busy, f.itemId]).toEqual(['Busy', true, null]);
 		}
 	});
 	it('other hidden things are still left out', () => {
 		expect(filterItem({ ...(secret as object), private: false, type: 'Hobby' } as never, a, 'me')).toBeNull();
+	});
+});
+
+describe('a linked block in the calendar someone else reads', () => {
+	const day = '2026-11-10';
+	const item = (title: string, over: Record<string, unknown> = {}) =>
+		items.create(owner.id, items.itemCreateSchema.parse({ title, type: 'Work', date: day, ...over })).id;
+	const sql = (q: string, id: string) => handle().sqlite.prepare(q).run(id);
+	const keepSecret = (id: string) => sql(`UPDATE items SET private = 1 WHERE id = ?`, id);
+	const step = (parentSecret: boolean, ownSecret: boolean) => {
+		const parent = item('Parent', { private: parentSecret });
+		const id = item('Step', { parentId: parent });
+		sql(`UPDATE items SET private = 0 WHERE id = ?`, id);
+		if (ownSecret) keepSecret(id);
+		return id;
+	};
+	const deleted = (secret: boolean) => {
+		const id = item('Gone', { private: secret });
+		sql(`UPDATE items SET deleted_at = '2026-11-01T00:00:00Z' WHERE id = ?`, id);
+		return id;
+	};
+
+	it.each([
+		['a normal step', () => step(false, false), false],
+		['a step of a secret parent', () => step(true, false), true],
+		['a secret step', () => step(false, true), true],
+		['a deleted item', () => deleted(false), false],
+		['a deleted secret item', () => deleted(true), false],
+	] as const)('%s', (_name, make, secret) => {
+		const itemId = make();
+		blocks.create(
+			owner.id,
+			blocks.blockCreateSchema.parse({
+				label: 'Slot',
+				startAt: `${day}T01:00:00Z`,
+				endAt: `${day}T02:00:00Z`,
+			}),
+		);
+		sql(`UPDATE blocks SET item_id = ?`, itemId);
+		const seen = (hiddenAs: 'busy' | 'none') => {
+			const viewer = newUser(`v${hiddenAs}`);
+			keys.redeem(
+				viewer.id,
+				keys.create(owner.id, { types: ['Work', 'Blocks'], hiddenAs, expiry: '7d' }).code,
+			);
+			return getCalendar(viewer, day, '2026-11-11').blocks.map((b) => b.label);
+		};
+		expect(seen('busy')).toEqual(['Busy']);
+		expect(seen('none')).toEqual(secret ? ['Busy'] : []);
 	});
 });
 

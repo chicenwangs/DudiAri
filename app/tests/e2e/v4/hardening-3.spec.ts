@@ -156,3 +156,140 @@ test('a disabled account takes no new share, answered like an unknown name', asy
 	expect([a.status, a.text]).toEqual([b.status, b.text]);
 	expect(a.status).toBe(400);
 });
+
+// ---------- access changes while the page is open ----------
+const toolbar = (p: Page) => p.getByRole('toolbar', { name: 'Formatting and block tools' });
+const pm = (p: Page) => p.locator('.pm');
+const line = (p: Page) => p.locator('.pm > p').first();
+
+/** a page with a line, a closed toggle and a database, shared with the partner */
+async function livePage(permission: 'view' | 'edit') {
+	const made = (await api<{ page: { id: string } }>(owner, 'POST', '/api/pages', { title: `Live${stamp()}` }))
+		.json.page;
+	const db = (
+		await api<{ database: { id: string } }>(owner, 'POST', '/api/databases', {
+			pageId: made.id,
+			title: 'Inline',
+		})
+	).json.database;
+	const rev = (await api<{ page: { revision: number } }>(owner, 'GET', `/api/pages/${made.id}`)).json.page
+		.revision;
+	const para = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
+	const doc = {
+		type: 'doc',
+		content: [
+			para('read me'),
+			{ type: 'toggle', attrs: { open: false }, content: [para('More'), para('inside')] },
+			{ type: 'database', attrs: { databaseId: db.id } },
+		],
+	};
+	expect((await api(owner, 'PATCH', `/api/pages/${made.id}`, { doc, revision: rev })).status).toBe(200);
+	const share = async (to: 'view' | 'edit') =>
+		expect(
+			(await api(owner, 'POST', `/api/shares/page/${made.id}`, { username: other.username, permission: to }))
+				.status,
+		).toBe(200);
+	await share(permission);
+	await other.p.goto(`/pages/${made.id}`);
+	await expect(line(other.p)).toHaveText('read me');
+	await expect(other.p.getByRole('region', { name: 'Database Inline' })).toBeVisible();
+	return { id: made.id, share };
+}
+
+/** an in-place refresh, by a path a person has: the app's Ctrl+Z after something of their own */
+async function refreshInPlace(p: Page, from: () => Promise<unknown>) {
+	expect((await api(p, 'POST', '/api/keep/notes', { title: `Undo me ${stamp()}` })).status).toBe(201);
+	await from();
+	const data = p.waitForResponse((r) => r.url().includes('__data.json'));
+	await p.keyboard.press('Control+z');
+	await data;
+}
+const outside = (p: Page) => () => p.locator('p.shared').click();
+/** inside the editor, only a database block passes Ctrl+Z to the app: focus one of its buttons */
+const inDatabase = (p: Page) => () =>
+	p.getByRole('region', { name: 'Database Inline' }).getByRole('button').first().focus();
+const typeAtEnd = async (p: Page, text: string) => {
+	await line(p).click();
+	await p.keyboard.press('End');
+	await p.keyboard.type(text);
+};
+
+test('view becomes edit while open: typing works and saves, the database follows', async () => {
+	const s = await livePage('view');
+	const p = other.p;
+	await expect(p.getByRole('button', { name: 'New record' })).toHaveCount(0);
+	await s.share('edit');
+	await refreshInPlace(p, outside(p));
+	await expect(toolbar(p)).toBeVisible();
+	await expect(p.getByRole('button', { name: 'New record' })).toBeVisible();
+	const saved = p.waitForResponse(
+		(r) => r.request().method() === 'PATCH' && r.url().endsWith(`/api/pages/${s.id}`),
+	);
+	await typeAtEnd(p, ' and write');
+	expect((await saved).status()).toBe(200);
+	expect((await api(owner, 'GET', `/api/pages/${s.id}`)).text).toContain('read me and write');
+});
+
+test('edit becomes view while open: no toolbar, a closed toggle opens, the database follows', async () => {
+	const s = await livePage('edit');
+	const p = other.p;
+	await expect(toolbar(p)).toBeVisible();
+	await s.share('view');
+	await refreshInPlace(p, inDatabase(p));
+	await expect(toolbar(p)).toHaveCount(0);
+	await expect(pm(p)).toHaveAttribute('contenteditable', 'false');
+	await expect(p.getByRole('button', { name: 'New record' })).toHaveCount(0);
+	await p.getByRole('button', { name: 'Expand More' }).click();
+	await expect(p.getByText('inside')).toBeVisible();
+});
+
+test('edit becomes view with unsaved text: the text stays, typing is not dropped, leaving asks', async () => {
+	const s = await livePage('edit');
+	const p = other.p;
+	await s.share('view');
+	await typeAtEnd(p, ' keep-this');
+	await expect(p.getByRole('button', { name: 'Save failed · Retry' })).toBeVisible();
+	await refreshInPlace(p, inDatabase(p));
+	await expect(p.getByText('view only')).toBeVisible();
+	await expect(line(p)).toHaveText('read me keep-this');
+	await typeAtEnd(p, ' more');
+	await expect(line(p)).toHaveText('read me keep-this more');
+	await expect(p.getByRole('button', { name: 'Save failed · Retry' })).toBeVisible();
+	await p.getByRole('navigation', { name: 'Breadcrumbs' }).getByRole('link', { name: 'Pages' }).click();
+	await p.getByRole('alertdialog').getByRole('button', { name: 'Stay' }).click();
+	await expect(line(p)).toHaveText('read me keep-this more');
+	// access back: the save goes through and nothing is lost
+	await s.share('edit');
+	await p.getByRole('button', { name: 'Save failed · Retry' }).click();
+	await expect
+		.poll(async () => (await api(owner, 'GET', `/api/pages/${s.id}`)).text)
+		.toContain('keep-this more');
+});
+
+test('a refresh without an access change keeps the editor and its history', async () => {
+	await livePage('edit');
+	const p = other.p;
+	await typeAtEnd(p, ' extra');
+	await expect(p.getByText('Saved', { exact: true })).toBeVisible();
+	await pm(p).evaluate((n) => ((n as HTMLElement & { mark?: number }).mark = 1));
+	await refreshInPlace(p, inDatabase(p));
+	expect(await pm(p).evaluate((n) => (n as HTMLElement & { mark?: number }).mark)).toBe(1);
+});
+
+test('record page shared Can edit: Ctrl+Z takes the value back and leaves the text alone', async () => {
+	const r = await sharedRecord(owner, other.username, 'edit');
+	const p = other.p;
+	await p.goto(`/pages/${r.pageId}`);
+	await pm(p).click();
+	await p.keyboard.type('keep this');
+	await expect(p.getByText('Saved', { exact: true })).toBeVisible();
+	const stage = p.getByRole('combobox', { name: 'Stage' });
+	const cell = `/api/database-records/${r.recordId}`;
+	const saved = p.waitForResponse((x) => x.url().endsWith(cell) && x.request().method() === 'PATCH');
+	await stage.selectOption('o2');
+	expect((await saved).status()).toBe(200);
+	await p.getByRole('heading', { name: 'Details' }).click();
+	await p.keyboard.press('Control+z');
+	await expect(stage).toHaveValue('o1');
+	await expect(pm(p)).toHaveText('keep this');
+});
