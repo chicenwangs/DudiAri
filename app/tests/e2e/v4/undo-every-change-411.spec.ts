@@ -228,3 +228,126 @@ test('deleting a block says so, and Undo brings it back', async ({ page }) => {
 	await toastUndo(page);
 	await expect.poll(() => texts(page)).toEqual(['one', 'two', 'three']);
 });
+
+const open = (page: Page, title: string) => card(page, title).locator('button.open').click();
+const saved = (page: Page, method = 'PATCH') =>
+	page.waitForResponse((r) => r.url().includes('/api/keep/notes') && r.request().method() === method);
+const dialogOf = (page: Page) => page.locator('.note[role="dialog"]');
+
+test('write a new note, close, Ctrl+Z twice never touches an older planner item', async ({ page }) => {
+	const s = stamp();
+	const item = (await api(page, 'POST', '/api/items', { title: `keep me ${s}`, date: '2030-01-15' })).j.item;
+	await page.goto('/keep');
+	await page.getByRole('button', { name: 'New note' }).click();
+	const created = saved(page, 'POST');
+	await dialogOf(page).getByPlaceholder('Title').fill(`new ${s}`);
+	await created;
+	const typed = saved(page);
+	await dialogOf(page).locator('textarea.body').fill('some words');
+	await typed;
+	await page.keyboard.press('Escape');
+	await expect(dialogOf(page)).toHaveCount(0);
+
+	await ctrlZ(page);
+	await ctrlZ(page);
+	await expect(card(page, `new ${s}`)).toHaveCount(0);
+	expect((await api(page, 'GET', `/api/items/${item.id}`)).s, 'the planner item is still there').toBe(200);
+});
+
+test('Ctrl+Z with the note open: the editor shows the old text and the next save is fine', async ({
+	page,
+}) => {
+	const title = `openundo ${stamp()}`;
+	const id = await note(page, { title, body: 'first' });
+	await page.goto('/keep');
+	await open(page, title);
+	const body = dialogOf(page).locator('textarea.body');
+	const typed = saved(page);
+	await body.fill('first second');
+	await typed;
+	await body.blur();
+	await ctrlZ(page);
+	await expect(body).toHaveValue('first');
+
+	const again = saved(page);
+	await body.fill('first third');
+	expect((await again).status()).toBe(200);
+	await expect(page.getByText(/changed somewhere else/i)).toHaveCount(0);
+	expect((await api(page, 'GET', `/api/keep/notes/${id}`)).j.note.body).toBe('first third');
+});
+
+test('bulk skips a note with an edit waiting to sync and says so', async ({ page }) => {
+	const s = stamp();
+	const titles = [`sent ${s}`, `waits ${s}`];
+	await note(page, { title: titles[0] });
+	const id = await note(page, { title: titles[1] });
+	await page.goto('/keep');
+	await page.evaluate(
+		([noteId, title]) => {
+			const op = { key: noteId, noteId, revision: 1, failed: true, payload: { title } };
+			localStorage.setItem('lt_keep_queue', JSON.stringify([op]));
+			dispatchEvent(new Event('lt:queue'));
+		},
+		[id, titles[1]!] as const,
+	);
+	await page.getByRole('button', { name: 'Select notes' }).click();
+	const archive = page
+		.getByRole('toolbar', { name: 'Selected notes' })
+		.getByRole('button', { name: 'Archive', exact: true });
+
+	await card(page, titles[1]!).getByRole('checkbox').check();
+	await archive.click();
+	await expect(page.locator('.toast')).toContainText('waiting to sync');
+	await expect(page.locator('.toast')).not.toContainText('Archived 0');
+
+	await page.reload();
+	await page.getByRole('button', { name: 'Select notes' }).click();
+	for (const t of titles) await card(page, t).getByRole('checkbox').check();
+	await archive.click();
+	await expect(page.locator('.toast')).toContainText(/Archived 1.*1 skipped.*waiting to sync/);
+	await page.evaluate(() => localStorage.removeItem('lt_keep_queue'));
+});
+
+test('restoring a planner item in Trash shows a message with Undo', async ({ page }) => {
+	const title = `toastrestore ${stamp()}`;
+	const id = (await api(page, 'POST', '/api/items', { title, date: '2030-01-15' })).j.item.id as string;
+	await api(page, 'DELETE', `/api/items/${id}`);
+	await page.goto('/trash');
+	await page.locator('.r', { hasText: title }).getByRole('button', { name: 'Restore' }).click();
+	await toastUndo(page);
+	await expect(page.locator('.r', { hasText: title })).toBeVisible();
+	expect((await api(page, 'GET', `/api/items/${id}`)).s).toBe(404);
+});
+
+test('Undo of a deleted to-do block brings its reminder back', async ({ page }) => {
+	const pageId = await newPage(page, `todo rem ${stamp()}`);
+	const todo = {
+		type: 'taskItem',
+		attrs: { checked: false, id: 'abcd1234' },
+		content: [para('Buy milk')],
+	};
+	const doc = { type: 'doc', content: [{ type: 'taskList', content: [todo] }, para('after')] };
+	expect((await api(page, 'PATCH', `/api/pages/${pageId}`, { doc, revision: 1 })).s).toBe(200);
+	const at = '2030-01-10T01:00:00Z';
+	const source = { source: 'page_todo', sourceId: `${pageId}:abcd1234` };
+	expect((await api(page, 'POST', '/api/reminders', { ...source, at })).s).toBe(201);
+	await page.goto(`/pages/${pageId}`);
+	const chip = page.locator('.pm').getByText('🔔');
+	await expect(chip).toBeVisible();
+
+	const gone = page.waitForResponse((r) => r.url().endsWith(`/api/pages/${pageId}`) && r.request().method() === 'PATCH'); // prettier-ignore
+	await page.locator('.pm li').first().hover();
+	await page.locator('.gutter .bh[data-i="0"]').click();
+	await page
+		.getByRole('menu', { name: 'Block actions' })
+		.getByRole('menuitem', { name: /^Delete/ })
+		.click();
+	await gone;
+	const back = page.waitForResponse((r) => r.url().endsWith(`/api/pages/${pageId}`) && r.request().method() === 'PATCH'); // prettier-ignore
+	await toastUndo(page);
+	await back;
+	await expect(chip).toBeVisible();
+	await page.reload();
+	await expect(page.locator('.pm li').first()).toContainText('Buy milk');
+	await expect(chip, 'the reminder is still there after a reload').toBeVisible();
+});

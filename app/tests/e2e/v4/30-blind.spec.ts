@@ -399,7 +399,7 @@ test('C4 desktop: ticking the to-do cancels every open reminder, strikes the chi
 	expect(restored.every((r) => Date.parse(r.due_at ?? '') > Date.now())).toBe(true);
 });
 
-test('C5 desktop: deleting the to-do block cancels its reminder on the next save and keeps an untouched one; the editor undo brings the block back but not the reminder', async () => {
+test('C5 desktop: deleting the to-do block cancels its reminder on the next save and keeps an untouched one; the editor undo brings the block and its reminder back', async () => {
 	const a = nid();
 	const b = nid();
 	const id = await makePage(`Blind30 c5 ${stamp}`, [
@@ -420,12 +420,12 @@ test('C5 desktop: deleting the to-do block cancels its reminder on the next save
 	expect(reminderRows(sid(id, b))[0]?.status).toBe('scheduled');
 	expect(reminderRows(sid(id, a))).toHaveLength(1); // cancelled, not deleted
 
-	// the editor's own Ctrl+Z restores the block; the save after it does not resurrect the reminder
+	// the editor's own Ctrl+Z restores the block; the save after it switches the reminder on again
 	await page.locator('.pagev .bar .crumbs .here').click();
 	await page.keyboard.press('Control+z');
 	await expect(page.locator('.pm')).toContainText('Delete me');
 	await expect.poll(async () => JSON.stringify((await getPage(id)).doc).includes('Delete me')).toBe(true);
-	await expect.poll(() => reminderRows(sid(id, a))[0]?.status).toBe('cancelled');
+	await expect.poll(() => reminderRows(sid(id, a))[0]?.status).toBe('scheduled');
 	expect(reminderRows(sid(id, b))[0]?.status).toBe('scheduled');
 });
 

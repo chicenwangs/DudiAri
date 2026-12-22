@@ -35,6 +35,13 @@ describe('Keep bulk', () => {
 		expect(dump()).toEqual(before);
 	});
 
+	it('takes a whole list of more than 200 in one entry', async () => {
+		const ids = Array.from({ length: 201 }, () => note());
+		const n = entries(me);
+		expect((await bulk({ ids, archived: true })).status).toBe(200);
+		expect(entries(me) - n).toBe(1);
+	});
+
 	it('moves notes to Trash and unpins them', async () => {
 		const ids = [note(me, { pinned: true }), note()];
 		expect((await bulk({ ids, trashed: true })).status).toBe(200);
@@ -67,7 +74,7 @@ describe('Keep bulk', () => {
 		['both fields', { archived: true, trashed: true }],
 		['an extra field', { archived: true, color: null }],
 		['no ids', { archived: true, ids: [] }],
-		['201 ids', { archived: true, ids: Array.from({ length: 201 }, (_, i) => `kn_${i}`) }],
+		['1001 ids', { archived: true, ids: Array.from({ length: 1001 }, (_, i) => `kn_${i}`) }],
 	])('refuses %s', async (_name, over) => {
 		const r = await bulk({ ids: [note()], ...over });
 		expect(r.status).toBe(400);

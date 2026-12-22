@@ -265,7 +265,10 @@ const TABLE: Record<string, Scenario | string> = {
 		const n = keep.create(me, { title: 'Note', body: 'text' });
 		return on('PATCH /api/keep/notes/[id]', n.id, editorSave(n, { labels: [l] }));
 	}),
-	'PATCH /api/keep/notes/[id] #text': TEXT,
+	'PATCH /api/keep/notes/[id] #text': needed(() => {
+		const n = keep.create(me, { title: 'Note', body: 'text' });
+		return on('PATCH /api/keep/notes/[id]', n.id, editorSave(n, { body: 'text more' }));
+	}),
 	'DELETE /api/keep/notes/[id]': FOREVER,
 	'POST /api/keep/notes/[id]/duplicate': needed(() => {
 		const l = keep.createLabel(me, 'home').id;
@@ -386,9 +389,9 @@ const TABLE: Record<string, Scenario | string> = {
 const scenarios = Object.entries(TABLE).filter((e): e is [string, Scenario] => typeof e[1] !== 'string');
 
 describe('undo coverage', () => {
-	it('typing in a note makes no entry, though the editor sends every field', async () => {
+	it('an editor save that changes nothing makes no entry, though every field is sent', async () => {
 		const n = keep.create(me, { title: 'Note', body: 'text' });
-		const r = await on('PATCH /api/keep/notes/[id]', n.id, editorSave(n, { body: 'text more' }))();
+		const r = await on('PATCH /api/keep/notes/[id]', n.id, editorSave(n, {}))();
 		expect([r.status, entries(me)]).toEqual([200, 0]);
 	});
 

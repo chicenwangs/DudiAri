@@ -55,3 +55,23 @@ test('Add sheet: the message says day and time, and Undo removes the item', asyn
 	await toastUndo(page);
 	await expect.poll(() => page.evaluate(async (i) => (await fetch(`/api/items/${i}`)).status, id)).toBe(404);
 });
+
+test('Trash: restoring a planner item shows Undo, which puts it back', async ({ page }) => {
+	const title = `ptrash ${Date.now().toString(36)}`;
+	await page.goto('/trash');
+	const id = await page.evaluate(async (t) => {
+		const r = await fetch('/api/items', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ title: t, date: '2030-01-15' }),
+		});
+		const item = (await r.json()).item.id as string;
+		await fetch(`/api/items/${item}`, { method: 'DELETE' });
+		return item;
+	}, title);
+	await page.reload();
+	await page.locator('.r', { hasText: title }).getByRole('button', { name: 'Restore' }).click();
+	await toastUndo(page);
+	await expect(page.locator('.r', { hasText: title })).toBeVisible();
+	expect(await page.evaluate(async (i) => (await fetch(`/api/items/${i}`)).status, id)).toBe(404);
+});
