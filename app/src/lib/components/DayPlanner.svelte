@@ -33,7 +33,7 @@
 	import type { BlockDTO } from '$lib/types';
 	import { without } from '$lib/client/obj';
 	import { blockScope, removeBlock } from '$lib/client/remove';
-	import { formatRRule, parseRRule, presetsForDate } from '$lib/rrule';
+	import { endsBeforeFirst, formatRRule, parseRRule, presetsForDate } from '$lib/rrule';
 
 	let {
 		date,
@@ -351,11 +351,16 @@
 
 	async function renameBlock(id: string) {
 		const l = menuLabel.trim();
-		menuFor = null;
 		const b = blocks.find((x) => x.id === id);
-		if (!l || !b) return;
 		// start keeps the block's own day; an end at or before the start = next day (overnight)
-		const d0 = utcToLocal(b.startAt, tz).date;
+		const d0 = b ? utcToLocal(b.startAt, tz).date : '';
+		// #709: a new repeat starts here, so say it before saving (an existing series starts earlier: the server checks)
+		if (b && !b.rrule && endsBeforeFirst(d0, menuRRule())) {
+			showToast('No date falls between the start and that end date');
+			return; // the menu stays open
+		}
+		menuFor = null;
+		if (!l || !b) return;
 		const startAt = localToUtc(d0, menuStart, tz);
 		let endAt = localToUtc(d0, menuEnd, tz);
 		if (endAt <= startAt) endAt = localToUtc(addDays(d0, 1), menuEnd, tz);
