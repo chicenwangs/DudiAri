@@ -25,6 +25,7 @@
 	import { openEditors, undoLast } from '$lib/client/undo.svelte';
 	import type { BinderDTO, ChecklistItem, LabelDTO, NoteDTO, UndoRef } from '$lib/types';
 	import { uid } from '$lib/client/uid';
+	import { BODY_MAX, regroup, restoreRows, ROWS_MAX, textToRows } from '$lib/keep-rows';
 
 	let {
 		note,
@@ -94,9 +95,12 @@
 		initPayload.color !== undefined ? ((initPayload.color as string | null) ?? null) : (start?.color ?? null),
 	);
 	let pinned = $state(initPayload.pinned !== undefined ? !!initPayload.pinned : (start?.pinned ?? false));
-	let items = $state<(ChecklistItem & { open?: boolean })[]>(
-		(Array.isArray(initPayload.items) ? initPayload.items : (start?.items ?? [])).map((i) => ({ ...i })),
-	);
+	const grouped = (list: ChecklistItem[]) => {
+		const own: (ChecklistItem & { open?: boolean })[] = list.map((i) => ({ ...i }));
+		regroup(own);
+		return own;
+	};
+	let items = $state(grouped(Array.isArray(initPayload.items) ? initPayload.items : (start?.items ?? [])));
 	let noteLabels = $state<string[]>(
 		Array.isArray(initPayload.labels) ? initPayload.labels : (start?.labels ?? []),
 	);
@@ -120,18 +124,30 @@
 	let dirty = false;
 	let deleted = false;
 	let saving: Promise<void> | null = null;
-	let tmp = 0;
-	const BODY_MAX = 20000; // the textarea's cap; a dictated insert never goes past it (C8)
+	// a row keeps its id on screen for good (#729 #740); this says what the server calls it
+	let serverIds: Record<string, string> = {};
+	let copied = false; // "Save as new note": the row ids of the old note stay with the old note
+	const serverId = (row: string) => (serverIds[row] ??= copied ? uid() : row);
+	const rows = () =>
+		items.map(({ id, text, checked, parentId }) => ({
+			id: serverId(id),
+			text,
+			checked,
+			parentId: parentId ? serverId(parentId) : parentId,
+		}));
+	/** the reply lists the rows in the order they were SENT, whatever is on screen by now */
+	const remember = (sent: string[], saved: ChecklistItem[]) =>
+		sent.forEach((row, i) => saved[i] && (serverIds[row] = saved[i].id));
 
 	const hasContent = () =>
 		!!(title.trim() || body.trim() || items.some((i) => i.text.trim()) || images.length);
-	const payload = () => shared ? { type, title, body, items: items.map(({ id, text, checked, parentId }) => ({ id, text, checked, parentId })) } : ({
+	const payload = () => shared ? { type, title, body, items: rows() } : ({
 		type,
 		title,
 		body,
 		color: color as never,
 		pinned,
-		items: items.map(({ id, text, checked, parentId }) => ({ id, text, checked, parentId })),
+		items: rows(),
 		labels: noteLabels,
 		binders: noteBinders,
 		images: images.map((i) => i.id),
@@ -157,6 +173,7 @@
 		}
 		saving = (async () => {
 			try {
+				const sent = items.map((i) => i.id);
 				const r = id
 					? await patch<{ note: NoteDTO }>(`/api/keep/notes/${id}`, { ...payload(), revision })
 					: await post<{ note: NoteDTO }>('/api/keep/notes', { ...payload(), id: newNoteId });
@@ -165,13 +182,7 @@
 				// #547: clear any superseded offline draft so a later queue retry cannot overwrite this save
 				dropQueued(localKey);
 				dropQueued(r.note.id);
-				// server ids for new checklist rows, kept in place so typing isn't disturbed; children follow (#171)
-				const ids = new Map(items.map((it, i) => [it.id, r.note.items[i]?.id ?? it.id]));
-				items = items.map((it) => ({
-					...it,
-					id: ids.get(it.id) ?? it.id,
-					parentId: it.parentId ? (ids.get(it.parentId) ?? it.parentId) : it.parentId,
-				}));
+				remember(sent, r.note.items);
 				saveState = dirty ? 'saving' : 'saved';
 				queuedFailed = false;
 				lastSaveStatus = 0;
@@ -207,7 +218,8 @@
 			body = n.body;
 			color = n.color;
 			pinned = n.pinned;
-			items = n.items.map((i) => ({ ...i }));
+			items = grouped(n.items);
+			serverIds = Object.fromEntries(items.map((i) => [i.id, i.id]));
 			images = n.images;
 			if (!shared) {
 				noteLabels = n.labels;
@@ -223,42 +235,48 @@
 	/** #664: save a refused or conflicting edit as a brand-new note so the user never loses text */
 	async function saveAsNewNote() {
 		if (deleted || !hasContent()) return;
+		if (timer) clearTimeout(timer);
+		timer = null;
+		if (saving) await saving;
 		const freshId = `kn_${uid().replaceAll('-', '').slice(0, 26)}`;
 		saveState = 'saving';
-		try {
-			const r = await post<{ note: NoteDTO }>('/api/keep/notes', {
-				type,
-				title,
-				body,
-				color: color as never,
-				pinned,
-				items: items.map(({ id, text, checked, parentId }) => ({ id, text, checked, parentId })),
-				labels: shared ? [] : noteLabels,
-				binders: shared ? [] : noteBinders,
-				images: shared ? [] : images.map((i) => i.id),
-				id: freshId,
-			});
-			const oldKey = id ?? localKey;
-			dropQueued(oldKey);
-			dropQueued(localKey);
-			id = r.note.id;
-			revision = r.note.revision;
-			// the copy's rows have their own ids: the old ones stay with the old note
-			const ids = new Map(items.map((it, i) => [it.id, r.note.items[i]?.id ?? it.id]));
-			items = items.map((it) => ({
-				...it,
-				id: ids.get(it.id) ?? it.id,
-				parentId: it.parentId && (ids.get(it.parentId) ?? it.parentId),
-			}));
-			queuedFailed = false;
-			dirty = false;
-			saveState = 'saved';
-			onchanged();
-			showToast('Saved as new note');
-		} catch (e) {
-			saveState = 'failed';
-			showError(e);
-		}
+		dirty = false; // typing from here on goes to the new note with the next save
+		const sent = items.map((i) => i.id);
+		saving = (async () => {
+			try {
+				const r = await post<{ note: NoteDTO }>('/api/keep/notes', {
+					type,
+					title,
+					body,
+					color: color as never,
+					pinned,
+					items: rows(),
+					labels: shared ? [] : noteLabels,
+					binders: shared ? [] : noteBinders,
+					images: shared ? [] : images.map((i) => i.id),
+					id: freshId,
+				});
+				const oldKey = id ?? localKey;
+				dropQueued(oldKey);
+				dropQueued(localKey);
+				id = r.note.id;
+				revision = r.note.revision;
+				serverIds = {};
+				copied = true;
+				remember(sent, r.note.items);
+				queuedFailed = false;
+				saveState = dirty ? 'saving' : 'saved';
+				onchanged();
+				showToast('Saved as new note');
+			} catch (e) {
+				dirty = true;
+				saveState = 'failed';
+				showError(e);
+			} finally {
+				saving = null;
+			}
+		})();
+		await saving;
 	}
 	// the queue sent our text (back online): pick up the synced id (#739), revision (even while typing), or refused state (#664)
 	$effect(() => {
@@ -363,10 +381,25 @@
 		while (j < items.length && depthOf(j) > d) j++;
 		return [i, j] as const;
 	};
+	/** true = over the server's limit: say so, and the caller changes nothing (`undo` = still on offer) */
+	const tooManyRows = (count: number, undo?: () => void) => {
+		if (count <= ROWS_MAX) return false;
+		showToast(`A checklist holds ${ROWS_MAX} rows at most.`, { kind: 'error', undo });
+		return true;
+	};
+	const tooLong = (text: string, undo?: () => void) => {
+		if (text.length <= BODY_MAX) return false;
+		showToast(
+			`Too long for plain text (${BODY_MAX.toLocaleString('en')} characters at most). Nothing changed.`,
+			{ kind: 'error', undo },
+		);
+		return true;
+	};
 	async function addItem(after = items.length - 1) {
+		if (tooManyRows(items.length + 1)) return;
 		const parentId = after >= 0 ? (items[after]?.parentId ?? null) : null;
 		const at = after >= 0 ? subtree(after)[1] : items.length;
-		items.splice(at, 0, { id: `t${++tmp}`, text: '', checked: false, parentId });
+		items.splice(at, 0, { id: uid(), text: '', checked: false, parentId }); // unique: a queued note reopens with its rows
 		changed();
 		await tick();
 		(document.getElementById(`ci-${at}`) as HTMLInputElement | null)?.focus();
@@ -387,6 +420,7 @@
 		} else {
 			if (!it.parentId) return false;
 			it.parentId = items.find((x) => x.id === it.parentId)?.parentId ?? null;
+			regroup(items);
 		}
 		changed();
 		return true; // false = nothing to indent: Tab moves focus on instead of trapping it (#281)
@@ -518,33 +552,50 @@
 
 	function removeItem(i: number) {
 		const [a, b] = subtree(i);
+		const above = items[a - 1]?.id;
 		const removed = items.splice(a, b - a);
 		changed();
 		// #616: offer Undo when deleting a non-empty checklist item
 		if (removed.some((x) => x.text.trim())) {
-			showToast('Item removed', {
-				undo: () => {
-					items.splice(a, 0, ...removed);
-					changed();
-				},
-			});
+			const undo = () => {
+				if (type === 'checklist') {
+					if (tooManyRows(items.length + removed.length, undo)) return;
+					const at = items.findIndex((x) => x.id === above);
+					restoreRows(items, removed, at < 0 ? a : at + 1);
+				} else {
+					// the note was switched to plain text: the lines go back where the rows were (#760)
+					const lines = body ? body.split('\n') : [];
+					lines.splice(a, 0, ...removed.map(toLine));
+					const text = lines.join('\n');
+					if (tooLong(text, undo)) return;
+					body = text;
+				}
+				changed();
+				// the note was closed since: save now and tell an editor that opened it again
+				if (gone)
+					void flush().then(() => {
+						if (saveState === 'saved') for (const e of openEditors) void e.reload();
+					});
+			};
+			showToast('Item removed', { undo });
 		}
 	}
+	const toLine = (i: ChecklistItem) => (i.checked ? '[x] ' : '') + i.text;
+	// past the server's limits the switch is refused: a note that can never save is worse (#681)
 	function toChecklist() {
 		if (type === 'checklist') {
-			body = items.map((i) => (i.checked ? '[x] ' : '') + i.text).join('\n');
+			const text = items.map(toLine).join('\n');
+			if (tooLong(text)) return;
+			body = text;
 			items = [];
 			type = 'text';
 		} else {
-			items = body
-				.split('\n')
-				.filter((l) => l.trim())
-				.map((l) => ({
-					id: `t${++tmp}`,
-					text: l.replace(/^\[x\] /, ''),
-					checked: l.startsWith('[x] '),
-					parentId: null,
-				}));
+			const found = textToRows(body);
+			if (found.length > ROWS_MAX)
+				return showToast(`Too many lines for a checklist (${ROWS_MAX} rows at most). Nothing changed.`, {
+					kind: 'error',
+				});
+			items = found.map((r) => ({ id: uid(), ...r, parentId: null }));
 			body = '';
 			type = 'checklist';
 		}
