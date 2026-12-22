@@ -100,15 +100,19 @@ test('deleting a view has Undo', async ({ page }) => {
 test('a board move from the card sheet is undone in one step', async ({ page }) => {
 	const t = await seeded(page);
 	await api(page, 'POST', `/api/databases/${t.db.id}/views`, { name: 'Board', type: 'board' });
+	// the step right before the move: one Undo after the move's own must reach exactly this
+	const marker = await api(page, 'PATCH', `/api/databases/${t.db.id}`, { title: `Before ${stamp()}` });
+	const before = (marker.j as { undo: { label: string } }).undo.label;
 	await page.goto(`/pages/${t.db.pageId}`);
 	await page.getByRole('tab', { name: 'Board' }).click();
 	await page.getByRole('tab', { name: /^Done/ }).click();
 	await page.getByRole('button', { name: 'Card actions for Row1' }).click();
 	await page.getByRole('button', { name: 'Move to To do' }).click();
 	await expect.poll(() => status(page, t)).toBe('o1');
+	const undone = page.waitForResponse((r) => r.url().endsWith('/api/undo'));
 	await toastUndo(page, 'Moved to To do');
+	await undone;
 	await expect.poll(() => status(page, t)).toBe('o2');
-	// the move left no second entry: the next Undo is an older action
 	const next = await api(page, 'POST', '/api/undo', {});
-	expect((next.j as { label: string }).label).not.toMatch(/Status|Edit/);
+	expect((next.j as { label: string }).label).toBe(before);
 });

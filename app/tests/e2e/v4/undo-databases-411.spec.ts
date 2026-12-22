@@ -203,3 +203,187 @@ test('after typing in the page text, Ctrl+Z is the text’s again, not the datab
 	await expect(text).not.toContainText('typed words');
 	expect((await values(page, t.rec))[t.statusId]).toBe('o2');
 });
+
+/** a page with a line of text above its database */
+async function written(page: Page) {
+	const t = await seeded(page);
+	const pg = (await api(page, 'GET', `/api/pages/${t.db.pageId}`)).j as { page: { revision: number } };
+	const content = [
+		{ type: 'paragraph', content: [{ type: 'text', text: 'start' }] },
+		{ type: 'database', attrs: { databaseId: t.db.id } },
+	];
+	await api(page, 'PATCH', `/api/pages/${t.db.pageId}`, { doc: { type: 'doc', content }, revision: pg.page.revision }); // prettier-ignore
+	await page.goto(`/pages/${t.db.pageId}`);
+	return t;
+}
+const sent = (page: Page, method: string, part: string) =>
+	page.waitForResponse((r) => r.request().method() === method && r.url().includes(part));
+const blur = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement).blur());
+async function pick(page: Page, label: string, value: string) {
+	const saved = sent(page, 'PATCH', '/api/database-records/');
+	await page.getByLabel(label).focus(); // as a user's click: selectOption alone moves no focus
+	await page.getByLabel(label).selectOption(value);
+	await saved;
+	await blur(page);
+}
+async function typeText(page: Page) {
+	const text = page.locator('.ProseMirror');
+	await text.getByText('start').click();
+	await page.keyboard.press('End');
+	await page.keyboard.type(' typed words');
+	await expect(text).toContainText('typed words');
+	await blur(page);
+	return text;
+}
+/** Ctrl+Z that must reach the server's journal */
+async function appUndo(page: Page) {
+	const done = sent(page, 'POST', '/api/undo');
+	await page.keyboard.press('Control+z');
+	await done;
+}
+const slow = (page: Page) =>
+	page.route('**/api/database-records/*', async (route) => {
+		if (route.request().method() === 'PATCH') await new Promise((r) => setTimeout(r, 1500));
+		await route.continue();
+	});
+async function toBoard(page: Page, t: { db: { id: string } }) {
+	await api(page, 'POST', `/api/databases/${t.db.id}/views`, { name: 'Board', type: 'board' });
+	await page.reload();
+	await page.getByRole('tab', { name: 'Board' }).click();
+}
+async function moveToDone(page: Page) {
+	await page.getByRole('button', { name: 'Card actions for Row1' }).click();
+	await page.getByRole('menuitem', { name: /Move to/ }).click();
+	await page.getByRole('menuitem', { name: 'Move to Done' }).click();
+}
+
+test('Ctrl+Z on a record page waits for two ticks still being saved and takes the second back', async ({
+	page,
+}) => {
+	const t = await seeded(page);
+	const a = await addProp(page, t.db.id, 'Alpha', 'checkbox');
+	const b = await addProp(page, t.db.id, 'Beta', 'checkbox');
+	const made = await api(page, 'POST', `/api/database-records/${t.rec}/page`);
+	await page.goto(`/pages/${(made.j as { pageId: string }).pageId}`);
+	await slow(page);
+	const beta = page.getByRole('checkbox', { name: 'Beta' });
+	await page.getByRole('checkbox', { name: 'Alpha' }).check();
+	await beta.check();
+	const done = sent(page, 'POST', '/api/undo');
+	await beta.press('Control+z');
+	await done;
+	await expect(beta).not.toBeChecked();
+	await expect(page.getByRole('checkbox', { name: 'Alpha' })).toBeChecked();
+	const now = await values(page, t.rec);
+	expect([now[a], now[b] ?? false]).toEqual([true, false]);
+});
+
+test('text typed, then a view tab clicked: Ctrl+Z takes the text back, not a database change', async ({
+	page,
+}) => {
+	const t = await written(page);
+	const text = await typeText(page);
+	await page.getByRole('tab', { name: 'Table' }).click();
+	await page.keyboard.press('Control+z');
+	await expect(text).not.toContainText('typed words');
+	await expect(page.getByLabel('Status of Row1')).toHaveValue('o1');
+	expect((await values(page, t.rec))[t.statusId]).toBe('o1');
+});
+
+test('text typed, then a cell changed: Ctrl+Z twice takes back the cell, then the text', async ({ page }) => {
+	await written(page);
+	const text = await typeText(page);
+	await pick(page, 'Status of Row1', 'o2');
+	await appUndo(page);
+	await expect(page.getByLabel('Status of Row1')).toHaveValue('o1');
+	await expect(text).toContainText('typed words');
+	await page.keyboard.press('Control+z');
+	await expect(text).not.toContainText('typed words');
+});
+
+test('two databases on one page: both changes come back first, then the text', async ({ page }) => {
+	const t = await seeded(page);
+	const two = await seeded(page);
+	const pg = (await api(page, 'GET', `/api/pages/${t.db.pageId}`)).j as { page: { revision: number } };
+	const content = [
+		{ type: 'paragraph', content: [{ type: 'text', text: 'start' }] },
+		{ type: 'database', attrs: { databaseId: t.db.id } },
+		{ type: 'database', attrs: { databaseId: two.db.id } },
+	];
+	await api(page, 'PATCH', `/api/pages/${t.db.pageId}`, { doc: { type: 'doc', content }, revision: pg.page.revision }); // prettier-ignore
+	await page.goto(`/pages/${t.db.pageId}`);
+	const text = await typeText(page);
+	const cell = (n: number) => page.getByLabel('Status of Row1').nth(n);
+	for (const n of [0, 1]) {
+		const saved = sent(page, 'PATCH', '/api/database-records/');
+		await cell(n).focus();
+		await cell(n).selectOption('o2');
+		await saved;
+		await blur(page);
+	}
+	await appUndo(page);
+	await expect(cell(1)).toHaveValue('o1');
+	await appUndo(page);
+	await expect(cell(0)).toHaveValue('o1');
+	await expect(text).toContainText('typed words');
+	await page.keyboard.press('Control+z');
+	await expect(text).not.toContainText('typed words');
+});
+
+test('the message Undo of a board move counts down: Ctrl+Z is then the text’s', async ({ page }) => {
+	const t = await written(page);
+	await toBoard(page, t);
+	const text = await typeText(page);
+	await moveToDone(page);
+	const done = sent(page, 'POST', '/api/undo');
+	await toastUndo(page, 'Moved to Done');
+	await done;
+	await blur(page);
+	await page.keyboard.press('Control+z');
+	await expect(text).not.toContainText('typed words');
+	expect((await values(page, t.rec))[t.statusId]).toBe('o1');
+});
+
+test('Ctrl+Z right after a slow board move takes that move back', async ({ page }) => {
+	const t = await seeded(page);
+	await page.goto(`/pages/${t.db.pageId}`);
+	await toBoard(page, t);
+	await slow(page);
+	const moved = sent(page, 'PATCH', '/api/database-records/');
+	await moveToDone(page);
+	await blur(page);
+	const done = sent(page, 'POST', '/api/undo');
+	await page.keyboard.press('Control+z');
+	await Promise.all([moved, done]);
+	await expect(page.getByRole('group', { name: 'To do column' }).getByRole('button', { name: 'Open Row1' })).toBeVisible(); // prettier-ignore
+	expect((await values(page, t.rec))[t.statusId]).toBe('o1');
+});
+
+test('a row renamed, its page opened and written in: two Ctrl+Z bring back the name on row and page', async ({
+	page,
+}) => {
+	const t = await seeded(page);
+	await page.goto(`/pages/${t.db.pageId}`);
+	const name = page.getByLabel('Name of Row1');
+	const saved = sent(page, 'PATCH', '/api/database-records/');
+	await name.fill('Renamed');
+	await name.press('Enter');
+	await saved;
+	await page.getByRole('button', { name: 'Open Renamed as page' }).click();
+	await expect(page.getByRole('textbox', { name: 'Page title' })).toHaveValue('Renamed');
+	const recordPage = new URL(page.url()).pathname;
+	const written = sent(page, 'PATCH', '/api/pages/');
+	await page.locator('.ProseMirror').click();
+	await page.keyboard.type('notes');
+	await written;
+	await page.goBack();
+	// the first is refused (the page was written in), the second takes the name back
+	await page.getByRole('tab', { name: 'Table' }).click();
+	await appUndo(page);
+	await expect(page.locator('.toast', { hasText: "Can't undo safely" })).toBeVisible();
+	await page.getByRole('tab', { name: 'Table' }).click();
+	await appUndo(page);
+	await expect(page.getByLabel('Name of Row1')).toHaveValue('Row1');
+	await page.goto(recordPage);
+	await expect(page.getByRole('textbox', { name: 'Page title' })).toHaveValue('Row1');
+});
