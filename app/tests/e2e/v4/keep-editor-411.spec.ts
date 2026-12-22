@@ -479,7 +479,10 @@ for (const offline of [false, true])
 		await k.undo(page);
 		await expect(page.locator('article.note', { hasText: t })).toContainText('b');
 		await page.context().setOffline(false);
-		await expect.poll(() => k.stored(page, id)).toEqual(['a', 'b', 'c N']);
+		// a refresh that fails just as the connection returns makes SvelteKit load the page again
+		await expect(async () => expect(await k.stored(page, id)).toEqual(['a', 'b', 'c N'])).toPass({
+			timeout: 10_000,
+		});
 		noErrors();
 	});
 
