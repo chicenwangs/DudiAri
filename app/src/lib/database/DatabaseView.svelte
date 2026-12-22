@@ -12,7 +12,7 @@
 	import { backCloses } from '$lib/client/layers';
 	import { isPhone } from '$lib/client/phone';
 	import { showError, showToast } from '$lib/client/toast.svelte';
-	import { undoLast } from '$lib/client/undo.svelte';
+	import { openEditors, undoLast } from '$lib/client/undo.svelte';
 	import BottomSheet from '$lib/components/BottomSheet.svelte';
 	import { asText, boardDefaults, cardDefaults, dateProps, isValidFilter, NO_VALUE_OPS, OP_LABEL, OPTION_COLORS, OPS, PROP_TYPES, reconcileOptions, uniqueOptions, type Filter, type PropType, type ViewConfig } from '$lib/dbvalues'; // prettier-ignore
 	import type { DatabaseDTO, DbProp, DbRow, UndoRef } from '$lib/types';
@@ -146,6 +146,12 @@
 		void load('');
 	});
 	onMount(() => {
+		// an undo waits for the saves on their way (they are the newest change), then re-reads
+		const editor = {
+			save: async () => void (await Promise.all([viewChain, ...Object.values(saves)])),
+			reload: () => load(),
+		};
+		openEditors.add(editor);
 		const set = () => (online = navigator.onLine);
 		set();
 		addEventListener('online', set);
@@ -155,6 +161,7 @@
 		};
 		document.addEventListener('scroll', onScroll, true);
 		return () => {
+			openEditors.delete(editor);
 			removeEventListener('online', set);
 			removeEventListener('offline', set);
 			document.removeEventListener('scroll', onScroll, true);
@@ -287,10 +294,13 @@
 		if (!(await askConfirm(`Delete the view "${view?.name}"? Records stay.`, { ok: 'Delete', danger: true })))
 			return;
 		void run(async () => {
-			await del(`/api/database-views/${d?.viewId}`);
+			const res = await del<{ undo?: UndoRef }>(`/api/database-views/${d?.viewId}`);
 			await load('');
+			undoToast('View deleted', res.undo);
 		}, false);
 	}
+	const undoToast = (text: string, u?: UndoRef) =>
+		showToast(text, { undo: u && (async () => void (await undoLast(u.id))) });
 
 	// ---------- filter + sort ----------
 	function addFilter() {
@@ -423,7 +433,10 @@
 	};
 	function deleteProp(id: string) {
 		closePropMenu();
-		void confirmed((c) => del(`/api/database-properties/${id}${c ? '?confirm=1' : ''}`));
+		let undo: UndoRef | undefined;
+		void confirmed(async (c) => {
+			({ undo } = await del<{ undo?: UndoRef }>(`/api/database-properties/${id}${c ? '?confirm=1' : ''}`));
+		}).then((ok) => ok && undoToast('Column deleted', undo));
 	}
 	function placeMenu() {
 		if (!openPropAnchor || narrow) return;

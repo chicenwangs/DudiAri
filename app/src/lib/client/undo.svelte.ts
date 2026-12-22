@@ -51,7 +51,8 @@ const typing = (el: EventTarget | null) =>
 		(el instanceof HTMLInputElement
 			? !NOT_TEXT.includes(el.type)
 			: ['TEXTAREA', 'SELECT'].includes(el.tagName)) ||
-		!!el.closest('[contenteditable], canvas'));
+		// a database block sits inside the editor but holds no text of the editor's
+		(!el.closest('[data-db]') && !!el.closest('[contenteditable], canvas')));
 
 export function onUndoKey(e: KeyboardEvent) {
 	if (e.key.toLowerCase() !== 'z' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;

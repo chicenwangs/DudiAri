@@ -154,6 +154,7 @@
 		v: unknown,
 	): Promise<string | null> {
 		const id = row.recordId;
+		await flushTitle(); // a title on its way moves the row's revision
 		const rev = Math.max(recRevs[id] ?? 0, row.row.revision ?? 0) || undefined;
 		try {
 			const out = await patch<{ values: Record<string, unknown>; revision?: number }>(
@@ -991,7 +992,7 @@
 			</div>
 		{/if}
 		{#if rec}
-			<div class="rec">
+			<div class="rec" data-db={rec.databaseId}>
 				<p class="rowin">Row in {rec.dbTitle || 'database'}</p>
 				<a href="/pages/{rec.dbPageId}">← Back to {rec.dbTitle || 'database'}</a>
 				<h2 class="detl">Details</h2>

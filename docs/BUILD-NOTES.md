@@ -44,7 +44,8 @@ Newest first. Latest release = v4.1.0 (2026-12-11, QA-loop reliability, offline,
   - Block menu (desktop): Move up / Move down, Delete last; a deleted block shows a message with Undo.
   - Ctrl+Z works with the focus on a tick box, radio, button, range or colour input. The phone Quick note message has Undo.
   - Delete a label or binder, delete one of its notes for good, Undo: it comes back on the other notes. An entry that fails with an unexpected error is retired (409), older ones stay reachable; a busy database keeps it.
-  - No entry yet: database routes and templates with a database. No redo.
+  - No redo.
+- **Database changes can be undone:** every database route and a template with a database is one entry (cells, rows, columns with their values and view settings, views, database name, row pages, board moves). A save that changes nothing makes none; no merging of quick saves. Undo of a create is refused once something hangs on it (also an inline database a saved page shows). A cell Undo raises the record revision. A record title and its page title move together, both ways, and a page rename raises the record revision. Ctrl+Z after using a database on a page is the app Undo, not the page text's; typing in the text hands it back.
 
 ## v4.1.0 (2026-12-11, reliability, offline, phone polish & hardening release, no migration)
 

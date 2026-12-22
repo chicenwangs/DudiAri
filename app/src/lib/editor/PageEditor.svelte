@@ -873,11 +873,22 @@
 		wrap?.addEventListener('dragleave', dragLeave);
 		// Ctrl+Z / Ctrl+Y on a page = this page's undo, even after a toolbar click took focus out of the text
 		// (the app-wide undo would otherwise undo the last planner action instead)
+		// except after using a database: its changes are on the server journal, so Ctrl+Z goes to the app
+		let inDb = false;
+		const used = (e: Event) => {
+			const t = e.target as Element;
+			if (t.closest?.('[data-db]')) inDb = true;
+			else if (ed.view.dom.contains(t)) inDb = false;
+		};
+		addEventListener('mousedown', used, true);
+		addEventListener('focusin', used, true);
 		const keys = (e: KeyboardEvent) => {
 			const k = e.key.toLowerCase();
 			if (!(e.ctrlKey || e.metaKey) || e.altKey || (k !== 'z' && k !== 'y') || !ed.isEditable) return;
 			const t = e.target as HTMLElement;
-			if (ed.view.dom.contains(t) || t.closest?.('input, textarea, select, [contenteditable]')) return;
+			if (t.closest?.('input, textarea, select, [data-db]') || ed.view.dom.contains(t)) return;
+			if (k === 'z' && !e.shiftKey && inDb) return;
+			if (t.closest?.('[contenteditable]')) return;
 			if (document.querySelector('[aria-modal="true"]')) return;
 			e.preventDefault();
 			e.stopImmediatePropagation();
@@ -893,6 +904,8 @@
 		addEventListener('scroll', onScroll, true);
 		addEventListener('resize', onResize);
 		return () => {
+			removeEventListener('mousedown', used, true);
+			removeEventListener('focusin', used, true);
 			removeEventListener('keydown', keys, true);
 			removeEventListener('keydown', blockKeys, true);
 			removeEventListener('mousedown', outside, true);

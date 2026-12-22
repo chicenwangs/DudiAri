@@ -3,7 +3,7 @@ import { retireCreated } from '$lib/server/undo';
 import { json } from '@sveltejs/kit';
 import { api, ApiFail, body, me } from '$lib/server/http';
 import * as pages from '$lib/server/repo/pages';
-import { syncTitleFromPage } from '$lib/server/repo/databases';
+import { syncTitleFromPage, titleTargets } from '$lib/server/repo/databases';
 import { need } from '$lib/server/repo/shares';
 import { undoable } from '$lib/server/undo';
 import type { PageDTO, UndoRef } from '$lib/types';
@@ -39,8 +39,12 @@ export const PATCH = api(async (e) => {
 			const r = undoable(
 				u.id,
 				`Rename "${oldTitle}"`,
-				[{ t: 'pages', id, cols: ['title'] }],
-				() => ({ result: pages.update(owner, id, p, u.id) }),
+				[{ t: 'pages', id, cols: ['title'] }, ...titleTargets(u.id, id)],
+				() => {
+					const result = pages.update(owner, id, p, u.id);
+					syncTitleFromPage(id, p.title as string);
+					return { result };
+				},
 				{ coalesceKey: p.editSession ? `title:${id}:${p.editSession}` : undefined },
 			);
 			page = r.result;
