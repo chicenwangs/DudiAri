@@ -5,7 +5,7 @@
 // fetched per card), C4 (two-line title, two asText chips, click and Enter open the record), C5 (filter and
 // sort decide the cards), C6 (the 500-row ask and Showing N of M), C7 (No records yet. + New record; a
 // filtered-out set keeps the line and the pill), C9 (loading, unavailable, offline, read-only share), C10
-// (tokens in both themes), C11 (view settings write no undo entry and no toast). No builder test was opened.
+// (tokens in both themes), C11 (each view setting is one undo entry, with no toast). No builder test was opened.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { tryLogin } from '../signin';
 import Database from 'better-sqlite3';
@@ -154,14 +154,14 @@ function seedRecords(dbId: string, titleProp: string, n: number) {
 	);
 	sqlite.transaction(() => {
 		for (let i = 0; i < n; i++) {
-			const id = 'dr_blind25' + String(i).padStart(4, '0');
+			const id = `dr_blind25_${dbId}_${String(i).padStart(4, '0')}`; // a retry seeds a new database
 			rec.run(id, dbId, i + 1, now, now);
 			val.run(id, titleProp, JSON.stringify(`${PREFIX}C6 row ${String(i).padStart(3, '0')}`), now);
 		}
 	})();
 	sqlite.close();
 }
-/** undo journal straight from the e2e DB: view settings must write no row (C11) */
+/** undo journal straight from the e2e DB: each view setting writes one row (C11) */
 function journalCount(): number {
 	const dir = process.env.E2E_DIR;
 	if (!dir) throw new Error('E2E_DIR missing');
@@ -621,7 +621,7 @@ test('C10 desktop: every gallery colour is a token pair in light and dark', asyn
 });
 
 // ---- C11 ---------------------------------------------------------------------------------------------------
-test('C11 desktop: saving the card size and Card shows writes no undo entry and shows no toast', async () => {
+test('C11 desktop: the card size and Card shows each write one undo entry and show no toast', async () => {
 	const f = await makeDbPage('C11', [
 		{ name: 'Note', type: 'text' },
 		{ name: 'Extra', type: 'number' },
@@ -640,11 +640,15 @@ test('C11 desktop: saving the card size and Card shows writes no undo entry and 
 		settings().getByLabel('Card size').selectOption('s'),
 	]);
 	await expect.poll(async () => Math.round((await cards().first().boundingBox())!.width)).toBe(180);
+	const sized = (await getDb(f.dbId)).views.find((v) => v.type === 'gallery')!.config;
 	await Promise.all([
 		page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes('/api/database-views/')), // prettier-ignore
 		settings().getByLabel('Card shows 2').selectOption(''),
 	]);
 	await page.waitForTimeout(300); // a toast would have risen by now
 	await expect(page.locator('.toast')).toHaveCount(0);
-	expect(journalCount()).toBe(before);
+	expect(journalCount()).toBe(before + 2);
+	// the last one back = the second card field again, the size stays
+	await getJson(page, 'POST', '/api/undo', {});
+	expect((await getDb(f.dbId)).views.find((v) => v.type === 'gallery')!.config).toEqual(sized);
 });

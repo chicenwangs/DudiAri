@@ -1,5 +1,5 @@
 // Database changes on the undo journal: what comes back, when an undo is refused, who may undo.
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshDb } from './helpers';
 import { call, dump, entries, newUser } from './undo-harness';
 import { handle } from '../../src/lib/server/db';
@@ -7,6 +7,8 @@ import * as dbs from '../../src/lib/server/repo/databases';
 import * as pages from '../../src/lib/server/repo/pages';
 import * as shares from '../../src/lib/server/repo/shares';
 import * as search from '../../src/lib/server/search';
+import * as api from '../../src/lib/client/api';
+import { openEditors, undoLast } from '../../src/lib/client/undo.svelte';
 
 let user: App.SafeUser;
 let other: App.SafeUser;
@@ -254,6 +256,135 @@ describe('leftovers: record title and page title', () => {
 		const r = await ok(on('PATCH /api/pages/[id]', pg, { title: 'Renamed', revision: pages.get(me, pg, false).revision })); // prettier-ignore
 		await ok(undo(r.undo!.id));
 		expect([value(t.rec, t.name), pages.get(me, pg, false).title]).toEqual(['Bench', 'Bench']);
+	});
+});
+
+describe('a title cell goes back on a page its entry does not hold', () => {
+	const title = (pg: string) => pages.get(me, pg, false).title;
+	const finds = (q: string) => search.search(me, q).length > 0;
+
+	it('a page made after the rename follows, in search too', async () => {
+		const t = table();
+		const r = await ok(cell(t.rec, { [t.name]: 'Deadlift', [t.status]: 'o1' }));
+		const pg = dbs.recordPage(me, t.rec);
+		await ok(undo(r.undo!.id));
+		expect([value(t.rec, t.name), title(pg)]).toEqual(['Bench', 'Bench']);
+		expect([finds('Bench'), finds('Deadlift')]).toEqual([true, false]);
+	});
+
+	it('a first name taken back leaves the page untitled', async () => {
+		const t = table();
+		const rec = dbs.addRecord(me, t.id).id;
+		const r = await ok(cell(rec, { [t.name]: 'Squat' }));
+		const pg = dbs.recordPage(me, rec);
+		await ok(undo(r.undo!.id));
+		expect(title(pg)).toBe('');
+	});
+
+	it('a page title changed separately since is left alone', async () => {
+		const t = table();
+		const r = await ok(cell(t.rec, { [t.name]: 'Deadlift' }));
+		const pg = dbs.recordPage(me, t.rec);
+		pages.update(me, pg, { title: 'Mine' });
+		await ok(undo(r.undo!.id));
+		expect([value(t.rec, t.name), title(pg)]).toEqual(['Bench', 'Mine']);
+	});
+});
+
+describe('the browser: Undo waits for every change on its way', () => {
+	/** a fetch whose replies wait for the test */
+	let open: { url: string; reply: (body?: unknown, status?: number) => void; drop: () => void }[];
+	let sent: string[];
+	beforeEach(() => {
+		open = [];
+		sent = [];
+		api.dbSteps.clear();
+		vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+			sent.push(`${init.method} ${url}`);
+			if (url === '/api/undo') return Promise.resolve(Response.json({ id: 'und_1', label: 'x' }));
+			return new Promise<Response>(
+				(res, rej) =>
+				open.push({ url, reply: (b = {}, status = 200) => res(Response.json(b, { status })), drop: () => rej(new TypeError('network')) }), // prettier-ignore
+			);
+		});
+	});
+	afterEach(() => {
+		for (const o of open) o.reply();
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+	});
+	const tick = () => new Promise((r) => setTimeout(r, 5));
+	const undoSent = () => sent.includes('POST /api/undo');
+
+	it('also one that no open editor knows, and one chained after it', async () => {
+		const first = api.patch('/api/database-records/a', {});
+		const second = first.then(() => api.patch('/api/database-records/b', {}));
+		const done = undoLast();
+		await tick();
+		expect(undoSent()).toBe(false);
+		open[0]!.reply();
+		await tick();
+		expect(undoSent()).toBe(false);
+		open[1]!.reply();
+		await second;
+		expect(await done).toBe(true);
+		expect(sent.at(-1)).toBe('POST /api/undo');
+	});
+
+	it('a failed request is not waited for again', async () => {
+		const a = api.patch('/api/items/a', {}).catch(() => {});
+		const done = undoLast();
+		await tick();
+		expect(undoSent()).toBe(false);
+		open[0]!.drop();
+		await a;
+		expect(await done).toBe(true);
+	});
+
+	it('a request that never answers: after 10 s nothing is undone', async () => {
+		vi.useFakeTimers();
+		void api.patch('/api/items/a', {}).catch(() => {});
+		const done = undoLast();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(await done).toBe(false);
+		expect(undoSent()).toBe(false);
+		open[0]!.reply();
+		await vi.advanceTimersByTimeAsync(10);
+		expect(undoSent()).toBe(false);
+	});
+
+	it('requests with no undo step do not hold it up', async () => {
+		void api.post('/api/push', {});
+		void api.patch('/api/me/prefs', {});
+		void api.get('/api/reminders');
+		const save = vi.fn(async () => {});
+		const editor = { save, reload: async () => {} };
+		openEditors.add(editor);
+		expect(await undoLast()).toBe(true);
+		openEditors.delete(editor);
+		expect(save).toHaveBeenCalled();
+	});
+
+	it('counts database changes: on their way, then by entry, down on Undo, none once text was typed', async () => {
+		const change = async (path: string, undo?: string) => {
+			const p = api.patch(path, {});
+			open.at(-1)!.reply(undo ? { undo: { id: undo, label: 'x' } } : {});
+			await p;
+		};
+		await change('/api/items/a', 'und_0');
+		await change('/api/database-records/a');
+		expect(api.dbSteps.size).toBe(0);
+		await change('/api/databases/a', 'und_1');
+		await change('/api/database-views/a', 'und_2');
+		expect(api.dbSteps.size).toBe(2);
+		await undoLast();
+		expect(api.dbSteps.size).toBe(1);
+		const late = api.patch('/api/database-properties/a', {});
+		expect(api.dbSteps.size).toBe(2);
+		api.dbSteps.clear(); // the text changed
+		open.at(-1)!.reply({ undo: { id: 'und_3', label: 'x' } });
+		await late;
+		expect(api.dbSteps.size).toBe(0);
 	});
 });
 

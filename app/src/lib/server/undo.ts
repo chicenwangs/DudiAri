@@ -404,7 +404,7 @@ function mayUndo(userId: string, r: Snap, ref: Row | undefined, rows: Snap[]): v
 }
 
 /** undo the newest live action of this user (or a given one). Returns its label. */
-export function undo(userId: string, id?: string): { label: string } {
+export function undo(userId: string, id?: string): { id: string; label: string } {
 	// #571 review: an entry the restore cannot replay is retired after the rollback, or it blocks Ctrl+Z forever
 	let stuck: string | undefined;
 	let found: { id: string; label: string } | undefined;
@@ -498,6 +498,7 @@ export function undo(userId: string, id?: string): { label: string } {
 					for (const rec of new Set(rows.filter((r) => r.t === 'database_values').map((r) => r.id.split(':')[0] as string)))
 						if (!records.has(rec))
 							db().prepare(`UPDATE database_records SET revision = revision + 1, updated_at = ? WHERE id = ?`).run(now, rec);
+				titlesFollow(rows, now);
 				// #542 #575: keep FTS search index aligned after restoring or removing pages and Keep notes
 				for (const r of rows) {
 					if (r.t === 'pages') {
@@ -517,7 +518,7 @@ export function undo(userId: string, id?: string): { label: string } {
 				throw e;
 			}
 			db().prepare(`UPDATE undo_actions SET undone_at = ? WHERE id = ?`).run(now, a.id);
-			return { label: a.label };
+			return { id: a.id, label: a.label };
 		})();
 	} catch (e) {
 		// a bug or a broken entry must not block the older ones either; a busy database passes, so keep the entry
@@ -532,6 +533,27 @@ export function undo(userId: string, id?: string): { label: string } {
 		throw broken ? new ApiFail(409, 'cant_undo', `Can't undo "${broken.label}".`) : e;
 	}
 } // prettier-ignore
+
+/** a title cell went back, and its record has a page this entry does not hold (made since, or renamed from
+ *  the table): the page title follows, unless it was changed on its own since */
+function titlesFollow(rows: Snap[], now: string): void {
+	const text = (row: Row | null) => (row ? String(JSON.parse(String(row.value_json))) : '');
+	for (const r of rows) {
+		if (r.t !== 'database_values') continue;
+		const [record, prop] = r.id.split(':');
+		const page = db()
+			.prepare(
+				`SELECT p.id, p.owner_id, p.title FROM database_records r
+				 JOIN pages p ON p.id = r.page_id AND p.deleted_at IS NULL
+				 JOIN database_properties c ON c.id = ? AND c.property_type = 'title' WHERE r.id = ?`,
+			)
+			.get(prop, record) as { id: string; owner_id: string; title: string } | undefined;
+		if (!page || rows.some((x) => x.t === 'pages' && x.id === page.id)) continue;
+		if (page.title.trim() !== text(r.after).trim()) continue;
+		db().prepare(`UPDATE pages SET title = ?, updated_at = ? WHERE id = ?`).run(text(r.before), now, page.id);
+		reindexPage(page.owner_id, page.id);
+	}
+}
 
 export function purgeExpired(now: number = Date.now()): void {
 	db().prepare(`DELETE FROM undo_actions WHERE expires_at < ?`).run(nowUtcIso(now));
