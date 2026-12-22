@@ -1186,7 +1186,7 @@ test('v2 P7 Sharing: share a page view-only, they read it but cannot edit, revok
 		page: { id: string };
 	};
 	const id = p.page.id;
-	await api('PATCH', `/api/pages/${id}`, { doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Day 1: Penang' }] }] } }); // prettier-ignore
+	await api('PATCH', `/api/pages/${id}`, { revision: 1, doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Day 1: Penang' }] }] } }); // prettier-ignore
 	// a note too: it shows in her Keep › Shared with me (v2.0.2)
 	const note = (await api('POST', '/api/keep/notes', { title: 'Packing list', body: 'passport' })).j as { note: { id: string } }; // prettier-ignore
 	expect((await api('POST', `/api/shares/note/${note.note.id}`, { username: 'neina', permission: 'view' })).s).toBe(200); // prettier-ignore
@@ -1341,7 +1341,7 @@ test('accessible names contain visible text, external links are underlined and 2
 	});
 	const pg = (await api('POST', '/api/pages', { title: 'Links' })).j.page.id;
 	const link = { type: 'text', text: 'example', marks: [{ type: 'link', attrs: { href: 'https://example.com', target: '_blank' } }] }; // prettier-ignore
-	await api('PATCH', `/api/pages/${pg}`, { doc: { type: 'doc', content: [{ type: 'paragraph', content: [link] }] } }); // prettier-ignore
+	await api('PATCH', `/api/pages/${pg}`, { revision: 1, doc: { type: 'doc', content: [{ type: 'paragraph', content: [link] }] } }); // prettier-ignore
 	for (const url of ['/', '/week', '/keep', `/pages/${pg}`]) {
 		await page.goto(url);
 		await page.waitForLoadState('networkidle');

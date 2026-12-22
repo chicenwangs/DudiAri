@@ -52,7 +52,15 @@ async function linkPage(page: Page, source: string, ...targets: string[]) {
 			content: [{ type: 'pageLink', attrs: { pageId } }],
 		})),
 	};
-	expect((await api(page, 'PATCH', `/api/pages/${source}`, { doc })).s).toBe(200);
+	expect(
+		(
+			await api(page, 'PATCH', `/api/pages/${source}`, {
+				revision: ((await api(page, 'GET', `/api/pages/${source}`)).j as { page: { revision: number } }).page
+					.revision,
+				doc,
+			})
+		).s,
+	).toBe(200);
 }
 /** a second account, the way the e2e suite makes one: invite-only for a moment, one code, then /signup */
 async function partner(browser: Browser, admin: Page) {

@@ -118,6 +118,7 @@ test('#611: 10-column table at 412px keeps readable column width in scrollable w
 			method: 'PATCH',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({
+				revision: 1,
 				doc: {
 					type: 'doc',
 					content: [
