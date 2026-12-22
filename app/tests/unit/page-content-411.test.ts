@@ -144,6 +144,33 @@ describe('#851 image blocks', () => {
 	});
 });
 
+describe('#775 the title of an imported toggle', () => {
+	it.each([
+		['a heading', '<h3>Title</h3>'],
+		['bold and a line under it', '<b>Title</b>\nmore'],
+		['a list', '\n- Title\n- more\n'],
+		['code', '\n```\nTitle\n```\n'],
+		['a quote', '\n> Title\n'],
+	])('keeps its text: %s', (_, inner) => {
+		const p = parseMarkdown('t.md', `<details><summary>${inner}</summary>\n\nbody\n\n</details>\n`);
+		const toggle = (p.pages[0].doc.content as { type: string; content: { type: string }[] }[])[0]!;
+		expect(toggle.type).toBe('toggle');
+		expect(toggle.content[0]!.type).toBe('paragraph');
+		const text = JSON.stringify(toggle.content[0]);
+		expect(text).toContain('Title');
+		if (inner.includes('more')) expect(text).toContain('more');
+		expect(JSON.stringify(toggle.content)).toContain('body');
+	});
+	it('a blank line inside the title loses nothing', () => {
+		const p = parseMarkdown(
+			't.md',
+			'<details><summary>\n\n- Title\n- more\n\n</summary>\n\nbody\n\n</details>\n',
+		);
+		const text = JSON.stringify(p.pages[0].doc);
+		for (const w of ['Title', 'more', 'body']) expect(text).toContain(w);
+	});
+});
+
 describe('long file names', () => {
 	it('what is cut is the middle, the ending stays', () => {
 		const out = cleanName('a'.repeat(197) + '.jpeg');

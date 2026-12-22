@@ -373,6 +373,15 @@ test('cut, paste and drag within a page keep the page link', async ({ page }) =>
 	await expect.poll(stored).toEqual([p(t('one '), link as N), p(t('two '))]);
 });
 
+test('a foreign block marked as a table of contents keeps its text', async ({ page }) => {
+	const got = await pasteAndKeep(
+		page,
+		'<div data-toc="true"><h2>Kept head</h2><p>Kept body</p></div><div data-toc=""></div><p>tail</p>',
+		['Kept head', 'Kept body', 'tail'],
+	);
+	expect(JSON.stringify(got.doc).match(/"toc"/g)).toHaveLength(1); // the empty one is ours
+});
+
 test('a foreign page link, database or callout pasted in can still be saved', async ({ page }) => {
 	const got = await pasteAndKeep(
 		page,
