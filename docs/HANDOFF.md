@@ -1,6 +1,6 @@
 # HANDOFF — current state (2026-12-11, v4.1.0 live)
 
-Caveman doc. Read `AGENTS.md` first (one page), then this. Repo `github.com/chicenwangs/lifetracker`, branch `main`, PC copy `Desktop\life-tracker`.
+Caveman doc. Read `AGENTS.md` first (one page), then this. Repo `github.com/chicenwangs/DudiAri`, branch `main`, PC copy `Desktop\life-tracker`.
 
 ## Now
 
