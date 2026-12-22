@@ -204,11 +204,12 @@ describe('#698 ICS import shifts repeat rule when DTSTART crosses midnight', () 
 			]),
 		]);
 		const p = parseIcs(file, KL);
-		expect(p.skipped).toEqual([]);
+		expect(p.skipped).toEqual([
+			{ title: 'Nth Tue', reason: 'repeat rule shifts across midnight, not supported' },
+		]);
 		expect(p.events[0]).toMatchObject({ date: '2026-02-01', rrule: 'FREQ=MONTHLY;BYMONTHDAY=1' });
 		expect(p.events[1]).toMatchObject({ date: '2026-07-15', rrule: 'FREQ=MONTHLY;BYMONTHDAY=15' });
-		expect(p.events[2]).toMatchObject({ date: '2026-07-08', rrule: 'FREQ=MONTHLY;BYDAY=2WE' });
-		expect(p.events[3]).toMatchObject({ date: '2026-07-15', rrule: 'FREQ=WEEKLY;BYDAY=WE;UNTIL=2026-07-15' });
+		expect(p.events[2]).toMatchObject({ date: '2026-07-15', rrule: 'FREQ=WEEKLY;BYDAY=WE;UNTIL=2026-07-15' });
 	});
 
 	it('leaves floating local events unchanged', () => {
@@ -483,7 +484,7 @@ describe('Pass 2 review fixes', () => {
 		expect(expandFeedDates(raw, KL)).toEqual(expected);
 	});
 
-	it('Must fix 2 (#698): MONTHLY;BYDAY=-1TU skips across month end and shifts to -1WE within the same month', () => {
+	it('Pass 4 Must fix 3 (#698): cross-midnight MONTHLY;BYDAY=nWD skips instead of drifting (even within the same month)', () => {
 		const crossMonth = ics(
 			ev([
 				'UID:last-tue-cross',
@@ -495,7 +496,7 @@ describe('Pass 2 review fixes', () => {
 		const p1 = parseIcs(crossMonth, KL);
 		expect(p1.events).toHaveLength(0);
 		expect(p1.skipped).toEqual([
-			{ title: 'Last Tue cross', reason: 'repeat rule shifts across month end, not supported' },
+			{ title: 'Last Tue cross', reason: 'repeat rule shifts across midnight, not supported' },
 		]);
 
 		const sameMonth = ics(
@@ -507,12 +508,38 @@ describe('Pass 2 review fixes', () => {
 			]),
 		);
 		const p2 = parseIcs(sameMonth, KL);
-		expect(p2.skipped).toEqual([]);
-		expect(p2.events[0]).toMatchObject({
-			date: '2026-07-29',
-			time: '05:00',
-			rrule: 'FREQ=MONTHLY;BYDAY=-1WE',
-		});
+		expect(p2.events).toHaveLength(0);
+		expect(p2.skipped).toEqual([
+			{ title: 'Last Tue same', reason: 'repeat rule shifts across midnight, not supported' },
+		]);
+
+		const fifthSameMonth = ics(
+			ev([
+				'UID:fifth-tue-same',
+				'SUMMARY:Fifth Tue same',
+				'DTSTART;TZID=Europe/Berlin:20260929T230000',
+				'RRULE:FREQ=MONTHLY;BYDAY=5TU',
+			]),
+		);
+		const p3 = parseIcs(fifthSameMonth, KL);
+		expect(p3.events).toHaveLength(0);
+		expect(p3.skipped).toEqual([
+			{ title: 'Fifth Tue same', reason: 'repeat rule shifts across midnight, not supported' },
+		]);
+
+		const unaligned = ics(
+			ev([
+				'UID:first-tue-unaligned',
+				'SUMMARY:First Tue unaligned',
+				'DTSTART;TZID=Europe/Berlin:20260708T230000',
+				'RRULE:FREQ=MONTHLY;BYDAY=1TU',
+			]),
+		);
+		const p4 = parseIcs(unaligned, KL);
+		expect(p4.events).toHaveLength(0);
+		expect(p4.skipped).toEqual([
+			{ title: 'First Tue unaligned', reason: 'repeat rule shifts across midnight, not supported' },
+		]);
 	});
 
 	it('Pass 3 Must fix 1 (#698): MONTHLY;BYDAY=1..5 skips when crossing a month boundary in either direction', () => {
@@ -527,7 +554,7 @@ describe('Pass 2 review fixes', () => {
 		const p1 = parseIcs(backward, BERLIN);
 		expect(p1.events).toHaveLength(0);
 		expect(p1.skipped).toEqual([
-			{ title: 'First Wed back', reason: 'repeat rule shifts across month end, not supported' },
+			{ title: 'First Wed back', reason: 'repeat rule shifts across midnight, not supported' },
 		]);
 
 		const forward = ics(
@@ -541,7 +568,7 @@ describe('Pass 2 review fixes', () => {
 		const p2 = parseIcs(forward, KL);
 		expect(p2.events).toHaveLength(0);
 		expect(p2.skipped).toEqual([
-			{ title: 'Fifth Tue fwd', reason: 'repeat rule shifts across month end, not supported' },
+			{ title: 'Fifth Tue fwd', reason: 'repeat rule shifts across midnight, not supported' },
 		]);
 	});
 
@@ -672,5 +699,96 @@ describe('Pass 2 review fixes', () => {
 			NOW,
 		);
 		expect(unfold(nyLeap).filter((l) => l.startsWith('RDATE'))).toEqual([]);
+	});
+
+	it('Pass 4 Must fix 1 (#724): YEARLY local 03-01 crossing UTC midnight back to 02-29 keeps non-leap years', () => {
+		const rrule = 'FREQ=YEARLY;UNTIL=2031-03-01';
+		const raw = buildIcs(
+			{
+				timezone: KL,
+				rows: [
+					dto({
+						id: 'itm_mar1@2028-03-01',
+						seriesId: 'itm_mar1',
+						date: '2028-03-01',
+						seriesDate: '2028-03-01',
+						time: '02:00',
+						rrule,
+					}),
+				],
+				notes: new Map(),
+			},
+			NOW,
+		);
+		expect(expandFeedDates(raw, KL)).toEqual(['2028-03-01', '2029-03-01', '2030-03-01', '2031-03-01']);
+	});
+
+	it('Pass 4 Must fix 2 (#698): MONTHLY;BYMONTHDAY crossing 28 <-> 1 and unaligned 31+1 shift cleanly', () => {
+		const feb28 = ics(
+			ev([
+				'UID:m28-fwd',
+				'SUMMARY:Feb 28 fwd',
+				'DTSTART;TZID=Europe/Berlin:20260228T230000',
+				'RRULE:FREQ=MONTHLY;BYMONTHDAY=28',
+			]),
+		);
+		expect(parseIcs(feb28, KL).events[0]).toMatchObject({
+			date: '2026-03-01',
+			rrule: 'FREQ=MONTHLY;BYMONTHDAY=29',
+		});
+
+		const mar1 = ics(
+			ev([
+				'UID:m1-back',
+				'SUMMARY:Mar 1 back',
+				'DTSTART;TZID=Asia/Kuala_Lumpur:20260301T050000',
+				'RRULE:FREQ=MONTHLY;BYMONTHDAY=1',
+			]),
+		);
+		expect(parseIcs(mar1, BERLIN).events[0]).toMatchObject({
+			date: '2026-02-28',
+			rrule: 'FREQ=MONTHLY;BYMONTHDAY=31',
+		});
+
+		const unaligned31 = ics(
+			ev([
+				'UID:m31-unaligned',
+				'SUMMARY:Jan 30 BYMONTHDAY 31',
+				'DTSTART;TZID=Europe/Berlin:20260130T230000',
+				'RRULE:FREQ=MONTHLY;BYMONTHDAY=31',
+			]),
+		);
+		expect(parseIcs(unaligned31, KL).events[0]).toMatchObject({
+			date: '2026-01-31',
+			rrule: 'FREQ=MONTHLY;BYMONTHDAY=1',
+		});
+	});
+
+	it('Pass 4 Small note 1 (#724): YEARLY;INTERVAL>=40;COUNT on 02-29 clamps horizon to 9999-12-31', () => {
+		const rrule = 'FREQ=YEARLY;INTERVAL=42;COUNT=5';
+		const raw = buildIcs(
+			{
+				timezone: KL,
+				rows: [
+					dto({
+						id: 'itm_y42@2028-02-29',
+						seriesId: 'itm_y42',
+						date: '2028-02-29',
+						seriesDate: '2028-02-29',
+						time: null,
+						rrule,
+					}),
+				],
+				notes: new Map(),
+			},
+			NOW,
+		);
+		expect(expandFeedDates(raw, KL)).toEqual([
+			'2028-02-29',
+			'2070-02-28',
+			'2112-02-29',
+			'2154-02-28',
+			'2196-02-29',
+		]);
 	});
 });
