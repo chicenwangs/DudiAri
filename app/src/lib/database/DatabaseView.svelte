@@ -10,7 +10,7 @@
 	import { goto } from '$app/navigation';
 	import { del, get, patch, post, ApiError, isNoReply, NO_REPLY } from '$lib/client/api';
 	import { backCloses } from '$lib/client/layers';
-	import { PHONE_MQ } from '$lib/client/phone';
+	import { isPhone } from '$lib/client/phone';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
 	import BottomSheet from '$lib/components/BottomSheet.svelte';
@@ -52,6 +52,7 @@
 	let openPropAnchor: HTMLElement | null = null;
 	let menuEl = $state<HTMLDivElement | undefined>(undefined);
 	let menuPos = $state<{ left: number; top: number; maxHeight: number }>({ left: 8, top: 8, maxHeight: 400 });
+	// column menu as sheet or popup: decided when it opens, kept until it closes (a tablet keyboard shrinks the screen)
 	let narrow = $state(false);
 	let nf = $state<{ prop: string; op: string; value: string }>({ prop: '', op: '', value: '' });
 	let ns = $state<{ prop: string; dir: 'asc' | 'desc' }>({ prop: '', dir: 'asc' });
@@ -124,10 +125,15 @@
 	async function more() {
 		if (!d) return;
 		loadingMore = true;
+		const cur = d;
 		try {
 			const r = await get<{ database: DatabaseDTO }>(
 				`/api/databases/${databaseId}?limit=100&offset=${d.rows.length}&view=${d.viewId}`,
 			);
+			// a load() meanwhile is newer than this reply
+			if (d !== cur) return;
+			// columns come with the rows: a choice added elsewhere must not be dropped by the next tick (#726)
+			d.props = r.database.props;
 			d.rows.push(...r.database.rows);
 		} catch (e) {
 			showError(e);
@@ -142,10 +148,6 @@
 	onMount(() => {
 		const set = () => (online = navigator.onLine);
 		set();
-		const mq = matchMedia(PHONE_MQ);
-		const setNarrow = () => (narrow = mq.matches);
-		setNarrow();
-		mq.addEventListener('change', setNarrow);
 		addEventListener('online', set);
 		addEventListener('offline', set);
 		const onScroll = () => {
@@ -153,7 +155,6 @@
 		};
 		document.addEventListener('scroll', onScroll, true);
 		return () => {
-			mq.removeEventListener('change', setNarrow);
 			removeEventListener('online', set);
 			removeEventListener('offline', set);
 			document.removeEventListener('scroll', onScroll, true);
@@ -460,6 +461,7 @@
 		panel = null;
 		openPropAnchor = anchor;
 		openProp = id;
+		narrow = isPhone();
 		if (!narrow) {
 			placeMenu();
 			await tick();
@@ -911,7 +913,7 @@
 							class="mini editbtn"
 							aria-label="Edit {p.name}"
 							onclick={(e) => {
-								const anchor = narrow
+								const anchor = isPhone()
 									? e.currentTarget
 									: (header(p.name) ??
 										root?.querySelector<HTMLElement>('.tools button[aria-expanded="true"]') ??
