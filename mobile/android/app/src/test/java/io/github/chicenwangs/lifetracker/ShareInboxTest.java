@@ -39,7 +39,7 @@ public class ShareInboxTest {
     @Test
     public void theBackgroundSignedOutCleanupKeepsAWaitingShare() {
         ShareInboxPlugin.add(c, null, "shared while signed out");
-        SessionPlugin.wipe(c);
+        SessionPlugin.wipe(c, true);
         assertEquals(1, ShareInboxPlugin.list(c).length());
     }
 
