@@ -237,6 +237,12 @@ describe('Databases', () => {
 		};
 		expect(dbs.propCreateSchema.safeParse({ name: 'Tags', type: 'select', config: dup }).success).toBe(false);
 		expect(dbs.propPatchSchema.safeParse({ config: dup }).success).toBe(false);
+		// empty option id is also rejected so keyed loops never collide on ''
+		const blank = { options: [{ id: '', label: 'Blank', color: 'work' }] };
+		expect(dbs.propCreateSchema.safeParse({ name: 'Tags', type: 'select', config: blank }).success).toBe(
+			false,
+		);
+		expect(dbs.propPatchSchema.safeParse({ config: blank }).success).toBe(false);
 		// distinct ids remain valid
 		const ok = {
 			options: [

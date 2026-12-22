@@ -655,3 +655,96 @@ test('D-X164-2 legacy duplicate option ids in SQLite do not crash Table, Filter,
 	await expect(page.getByLabel('Status')).toBeVisible();
 	expect(errors).toEqual([]);
 });
+
+test('#541 desktop Edit from Show/hide columns anchors to live control, restores focus on Esc, and closes menu on toolbar panel open', async ({
+	page,
+}) => {
+	const db = await makeDb(page, 'AnchorCols');
+	await addProp(page, db.id, 'Status', 'select', {
+		options: [{ id: 'o1', label: 'Todo', color: 'work' }],
+	});
+	await page.goto(`/pages/${db.pageId}`);
+	await page.getByRole('button', { name: 'Show/hide columns' }).click();
+	await page.getByRole('button', { name: 'Edit Status' }).click();
+	const menu = page.getByRole('group', { name: 'Status column settings' });
+	await expect(menu).toBeVisible();
+	const box = await menu.boundingBox();
+	expect(box).not.toBeNull();
+	expect(box!.y).toBeGreaterThanOrEqual(8);
+	// Press Esc -> focus must return to a visible button, not BODY
+	await page.keyboard.press('Escape');
+	await expect(menu).toHaveCount(0);
+	const focusedTag = await page.evaluate(() => document.activeElement?.tagName ?? '');
+	expect(focusedTag).toBe('BUTTON');
+	// Opening Show/hide columns closes an already-open column menu
+	await page.getByRole('button', { name: 'Column Status' }).click();
+	await expect(menu).toBeVisible();
+	await page.getByRole('button', { name: 'Show/hide columns' }).click();
+	await expect(menu).toHaveCount(0);
+});
+
+test('#541 at exactly 700 px width Edit opens desktop column menu (not modal missing close button)', async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 700, height: 900 });
+	const db = await makeDb(page, 'Width700');
+	await addProp(page, db.id, 'Status', 'select', {
+		options: [{ id: 'o1', label: 'Todo', color: 'work' }],
+	});
+	await page.goto(`/pages/${db.pageId}`);
+	await page.getByRole('button', { name: 'Show/hide columns' }).click();
+	await page.getByRole('button', { name: 'Edit Status' }).click();
+	await expect(page.getByRole('group', { name: 'Status column settings' })).toBeVisible();
+	await expect(page.getByRole('dialog', { name: 'Status column settings' })).toHaveCount(0);
+});
+
+test('#764 failed view toggle while offline reverts instead of staying stuck unchecked', async ({ page }) => {
+	const db = await makeDb(page, 'OfflineToggle');
+	await addProp(page, db.id, 'Notes', 'text');
+	await page.goto(`/pages/${db.pageId}`);
+	await page.getByRole('button', { name: 'Show/hide columns' }).click();
+	const notes = page
+		.getByRole('group', { name: 'Columns' })
+		.locator('label', { hasText: 'Notes' })
+		.locator('input[type=checkbox]');
+	await expect(notes).toBeChecked();
+
+	await page.context().setOffline(true);
+	try {
+		await notes.uncheck();
+		await expect(notes).toBeChecked();
+	} finally {
+		await page.context().setOffline(false);
+	}
+});
+
+test('#726 duplicate stale multi-select ids in SQLite render safely without each_key_duplicate', async ({
+	page,
+}) => {
+	const db = await makeDb(page, 'DupStale');
+	const titleId = db.props[0]!.id;
+	const tagsId = await addProp(page, db.id, 'Tags', 'multi_select', {
+		options: [{ id: 't1', label: 'Alpha', color: 'work' }],
+	});
+	const recId = await addRecord(page, db.id, { [titleId]: 'Item1' });
+	const dir = process.env.E2E_DIR;
+	if (!dir) throw new Error('E2E_DIR missing');
+	const sql = new Database(join(dir, 'app.db'));
+	try {
+		sql
+			.prepare(
+				'INSERT INTO database_values (record_id, property_id, value_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(record_id, property_id) DO UPDATE SET value_json = excluded.value_json',
+			)
+			.run(recId, tagsId, JSON.stringify(['t2', 't2']), new Date().toISOString());
+	} finally {
+		sql.close();
+	}
+	const errors: string[] = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	await page.goto(`/pages/${db.pageId}`);
+	const summary = page.getByLabel('Tags of Item1');
+	await expect(summary).toBeVisible();
+	await summary.click();
+	await expect(summary.locator('..').locator('label.stale')).toHaveCount(1);
+	expect(errors).toEqual([]);
+});
