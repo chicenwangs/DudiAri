@@ -285,4 +285,35 @@ describe('Databases', () => {
 			{ id: 'y', label: 'Third', color: 'event' },
 		]);
 	});
+
+	const abc = [
+		{ id: 'o1', label: 'Work', color: 'work' },
+		{ id: 'o2', label: 'Home', color: 'hobby' },
+		{ id: 'o3', label: 'Gym', color: 'event' },
+	];
+	const ids = (old: typeof abc, text: string) => {
+		let n = 0;
+		return reconcileOptions(old, text, () => `new${++n}`).map((o) => o.id);
+	};
+	const opts = (...labels: string[]) => labels.map((label, i) => ({ id: `o${i + 1}`, label, color: 'work' }));
+
+	it('#725: reconcileOptions gives no old id to a new label when a choice was removed', () => {
+		expect(ids(abc, 'Gym, Swim')).toEqual(['o3', 'new1']);
+		expect(ids(opts('A', 'B', 'C'), 'B2, C')).toEqual(['new1', 'o3']);
+	});
+
+	it('#725: reconcileOptions gives no old id to a new label when a choice moved', () => {
+		expect(ids(opts('A', 'B'), 'B, A2')).toEqual(['o2', 'new1']);
+	});
+
+	it('#725: reconcileOptions still renames in place, one or several, also with an append', () => {
+		expect(ids(abc, 'Job, House, Gym')).toEqual(['o1', 'o2', 'o3']);
+		expect(ids(abc, 'Work, House, Gym, Swim')).toEqual(['o1', 'o2', 'o3', 'new1']);
+	});
+
+	it('reconcileOptions replaces an empty option id, kept or renamed', () => {
+		const blank = [{ id: '', label: 'Blank', color: 'work' }];
+		expect(ids(blank, 'Blank')).toEqual(['new1']);
+		expect(ids(blank, 'Filled')).toEqual(['new1']);
+	});
 });

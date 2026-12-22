@@ -803,3 +803,254 @@ test('#541 DB-1 & DB-3 opening column menu focuses inside menu and closes open t
 	});
 	expect(inMenu).toBe(true);
 });
+
+const values = async (page: Page, recId: string) =>
+	(
+		(await api(page, 'GET', `/api/database-records/${recId}`)).j as {
+			row: { values: Record<string, unknown> };
+		}
+	).row.values;
+
+const viewConfig = async (page: Page, db: { id: string; viewId: string }) =>
+	(
+		(await api(page, 'GET', `/api/databases/${db.id}`)).j as {
+			database: {
+				views: {
+					id: string;
+					config: { hidden?: string[]; conj?: string; filters?: { value?: unknown }[] };
+				}[];
+			};
+		}
+	).database.views.find((v) => v.id === db.viewId)!.config;
+
+/** the first view PATCH waits, then answers 500; `sent` counts the PATCHes that got an answer */
+async function failFirstViewPatch(page: Page, viewId: string) {
+	const state = { n: 0, done: 0 };
+	page.on('response', (res) => {
+		if (res.url().includes(`/api/database-views/${viewId}`) && res.request().method() === 'PATCH')
+			state.done++;
+	});
+	await page.route(`**/api/database-views/${viewId}`, async (route) => {
+		if (route.request().method() === 'PATCH' && ++state.n === 1) {
+			await new Promise((r) => setTimeout(r, 800));
+			return route.fulfill({
+				status: 500,
+				contentType: 'application/json',
+				body: JSON.stringify({ error: { code: 'internal', message: 'Failed view save' } }),
+			});
+		}
+		await route.continue();
+	});
+	return state;
+}
+
+test('#725 removing choices never hands an old id to a new label: records keep their value', async ({
+	page,
+}) => {
+	const db = await makeDb(page, 'NoReuse');
+	const propId = await addProp(page, db.id, 'Status', 'select', {
+		options: [
+			{ id: 'o1', label: 'Work', color: 'work' },
+			{ id: 'o2', label: 'Home', color: 'hobby' },
+			{ id: 'o3', label: 'Gym', color: 'event' },
+		],
+	});
+	const onWork = await addRecord(page, db.id, { [propId]: 'o1' });
+	const onHome = await addRecord(page, db.id, { [propId]: 'o2' });
+
+	await page.goto(`/pages/${db.pageId}`);
+	await page.getByRole('button', { name: 'Column Status' }).click();
+	const input = page.getByLabel('Choices, separated by commas');
+	await input.fill('Gym, Swim');
+	await input.blur();
+	const ask = page.getByRole('alertdialog');
+	await expect(ask).toContainText('2 ');
+	await page.getByRole('button', { name: 'Go ahead' }).click();
+	await expect(page.locator('.toast', { hasText: 'Saved' })).toBeVisible();
+
+	expect((await values(page, onWork))[propId]).toBe('o1');
+	expect((await values(page, onHome))[propId]).toBe('o2');
+	const options = (
+		(await api(page, 'GET', `/api/databases/${db.id}`)).j as {
+			database: { props: { id: string; config: { options?: { id: string; label: string }[] } }[] };
+		}
+	).database.props.find((p) => p.id === propId)!.config.options!;
+	const swim = options.find((o) => o.label === 'Swim')!.id;
+	expect(['o1', 'o2']).not.toContain(swim);
+});
+
+test('#725 the Choices preview shows the colour that gets saved for a renamed choice', async ({ page }) => {
+	const db = await makeDb(page, 'PrevColor');
+	await addProp(page, db.id, 'Status', 'select', {
+		options: [
+			{ id: 'o1', label: 'Work', color: 'work' },
+			{ id: 'o2', label: 'Home', color: 'hobby' },
+		],
+	});
+	await page.goto(`/pages/${db.pageId}`);
+	await page.getByRole('button', { name: 'Column Status' }).click();
+	await page.getByLabel('Choices, separated by commas').fill('Work, House');
+	await expect(page.locator('.prev .pchip', { hasText: 'House' })).toHaveAttribute('style', /--hobby-bg/);
+});
+
+/** two records of one database, each with its own page; a link click inside the app goes between them */
+async function twoRecordPages(page: Page, title: string) {
+	const db = await makeDb(page, title);
+	const titleId = db.props[0]!.id;
+	const tagsId = await addProp(page, db.id, 'Tags', 'multi_select', {
+		options: [
+			{ id: 'red', label: 'Red', color: 'exam' },
+			{ id: 'green', label: 'Green', color: 'hobby' },
+			{ id: 'blue', label: 'Blue', color: 'work' },
+		],
+	});
+	const make = async (values: Record<string, unknown>) => {
+		const id = await addRecord(page, db.id, values);
+		const p = await api(page, 'POST', `/api/database-records/${id}/page`);
+		return { id, pageId: (p.j as { pageId: string }).pageId };
+	};
+	const a = await make({ [titleId]: 'RecA' });
+	const b = await make({ [titleId]: 'RecB', [tagsId]: ['green'] });
+	return { tagsId, a, b };
+}
+
+async function clientGoto(page: Page, pageId: string) {
+	await page.evaluate((href) => {
+		(window as unknown as { sameDoc: boolean }).sameDoc = true;
+		const a = document.createElement('a');
+		a.href = href;
+		a.textContent = 'go';
+		document.querySelector('.rec')!.append(a);
+		a.click();
+		a.remove();
+	}, `/pages/${pageId}`);
+	await expect(page).toHaveURL(new RegExp(`/pages/${pageId}$`));
+}
+
+test('#666 a pick still saving on one record page never lands on another record', async ({ page }) => {
+	const { tagsId, a, b } = await twoRecordPages(page, 'RecKeyPick');
+	let release!: () => void;
+	const held = new Promise<void>((r) => (release = r));
+	await page.route(`**/api/database-records/${a.id}`, async (route) => {
+		if (route.request().method() === 'PATCH') await held;
+		await route.continue();
+	});
+
+	await page.goto(`/pages/${b.pageId}`);
+	const summary = page.getByLabel('Tags', { exact: true });
+	const pick = summary.locator('..');
+	await expect(summary).toContainText('Green');
+	await clientGoto(page, a.pageId);
+	await expect(summary).not.toContainText('Green');
+	await summary.click();
+	await pick.getByRole('checkbox', { name: 'Red' }).check();
+
+	await page.goBack();
+	await expect(page).toHaveURL(new RegExp(`/pages/${b.pageId}$`));
+	await expect(page.getByLabel('Page title')).toHaveValue('RecB');
+	if (!(await pick.getByRole('checkbox', { name: 'Blue' }).isVisible())) await summary.click();
+	await pick.getByRole('checkbox', { name: 'Blue' }).check();
+	await expect.poll(async () => (await values(page, b.id))[tagsId]).toContain('blue');
+	release();
+	await expect.poll(async () => (await values(page, a.id))[tagsId]).toEqual(['red']);
+	expect((await values(page, b.id))[tagsId]).toEqual(['green', 'blue']);
+	expect(await page.evaluate(() => (window as unknown as { sameDoc?: boolean }).sameDoc)).toBe(true);
+});
+
+test('#666 a failed save on one record page does not show its error on another record', async ({ page }) => {
+	const { a, b } = await twoRecordPages(page, 'RecKeyErr');
+	await page.route(`**/api/database-records/${a.id}`, async (route) => {
+		if (route.request().method() !== 'PATCH') return route.continue();
+		await route.fulfill({
+			status: 500,
+			contentType: 'application/json',
+			body: JSON.stringify({ error: { code: 'internal', message: 'Failed save' } }),
+		});
+	});
+	await page.goto(`/pages/${a.pageId}`);
+	const summary = page.getByLabel('Tags', { exact: true });
+	await summary.click();
+	await summary.locator('..').getByRole('checkbox', { name: 'Red' }).check();
+	const retry = page.locator('.rec').getByRole('button', { name: 'Retry' });
+	await expect(retry).toBeVisible();
+	await clientGoto(page, b.pageId);
+	await expect(summary).toContainText('Green');
+	await expect(retry).toHaveCount(0);
+});
+
+test('#764 hide then show at once, first save fails: the column stays visible', async ({ page }) => {
+	const db = await makeDb(page, 'HideShow');
+	const notesId = await addProp(page, db.id, 'Notes', 'text');
+	await page.goto(`/pages/${db.pageId}`);
+	await page.getByRole('button', { name: 'Show/hide columns' }).click();
+	const notes = page
+		.getByRole('group', { name: 'Columns' })
+		.locator('label', { hasText: 'Notes' })
+		.locator('input[type=checkbox]');
+	const state = await failFirstViewPatch(page, db.viewId);
+	await notes.click();
+	await notes.click();
+	await expect.poll(() => state.done).toBe(2);
+	await expect(notes).toBeChecked();
+	expect((await viewConfig(page, db)).hidden ?? []).not.toContain(notesId);
+});
+
+test('#764 removing two filters, first save fails: the first stays and the second is gone', async ({
+	page,
+}) => {
+	const db = await makeDb(page, 'TwoFilters');
+	const titleId = db.props[0]!.id;
+	const set = await api(page, 'PATCH', `/api/database-views/${db.viewId}`, {
+		config: {
+			filters: [
+				{ prop: titleId, op: 'contains', value: 'first' },
+				{ prop: titleId, op: 'contains', value: 'second' },
+			],
+		},
+	});
+	expect(set.s, JSON.stringify(set.j)).toBe(200);
+	await page.goto(`/pages/${db.pageId}`);
+	const state = await failFirstViewPatch(page, db.viewId);
+	await page.getByRole('button', { name: /Remove filter: .* first$/ }).click();
+	await page.getByRole('button', { name: /Remove filter: .* second$/ }).click();
+	await expect.poll(() => state.done).toBe(2);
+	expect((await viewConfig(page, db)).filters?.map((f) => f.value)).toEqual(['first']);
+	await expect(page.getByRole('button', { name: /Remove filter: .* first$/ })).toBeVisible();
+	await expect(page.getByRole('button', { name: /Remove filter: .* second$/ })).toHaveCount(0);
+});
+
+test('#764 removing one of two identical filters leaves the other', async ({ page }) => {
+	const db = await makeDb(page, 'SameFilters');
+	const f = { prop: db.props[0]!.id, op: 'contains', value: 'same' };
+	const set = await api(page, 'PATCH', `/api/database-views/${db.viewId}`, { config: { filters: [f, f] } });
+	expect(set.s, JSON.stringify(set.j)).toBe(200);
+	await page.goto(`/pages/${db.pageId}`);
+	const pills = page.getByRole('button', { name: /Remove filter: .* same$/ });
+	await expect(pills).toHaveCount(2);
+	await pills.first().click();
+	await expect.poll(async () => (await viewConfig(page, db)).filters?.length).toBe(1);
+	await expect(pills).toHaveCount(1);
+});
+
+test('#764 And/Or clicked twice, first save fails: the second click wins', async ({ page }) => {
+	const db = await makeDb(page, 'AndOr');
+	const titleId = db.props[0]!.id;
+	const set = await api(page, 'PATCH', `/api/database-views/${db.viewId}`, {
+		config: {
+			filters: [
+				{ prop: titleId, op: 'contains', value: 'a' },
+				{ prop: titleId, op: 'contains', value: 'b' },
+			],
+		},
+	});
+	expect(set.s, JSON.stringify(set.j)).toBe(200);
+	await page.goto(`/pages/${db.pageId}`);
+	const state = await failFirstViewPatch(page, db.viewId);
+	const conj = page.getByTitle('Switch how filters combine');
+	await conj.click();
+	await expect(conj).toHaveText('Any filter can match');
+	await conj.click();
+	await expect.poll(() => state.done).toBe(2);
+	await expect(conj).toHaveText('All filters must match');
+	expect((await viewConfig(page, db)).conj ?? 'and').toBe('and');
+});
