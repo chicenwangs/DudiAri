@@ -6,7 +6,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { ApiError, del } from '$lib/client/api';
-	import { backCloses } from '$lib/client/layers';
+	import { backCloses, leave } from '$lib/client/layers';
 	import { modal } from '$lib/client/modal';
 	import { isPhone } from '$lib/client/phone';
 	import { invalidateAll } from '$lib/client/refresh';
@@ -164,6 +164,7 @@ Rules:
 			const r = (await send('import')) as { pageIds: string[]; rootId: string; count: number };
 			const ids = r.pageIds;
 			showToast(`Imported ${r.count} pages`, {
+				actions: [{ label: 'Open', run: () => goto(`/pages/${r.rootId}`) }],
 				undo: async () => {
 					try {
 						await del('/api/pages/import', { ids });
@@ -178,9 +179,12 @@ Rules:
 			onclose();
 			// C10: the Put under page (and the new root) show their children in the sidebar
 			revealTree(target, r.rootId);
-			// the Put under page opens (or reloads) with the new child tree
-			if (page.url.pathname === `/pages/${target}`) await invalidateAll();
-			else await goto(`/pages/${target}`);
+			// the Put under page opens; the tree and Recent come from the layout, which a goto alone does not reload
+			if (page.url.pathname !== `/pages/${target}`) {
+				leave(); // or the closing dialog's Back undoes the goto
+				await goto(`/pages/${target}`);
+			}
+			await invalidateAll();
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Import failed.';
 		} finally {

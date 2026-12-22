@@ -30,7 +30,7 @@
 		stopDictation,
 	} from '$lib/client/speech';
 	import { showError, showToast } from '$lib/client/toast.svelte';
-	import { undoLast } from '$lib/client/undo.svelte';
+	import { openEditors, undoLast } from '$lib/client/undo.svelte';
 	import type { BinderDTO, ChecklistItem, LabelDTO, UndoRef } from '$lib/types';
 	import { uid } from '$lib/client/uid';
 	import { BODY_MAX, putBack, regroup, ROWS_MAX, textToRows, toLine } from '$lib/keep-rows';
@@ -128,7 +128,7 @@
 			? start.id
 			: `kn_${initialSeed?.id ?? uid().replaceAll('-', '').slice(0, 26)}`; // same id on every create attempt: no duplicate (#308 #309)
 	let queuedFailed = $state(!!initialOp?.failed);
-	let lastSaveStatus = 0;
+	let lastSaveStatus = $state(0);
 	const unsyncedLabel = $derived(queuedFailed ? "Couldn't sync" : 'Waiting to sync');
 	let timer: ReturnType<typeof setTimeout> | null = null;
 	let dirty = false;
@@ -220,7 +220,34 @@
 		})();
 		await saving;
 	}
-	/** #664: save a refused offline edit as a brand-new note so the user never loses text */
+	/** an Undo ran while the note is open: take the server's copy, or the next autosave writes the undone text back */
+	async function reload() {
+		if (!id || deleted || saveState === 'failed' || saveState === 'offline') return;
+		try {
+			const n = (await get<{ note: NoteDTO }>(`/api/keep/notes/${id}`)).note;
+			// typed while the undo ran: keep the old revision, so that save conflicts instead of overwriting
+			if (dirty || saving) return;
+			revision = n.revision;
+			type = n.type;
+			title = n.title;
+			body = n.body;
+			color = n.color;
+			pinned = n.pinned;
+			items = grouped(n.items);
+			serverIds = Object.fromEntries(items.map((i) => [i.id, i.id]));
+			images = n.images;
+			if (!shared) {
+				noteLabels = n.labels;
+				noteBinders = n.binders;
+			}
+			saveState = 'idle';
+		} catch (e) {
+			if (!(e instanceof ApiError && e.status === 404)) return showError(e);
+			deleted = true; // the undone step was "Add note"
+			onclose();
+		}
+	}
+	/** #664: save a refused or conflicting edit as a brand-new note so the user never loses text */
 	async function saveAsNewNote() {
 		if (deleted || !hasContent()) return;
 		if (timer) clearTimeout(timer);
@@ -481,12 +508,15 @@
 			if (queuedFailed && saveState === 'offline') saveState = 'failed';
 		};
 		syncFailed();
+		const editor = { save: flush, reload };
+		openEditors.add(editor);
 		window.addEventListener('lt:queue', syncFailed);
 		syncKeepBot();
 		const ro = noteEl ? new ResizeObserver(syncKeepBot) : null;
 		if (noteEl) ro?.observe(noteEl);
 		window.addEventListener('resize', syncKeepBot);
 		return () => {
+			openEditors.delete(editor);
 			editors.delete(me);
 			window.removeEventListener('lt:queue', syncFailed);
 			ro?.disconnect();
@@ -1029,6 +1059,7 @@
 							<label class="tick"
 								><input
 									type="checkbox"
+									data-undo={shared ? undefined : ''}
 									bind:checked={it.checked}
 									onchange={changed}
 									aria-label="Done: {it.text || 'item'}"
@@ -1204,7 +1235,10 @@
 					class="mini wide"
 					type="button"
 					onclick={() => ((dirty = true), flush())}>Save failed · Retry</button
-				>{/if}
+				>
+				{#if lastSaveStatus === 409}<button class="mini wide" type="button" onclick={saveAsNewNote}
+						>Save as new note</button
+					>{/if}{/if}
 		</span>
 		<button class="btn sm" type="button" onclick={close} title="Esc">Close</button>
 	</div>

@@ -19,8 +19,9 @@
 	import { TableKit } from '@tiptap/extension-table';
 	import { TaskItem, TaskList } from '@tiptap/extension-list';
 	import Image from '@tiptap/extension-image';
-	import { del, patch, get, post } from '$lib/client/api';
-	import { showError, showToast } from '$lib/client/toast.svelte';
+	import { patch, get, post, apiFetch, NO_UNDO } from '$lib/client/api';
+	import { closeToast, showError, showToast, toast } from '$lib/client/toast.svelte';
+	import { closeHistory } from '@tiptap/pm/history';
 	import {
 		BlockIds,
 		BlockKeys,
@@ -190,7 +191,26 @@
 			))
 		)
 			return afterOp();
-		blockOps.deleteSelection(editor.view, [i]);
+		deletedWithUndo((view) => blockOps.deleteSelection(view, [i]));
+		afterOp();
+	}
+	/** a message with Undo for one block delete; it goes away as soon as the page changes again */
+	function deletedWithUndo(del: (view: Editor['view']) => unknown) {
+		const ed = editor;
+		if (!ed) return;
+		ed.view.dispatch(closeHistory(ed.state.tr)); // its own undo step, apart from typing just before
+		const before = ed.state.doc;
+		del(ed.view);
+		const after = ed.state.doc;
+		if (after.eq(before)) return; // refused: nothing to undo
+		showToast('Block deleted', {
+			undo: () => void (!ed.isDestroyed && ed.state.doc.eq(after) && ed.commands.undo()),
+		});
+		const mine = toast.current;
+		ed.once('update', () => toast.current === mine && closeToast());
+	}
+	function moveBlock(i: number, dir: -1 | 1) {
+		if (editor) blockOps.moveSelection(editor.view, [i], dir);
 		afterOp();
 	}
 	function duplicateBlock(i: number) {
@@ -509,7 +529,7 @@
 		{ title: 'Table of contents', hint: "List this page's headings", keys: 'toc', run: (e, r) => e.chain().focus().deleteRange(r).insertContent({ type: 'toc' }).run() },
 		{ title: 'Code', run: (e, r) => e.chain().focus().deleteRange(r).toggleCodeBlock().run() },
 		{ title: 'Database', hint: 'A table you can filter, or view as board or calendar', run: (e, r) => { e.chain().focus().deleteRange(r).run(); void addDatabase(); } },
-		{ title: 'Link to page', hint: 'Link another page', run: (e, r) => e.chain().focus().deleteRange(r).insertContent('[[').run() },
+		{ title: 'Link to page', hint: 'Link another page', inline: true, run: (e, r) => e.chain().focus().deleteRange(r).insertContent('[[').run() },
 		{ title: 'Image', hint: 'Upload a picture', run: (e, r) => { e.chain().focus().deleteRange(r).run(); pickFile('image'); } },
 		{ title: 'File', hint: 'Upload a file', run: (e, r) => { e.chain().focus().deleteRange(r).run(); pickFile('file'); } },
 	]; // prettier-ignore
@@ -613,7 +633,7 @@
 			showToast(linked ? `Created "${shown}"` : `Created "${shown}" · no link (you left the page)`, {
 				undo: async () => {
 					try {
-						await del(`/api/pages/${r.page.id}`);
+						await apiFetch('DELETE', `/api/pages/${r.page.id}`, undefined, NO_UNDO);
 					} catch (err) {
 						showError(err);
 					}
@@ -740,6 +760,10 @@
 		try {
 			const r = await saves.save({ doc });
 			if (r.todoCancelled?.length) settleTodos(r.todoCancelled, r.undo);
+			if (r.todoReminders) {
+				todos = r.todoReminders;
+				refreshChips();
+			}
 			report(pending ? 'saving' : 'saved');
 			onsaved?.(r.page);
 			return true;
@@ -1092,7 +1116,16 @@
 		onkeydown={menuKeys}
 		use:backCloses={() => closeMenu()}
 	>
-		<button role="menuitem" type="button" onclick={() => deleteBlock(i)}>Delete</button>
+		{#if i > 0}
+			<button role="menuitem" type="button" onclick={() => moveBlock(i, -1)}
+				>Move up <span class="hint">Alt+↑</span></button
+			>
+		{/if}
+		{#if i < editor.state.doc.childCount - 1}
+			<button role="menuitem" type="button" onclick={() => moveBlock(i, 1)}
+				>Move down <span class="hint">Alt+↓</span></button
+			>
+		{/if}
 		<button role="menuitem" type="button" onclick={() => duplicateBlock(i)}>Duplicate</button>
 		{#if menuTodo}
 			<button role="menuitem" type="button" onclick={() => openTodoFromMenu(i)}>Remind me…</button>
@@ -1129,6 +1162,7 @@
 				</div>
 			{/if}
 		{/if}
+		<button role="menuitem" type="button" onclick={() => deleteBlock(i)}>Delete</button>
 	</div>
 {/if}
 
@@ -1197,7 +1231,7 @@
 			{ label: 'Move up', run: run(() => editor && blockOps.move(editor.view, -1)) },
 			{ label: 'Move down', run: run(() => editor && blockOps.move(editor.view, 1)) },
 			{ label: 'Duplicate', run: run(() => op('duplicate')) },
-			{ label: 'Delete block', danger: true, run: run(() => op('remove')) },
+			{ label: 'Delete block', danger: true, run: run(() => deletedWithUndo(() => op('remove'))) },
 		]}
 		onclose={() => (blockMenu = false)}
 	/>
@@ -1307,6 +1341,9 @@
 	.bhmenu button:focus-visible {
 		background: var(--pill-card);
 		color: var(--pill-ink);
+	}
+	.bhmenu .hint {
+		float: right;
 	}
 	.bhsub {
 		display: flex;

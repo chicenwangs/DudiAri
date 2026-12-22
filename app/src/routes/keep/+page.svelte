@@ -199,13 +199,19 @@
 	let selecting = $state(false);
 	let picked = $state<string[]>([]);
 	async function bulk(p: Record<string, unknown>, msg: string) {
-		const ids = [...picked];
+		// a note still waiting to sync is not on the server yet
+		const ids = picked.filter((id) => !notes.find((n) => n.id === id)?._queuedKey);
+		const skipped = picked.length - ids.length;
+		const waiting = skipped ? ` · ${skipped} skipped, waiting to sync` : '';
+		if (!ids.length) return showToast(`Nothing done${waiting}`);
 		try {
-			for (const id of ids) await patch(`/api/keep/notes/${id}`, p);
+			const { undo } = await post<{ undo: UndoRef }>('/api/keep/notes/bulk', { ids, ...p });
 			picked = [];
 			selecting = false;
 			await refresh();
-			showToast(`${msg} ${ids.length}`);
+			showToast(`${msg} ${ids.length}${waiting}`, {
+				undo: async () => void ((await undoLast(undo.id)) && (await refresh())),
+			});
 		} catch (e) {
 			showError(e);
 			await refresh();
@@ -321,13 +327,18 @@
 		const v = await askText(`Rename (empty = delete; notes are kept)`, { value: name, ok: 'Save' });
 		if (v === null) return;
 		try {
+			let undo: UndoRef | undefined;
 			if (v.trim()) await patch(`/api/keep/${kind}/${id}`, { name: v });
 			else if (await askConfirm(`Delete "${name}"? Notes stay.`, { ok: 'Delete', danger: true })) {
-				await del(`/api/keep/${kind}/${id}`);
+				undo = (await del<{ undo: UndoRef }>(`/api/keep/${kind}/${id}`)).undo;
 				if (kind === 'binders' && data.binder === id) go({ binder: null });
 				else if (kind === 'labels') go({ label: data.labelFilter.filter((x: string) => x !== id) });
 			}
 			await refresh();
+			if (undo)
+				showToast(`Deleted ${kind === 'binders' ? 'binder' : 'label'} "${name}"`, {
+					undo: async () => void ((await undoLast(undo.id)) && (await refresh())),
+				});
 		} catch (e) {
 			showError(e);
 		}
@@ -493,6 +504,7 @@
 					<label class="pick"
 						><input
 							type="checkbox"
+							data-undo
 							checked={picked.includes(n.id)}
 							onchange={() =>
 								(picked = picked.includes(n.id) ? picked.filter((x) => x !== n.id) : [...picked, n.id])}

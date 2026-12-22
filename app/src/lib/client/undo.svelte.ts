@@ -1,4 +1,5 @@
 // Ctrl+Z / Cmd+Z = undo my newest action (server journal). Inside a text field, the field's own undo wins.
+import { SvelteSet } from 'svelte/reactivity';
 import { ApiError, post } from './api';
 import { calendarChanged } from './bus.svelte';
 import { invalidateAll } from './refresh';
@@ -15,13 +16,18 @@ function note(label: string) {
 	timer = setTimeout(() => (undid.text = ''), 5000);
 }
 
+/** open editors: an undo saves what is typed first (it is the newest change), then shows what came back */
+export const openEditors = new SvelteSet<{ save: () => Promise<void>; reload: () => Promise<void> }>();
+
 let busy = false;
 /** undo the newest action, or a given one (toast Undo buttons pass the id the API returned) */
 export async function undoLast(id?: string, opts?: { onConflict?: () => void }): Promise<boolean> {
 	if (busy) return false;
 	busy = true;
 	try {
+		for (const e of openEditors) await e.save();
 		const r = await post<{ label: string }>('/api/undo', id ? { id } : {});
+		for (const e of openEditors) await e.reload();
 		note(r.label);
 		calendarChanged();
 		return true;
@@ -37,8 +43,10 @@ export async function undoLast(id?: string, opts?: { onConflict?: () => void }):
 	}
 }
 
+/** data-undo = a tick box that passes Ctrl+Z on. Others may save without an entry: Ctrl+Z there would undo an older change. */
 const typing = (el: EventTarget | null) =>
 	el instanceof HTMLElement &&
+	!('undo' in el.dataset) &&
 	(el.isContentEditable ||
 		['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) ||
 		!!el.closest('[contenteditable], canvas'));
