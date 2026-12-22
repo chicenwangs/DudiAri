@@ -1722,6 +1722,8 @@ test('owner test pass 2026-11-16: chips, popups, Keep, Pages undo + dark, pins, 
 	await expect(page.locator('.pm p', { hasText: 'undo me' })).toHaveCount(2);
 	await page.keyboard.press('Control+z');
 	await expect(page.locator('.pm p', { hasText: 'undo me' })).toHaveCount(1);
+	// focus returns to the text on the next frame: on a slow machine Enter was pressed before it and got lost
+	await expect(page.getByRole('textbox', { name: 'Page content' })).toBeFocused();
 	await page.keyboard.press('Control+End');
 	await page.keyboard.press('Enter');
 	await page.keyboard.type('/code');
