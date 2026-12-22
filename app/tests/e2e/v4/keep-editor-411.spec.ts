@@ -398,3 +398,254 @@ test('Undo puts the row under the row it followed, also with new rows above', as
 	await k.both(page, id, ['a', 'new', 'b', 'c']);
 	noErrors();
 });
+
+// ---------- Undo from an editor that was closed since ----------
+const close = async (page: Page) => {
+	await k.editor(page).getByRole('button', { name: 'Close', exact: true }).click();
+	await expect(k.editor(page)).toBeHidden();
+};
+const reopen = async (page: Page, t: string) => {
+	await page.locator('article.note', { hasText: t }).locator('button.open').click();
+	await expect(k.editor(page)).toBeVisible();
+};
+const append = async (page: Page, i: number, text: string) => {
+	await k.rows(page).nth(i).press('End');
+	await page.keyboard.type(text);
+};
+/** a,b,c made, loaded far enough to go offline; returns its id and title */
+async function abc(page: Page) {
+	const id = await k.checklist(page, ['a', 'b', 'c']);
+	const t = (await k.api(page, 'GET', `/api/keep/notes/${id}`)).note.title;
+	await page.evaluate(() => navigator.serviceWorker?.ready.then(() => null));
+	await page.waitForLoadState('networkidle');
+	return { id, t };
+}
+async function delB(page: Page) {
+	await k.rows(page).nth(1).focus();
+	await del(page, 'b');
+}
+/** delete b, close, open again */
+async function deletedAndReopened(page: Page, offline = false) {
+	const note = await abc(page);
+	await page.context().setOffline(offline);
+	await delB(page);
+	if (offline) await expect(k.state(page)).toContainText('Offline');
+	else await k.saved(page);
+	await close(page);
+	await reopen(page, note.t);
+	await expect(k.rows(page)).toHaveCount(2);
+	return note;
+}
+
+test('closed editor Undo while the reopened one has unsaved typing: both kept', async ({ page }) => {
+	const { id } = await deletedAndReopened(page);
+	await append(page, 1, ' N');
+	await k.undo(page);
+	await k.both(page, id, ['a', 'b', 'c N']);
+	noErrors();
+});
+
+test('closed editor Undo offline: the reopened editor keeps its new text', async ({ page }) => {
+	const { id } = await deletedAndReopened(page, true);
+	await append(page, 1, ' NEWTEXT');
+	await page.waitForTimeout(1000); // queued
+	await k.undo(page);
+	await expect.poll(() => k.onScreen(page)).toEqual(['a', 'b', 'c NEWTEXT']);
+	await page.waitForTimeout(1000);
+	await page.context().setOffline(false);
+	await k.both(page, id, ['a', 'b', 'c NEWTEXT']);
+	noErrors();
+});
+
+test('closed editor Undo after the reopened one saved: no conflict', async ({ page }) => {
+	const { id } = await deletedAndReopened(page);
+	await append(page, 1, ' N');
+	await k.saved(page);
+	await k.undo(page);
+	await k.both(page, id, ['a', 'b', 'c N']);
+	await expect(page.getByText('changed somewhere else')).toHaveCount(0);
+	noErrors();
+});
+
+for (const offline of [false, true])
+	test(`Undo after closed, opened, edited and closed again${offline ? ', offline' : ''}`, async ({
+		page,
+	}) => {
+		const { id, t } = await deletedAndReopened(page, offline);
+		await append(page, 1, ' N');
+		if (offline) await page.waitForTimeout(1000);
+		else await k.saved(page);
+		await close(page);
+		await k.undo(page);
+		await expect(page.locator('article.note', { hasText: t })).toContainText('b');
+		await page.context().setOffline(false);
+		if (offline) await page.evaluate(() => dispatchEvent(new Event('online')));
+		await expect.poll(() => k.stored(page, id)).toEqual(['a', 'b', 'c N']);
+		noErrors();
+	});
+
+test('closed editor Undo when the reopened note is plain text now', async ({ page }) => {
+	const { id } = await deletedAndReopened(page);
+	await toggle(page, 'Plain text');
+	const body = k.editor(page).locator('textarea.body');
+	await body.press('Control+End');
+	await page.keyboard.type(' N');
+	await k.undo(page);
+	await expect(body).toHaveValue('a\nb\nc N');
+	await k.saved(page);
+	await expect
+		.poll(async () => (await k.api(page, 'GET', `/api/keep/notes/${id}`)).note.body)
+		.toBe('a\nb\nc N');
+	noErrors();
+});
+
+test('closed editor Undo on a note only made offline', async ({ page }) => {
+	const t = k.title('local');
+	await page.goto('/keep?new');
+	await expect(k.editor(page)).toBeVisible();
+	await page.evaluate(() => navigator.serviceWorker?.ready.then(() => null));
+	await page.waitForLoadState('networkidle');
+	await page.context().setOffline(true);
+	await k.editor(page).locator('input.title').fill(t);
+	await toggle(page, 'Checklist');
+	await add(page);
+	for (const x of ['a', 'b', 'c']) {
+		if (x !== 'a') await page.keyboard.press('Enter');
+		await page.keyboard.type(x);
+	}
+	await delB(page);
+	await expect(k.state(page)).toContainText('Offline');
+	await close(page);
+	await reopen(page, t);
+	await append(page, 1, ' N');
+	await page.waitForTimeout(1000);
+	await k.undo(page);
+	await expect.poll(() => k.onScreen(page)).toEqual(['a', 'b', 'c N']);
+	await page.waitForTimeout(1000);
+	await page.context().setOffline(false);
+	await k.saved(page);
+	await k.both(page, await k.findId(page, t), ['a', 'b', 'c N']);
+	noErrors();
+});
+
+test('closed editor Undo on a note shared with edit rights', async ({ page, browser }, info) => {
+	const other = await k.partner(page, browser, info);
+	const id = await k.makeNote(page, {
+		type: 'checklist',
+		title: k.title('shared'),
+		items: ['a', 'b', 'c'].map((text) => ({ text, checked: false, parentId: null })),
+	});
+	await k.api(page, 'POST', `/api/shares/note/${id}`, { username: other.user, permission: 'edit' });
+	const p = other.page;
+	await p.goto('/keep?scope=shared');
+	await p.locator('article.note button.open').click();
+	await delB(p);
+	await k.saved(p);
+	await close(p);
+	await k.undo(p);
+	await expect.poll(() => k.stored(page, id)).toEqual(['a', 'b', 'c']);
+	await p.context().close();
+});
+
+/** a,b,c opened from the list; the save that deletes b is held, then Back and the note opened again */
+async function backWhileSaving(page: Page, status?: number) {
+	const note = await abc(page);
+	await close(page);
+	await reopen(page, note.t);
+	let release = () => {};
+	let seen = () => {};
+	const gate = new Promise<void>((r) => (release = r));
+	const held = new Promise<void>((r) => (seen = r));
+	let first = true;
+	await page.route(`**/api/keep/notes/${note.id}`, async (route) => {
+		if (!first || route.request().method() !== 'PATCH') return route.fallback();
+		first = false;
+		seen();
+		await gate;
+		if (status) await route.fulfill({ status, contentType: 'application/json', body: '{"message":"Broke"}' });
+		else await route.continue();
+	});
+	await delB(page);
+	await held;
+	await page.goBack();
+	await expect(k.editor(page)).toBeHidden();
+	await reopen(page, note.t);
+	await expect(k.rows(page)).toHaveCount(3);
+	await k.undo(page);
+	release();
+	return note;
+}
+
+for (const status of [undefined, 500])
+	test(`closed editor Undo while its save is in flight${status ? ' and fails' : ''}: every row once`, async ({
+		page,
+	}) => {
+		const { id } = await backWhileSaving(page, status);
+		await k.both(page, id, ['a', 'b', 'c']);
+		await append(page, 2, ' later');
+		await k.both(page, id, ['a', 'b', 'c later']);
+		noErrors();
+	});
+
+test('closed editor Undo while the queued deletion is being sent: the row is sent next', async ({ page }) => {
+	const { id, t } = await abc(page);
+	await page.context().setOffline(true);
+	await delB(page);
+	await expect(k.state(page)).toContainText('Offline');
+	await close(page);
+	const h = await k.hold(page, 'PATCH');
+	await page.context().setOffline(false);
+	await page.evaluate(() => dispatchEvent(new Event('online')));
+	await h.held;
+	await k.undo(page);
+	await expect(page.locator('article.note', { hasText: t })).toContainText('b');
+	h.release();
+	await expect.poll(() => k.stored(page, id)).toEqual(['a', 'b', 'c']);
+	await expect
+		.poll(() => page.evaluate(() => localStorage.getItem('lt_keep_queue')), { timeout: 10_000 })
+		.toBeNull();
+	await expect(page.locator('article.note', { hasText: `${t} (offline copy)` })).toHaveCount(0);
+	noErrors();
+});
+
+test('closed editor Undo offline, the draft already sent by another tab: nothing queued, newer text kept', async ({
+	page,
+}) => {
+	const t = k.title('othertab');
+	await page.goto('/keep?new');
+	await expect(k.editor(page)).toBeVisible();
+	await page.evaluate(() => navigator.serviceWorker?.ready.then(() => null));
+	await page.waitForLoadState('networkidle');
+	await page.context().setOffline(true);
+	await k.editor(page).locator('input.title').fill(t);
+	await toggle(page, 'Checklist');
+	await add(page);
+	for (const x of ['a', 'b', 'c']) {
+		if (x !== 'a') await page.keyboard.press('Enter');
+		await page.keyboard.type(x);
+	}
+	await delB(page);
+	await expect(k.state(page)).toContainText('Offline');
+	await close(page);
+	// "another tab": sends the waiting entry, then changes the note
+	const [op] = await page.evaluate(() => {
+		const q = JSON.parse(localStorage.getItem('lt_keep_queue') ?? '[]');
+		localStorage.removeItem('lt_keep_queue');
+		return q as { payload: { id: string; items: unknown[] } }[];
+	});
+	const headers = { origin: new URL(page.url()).origin };
+	const id = op!.payload.id;
+	expect((await page.request.post('/api/keep/notes', { headers, data: op!.payload })).ok()).toBe(true);
+	const newer = `${t} newer`;
+	expect((await page.request.patch(`/api/keep/notes/${id}`, { headers, data: { title: newer } })).ok()).toBe(
+		true,
+	);
+	await k.undo(page);
+	await expect(page.locator('.toast')).toContainText("Undo again when you're back online.");
+	expect(await page.evaluate(() => localStorage.getItem('lt_keep_queue'))).toBeNull();
+	await page.context().setOffline(false);
+	await k.undo(page);
+	await expect.poll(() => k.stored(page, id)).toEqual(['a', 'b', 'c']);
+	expect((await k.api(page, 'GET', `/api/keep/notes/${id}`)).note.title).toBe(newer);
+	noErrors();
+});

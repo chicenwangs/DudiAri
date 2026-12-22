@@ -8,6 +8,7 @@ import { loadSession } from '$lib/server/auth';
 import { setupOpen } from '$lib/server/setup';
 import { purgeAll } from '$lib/server/purge';
 import * as jobs from '$lib/server/jobs';
+import { requestLimit, tooBigMessage } from '$lib/page-rules';
 
 export const init: ServerInit = async () => {
 	const e = initEnv(privateEnv); // throws -> boot fails (fail fast)
@@ -54,10 +55,13 @@ export const handle: Handle = async ({ event, resolve }) => {
 		if (event.request.headers.get('origin') !== e.ORIGIN) return jsonOr(api, 403, 'bad_origin', 'Bad origin');
 	}
 
-	// 2b body size: uploads may be large (adapter BODY_SIZE_LIMIT is raised for them), every other route stays small
+	// 2b body size: uploads may be large (adapter BODY_SIZE_LIMIT is raised for them), a page save somewhat,
+	// every other route stays small
 	const len = Number(event.request.headers.get('content-length') ?? 0);
 	const upload = path === '/api/attachments' && event.request.method === 'POST';
-	if (len > 1_048_576 && !upload) return jsonOr(api, 413, 'too_large', 'Request too large');
+	const method = event.request.method;
+	if (len > requestLimit(method, path) && !upload)
+		return jsonOr(api, 413, 'too_large', tooBigMessage(method, path));
 	// a chunked body has no Content-Length, so the check above can't see it: it would reach the 26 MB adapter limit
 	if (
 		!upload &&

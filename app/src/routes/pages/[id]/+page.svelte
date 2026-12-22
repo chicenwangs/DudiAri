@@ -1,5 +1,6 @@
 <!-- One page: breadcrumbs, title, ⋯ menu (pin, move, export markdown, archive, delete, copy link), "Archived · Restore" bar, editor. -->
 <script lang="ts">
+	import { clampTitle, cutTitle } from '$lib/page-rules';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { backCloses, leave } from '$lib/client/layers';
@@ -170,12 +171,22 @@
 		}
 	}
 
-	function onTitle() {
+	function onTitle(e?: Event) {
+		// #807: 300 characters as the server counts them (maxlength counts an emoji twice). Never rewrite the box
+		// mid-composition: compositionend comes here again
+		if (titleEl && !(e as InputEvent | undefined)?.isComposing) {
+			const [fit, caret] = clampTitle(titleEl.value, titleEl.selectionStart ?? titleEl.value.length);
+			if (fit !== titleEl.value) {
+				title = titleEl.value = fit;
+				titleEl.setSelectionRange(caret, caret);
+			}
+		}
 		titleDirty = true;
 		pendingEditId = titleEditId ??= uid();
 		titleState = 'saving';
 		if (tt) clearTimeout(tt);
-		tt = setTimeout(() => void saveTitle(), 500);
+		// an over-long half-composed title waits for compositionend
+		tt = cutTitle(title) === title ? setTimeout(() => void saveTitle(), 500) : null;
 	}
 	function saveTitle(): Promise<boolean> {
 		if (tt) clearTimeout(tt);
@@ -191,7 +202,7 @@
 		const n = ++titleSends;
 		titleState = 'saving';
 		try {
-			const r = await to.save({ title }, pendingEditId ?? undefined);
+			const r = await to.save({ title: cutTitle(title) }, pendingEditId ?? undefined);
 			if (to !== shownLine) return true;
 			serverTitle = r.page.title;
 			// more typed meanwhile: its own save is still to come (the text alone can't tell: it may be typed back)
@@ -208,7 +219,8 @@
 		}
 	}
 	function sendLateTitle() {
-		if (titleDirty) void shownLine.save({ title }, pendingEditId ?? undefined).catch(showError);
+		if (titleDirty)
+			void shownLine.save({ title: cutTitle(title) }, pendingEditId ?? undefined).catch(showError);
 	}
 	let destroyed = false;
 	onDestroy(() => {
@@ -919,13 +931,13 @@
 				autocomplete="off"
 				placeholder="Untitled"
 				aria-label="Page title"
-				maxlength="300"
 				readonly={pg.access === 'view'}
 				bind:this={titleEl}
 				bind:value={title}
 				onfocus={() => (titleEditId = uid())}
 				onblur={() => (titleEditId = null)}
 				oninput={onTitle}
+				oncompositionend={onTitle}
 				onkeydown={(e) => {
 					// #545: Enter / Down from the title goes into the editor
 					if (e.key === 'Enter' || e.key === 'ArrowDown') {
@@ -983,21 +995,24 @@
 				<p class="rowin">Row in {rec.dbTitle || 'database'}</p>
 				<a href="/pages/{rec.dbPageId}">← Back to {rec.dbTitle || 'database'}</a>
 				<h2 class="detl">Details</h2>
-				<dl>
-					{#each rec.props.filter((p) => p.type !== 'title') as p (p.id)}
-						<dt>{p.name}</dt>
-						<dd>
-							<DbCell
-								prop={p}
-								value={rec.row.values[p.id] ?? null}
-								invalid={rec.row.invalid?.includes(p.id)}
-								readonly={pg.access === 'view'}
-								label={p.name}
-								onsave={(v) => setValue(p.id, v)}
-							/>
-						</dd>
-					{/each}
-				</dl>
+				<!-- keyed by record: a reused cell would carry one record's pending picks and errors to the next -->
+				{#key rec.recordId}
+					<dl>
+						{#each rec.props.filter((p) => p.type !== 'title') as p (p.id)}
+							<dt>{p.name}</dt>
+							<dd>
+								<DbCell
+									prop={p}
+									value={rec.row.values[p.id] ?? null}
+									invalid={rec.row.invalid?.includes(p.id)}
+									readonly={pg.access === 'view'}
+									label={p.name}
+									onsave={(v) => setValue(p.id, v)}
+								/>
+							</dd>
+						{/each}
+					</dl>
+				{/key}
 			</div>
 		{/if}
 		{#key pg.id}

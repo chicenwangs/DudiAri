@@ -284,15 +284,55 @@ function sameNoteContent(server: NoteDTO, payload: Record<string, unknown>): boo
 	return true;
 }
 
-let running: Promise<{ sent: number; copies: number; copyFailed: number; planner: number }> | null = null;
-export function flushQueue(): Promise<{ sent: number; copies: number; copyFailed: number; planner: number }> {
+/** replaces the entry that was sent (no `as` = removes it); one edited meanwhile (new opId) stays and goes next */
+function settle<T extends { key: string; opId?: string }>(
+	q: T[],
+	sent: T,
+	as?: T,
+	rebase?: (o: T) => T,
+): T[] {
+	return q.flatMap((o) => {
+		if (o.key !== sent.key) return [o];
+		if (o.opId === sent.opId) return as ? [as] : [];
+		again = true;
+		return [rebase ? rebase(o) : o];
+	});
+}
+/** a newer edit goes on top of what was just saved: an update of that note, at its revision */
+const onTop =
+	(n: { id: string; revision: number }) =>
+	(o: Op): Op => {
+		// no create id (a copy made from it would land on the note) and no edit time (older than the save: refused)
+		const next = { ...o, key: n.id, noteId: n.id, revision: n.revision, attempted: false };
+		next.payload = { ...o.payload };
+		delete next.payload.id;
+		delete next.editedAt;
+		return next;
+	};
+
+type Flushed = { sent: number; copies: number; copyFailed: number; planner: number };
+let running: Promise<Flushed> | null = null;
+let again = false;
+export function flushQueue(): Promise<Flushed> {
+	// asked while a flush runs (back online while the last requests still fail): go over what is left once more,
+	// only once: the answers of the flush itself ask too (lt:net)
+	if (running) again = true;
+	running ??= flushAll().finally(() => (running = null));
+	return running;
+}
+async function flushAll(): Promise<Flushed> {
 	// #577: two tabs share one localStorage queue; the lock lets one flush at a time (the body re-reads the
 	// queue once it runs). No locks (http origin, old browser) = today's per-tab guard only.
 	const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
-	running ??= (locks ? locks.request('lt-flush', flushOnce) : flushOnce()).finally(() => (running = null));
-	return running;
+	const total: Flushed = { sent: 0, copies: 0, copyFailed: 0, planner: 0 };
+	again = false;
+	for (let round = 0; round < 2 && (!round || again); round++) {
+		const r = await (locks ? locks.request('lt-flush', flushOnce) : flushOnce());
+		for (const k of Object.keys(total) as (keyof Flushed)[]) total[k] += r[k];
+	}
+	return total;
 }
-async function flushOnce(): Promise<{ sent: number; copies: number; copyFailed: number; planner: number }> {
+async function flushOnce(): Promise<Flushed> {
 	let sent = 0;
 	let copies = 0;
 	let copyFailed = 0;
@@ -300,9 +340,8 @@ async function flushOnce(): Promise<{ sent: number; copies: number; copyFailed: 
 	for (const op of read().filter((o) => !o.failed)) {
 		const idem = op.opId ? { 'x-idempotency-key': op.opId } : undefined;
 		const wasAttempted = !!op.attempted;
-		if (!wasAttempted && op.noteId) {
-			write(read().map((o) => (o.key === op.key ? { ...o, attempted: true } : o)));
-		}
+		let saved: { id: string; revision: number } | undefined;
+		if (!wasAttempted && op.noteId) write(settle(read(), op, { ...op, attempted: true }));
 		try {
 			if (op.noteId) {
 				const r = await patch<{ note?: { id: string; revision: number } }>(
@@ -314,15 +353,16 @@ async function flushOnce(): Promise<{ sent: number; copies: number; copyFailed: 
 					},
 					idem,
 				);
-				if (r?.note?.id) syncedNotes.set(op.key, { id: r.note.id, revision: r.note.revision });
+				if (r?.note?.id) saved = { id: r.note.id, revision: r.note.revision };
 			} else {
 				const r = await post<{ note?: { id: string; revision: number } }>(
 					'/api/keep/notes',
 					op.payload,
 					idem,
 				);
-				if (r?.note?.id) syncedNotes.set(op.key, { id: r.note.id, revision: r.note.revision ?? 1 });
+				if (r?.note?.id) saved = { id: r.note.id, revision: r.note.revision ?? 1 };
 			}
+			if (saved) syncedNotes.set(op.key, saved);
 			sent++;
 		} catch (e) {
 			if (keepForLater(e)) break; // offline / signed out / server down: keep the rest for next time (#181)
@@ -333,7 +373,7 @@ async function flushOnce(): Promise<{ sent: number; copies: number; copyFailed: 
 						const latest = await get<{ note?: NoteDTO }>(`/api/keep/notes/${op.noteId}`);
 						if (latest?.note && sameNoteContent(latest.note, op.payload)) {
 							sent++;
-							write(read().filter((o) => o.key !== op.key));
+							write(settle(read(), op, undefined, onTop(latest.note)));
 							continue;
 						}
 					} catch {
@@ -361,17 +401,17 @@ async function flushOnce(): Promise<{ sent: number; copies: number; copyFailed: 
 						failed: true,
 						payload: { ...op.payload, title: copyTitle },
 					};
-					write([...read().filter((o) => o.key !== op.key), failedOp]);
+					write([...settle(read(), op), failedOp]);
 					continue;
 				}
 			} else {
 				// #664 / #629: any refused Keep op (new note OR existing note 404/403/400) stays on the device marked failed
 				copyFailed++;
-				write(read().map((o) => (o.key === op.key ? { ...o, failed: true } : o)));
+				write(settle(read(), op, { ...op, failed: true }));
 				continue;
 			}
 		}
-		write(read().filter((o) => o.key !== op.key));
+		write(settle(read(), op, undefined, saved && onTop(saved)));
 	}
 	for (const op of readActions()) {
 		const idem = op.opId ? { 'x-idempotency-key': op.opId } : undefined;
@@ -383,7 +423,8 @@ async function flushOnce(): Promise<{ sent: number; copies: number; copyFailed: 
 			if (keepForLater(e)) break;
 			// 400/403/404: item was deleted or invalid; drop from queue
 		}
-		writeActions(readActions().filter((o) => o.key !== op.key));
+		// the server drops an edit stamped before its last save, so a newer entry is stamped after this send
+		writeActions(settle(readActions(), op, undefined, (o) => ({ ...o, editedAt: nowIso() })));
 	}
 	return { sent, copies, copyFailed, planner };
 }

@@ -34,6 +34,7 @@
 		PageMention,
 		Slash,
 		TableOfContents,
+		SafeLinks,
 		Toggle,
 		TodoChips,
 		CALLOUT_TONES,
@@ -44,6 +45,7 @@
 	} from './extensions.svelte';
 	import { TURN_KINDS, extendSelection, selectRange, toggleBlock, type TurnKind } from './block-select';
 	import { todoSourceId } from '$lib/block-ids';
+	import { HEADING_LEVELS, ownImageSrc } from '$lib/page-rules';
 	import type { SaveLine } from '$lib/client/page-saves';
 	import type { PageDTO, ReminderDTO, UndoRef } from '$lib/types';
 
@@ -699,6 +701,8 @@
 		const lim = await fetch('/api/attachments').then((r) => r.json());
 		if (f.size > lim.maxBytes) return showToast(`${f.name} is too big (max ${Math.round(lim.maxBytes / 1048576)} MB).`, { kind: 'error' });
 		const ext = (/\.([a-z0-9]+)$/i.exec(f.name)?.[1] ?? '').toLowerCase();
+		// #851: the file dialog's filter can be switched off
+		if (fileKind === 'image' && !lim.inlineTypes.includes(ext)) return showToast(`${f.name}: pictures only (PNG, JPG, GIF or WebP).`, { kind: 'error' });
 		if (!lim.types.includes(ext)) return showToast(`${f.name}: this file type isn't allowed.`, { kind: 'error' });
 		const r = await fetch(`/api/attachments?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { 'content-type': f.type || 'application/octet-stream' }, body: f });
 		const j = await r.json();
@@ -712,6 +716,19 @@
 			editor.chain().focus().insertContent({ type: 'paragraph', content: [{ type: 'text', text: `📎 ${f.name}`, marks: [{ type: 'link', attrs: { href: j.attachment.url } }] }] }).run();
 		}
 	} // prettier-ignore
+
+	// pasted pictures: uploaded files only (others are left out), always with a description
+	const PageImage = Image.extend({
+		addAttributes() {
+			return {
+				...this.parent?.(),
+				src: { default: null, parseHTML: (el: HTMLElement) => ownImageSrc(el.getAttribute('src'), location.origin) },
+				alt: { default: null, parseHTML: (el: HTMLElement) => el.getAttribute('alt')?.trim() || 'Pasted image' },
+			};
+		},
+		parseHTML: () => [{ tag: 'img[src]', getAttrs: (el) => (ownImageSrc(el.getAttribute('src'), location.origin) ? null : false) }],
+		addInputRules: () => [], // typing ![alt](address) would make a picture from another site
+	}); // prettier-ignore
 
 	// ---------- save ----------
 	function changed() {
@@ -776,13 +793,14 @@
 		const ed = new Editor({
 			element: el,
 			extensions: [
-				StarterKit.configure({ link: { openOnClick: false, autolink: true, protocols: ['http', 'https', 'mailto'], HTMLAttributes: { rel: 'noopener noreferrer nofollow', target: '_blank' } } }),
+				StarterKit.configure({ heading: { levels: HEADING_LEVELS as (1 | 2 | 3)[] }, link: { openOnClick: false, autolink: true, protocols: ['http', 'https', 'mailto'], HTMLAttributes: { rel: 'noopener noreferrer nofollow', target: '_blank' } } }),
 				TableKit.configure({ table: { resizable: false } }),
 				TaskList,
 				TaskItem.configure({ nested: true }),
 				BlockIds,
+				SafeLinks,
 				TodoChips.configure({ get: () => todos, tz: () => tz, open: openTodoPicker }),
-				Image.configure({ inline: false }),
+				PageImage.configure({ inline: false }),
 				PageLink.configure({ titles: page.links }),
 				DatabaseBlock.configure({
 					access: page.access,
@@ -799,7 +817,11 @@
 			],
 			content: (page.doc.content.length ? page.doc : { type: 'doc', content: [{ type: 'paragraph' }] }) as Content,
 			editable: page.access !== 'view',
-			editorProps: { attributes: { 'aria-label': 'Page content', class: 'pm' } },
+			editorProps: {
+				attributes: { 'aria-label': 'Page content', class: 'pm' },
+				// #839: pasted small headings become H3, not plain text
+				transformPastedHTML: (html) => html.replace(/<(\/?)h[456](?=[\s>/])/gi, '<$1h3'),
+			},
 			onCreate: () => requestAnimationFrame(syncTables),
 			onUpdate: () => {
 				syncTables();
