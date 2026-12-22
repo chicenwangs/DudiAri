@@ -915,6 +915,7 @@
 						<label
 							><input
 								type="checkbox"
+								data-undo
 								checked={!(cfg.hidden ?? []).includes(p.id)}
 								disabled={p.type === 'title'}
 								onchange={(e) => setHidden(p.id, !e.currentTarget.checked)}
