@@ -158,4 +158,22 @@ describe('saveLine', () => {
 		await expect(b).rejects.toMatchObject({ status: 409 });
 		expect(server.doc).toEqual(text('A'));
 	});
+
+	it('sync: an undo at the same revision is known, so a lost reply after it is not a conflict', async () => {
+		plan = ['ok', 'lost'];
+		const line = lineOf();
+		await line.save({ icon: 'x' });
+		server.icon = null; // Undo puts it back without a new revision
+		line.sync({ id: pageId, ...structuredClone(server) });
+		await expect(line.save({ doc: text('mine') })).rejects.toMatchObject({ status: 0 });
+		await expect(line.save({ doc: text('mine') })).resolves.toMatchObject({ page: { revision: 3 } });
+	});
+
+	it('sync: a page of a newer revision changes nothing, so stale text is still a 409', async () => {
+		const line = lineOf();
+		Object.assign(server, { doc: text('theirs'), revision: server.revision + 1 });
+		line.sync({ id: pageId, ...structuredClone(server) });
+		await expect(line.save({ doc: text('mine') })).rejects.toMatchObject({ status: 409 });
+		expect(server.doc).toEqual(text('theirs'));
+	});
 });

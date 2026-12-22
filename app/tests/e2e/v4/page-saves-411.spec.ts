@@ -429,3 +429,88 @@ test('Move to Trash during a slow icon save keeps the icon', async ({ page }) =>
 	expect((await api(page, 'POST', `/api/pages/trash/${batch}/restore`)).s).toBe(200);
 	expect((await server(page, id)).icon).toBeTruthy();
 });
+
+const undoToast = (page: Page) => page.locator('.toast').getByRole('button', { name: 'Undo' });
+/** click the toast's Undo; the server must accept it */
+async function toastUndo(page: Page) {
+	const undone = page.waitForResponse((r) => r.url().endsWith('/api/undo'));
+	await undoToast(page).click();
+	const r = await undone;
+	expect.soft(await r.text(), 'undo reply').not.toContain('safely');
+	expect(r.status(), 'undo status').toBe(200);
+}
+
+for (const [what, type, typed] of [
+	[
+		'title',
+		(page: Page) => typeTitle(page, ' typed'),
+		async (page: Page, id: string) => (await server(page, id)).title,
+	],
+	['text', (page: Page) => typeText(page, 'typed'), serverText],
+] as const) {
+	test(`Undo brings back a cover removed right after typing in the ${what}`, async ({ page }) => {
+		const id = await open(page, `Undo cover ${what}`);
+		const added = patched(page, 'coverAttachmentId');
+		await upload(page);
+		await added;
+		await page.reload(); // drops the "Cover added" toast
+		await page.waitForLoadState('networkidle');
+		const before = (await server(page, id)).coverAttachmentId;
+		expect(before).toBeTruthy();
+		await page.locator('.cover').hover();
+		await type(page);
+		await page.getByRole('button', { name: 'Remove', exact: true }).click();
+		await expect(page.locator('.cover')).toHaveCount(0);
+		await expect.poll(() => typed(page, id)).toContain('typed');
+		await toastUndo(page);
+		await expect.poll(async () => (await server(page, id)).coverAttachmentId).toBe(before);
+	});
+}
+
+test('Undo brings back the icon changed right after typing in the text', async ({ page }) => {
+	const id = await mkPage(page, 'Undo icon');
+	const { revision } = await server(page, id);
+	expect((await api(page, 'PATCH', `/api/pages/${id}`, { icon: '🧪', revision })).s).toBe(200);
+	await page.goto(`/pages/${id}`);
+	await page.waitForLoadState('networkidle');
+	await typeText(page, 'typed');
+	await page.getByRole('button', { name: 'Page icon 🧪' }).click();
+	const picker = page.getByRole('dialog', { name: 'Icon' });
+	await picker.getByRole('group', { name: 'Emoji' }).getByRole('button').first().click();
+	await expect.poll(async () => (await server(page, id)).icon).not.toBe('🧪');
+	await expect.poll(() => serverText(page, id)).toContain('typed');
+	await toastUndo(page);
+	await expect.poll(async () => (await server(page, id)).icon).toBe('🧪');
+});
+
+/** the next text save is stored but its reply is lost; Retry must end in Saved */
+async function lostTextThenRetry(page: Page, id: string) {
+	await onPatch(page, id, 'doc', async (route, n) => {
+		if (n > 1) return route.continue();
+		await route.fetch();
+		await route.abort();
+	});
+	await typeText(page, 'after undo');
+	await page.getByRole('button', { name: 'Save failed · Retry' }).click();
+	await expect(bar(page)).toHaveText('Saved');
+	expect(await serverText(page, id)).toContain('after undo');
+}
+
+test('after undoing an icon, a lost reply to a text save is not a conflict', async ({ page }) => {
+	const id = await open(page, 'Undone icon');
+	await pickFirstIcon(page);
+	await toastUndo(page);
+	await expect(page.getByRole('button', { name: 'Add icon' })).toBeVisible(); // the page was refreshed
+	await lostTextThenRetry(page, id);
+});
+
+test('after undoing a rename, a lost reply to a text save is not a conflict', async ({ page }) => {
+	const id = await open(page, 'Undone name');
+	await typeTitle(page, ' renamed');
+	await expect(bar(page)).toHaveText('Saved');
+	// the editor owns Ctrl+Z on a page (D-V4-22): undo through the API, then any action that refreshes the page
+	expect((await api(page, 'POST', '/api/undo', {})).s).toBe(200);
+	await page.getByRole('button', { name: 'Pin', exact: true }).click();
+	await expect(titleBox(page)).toHaveValue('Undone name');
+	await lostTextThenRetry(page, id);
+});
