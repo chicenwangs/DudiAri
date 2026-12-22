@@ -350,19 +350,26 @@ final class Widgets {
             }
         }
         // the launcher fills in the row extras: only tick what this widget actually showed
-        if (!known || !id.matches("[a-z]+_[0-9a-z]+")) return;
+        String path = tickPath(kind, id);
+        if (!known || path == null) return;
         Native.saveCache(c, j);
         updateAll(c);
         // shortcut: plain thread in the app process (it outlives the tap); a lost write is fixed by the next sync
         new Thread(() -> {
             boolean ok = false;
             try {
-                ok = Native.patch(c, "/api/" + ("block".equals(kind) ? "blocks/" : "items/") + id, new JSONObject().put("status", next));
+                ok = Native.patch(c, path, new JSONObject().put("status", next));
             } catch (Exception ignored) {
             }
             if (!ok) new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(c, "Couldn't save. Open Life Tracker and try again.", Toast.LENGTH_LONG).show());
             SyncWorker.now(c);
         }).start();
+    }
+
+    /** a row id, or one date of a repeating row (#741: id@2026-12-15); null = not one */
+    static String tickPath(String kind, String id) {
+        if (!id.matches("[a-z]+_[0-9a-z]+(@\\d{4}-\\d{2}-\\d{2})?")) return null;
+        return "/api/" + ("block".equals(kind) ? "blocks/" : "items/") + id.replace("@", "%40");
     }
 
     // ---------- providers: Android asks for a redraw (added, resized, every 30 min) ----------

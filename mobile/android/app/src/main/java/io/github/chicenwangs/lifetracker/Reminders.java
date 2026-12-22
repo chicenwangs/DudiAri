@@ -212,7 +212,16 @@ public class Reminders extends BroadcastReceiver {
         }
     }
 
-    /** Send any queued notification Done/Snooze actions (#112); keeps unsent ones if still offline. */
+    /** #742: drop what was saved or what the server can never accept; no answer, 5xx, signed out etc. stay */
+    static boolean keepQueued(int status) {
+        if (Native.ok(status)) return false;
+        switch (status) {
+            case 400: case 403: case 404: case 409: case 410: case 422: return false;
+            default: return true;
+        }
+    }
+
+    /** Send any queued notification Done/Snooze actions (#112); keeps the ones that can still succeed later. */
     static synchronized void flushQueue(Context c) {
         SharedPreferences p = c.getSharedPreferences(Native.PREFS, 0);
         String raw = p.getString("remQueue", "[]");
@@ -226,8 +235,7 @@ public class Reminders extends BroadcastReceiver {
                 String id = item.optString("id");
                 String action = item.optString("action");
                 if (!id.matches("[a-z]+_[0-9a-z]+")) continue;
-                boolean ok = Native.post(c, "/api/reminders/" + id, new JSONObject().put("action", action));
-                if (!ok) left.put(item);
+                if (keepQueued(Native.post(c, "/api/reminders/" + id, new JSONObject().put("action", action)))) left.put(item);
             }
             p.edit().putString("remQueue", left.toString()).apply();
         } catch (Exception ignored) {
