@@ -1,6 +1,7 @@
 <!-- FR-A4/A5. Devices. -->
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { formEnhance } from '$lib/client/enhance';
 	import { prettyDate, utcToLocal } from '$lib/time';
 	let { data, form } = $props();
 	const when = (z: string) => {
@@ -14,7 +15,7 @@
 <div class="card panel">
 	<div class="row" style="justify-content: space-between">
 		<h1>Devices</h1>
-		<form method="post" action="?/others" use:enhance>
+		<form method="post" action="?/others" use:enhance={formEnhance()}>
 			<button class="btn" type="submit" disabled={data.sessions.length < 2}>Sign out everywhere else</button>
 		</form>
 	</div>
@@ -36,7 +37,7 @@
 					<td>{s.remember ? '30 days' : 'Browser session'}</td>
 					<td>
 						{#if !s.current}
-							<form method="post" action="?/revoke" use:enhance>
+							<form method="post" action="?/revoke" use:enhance={formEnhance()}>
 								<input type="hidden" name="key" value={s.key} />
 								<button class="btn sm danger" type="submit">Revoke</button>
 							</form>

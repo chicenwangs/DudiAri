@@ -1,32 +1,164 @@
 // Offline queue (#105, DESIGN §17, D-06). Keep notes + planner adds, ticks and edits wait here when offline
 // and sync in order when back online. Conflict rule (owner 2026-11-17): the server wins, the latest edit wins —
-// each offline edit carries its `editedAt` timestamp; if the server's copy changed later, the server's version stays.
-import { ApiError, patch, post } from './api';
+// each offline edit carries its `editedAt` timestamp and base `revision`; stale edits keep both copies (D-06).
+// Each queued op carries a stable `opId` sent in X-Idempotency-Key (#843, #577/#308) and optional `meta` for future fields.
+import { ApiError, get, patch, post } from './api';
+import { offlineStore } from './native';
+import { uid } from './uid';
+import type { ChecklistItem, NoteDTO } from '$lib/types';
 
 const KEY = 'lt_keep_queue';
 const ACT_KEY = 'lt_action_queue';
 
 export type Op = {
 	key: string;
+	opId?: string;
 	noteId: string | null;
 	revision?: number;
 	editedAt?: string;
 	failed?: boolean;
+	attempted?: boolean;
+	meta?: Record<string, unknown>;
 	payload: Record<string, unknown>;
 };
 
 export type ActionOp = {
 	key: string;
+	opId?: string;
 	method: 'POST' | 'PATCH';
 	path: string;
 	payload: Record<string, unknown>;
 	editedAt: string;
+	meta?: Record<string, unknown>;
 };
 
 const nowIso = () => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+const newOpId = () => `op_${uid().replaceAll('-', '').slice(0, 20)}`;
 const notify = () => {
 	if (typeof window !== 'undefined') window.dispatchEvent(new Event('lt:queue'));
 };
+const normPath = (p: string): string => {
+	try {
+		return decodeURIComponent(p);
+	} catch {
+		return p;
+	}
+};
+
+// ---------- #671 durable mirror (Android SharedPreferences.commit() + IndexedDB durability:'strict') ----------
+const IDB_NAME = 'lt_offline_db';
+const IDB_STORE = 'kv';
+function openIdb(): Promise<IDBDatabase | null> {
+	if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+	return new Promise((resolve) => {
+		try {
+			const req = indexedDB.open(IDB_NAME, 1);
+			req.onupgradeneeded = () => {
+				if (!req.result.objectStoreNames.contains(IDB_STORE)) req.result.createObjectStore(IDB_STORE);
+			};
+			req.onsuccess = () => resolve(req.result);
+			req.onerror = () => resolve(null);
+		} catch {
+			resolve(null);
+		}
+	});
+}
+function idbSet(k: string, v: string | null): void {
+	void openIdb().then((db) => {
+		if (!db) return;
+		try {
+			const tx = db.transaction(IDB_STORE, 'readwrite', { durability: 'strict' } as IDBTransactionOptions);
+			const st = tx.objectStore(IDB_STORE);
+			if (v === null) st.delete(k);
+			else st.put(v, k);
+			tx.oncomplete = () => db.close();
+			tx.onerror = () => db.close();
+		} catch {
+			db.close();
+		}
+	});
+}
+function idbGet(k: string): Promise<string | null> {
+	return openIdb().then(
+		(db) =>
+			new Promise((resolve) => {
+				if (!db) return resolve(null);
+				try {
+					const tx = db.transaction(IDB_STORE, 'readonly');
+					const req = tx.objectStore(IDB_STORE).get(k);
+					req.onsuccess = () => {
+						db.close();
+						resolve(typeof req.result === 'string' ? req.result : null);
+					};
+					req.onerror = () => {
+						db.close();
+						resolve(null);
+					};
+				} catch {
+					db.close();
+					resolve(null);
+				}
+			}),
+	);
+}
+function mirrorWrite(k: string, json: string | null): void {
+	const native = offlineStore();
+	if (native) {
+		void (json === null ? native.remove({ key: k }) : native.set({ key: k, value: json })).catch(() => {});
+	}
+	idbSet(k, json);
+}
+/** #671: merge queued ops from durable storage into localStorage (restores missing keys and newer editedAt after force-stop) */
+export async function hydrateOfflineQueue(): Promise<boolean> {
+	let restored = false;
+	const native = offlineStore();
+	for (const k of [KEY, ACT_KEY]) {
+		let localRaw: string | null;
+		try {
+			localRaw = localStorage.getItem(k);
+		} catch {
+			continue;
+		}
+		let raw: string | null = null;
+		if (native) {
+			try {
+				raw = (await native.get({ key: k }))?.value ?? null;
+			} catch {
+				raw = null;
+			}
+		}
+		if (!raw) raw = await idbGet(k);
+		if (!raw) continue;
+		try {
+			const mirror = JSON.parse(raw) as Array<{ key?: string; editedAt?: string }>;
+			if (!Array.isArray(mirror) || !mirror.length) continue;
+			const local = localRaw ? (JSON.parse(localRaw) as Array<{ key?: string; editedAt?: string }>) : [];
+			if (!Array.isArray(local) || !local.length) {
+				localStorage.setItem(k, raw);
+				restored = true;
+				continue;
+			}
+			const byKey = new Map(local.map((o) => [o.key, o]));
+			let changed = false;
+			for (const m of mirror) {
+				if (!m?.key) continue;
+				const cur = byKey.get(m.key);
+				if (!cur || (m.editedAt ?? '') > (cur.editedAt ?? '')) {
+					byKey.set(m.key, m);
+					changed = true;
+				}
+			}
+			if (changed) {
+				localStorage.setItem(k, JSON.stringify([...byKey.values()]));
+				restored = true;
+			}
+		} catch {
+			/* ignore corrupt mirror */
+		}
+	}
+	if (restored) notify();
+	return restored;
+}
 
 const read = (): Op[] => {
 	try {
@@ -36,12 +168,14 @@ const read = (): Op[] => {
 	}
 };
 const write = (q: Op[]) => {
+	const json = q.length ? JSON.stringify(q) : null;
 	try {
-		if (q.length) localStorage.setItem(KEY, JSON.stringify(q));
+		if (json) localStorage.setItem(KEY, json);
 		else localStorage.removeItem(KEY);
 	} catch {
 		/* private mode / full */
 	}
+	mirrorWrite(KEY, json);
 	notify();
 };
 
@@ -53,42 +187,59 @@ const readActions = (): ActionOp[] => {
 	}
 };
 const writeActions = (q: ActionOp[]) => {
+	const json = q.length ? JSON.stringify(q) : null;
 	try {
-		if (q.length) localStorage.setItem(ACT_KEY, JSON.stringify(q));
+		if (json) localStorage.setItem(ACT_KEY, json);
 		else localStorage.removeItem(ACT_KEY);
 	} catch {
 		/* private mode / full */
 	}
+	mirrorWrite(ACT_KEY, json);
 	notify();
 };
 
+// #739: remember the server id + revision when a queued new note syncs while its editor is still open
+const syncedNotes = new Map<string, { id: string; revision: number }>();
+export const syncedNote = (key: string) => syncedNotes.get(key);
+
 export const queued = () => read().filter((o) => !o.failed).length + readActions().length;
+/** all queued Keep ops (both new drafts and pending edits on existing notes, #818) */
+export const queuedNotes = (): Op[] => read();
 /** queued new notes waiting to sync (#547) */
 export const queuedNewNotes = (): Op[] => read().filter((o) => o.noteId === null);
+/** look up a queued Keep op by its key or noteId */
+export const queuedOp = (key: string): Op | undefined =>
+	read().find((o) => o.key === key || o.noteId === key);
 /** remove a queued note edit after a direct online save supersedes it (#547) */
 export function dropQueued(key: string): void {
 	const q = read();
-	const next = q.filter((o) => o.key !== key);
+	const next = q.filter((o) => o.key !== key && o.noteId !== key);
 	if (next.length !== q.length) write(next);
 }
-/** is this note's edit still waiting to sync (#286) */
-export const noteQueued = (key: string) => read().some((o) => o.key === key);
+/** is this note's edit still waiting to sync (not failed) (#286) */
+export const noteQueued = (key: string) =>
+	read().some((o) => (o.key === key || o.noteId === key) && !o.failed);
 export const isOffline = (e: unknown) => e instanceof ApiError && e.code === 'offline';
-/** worth retrying later: no network, session expired, or the server failed (only a clear 4xx drops an op) */
+/** worth retrying later: no network, session expired, or the server failed (only a clear 4xx drops/marks an op) */
 const keepForLater = (e: unknown) =>
 	isOffline(e) ||
 	(e instanceof ApiError && (e.status === 401 || e.status === 408 || e.status === 429 || e.status >= 500));
 
-/** one entry per note: a later edit replaces the payload and updates editedAt */
+/** one entry per note: a later edit merges payload, updates editedAt + opId, and keeps first base revision (ADR-009) */
 export function enqueue(op: Op): void {
 	const q = read();
 	const editedAt = op.editedAt ?? nowIso();
+	const opId = op.opId ?? newOpId();
 	const cur = q.find((o) => o.key === op.key);
 	if (cur) {
 		cur.payload = { ...cur.payload, ...op.payload };
 		cur.editedAt = editedAt;
+		cur.opId = newOpId();
 		cur.failed = op.failed;
-	} else q.push({ ...op, editedAt });
+		cur.attempted = false;
+		if (cur.revision === undefined && op.revision !== undefined) cur.revision = op.revision;
+		if (op.meta) cur.meta = { ...cur.meta, ...op.meta };
+	} else q.push({ ...op, opId, editedAt });
 	write(q);
 }
 
@@ -96,17 +247,41 @@ export function enqueue(op: Op): void {
 export function enqueueAction(op: Omit<ActionOp, 'editedAt'> & { editedAt?: string }): void {
 	const q = readActions();
 	const editedAt = op.editedAt ?? nowIso();
-	const cur = op.method === 'PATCH' ? q.find((o) => o.key === op.key && o.method === 'PATCH') : undefined;
+	const opId = op.opId ?? newOpId();
+	const target = normPath(op.path);
+	const cur =
+		op.method === 'PATCH'
+			? q.find((o) => o.method === 'PATCH' && (normPath(o.path) === target || normPath(o.key) === target))
+			: undefined;
 	if (cur) {
 		cur.payload = { ...cur.payload, ...op.payload };
 		cur.editedAt = editedAt;
-	} else q.push({ ...op, editedAt });
+		cur.opId = newOpId();
+		if (op.meta) cur.meta = { ...cur.meta, ...op.meta };
+	} else q.push({ ...op, opId, editedAt });
 	writeActions(q);
 }
 
-/** pending offline PATCH fields for an item or block path (survives reloads while offline) */
+/** pending offline PATCH fields for an item or block path (survives reloads while offline; #758 normalizes %40 vs @) */
 export function pendingPatch(path: string): Record<string, unknown> | undefined {
-	return readActions().find((o) => o.method === 'PATCH' && o.path === path)?.payload;
+	const target = normPath(path);
+	return readActions().find((o) => o.method === 'PATCH' && normPath(o.path) === target)?.payload;
+}
+
+/** #843 fallback when server restarted after commit: does the server note already match this queued edit? */
+function sameNoteContent(server: NoteDTO, payload: Record<string, unknown>): boolean {
+	if (typeof payload.title === 'string' && server.title !== payload.title) return false;
+	if (typeof payload.body === 'string' && server.body !== payload.body) return false;
+	if (typeof payload.type === 'string' && server.type !== payload.type) return false;
+	if (Array.isArray(payload.items)) {
+		const a = payload.items as ChecklistItem[];
+		const b = server.items ?? [];
+		if (a.length !== b.length) return false;
+		for (let i = 0; i < a.length; i++) {
+			if (a[i]?.text !== b[i]?.text || !!a[i]?.checked !== !!b[i]?.checked) return false;
+		}
+	}
+	return true;
 }
 
 let running: Promise<{ sent: number; copies: number; copyFailed: number; planner: number }> | null = null;
@@ -123,24 +298,55 @@ async function flushOnce(): Promise<{ sent: number; copies: number; copyFailed: 
 	let copyFailed = 0;
 	let planner = 0;
 	for (const op of read().filter((o) => !o.failed)) {
+		const idem = op.opId ? { 'x-idempotency-key': op.opId } : undefined;
+		const wasAttempted = !!op.attempted;
+		if (!wasAttempted && op.noteId) {
+			write(read().map((o) => (o.key === op.key ? { ...o, attempted: true } : o)));
+		}
 		try {
-			if (op.noteId)
-				await patch(`/api/keep/notes/${op.noteId}`, {
-					...op.payload,
-					revision: op.revision,
-					...(op.editedAt ? { editedAt: op.editedAt } : {}),
-				});
-			else await post('/api/keep/notes', op.payload);
+			if (op.noteId) {
+				const r = await patch<{ note?: { id: string; revision: number } }>(
+					`/api/keep/notes/${op.noteId}`,
+					{
+						...op.payload,
+						revision: op.revision,
+						...(op.editedAt ? { editedAt: op.editedAt } : {}),
+					},
+					idem,
+				);
+				if (r?.note?.id) syncedNotes.set(op.key, { id: r.note.id, revision: r.note.revision });
+			} else {
+				const r = await post<{ note?: { id: string; revision: number } }>(
+					'/api/keep/notes',
+					op.payload,
+					idem,
+				);
+				if (r?.note?.id) syncedNotes.set(op.key, { id: r.note.id, revision: r.note.revision ?? 1 });
+			}
 			sent++;
 		} catch (e) {
 			if (keepForLater(e)) break; // offline / signed out / server down: keep the rest for next time (#181)
-			if (e instanceof ApiError && e.status === 409) {
+			if (e instanceof ApiError && e.status === 409 && op.noteId) {
+				// #843: on a replayed op (reply was lost / app force-stopped mid-flush), verify before creating a copy
+				if (wasAttempted) {
+					try {
+						const latest = await get<{ note?: NoteDTO }>(`/api/keep/notes/${op.noteId}`);
+						if (latest?.note && sameNoteContent(latest.note, op.payload)) {
+							sent++;
+							write(read().filter((o) => o.key !== op.key));
+							continue;
+						}
+					} catch {
+						/* fall through to conflict copy */
+					}
+				}
 				const p = op.payload as { title?: string };
 				// #629: cap base title at 285 chars so appending " (offline copy)" never exceeds the 300-char schema limit
 				const base = (p.title ?? '').slice(0, 285).trimEnd();
 				const copyTitle = `${base} (offline copy)`.trim();
+				const copyIdem = op.opId ? { 'x-idempotency-key': `${op.opId}:copy` } : undefined;
 				try {
-					await post('/api/keep/notes', { ...op.payload, title: copyTitle });
+					await post('/api/keep/notes', { ...op.payload, title: copyTitle }, copyIdem);
 					copies++;
 				} catch (copyErr) {
 					// #629: do not drop the op or claim a copy was saved if the copy POST failed transiently
@@ -149,6 +355,7 @@ async function flushOnce(): Promise<{ sent: number; copies: number; copyFailed: 
 					// #629: keep refused text locally (not auto-retried) so the user can open, copy/edit, or delete it on /keep
 					const failedOp: Op = {
 						key: `failed_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+						opId: newOpId(),
 						noteId: null,
 						editedAt: op.editedAt,
 						failed: true,
@@ -157,8 +364,8 @@ async function flushOnce(): Promise<{ sent: number; copies: number; copyFailed: 
 					write([...read().filter((o) => o.key !== op.key), failedOp]);
 					continue;
 				}
-			} else if (op.noteId === null) {
-				// #629: a refused new note stays on the device as failed (not auto-retried) instead of being dropped
+			} else {
+				// #664 / #629: any refused Keep op (new note OR existing note 404/403/400) stays on the device marked failed
 				copyFailed++;
 				write(read().map((o) => (o.key === op.key ? { ...o, failed: true } : o)));
 				continue;
@@ -167,9 +374,10 @@ async function flushOnce(): Promise<{ sent: number; copies: number; copyFailed: 
 		write(read().filter((o) => o.key !== op.key));
 	}
 	for (const op of readActions()) {
+		const idem = op.opId ? { 'x-idempotency-key': op.opId } : undefined;
 		try {
-			if (op.method === 'PATCH') await patch(op.path, { ...op.payload, editedAt: op.editedAt });
-			else await post(op.path, op.payload);
+			if (op.method === 'PATCH') await patch(op.path, { ...op.payload, editedAt: op.editedAt }, idem);
+			else await post(op.path, op.payload, idem);
 			planner++;
 		} catch (e) {
 			if (keepForLater(e)) break;
@@ -196,6 +404,9 @@ export function startQueueRetry(retry: () => void, everyMs = 30_000): () => void
 export const wipe = () => {
 	write([]);
 	writeActions([]);
+	syncedNotes.clear();
+	const native = offlineStore();
+	if (native) void native.clear().catch(() => {});
 	try {
 		localStorage.removeItem('lt-search-recent');
 		sessionStorage.removeItem('lt_add_plan_draft');
@@ -216,12 +427,16 @@ export const markSignOut = () => {
 		/* private mode */
 	}
 };
-export const settleSignOut = (signedIn: boolean) => {
+export const settleSignOut = (signedIn: boolean): boolean => {
 	try {
-		if (localStorage.getItem(OUT_KEY) === null) return;
+		if (localStorage.getItem(OUT_KEY) === null) return false;
 		localStorage.removeItem(OUT_KEY);
 	} catch {
-		return;
+		return false;
 	}
-	if (!signedIn) wipe();
+	if (!signedIn) {
+		wipe();
+		return true;
+	}
+	return false;
 };

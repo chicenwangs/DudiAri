@@ -3,8 +3,17 @@
 Caveman doc. Was P1-NOTES.md (renamed in v2 P1). Wins over REQUIREMENTS + TECHNICAL where they differ. History is in git log.
 Newest first. Latest release = v4.1.0 (2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
 
-## 4.1.1 (not released)
+## v4.1.1 (in progress, safety fixes, no migration)
 
+- **Offline queue & reliability (#664, #671, #739, #758, #773, #803, #818, #843, plus #242, #277, #308/#577, #630):**
+  - Every queued Keep note op and planner action op carries a stable `opId` (sent in `X-Idempotency-Key`, deduplicated server-side by an in-memory per-user TTL cache in `lib/server/idempotency.ts`, plus verify-before-copy on Keep 409 replays) and optional `meta` for future fields — lost replies never create duplicate notes, blocks, or false `(offline copy)` notes.
+  - Queue writes mirror synchronously to Android `OfflineStorePlugin` (`SharedPreferences.commit()`, cleared on sign-out) and IndexedDB (`durability: 'strict'`), and `hydrateOfflineQueue()` restores any queue entries missing from `localStorage` on startup before flushing.
+  - Refused 4xx Keep edits (including 404 trashed elsewhere and 403 revoked access) stay on the device marked `Couldn't sync` with an error toast, never flip the open editor to `Saved`, and offer `Save as new note`.
+  - Keep list and editor overlay queued edits onto existing notes (including shared notes) after an offline reload so pending edits stay visible and further edits build on them; when a queued note syncs while open, the editor adopts its server id and revision (so Delete trashes it and concurrent typing never hits a stale-revision 409).
+  - Stale Keep revisions always return 409 even when `editedAt` is newer, so an old tab's queued edit keeps both copies instead of overwriting a newer note.
+  - `pendingPatch` and `enqueueAction` normalize `%40` vs `@` in paths so offline repeating-occurrence ticks survive reloads and stack cleanly; dragging/resizing/editing planner blocks offline queues and stays visible across reloads.
+  - Service worker notifies pages when serving cached data (`lt:sw-offline`) and `+layout.svelte` probes `/healthz` so an unreachable server shows the offline badge even when `navigator.onLine` is true; `/export` endpoints and `Content-Disposition: attachment` downloads are never cached or served stale.
+  - Settings › Users, Devices, and Trash forms use `formEnhance()` so offline submits show an error toast instead of replacing the app.
 - **Page saves (#665, #743, #744, #777):** title, text, icon and cover of an open page go through one save line (`lib/client/page-saves.ts`): one PATCH at a time, each with the revision the last one returned. A 409 after a lost reply is checked against the server and continued when it was our own write (the whole page must match). Every visit of a page in one tab shares its queue, so leaving and coming back during a save is safe. The line belongs to the page it was made for, so a cover upload that ends after you left still lands on its own page.
 - Title and text have their own state; the bar shows the worse one. Trash and Archive save both first (and wait for an icon or cover on its way) and ask when that fails. "Leave and discard" drops both.
 - `PATCH /api/pages/:id` needs `revision` (400 `revision_required` without it). A tab still running 4.1.0 gets that message when it sets an icon or cover, until it is reloaded.
