@@ -42,11 +42,31 @@ Checks before a release: `npm run lint && npm run check && npm run test:unit && 
 ## Release (how an image gets made)
 
 1. Main is green in GitHub Actions (`ci.yml`: lint, svelte-check, unit, desktop e2e, phone e2e, Docker build, Android unsigned release build).
-2. Bump `app/package.json` `version`, commit "release: vX.Y.Z" with notes in the message.
+2. Release PR: `version` in `app/package.json` and the two app entries at the top of `app/package-lock.json`, `docs/releases/vX.Y.Z.md` (first line `# vX.Y.Z: ` plus two to five words), version mentions in `README.md`, `AGENTS.md`, `CLAUDE.md`. Check: `node .github/release-notes.mjs vX.Y.Z /tmp/title.txt /tmp/notes.md`.
 3. `git tag vX.Y.Z && git push origin vX.Y.Z`.
-4. `release.yml`: runs CI again → builds `app/Dockerfile` → pushes `ghcr.io/chicenwangs/lifetracker:X.Y.Z`, `:X.Y`, `:sha-<short>` → creates the GitHub Release (auto notes + `SERVICE-HANDOFF.md` + flat `deploy-vX.Y.Z.tar.gz` of `deploy/`). Only plain `vX.Y.Z` tags publish; `v1.1.0-rc1` does nothing.
-5. First release only: GitHub → Packages → `lifetracker` → keep it **private**; link it to the repo.
-6. Hand the version number to the deploy side. They change `APP_VERSION` and pull.
+4. `release.yml`: runs CI again → builds `app/Dockerfile` → pushes `ghcr.io/chicenwangs/lifetracker:X.Y.Z`, `:X.Y`, `:sha-<short>` → creates the GitHub Release (notes from `docs/releases/vX.Y.Z.md` + `SERVICE-HANDOFF.md` + flat `deploy-vX.Y.Z.tar.gz` of `deploy/`). Only plain `vX.Y.Z` tags publish; `v1.1.0-rc1` does nothing.
+5. First release only: GitHub → Packages → `lifetracker` → keep it **public** (the updater pulls without a login); link it to the repo.
+6. The server installs it by itself (next part). The tag **is** the deploy.
+
+### What the updater needs
+
+A published release deploys itself to production, majors included, usually within 5 minutes (`docs/SERVICE-HANDOFF.md` §5). Breaking one of these stops updates or rolls the release back. Must one change, or does a release need a step by hand on the server? Tell the owner **before** the tag.
+
+| Item | Must stay |
+|---|---|
+| Release | marked "Latest", tag `vX.Y.Z`, no draft, no pre-release |
+| Asset | `deploy-vX.Y.Z.tar.gz` |
+| Bundle | flat; has `compose.yaml`, `backup.sh`, `restore.sh`; plain files and folders, no symlinks |
+| Never in the bundle | `.env`, `tunnel.env`, `data/`, anything named `bundle-*` |
+| Image | `ghcr.io/chicenwangs/lifetracker:X.Y.Z`, public, pushed before the release is created. Do not rename it |
+| Compose | services `app` and `cloudflared`, profile `tunnel`, app on port 3000 |
+| `/healthz` | no login; contains `"version":"X.Y.Z"` without spaces |
+| `backup.sh` | writes `data/backups/app-*.db.gz`, exits non-zero on failure |
+| `restore.sh` | takes that file as its argument |
+| New `.env` keys | optional with a safe default: the updater adds no keys |
+| Migrations | forward only; done and `/healthz` fine within 5 minutes |
+
+The `apk` job runs after the release is published, so the server can update before the APK is there. After a tag, check that `life-tracker-X.Y.Z.apk` is on the release.
 
 SemVer: fix = PATCH, feature = MINOR, breaking/ops change = MAJOR. Say "migration" in the notes when a release adds `drizzle/*.sql` (rollback then needs the pre-upgrade backup).
 

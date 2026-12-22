@@ -2,14 +2,13 @@
 // dependency; no new package. One root page (file name) is always created under `Put under`, every `#` heading is
 // one child page of that root (siblings only), `##`/`###` become headings inside the child, and text before the
 // first `#` is the root's body. `[[Title]]` links resolve after every page exists; unsafe links become text.
-import { lexer, type Token, type Tokens } from 'marked';
+import { Lexer, lexer, type Token, type Tokens } from 'marked';
 import { txImmediate } from './db';
 import { bad } from './http';
 import * as pages from './repo/pages';
+import { cutTitle as cut, docBytes, SAFE_HREF } from '$lib/page-rules';
 
 export const MAX_BYTES = 1_000_000;
-const MAX_TITLE = 300;
-const SAFE_HREF = /^(https?:\/\/|mailto:|\/api\/attachments\/att_[0-9a-z]+$)/i;
 const TONES: Record<string, string> = {
 	note: 'grey',
 	tip: 'blue',
@@ -40,7 +39,6 @@ export type Preview = {
 	links: { connect: number; text: number };
 };
 
-const cut = (s: string) => Array.from(s).slice(0, MAX_TITLE).join('');
 const textNode = (text: string, marks: Mark[] = []): Node => ({
 	type: 'text',
 	text,
@@ -189,7 +187,8 @@ function itemBlocks(it: Tokens.ListItem): Node[] {
 			out.push(n.length ? { type: 'paragraph', content: n } : { type: 'paragraph' });
 		} else out.push(...blocks([t]));
 	}
-	return out.length ? out : [{ type: 'paragraph' }];
+	// the editor wants a list item to start with a paragraph
+	return out[0]?.type === 'paragraph' ? out : [{ type: 'paragraph' }, ...out];
 }
 
 function tableNode(t: Tokens.Table): Node {
@@ -228,7 +227,8 @@ function quoteNode(t: Tokens.Blockquote): Node {
 			};
 		}
 	}
-	return { type: 'blockquote', content: blocks(t.tokens) };
+	const content = blocks(t.tokens);
+	return { type: 'blockquote', content: content.length ? content : [{ type: 'paragraph' }] };
 }
 
 /** a `<details>` open token: its summary and the raw text up to the matching `</details>` (marked may put the
@@ -247,13 +247,11 @@ function detailsParts(html: string): {
 	const summaryRaw = s ? (s[1] ?? '') : '';
 	const rest = s ? after.slice((s.index ?? 0) + s[0].length) : after;
 	const close = rest.match(/<\/details\s*>/i);
-	const summaryTokens = summaryRaw ? (lexer(summaryRaw) as Token[]) : [];
-	const summary = summaryTokens.flatMap((t) =>
-		t.type === 'paragraph' ? inline((t as Tokens.Paragraph).tokens) : [],
-	);
+	// one line of inline text: "1. Install" or "# 1 rule" is a title, not a list or a heading
+	const summary = inline(new Lexer().inlineTokens(summaryRaw.trim()));
 	return {
 		open: /\bopen\b/i.test(m[1] ?? ''),
-		summary: summary.length ? summary : [textNode('')],
+		summary,
 		inner: close ? rest.slice(0, close.index ?? 0) : rest,
 		tail: close ? rest.slice((close.index ?? 0) + close[0].length) : '',
 		closed: !!close,
@@ -289,10 +287,11 @@ function blocks(tokens: Token[]): Node[] {
 				break;
 			case 'code': {
 				const c = t as Tokens.Code;
+				const code = c.text.replace(/\n$/, '');
 				out.push({
 					type: 'codeBlock',
 					...(c.lang ? { attrs: { language: c.lang } } : {}),
-					content: c.text ? [textNode(c.text.replace(/\n$/, ''))] : [],
+					content: code ? [textNode(code)] : [],
 				});
 				break;
 			}
@@ -325,7 +324,10 @@ function blocks(tokens: Token[]): Node[] {
 					out.push({
 						type: 'toggle',
 						attrs: { open: parts.open },
-						content: [{ type: 'paragraph', content: parts.summary }, ...blocks(body)],
+						content: [
+							parts.summary.length ? { type: 'paragraph', content: parts.summary } : { type: 'paragraph' },
+							...blocks(body),
+						],
 					});
 					// content after </details> in the same HTML token (marked keeps the block together until a blank line)
 					if (tail.trim()) out.push(...blocks(lexer(tail) as Token[]));
@@ -444,7 +446,7 @@ function checkPage(p: ImportPage): void {
 			'too_many_blocks',
 		);
 	const doc = stored(p.doc);
-	if (JSON.stringify(doc).length > pages.MAX_DOC_BYTES)
+	if (docBytes(doc) > pages.MAX_DOC_BYTES)
 		bad(
 			`The page "${p.title || 'Imported page'}" is too big to import (over 1 MB). Split the Markdown file.`,
 			'too_large',
