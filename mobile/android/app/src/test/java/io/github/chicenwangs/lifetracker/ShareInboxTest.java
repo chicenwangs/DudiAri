@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config;
 
 /** #732 #734: shares wait on the device until the site has saved them. */
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 34)
+@Config(sdk = 35)
 public class ShareInboxTest {
     final Context c = ApplicationProvider.getApplicationContext();
 
