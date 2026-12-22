@@ -29,6 +29,10 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(OfflineStorePlugin.class);
         registerPlugin(Speech.class);
         registerPlugin(ShareInboxPlugin.class);
+        // a recreated activity (or one reopened from Recents) still holds the old share: it was taken already.
+        // Before super: BridgeActivity.load() passes getIntent() to onNewIntent from inside super.onCreate.
+        if (state != null || (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0)
+            getIntent().setAction(Intent.ACTION_MAIN);
         super.onCreate(state);
         String themeCookie = CookieManager.getInstance().getCookie(Native.base(this));
         boolean dark = themeCookie != null && themeCookie.contains("lt_theme=light") ? false
@@ -76,9 +80,6 @@ public class MainActivity extends BridgeActivity {
             requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
         Reminders.channel(this);
         SyncWorker.schedule(this);
-        // a recreated activity (or one reopened from Recents) still holds the old share: it was taken already
-        if (state != null || (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0)
-            getIntent().setAction(Intent.ACTION_MAIN);
         openPath(getIntent());
     }
 
