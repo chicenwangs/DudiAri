@@ -10,6 +10,7 @@
 	import { onMount } from 'svelte';
 	import { apiFetch, del, patch, post } from '$lib/client/api';
 	import { queuedNotes, type Op } from '$lib/client/offline';
+	import { shareSeed, takeShare } from '$lib/client/share';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
 	import KeepNote from '$lib/components/KeepNote.svelte';
@@ -108,13 +109,22 @@
 
 	// ---------- open note ----------
 	let open = $state<DisplayNote | 'new' | null>(null);
-	let seed = $state<{ title: string; body: string } | undefined>(undefined);
+	type Seed = { title: string; body: string; cut?: boolean; id?: string; done?: () => void };
+	let seed = $state<Seed | undefined>(undefined);
+	let fresh = $state(0); // a second share replaces an open new note: its own editor (#732)
 	// an open note = one history entry: Back / edge swipe closes it and stays on Keep (owner 2026-11-14)
 	let pushed = false;
-	function show(n: DisplayNote | 'new', initial?: { title: string; body: string }) {
+	function show(n: DisplayNote | 'new', initial?: Seed) {
 		seed = initial;
+		if (n === 'new') fresh++;
+		if (initial?.cut)
+			showToast('Shared text was too long for one note: only the first 20,000 characters are here', {
+				kind: 'error',
+			});
 		open = n;
-		if (!pushed) pushState('', { keepNote: n === 'new' ? 'new' : n.id });
+		// after a reload we can already be on a note's entry: a second one would make Back do nothing
+		if (!pushed && !history.state?.['sveltekit:states']?.keepNote)
+			pushState('', { keepNote: n === 'new' ? 'new' : n.id });
 		pushed = true;
 	}
 	function hide() {
@@ -129,33 +139,25 @@
 			pushed = false;
 		}
 	}
-	function parseShared(u: URL): { title: string; body: string } | undefined {
-		const rawTitle = u.searchParams.get('title');
-		const rawText = u.searchParams.get('text');
-		const rawUrl = u.searchParams.get('url');
-		if (!u.searchParams.has('share') && rawTitle === null && rawText === null && rawUrl === null)
-			return undefined;
-		const t = (rawTitle ?? '').trim();
-		let txt = (rawText ?? '').trim();
-		const link = (rawUrl ?? '').trim();
-		if (link && !txt.includes(link)) txt = txt ? `${txt}\n${link}` : link;
-		if (t) {
-			if (txt.startsWith(t))
-				txt = txt
-					.slice(t.length)
-					.replace(/^\r?\n/, '')
-					.trim();
-			return { title: t.slice(0, 200), body: txt };
-		}
-		const lines = txt.split(/\r?\n/);
-		const first = (lines.shift() ?? '').trim();
-		return { title: first.slice(0, 200), body: lines.join('\n').trim() };
+	function parseShared(u: URL): Seed | undefined {
+		const [title, text, url] = ['title', 'text', 'url'].map((k) => u.searchParams.get(k));
+		if (!u.searchParams.has('share') && title === null && text === null && url === null) return undefined;
+		return shareSeed(title ?? '', text ?? '', url ?? '');
+	}
+	// what the Android app holds (#732 #734): one note at a time, the next one when this one closes
+	async function openShare() {
+		if (location.pathname !== '/keep') return;
+		const s = await takeShare();
+		if (!s) return;
+		show('new', s);
+		if (!s.title && !s.body) s.done();
 	}
 	// Back closes it. popstate, not page.state: saving refreshes the page data, which drops page.state
 	onMount(() => {
 		const pop = () => {
 			// back onto the note's own entry or a layer above it = a sheet on top of it closed (#107): the note stays
 			const st = history.state?.['sveltekit:states'];
+			if (!st?.keepNote && !st?.layer) setTimeout(() => !open && void openShare()); // the next one waiting
 			if (pushed && !open && st?.keepNote) {
 				pushed = false;
 				history.back();
@@ -171,7 +173,9 @@
 		syncQueued();
 		addEventListener('popstate', pop);
 		addEventListener('lt:queue', syncQueued);
+		addEventListener('lt:share', openShare);
 		return () => {
+			removeEventListener('lt:share', openShare);
 			removeEventListener('popstate', pop);
 			removeEventListener('lt:queue', syncQueued);
 		};
@@ -181,7 +185,7 @@
 		const isNew = page.url.searchParams.has('new');
 		const shared = parseShared(page.url);
 		const n = id ? notes.find((x) => x.id === id) : undefined;
-		if (!n && !isNew && !shared) return;
+		if (!n && !isNew && !shared) return void setTimeout(() => !open && void openShare());
 		const u = new URL(page.url);
 		for (const k of ['note', 'new', 'share', 'title', 'text', 'url']) u.searchParams.delete(k);
 		setTimeout(() => {
@@ -605,7 +609,7 @@
 </main>
 
 {#if open}
-	{#key open === 'new' ? 'new' : open.id}
+	{#key open === 'new' ? `new ${fresh}` : open.id}
 		<KeepNote
 			note={open === 'new' ? null : open}
 			seed={open === 'new' ? seed : undefined}
