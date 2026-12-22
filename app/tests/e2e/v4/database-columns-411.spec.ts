@@ -1546,3 +1546,143 @@ test('#725 the choices box shows the saved choices after a save that changes not
 	await expect(page.locator('.toast')).toHaveText(/Saved/);
 	await expect(choices).toHaveValue('Work, Home');
 });
+
+/** 101 rows and one multi-select column with choice A: the last row is behind "Load more" */
+async function longTable(page: Page) {
+	const db = await makeDb(page, 'LoadMore');
+	const titleId = db.props[0]!.id;
+	const a = { id: 'a', label: 'A', color: 'work' };
+	const tagsId = await addProp(page, db.id, 'Tags', 'multi_select', { options: [a] });
+	for (let i = 1; i <= 100; i++) await addRecord(page, db.id, { [titleId]: `Row${i}` });
+	const last = await addRecord(page, db.id, { [titleId]: 'Row101' });
+	const addChoice = async () => {
+		const r = await api(page, 'PATCH', `/api/database-properties/${tagsId}`, {
+			config: { options: [a, { id: 'n', label: 'New', color: 'hobby' }] },
+		});
+		expect(r.s, JSON.stringify(r.j)).toBe(200);
+	};
+	const stored = async () =>
+		(
+			(await api(page, 'GET', `/api/database-records/${last}`)).j as {
+				row: { values: Record<string, unknown> };
+			}
+		).row.values[tagsId];
+	return { db, tagsId, last, addChoice, stored };
+}
+
+test('#726 a choice added elsewhere survives a tick on a row brought in by Load more', async ({ page }) => {
+	const { db, tagsId, last, addChoice, stored } = await longTable(page);
+	await page.goto(`/pages/${db.pageId}`);
+	await expect(page.getByRole('button', { name: 'Load 1 more' })).toBeVisible();
+	// another tab adds the choice and ticks it on the row this tab has not loaded
+	await addChoice();
+	const r = await api(page, 'PATCH', `/api/database-records/${last}`, { values: { [tagsId]: ['n'] } });
+	expect(r.s, JSON.stringify(r.j)).toBe(200);
+	await page.getByRole('button', { name: 'Load 1 more' }).click();
+	const summary = page.getByLabel('Tags of Row101');
+	await summary.click();
+	await summary.locator('..').getByRole('checkbox', { name: 'A', exact: true }).check();
+	await expect.poll(stored).toEqual(['n', 'a']);
+});
+
+test.describe('held reply', () => {
+	// the service worker would answer the GET past page.route
+	test.use({ serviceWorkers: 'block' });
+
+	test('#726 a late Load more reply never puts back the older choices', async ({ page }) => {
+		const { db } = await longTable(page);
+		let release = () => {};
+		const held = new Promise<void>((r) => (release = r));
+		let answered = false;
+		await page.route(/\/api\/databases\/.*offset=100/, async (route) => {
+			const response = await route.fetch(); // answered now, with the columns of now
+			answered = true;
+			await held;
+			await route.fulfill({ response });
+		});
+		await page.goto(`/pages/${db.pageId}`);
+		await page.getByRole('button', { name: 'Load 1 more' }).click();
+		await expect.poll(() => answered).toBe(true);
+		// this tab adds a choice while the reply is still on its way
+		await page.getByRole('button', { name: 'Column Tags' }).click();
+		const choices = page.getByLabel('Choices, separated by commas');
+		await choices.fill('A, New');
+		await choices.blur();
+		await expect(page.locator('.toast')).toHaveText(/Saved/);
+		await page.keyboard.press('Escape');
+		const delivered = page.waitForResponse((r) => r.url().includes('offset=100'));
+		release();
+		await delivered;
+		await expect(page.locator('tbody .lt-skel')).toHaveCount(0); // the reply has been handled
+		const summary = page.getByLabel('Tags of Row1', { exact: true });
+		await summary.click();
+		await expect(summary.locator('..').getByRole('checkbox', { name: 'New' })).toBeVisible();
+	});
+});
+
+test.describe('touch tablet', () => {
+	test.use({ viewport: { width: 1280, height: 800 }, hasTouch: true });
+	// the on-screen keyboard shrinks the layout (interactive-widget=resizes-content)
+	const keyboardUp = { width: 1280, height: 420 };
+
+	async function notesDb(page: Page) {
+		const db = await makeDb(page, 'Tablet');
+		await addProp(page, db.id, 'Notes', 'text');
+		await page.goto(`/pages/${db.pageId}`);
+		return db;
+	}
+
+	test('#541 the keyboard does not turn the open column menu into a sheet; the next one follows the screen', async ({
+		page,
+	}) => {
+		await notesDb(page);
+		await page.getByRole('button', { name: 'Column Notes' }).tap();
+		const menu = page.getByRole('group', { name: 'Notes column settings' });
+		const name = menu.getByLabel('Name');
+		await name.tap();
+		await name.press('End');
+		await page.setViewportSize(keyboardUp);
+		await expect(menu).toBeVisible();
+		await expect(name).toBeFocused();
+		await expect(name).toBeInViewport();
+		await page.keyboard.type(' more');
+		await page.keyboard.press('Escape');
+		await expect(menu).toHaveCount(0);
+		await expect(page.getByRole('button', { name: 'Column Notes more' })).toBeVisible();
+		// still short: a menu opened now is the sheet
+		await page.getByRole('button', { name: 'Column Notes more' }).tap();
+		await expect(page.getByRole('dialog', { name: 'Notes more column settings' })).toBeVisible();
+	});
+
+	test('#541 an open column sheet stays when the screen grows, and keeps the typed name', async ({
+		page,
+	}) => {
+		await notesDb(page);
+		await page.setViewportSize(keyboardUp);
+		await page.getByRole('button', { name: 'Column Notes' }).tap();
+		const sheet = page.getByRole('dialog', { name: 'Notes column settings' });
+		const name = sheet.getByLabel('Name');
+		await name.fill('Notes more');
+		await page.setViewportSize({ width: 1280, height: 800 });
+		await expect(sheet).toBeVisible();
+		await expect(name).toBeFocused();
+		await expect(name).toHaveValue('Notes more');
+		await page.keyboard.press('Escape');
+		await expect(sheet).toHaveCount(0);
+		await expect(page.getByRole('button', { name: 'Column Notes more' })).toBeVisible();
+		// tall again: a menu opened now is the popup
+		await page.getByRole('button', { name: 'Column Notes more' }).tap();
+		await expect(page.getByRole('group', { name: 'Notes more column settings' })).toBeVisible();
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+	});
+
+	test('#541 the keyboard leaves an open toolbar panel and its typed text alone', async ({ page }) => {
+		await notesDb(page);
+		await page.getByRole('button', { name: '+ Column' }).tap();
+		const name = page.getByLabel('Property name');
+		await name.fill('Due');
+		await page.setViewportSize(keyboardUp);
+		await expect(name).toBeFocused();
+		await expect(name).toHaveValue('Due');
+	});
+});
