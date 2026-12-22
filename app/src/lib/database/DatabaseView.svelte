@@ -170,8 +170,9 @@
 			return false;
 		}
 	}
-	/** D-19: the server answers 409 with what would be lost; ask, then send again with confirm */
-	async function confirmed(send: (confirm: boolean) => Promise<unknown>): Promise<boolean> {
+	/** D-19: the server answers 409 with what would be lost; ask, then send again with confirm.
+	 *  true = saved, false = failed, null = the user said no */
+	async function confirmed(send: (confirm: boolean) => Promise<unknown>): Promise<boolean | null> {
 		try {
 			await send(false);
 		} catch (e) {
@@ -180,7 +181,7 @@
 			const ask = rename
 				? askConfirm(e.message, { ok: 'Rename' })
 				: askConfirm(`${e.message}\n\nGo ahead?`, { ok: 'Go ahead', danger: true });
-			if (!(await ask)) return false;
+			if (!(await ask)) return null;
 			try {
 				await send(true);
 			} catch (x) {
@@ -394,8 +395,12 @@
 		if (name.trim() && name.trim() !== p.name)
 			void run(() => patch(`/api/database-properties/${p.id}`, { name }));
 	}
-	const retype = (p: DbProp, type: PropType) =>
-		confirmed((confirm) => patch(`/api/database-properties/${p.id}`, { type, confirm }));
+	async function retype(p: DbProp, box: HTMLSelectElement) {
+		const type = box.value as PropType;
+		// not saved: the box must not go on showing a type the column does not have
+		if (!(await confirmed((confirm) => patch(`/api/database-properties/${p.id}`, { type, confirm }))))
+			box.value = p.type;
+	}
 	function setOptions(p: DbProp, text: string, input?: HTMLInputElement) {
 		const options = reconcileOptions(p.config.options ?? [], text, () => uid().slice(0, 8));
 		optDraft[p.id] = undefined;
@@ -403,7 +408,8 @@
 			patch(`/api/database-properties/${p.id}`, { config: { options }, confirm }),
 		).then((ok) => {
 			if (ok) showToast('Saved');
-			else if (input && document.contains(input))
+			// only a "no" puts the saved choices back: after a failed save the typed text stays
+			else if (ok === null && input && document.contains(input))
 				input.value = uniqueOptions(p.config.options)
 					.map((o) => o.label)
 					.join(', ');
@@ -439,6 +445,12 @@
 		top = Math.max(8, top);
 		const left = Math.max(8, Math.min(r.left, vw - mw - 8));
 		menuPos = { left, top, maxHeight };
+	}
+	// content that grows (Text -> Select adds Choices) places the menu again; placing changes no size, so no loop
+	function replaceOnResize(node: HTMLElement) {
+		const ro = new ResizeObserver(() => placeMenu());
+		ro.observe(node);
+		return { destroy: () => ro.disconnect() };
 	}
 	async function openColMenu(id: string, anchor: HTMLElement | null) {
 		if (openProp === id) {
@@ -601,7 +613,7 @@
 	{#if p.type !== 'title'}
 		<label
 			>Type
-			<select value={p.type} onchange={(e) => retype(p, e.currentTarget.value as PropType)}>
+			<select value={p.type} onchange={(e) => retype(p, e.currentTarget)}>
 				{#each PROP_TYPES.filter((t) => t !== 'title') as t (t)}
 					<option value={t}>{TYPE_LABEL[t]}</option>
 				{/each}
@@ -1268,7 +1280,7 @@
 				{#if narrow}
 					<BottomSheet label="{op.name} column settings" onclose={() => closePropMenu()}>
 						<div class="pmenu sheet-inner">
-							{@render propSettings(op)}
+							{#key openProp}{@render propSettings(op)}{/key}
 						</div>
 					</BottomSheet>
 				{:else}
@@ -1278,11 +1290,13 @@
 						aria-label="{op.name} column settings"
 						bind:this={menuEl}
 						use:backCloses={() => closePropMenu(true)}
+						use:replaceOnResize
 						style:left="{menuPos.left}px"
 						style:top="{menuPos.top}px"
 						style:max-height="{menuPos.maxHeight}px"
 					>
-						{@render propSettings(op)}
+						<!-- own inputs per column: a late answer for one never writes into another's box -->
+						{#key openProp}{@render propSettings(op)}{/key}
 					</div>
 				{/if}
 			{/if}
