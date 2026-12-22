@@ -40,9 +40,10 @@ const newOpId = () => `op_${uid().replaceAll('-', '').slice(0, 20)}`;
 const notify = () => {
 	if (typeof window !== 'undefined') window.dispatchEvent(new Event('lt:queue'));
 };
-type Owned = { key?: string; user?: string; editedAt?: string };
+type Owned = { key?: string; user?: string; editedAt?: string; opId?: string };
 const isMine = (o: Owned) => o.user === undefined || o.user === (getTabUser() ?? undefined);
-const sameEntry = (a: Owned, b: Owned) => a.key === b.key && (!a.user || !b.user || a.user === b.user);
+const sameEntry = (a: Owned, b: Owned) =>
+	(!!a.opId && a.opId === b.opId) || (a.key === b.key && (!a.user || !b.user || a.user === b.user));
 const normPath = (p: string): string => {
 	try {
 		return decodeURIComponent(p);
@@ -503,9 +504,43 @@ let closed = false;
 /** this tab's account signed out in another tab: store nothing more */
 export const closeQueue = (on = true) => void (closed = on);
 
-/** 4.1.0 entries carry no account: a page load gives them to who is signed in on it, else holds them for good */
+/** owner of 4.1.0 entries whose first page load was signed out: an account gets them only by saying they are its own */
+const HELD = '?';
+const saidNo = () => `lt_held_no:${getTabUser()}`;
+/** how many held entries to ask this account about */
+export function heldToAsk(): number {
+	try {
+		if (!getTabUser() || closed || localStorage.getItem(saidNo())) return 0;
+	} catch {
+		return 0;
+	}
+	return [...read(), ...readActions()].filter((o) => o.user === HELD).length;
+}
+export function declineHeld(): void {
+	try {
+		localStorage.setItem(saidNo(), '1');
+	} catch {
+		/* private mode */
+	}
+}
+export function takeHeld(): void {
+	const user = getTabUser();
+	if (!user || closed) return;
+	// after this account's own entries, and never merged into one: the newer text wins, the older is kept beside it
+	const take = <T extends { key: string; user?: string }>(q: T[]) => {
+		const own = new Set(q.filter((o) => o.user === user).map((o) => o.key));
+		const held = q
+			.filter((o) => o.user === HELD)
+			.map((o) => ({ ...o, user, key: own.has(o.key) ? `${o.key}~held` : o.key }));
+		return [...q.filter((o) => o.user !== HELD), ...held];
+	};
+	write(take(read()));
+	writeActions(take(readActions()));
+}
+
+/** 4.1.0 entries carry no account: a page load gives them to who is signed in on it, else holds them */
 export function claimQueue(): void {
-	const user = getTabUser() ?? '?';
+	const user = getTabUser() ?? HELD;
 	const claim = <T extends { user?: string }>(q: T[]) => q.map((o) => ({ ...o, user: o.user ?? user }));
 	if (read().some((o) => !o.user)) write(claim(read()));
 	if (readActions().some((o) => !o.user)) writeActions(claim(readActions()));
@@ -514,7 +549,7 @@ export function claimQueue(): void {
 			if (sessionStorage.getItem(k) && !sessionStorage.getItem(`${k}_by`))
 				sessionStorage.setItem(`${k}_by`, user);
 		// recent searches show titles: not across accounts
-		if (user === '?') return;
+		if (user === HELD) return;
 		if ((localStorage.getItem('lt_last_user') ?? user) !== user) localStorage.removeItem('lt-search-recent');
 		localStorage.setItem('lt_last_user', user);
 	} catch {

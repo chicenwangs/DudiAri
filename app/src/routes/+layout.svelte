@@ -28,6 +28,9 @@
 	import {
 		claimQueue,
 		closeQueue,
+		declineHeld,
+		heldToAsk,
+		takeHeld,
 		SIGNED_OUT_KEY,
 		flushQueue,
 		hydrateOfflineQueue,
@@ -37,6 +40,7 @@
 		startQueueRetry,
 	} from '$lib/client/offline';
 	import { showToast } from '$lib/client/toast.svelte';
+	import { askConfirm, dialog } from '$lib/client/dialog.svelte';
 	import { dropPush, resyncPush } from '$lib/client/push';
 	import { shareInbox, signOutNative } from '$lib/client/native';
 	import { hasShare } from '$lib/client/share';
@@ -101,8 +105,29 @@
 				? `Waiting to sync (${waiting})`
 				: '',
 	);
+	/** work saved before the update by nobody we know: ask once per account, never showing it */
+	async function askHeld() {
+		if (!data.user || !navigator.onLine || serverDown || tourOn || dialog.current) return;
+		if (/^\/(login|setup|signup)/.test(location.pathname)) return;
+		// not over another dialog, and not while typing: Enter would answer
+		if (document.querySelector('[aria-modal="true"]')) return;
+		if (document.activeElement?.matches('input, textarea, [contenteditable="true"]')) return;
+		const n = heldToAsk();
+		if (!n) return;
+		const [what, them] = n === 1 ? ['change', 'it'] : ['changes', 'them'];
+		const yes = await askConfirm(
+			`${n} ${what} made on this device before the update ${n === 1 ? 'is' : 'are'} waiting. Did you make ${them}?`,
+			{ ok: `Yes, send ${them}`, cancel: 'No' },
+		);
+		if (yes) {
+			takeHeld();
+			void back();
+		} else if (!dialog.current) declineHeld(); // replaced by another question = not answered
+	}
+	afterNavigate(() => void setTimeout(askHeld));
 	async function back() {
 		online = true;
+		void askHeld();
 		waiting = queued();
 		if (!data.user || !waiting) return;
 		const r = await flushQueue();
@@ -273,6 +298,7 @@
 		tourOn = false;
 		await patch('/api/me/prefs', { tourState: state }).catch(() => {});
 		await invalidateAll();
+		void askHeld();
 	}
 </script>
 

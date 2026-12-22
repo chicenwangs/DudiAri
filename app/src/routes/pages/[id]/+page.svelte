@@ -147,13 +147,18 @@
 		return () => void onSignedOut.delete(keep);
 	});
 	let offered: PageEditor | undefined;
+	/** the page whose draft is newer than the copy on screen: it is not dropped before it could be shown */
+	let waitingFor = '';
+	const dropShown = (id: string) => void (id !== waitingFor && dropPageDraft(id));
 	$effect(() => {
 		const into = editor;
 		if (!into || into === offered) return;
 		offered = into;
 		untrack(() => {
 			const d = pageDraft(pg.id);
-			if (!d || !canEdit) return;
+			waitingFor = d && d.revision > pg.revision ? pg.id : '';
+			// newer than this (offline) copy: putting it back here would save over text that is not on screen
+			if (!d || !canEdit || waitingFor) return;
 			const has = (d.title ?? pg.title) === pg.title && (!d.doc || JSON.stringify(d.doc) === JSON.stringify(pg.doc)); // prettier-ignore
 			if (has) return dropPageDraft(pg.id);
 			// same revision: it goes back as an unsaved edit. Another one: saving meets "changed elsewhere"
@@ -169,7 +174,7 @@
 		if (saveState !== 'saved') return;
 		const id = pg.id;
 		// after the save has let go of the text: until then the editor still calls itself dirty
-		setTimeout(() => pg.id === id && !titleDirty && !editor?.dirty() && dropPageDraft(id));
+		setTimeout(() => pg.id === id && !titleDirty && !editor?.dirty() && dropShown(id));
 	});
 
 	const rec = $derived(data.record);
@@ -327,7 +332,7 @@
 		tt = null;
 		titleDirty = false;
 		editor?.discard();
-		dropPageDraft(pg.id);
+		dropShown(pg.id);
 	}
 	const askWithout = (action: string) =>
 		askConfirm(`Unsaved changes couldn't be saved. ${action} without them?`, {
@@ -711,7 +716,7 @@
 				>{:else if saveState === 'conflict'}Changed elsewhere: copy your text, then <a
 					href="/pages/{pg.id}"
 					data-sveltekit-reload
-					onclick={() => dropPageDraft(pg.id)}>reload</a
+					onclick={() => dropShown(pg.id)}>reload</a
 				>{/if}
 		</span>
 		{#if mine && !pg.archived}
