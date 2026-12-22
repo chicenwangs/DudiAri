@@ -314,6 +314,38 @@ describe('#845 Undo of a move after the old parent went away', () => {
 	});
 });
 
+describe('Undo of a page change out of order, or of many pages', () => {
+	it('never puts two pages inside each other', async () => {
+		const a = page('A');
+		const b = page('B', a);
+		const first = await ok(on('POST /api/pages/[id]/move', b, { parentId: null }));
+		await ok(on('POST /api/pages/[id]/move', a, { parentId: b }));
+		await undone(first.undo);
+		const parents = Object.fromEntries(pages.tree(me).map((p) => [p.id, p.parentId]));
+		expect(parents).toEqual({ [a]: b, [b]: null });
+	});
+
+	it('goes through the journal once, not once per page', async () => {
+		const root = page('Root');
+		for (let i = 0; i < 40; i++) page(`Sub ${i}`, root);
+		await ok(on('POST /api/pages/[id]/archive', root));
+		const back = await ok(on('POST /api/pages/[id]/restore', root));
+		const db = sql();
+		const real = db.prepare.bind(db);
+		let reads = 0;
+		db.prepare = ((q: string) => (
+			/^SELECT[^]*FROM undo_actions/.test(q) && reads++,
+			real(q)
+		)) as typeof db.prepare;
+		try {
+			await undone(back.undo);
+		} finally {
+			db.prepare = real;
+		}
+		expect(reads).toBeLessThan(6);
+	});
+});
+
 describe('shared note: my own save has an Undo entry', () => {
 	const NOTE = 'PATCH /api/keep/notes/[id]';
 	const read = (id: string) => keep.get(me, id);
