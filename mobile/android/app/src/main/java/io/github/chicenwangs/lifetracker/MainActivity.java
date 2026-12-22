@@ -10,6 +10,9 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.webkit.CookieManager;
 import android.webkit.URLUtil;
+import android.webkit.WebBackForwardList;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.widget.Toast;
 
@@ -28,6 +31,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SessionPlugin.class);
         registerPlugin(OfflineStorePlugin.class);
         registerPlugin(Speech.class);
+        registerPlugin(NotifyPlugin.class);
         super.onCreate(state);
         String themeCookie = CookieManager.getInstance().getCookie(Native.base(this));
         boolean dark = themeCookie != null && themeCookie.contains("lt_theme=light") ? false
@@ -39,10 +43,12 @@ public class MainActivity extends BridgeActivity {
         // Back = web history back: closes the top sheet / dialog / menu first, then the page (#91, layers.ts).
         // Enabled only while there is web history, so at the first page the system takes Back and shows the
         // predictive back-to-home preview (enableOnBackInvokedCallback in the manifest).
+        // #585: history.back() from the page, not canGoBack()/goBack(): those can ignore a sheet's pushState entry
+        // on a cold start.
         OnBackPressedCallback back = new OnBackPressedCallback(false) {
             @Override
             public void handleOnBackPressed() {
-                if (w.canGoBack()) w.goBack();
+                w.evaluateJavascript("history.back()", null);
             }
         };
         getOnBackPressedDispatcher().addCallback(this, back);
@@ -50,7 +56,25 @@ public class MainActivity extends BridgeActivity {
             @Override
             public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
                 super.doUpdateVisitedHistory(v, url, reload);
-                back.setEnabled(v.canGoBack()); // pushState (sheets, dialogs) lands here too
+                WebBackForwardList h = v.copyBackForwardList(); // pushState (sheets, dialogs) lands here too
+                int i = h.getCurrentIndex();
+                back.setEnabled(i >= 0 && canBack(i, h.getItemAtIndex(i).getUrl(),
+                        i > 0 ? h.getItemAtIndex(i - 1).getUrl() : null, getBridge().getErrorUrl()));
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+                if (isRetry(req.getUrl().toString(), getBridge().getErrorUrl())) { // #564: "Try again"
+                    v.loadUrl(getBridge().getAppUrl());
+                    return true;
+                }
+                return super.shouldOverrideUrlLoading(v, req);
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView v, WebResourceRequest req, WebResourceResponse res) {
+                // #604: Capacitor shows the offline page for any HTTP error; a 4xx has the server's own page
+                if (showOffline(res.getStatusCode())) super.onReceivedHttpError(v, req, res);
             }
         });
 
@@ -76,6 +100,20 @@ public class MainActivity extends BridgeActivity {
         Reminders.channel(this);
         SyncWorker.schedule(this);
         openPath(getIntent());
+    }
+
+    /** offline.html's button goes to "retry" beside itself */
+    static boolean isRetry(String url, String errorUrl) {
+        return errorUrl != null && url.equals(errorUrl.substring(0, errorUrl.lastIndexOf('/') + 1) + "retry");
+    }
+
+    /** is Back ours? Not at the first page, and never from or to the offline page (the system goes home) */
+    static boolean canBack(int index, String url, String previousUrl, String errorUrl) {
+        return index > 0 && !url.equals(errorUrl) && !previousUrl.equals(errorUrl);
+    }
+
+    static boolean showOffline(int status) {
+        return status >= 500;
     }
 
     @Override

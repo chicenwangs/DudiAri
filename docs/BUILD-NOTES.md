@@ -5,6 +5,13 @@ Newest first. Latest release = v4.1.0 (2026-12-11, QA-loop reliability, offline,
 
 ## v4.1.1 (in progress, safety fixes, no migration)
 
+- **Android app (#564, #585, #604, #623, #741, #742; hardening #738):**
+  - "Try again" on the offline page loads the app's address on every tap. Back never returns to the offline page.
+  - Back uses the page's own history: a sheet closes first, also after a cold start; first page = home screen.
+  - A 4xx shows the server's own page. No connection or 5xx shows the offline page.
+  - Settings › Notifications says when Android blocks notifications, with a button to the system page (needs the new app; an older app claims nothing).
+  - Widgets tick repeating rows. A reminder action the server can never accept (400/403/404/409/410/422) leaves the queue.
+  - A failed sync keeps the alarms. Only a 401 signs the widgets out; queued reminder actions then wait for the next sign-in (the Sign out button still clears them).
 - **Offline queue & reliability (#664, #671, #739, #758, #773, #803, #818, #843, plus #242, #277, #308/#577, #630):**
   - Every queued Keep note op and planner action op carries a stable `opId` (sent in `X-Idempotency-Key`, deduplicated server-side by an in-memory per-user TTL cache in `lib/server/idempotency.ts`, plus verify-before-copy on Keep 409 replays) and optional `meta` for future fields — lost replies never create duplicate notes, blocks, or false `(offline copy)` notes.
   - Queue writes mirror synchronously to Android `OfflineStorePlugin` (`SharedPreferences.commit()`, cleared on sign-out) and IndexedDB (`durability: 'strict'`), and `hydrateOfflineQueue()` restores any queue entries missing from `localStorage` on startup before flushing.

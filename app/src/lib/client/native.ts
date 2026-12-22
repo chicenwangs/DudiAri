@@ -11,6 +11,8 @@ type ThemeBars = {
 	setDark(opts: { dark: boolean }): Promise<void>;
 };
 type Session = { signOut(): Promise<void> };
+/** #623: may Android show reminders (mobile/…/NotifyPlugin.java); older apps don't have it */
+type Notify = { status(): Promise<{ enabled: boolean }>; openSettings(): Promise<void> };
 /** card 13: Android's own speech recognizer, text only (mobile/…/Speech.java) */
 type Speech = { listen(opts: { preferOffline?: boolean }): Promise<{ text: string }> };
 /** #671: synchronous-commit SharedPreferences mirror for the offline queue on Android */
@@ -27,6 +29,7 @@ type Cap = {
 		SystemBars?: SystemBars;
 		ThemeBars?: ThemeBars;
 		Session?: Session;
+		Notify?: Notify;
 		Speech?: Speech;
 		OfflineStore?: OfflineStore;
 	};
@@ -35,6 +38,7 @@ const cap = () => (globalThis as { Capacitor?: Cap }).Capacitor;
 
 export const isApp = () => !!cap()?.isNativePlatform?.();
 export const updater = () => cap()?.Plugins?.Updater;
+export const notify = () => cap()?.Plugins?.Notify;
 export const speech = () => cap()?.Plugins?.Speech;
 export const offlineStore = () => cap()?.Plugins?.OfflineStore;
 /** #201: the Android app drops its alarms, notifications, cached sync and widget data (no-op on the web) */
