@@ -42,14 +42,21 @@ export const PageLink = Node.create<{
 	inline: true,
 	atom: true,
 	selectable: true,
-	addAttributes: () => ({ pageId: { default: null } }),
+	addAttributes: () => ({
+		pageId: { default: null, parseHTML: (el) => el.getAttribute('data-page-link') },
+	}),
 	addOptions: () => ({ titles: {} }),
 	// titles must be there before the first render, so they come in as an option (configure) and live in storage
 	addStorage() {
 		return { titles: { ...this.options.titles } };
 	},
+	// before the Link mark's a[href] (50), or a copied page link pastes as the word "page"
 	parseHTML: () => [
-		{ tag: 'a[data-page-link]', getAttrs: (el) => ({ pageId: (el as HTMLElement).dataset.pageLink }) },
+		{
+			tag: 'a[data-page-link]',
+			priority: 60,
+			getAttrs: (el) => (/^pg_[0-9a-z]+$/.test((el as HTMLElement).dataset.pageLink ?? '') ? null : false),
+		},
 	],
 	renderHTML: ({ node }) => [
 		'a',
@@ -116,9 +123,14 @@ export const DatabaseBlock = Node.create<{ access: 'owner' | 'edit' | 'view'; on
 			}),
 		];
 	},
-	addAttributes: () => ({ databaseId: { default: null } }),
+	addAttributes: () => ({
+		databaseId: { default: null, parseHTML: (el) => el.getAttribute('data-database') },
+	}),
 	parseHTML: () => [
-		{ tag: 'div[data-database]', getAttrs: (el) => ({ databaseId: (el as HTMLElement).dataset.database }) },
+		{
+			tag: 'div[data-database]',
+			getAttrs: (el) => (/^pdb_[0-9a-z]+$/.test((el as HTMLElement).dataset.database ?? '') ? null : false),
+		},
 	],
 	renderHTML: ({ node }) => ['div', { 'data-database': node.attrs.databaseId }],
 	addNodeView() {
@@ -155,16 +167,18 @@ export const Callout = Node.create({
 	content: 'block+',
 	defining: true,
 	draggable: false,
-	addAttributes: () => ({ emoji: { default: '💡' }, tone: { default: 'yellow' } }),
-	parseHTML: () => [
-		{
-			tag: 'div[data-callout]',
-			getAttrs: (el) => {
-				const d = (el as HTMLElement).dataset;
-				return { emoji: d.emoji || '💡', tone: d.tone || 'yellow' };
+	// pasted HTML: only what the server takes (a plain `tone=` attribute would otherwise win)
+	addAttributes: () => ({
+		emoji: { default: '💡', parseHTML: (el) => el.getAttribute('data-emoji') || '💡' },
+		tone: {
+			default: 'yellow',
+			parseHTML: (el) => {
+				const tone = el.getAttribute('data-tone') ?? '';
+				return isCalloutTone(tone) ? tone : 'yellow';
 			},
 		},
-	],
+	}),
+	parseHTML: () => [{ tag: 'div[data-callout]' }],
 	renderHTML: ({ node, HTMLAttributes }) => [
 		'div',
 		{ ...HTMLAttributes, 'data-callout': '', 'data-tone': node.attrs.tone, 'data-emoji': node.attrs.emoji },
@@ -251,10 +265,10 @@ export const Toggle = Node.create({
 	draggable: false,
 	// Enter on the summary toggles instead of splitting: run before StarterKit's splitBlock
 	priority: 1000,
-	addAttributes: () => ({ open: { default: false } }),
-	parseHTML: () => [
-		{ tag: 'div[data-toggle]', getAttrs: (el) => ({ open: (el as HTMLElement).dataset.open === 'true' }) },
-	],
+	addAttributes: () => ({
+		open: { default: false, parseHTML: (el) => el.getAttribute('data-open') === 'true' },
+	}),
+	parseHTML: () => [{ tag: 'div[data-toggle]' }],
 	renderHTML: ({ node, HTMLAttributes }) => [
 		'div',
 		{ ...HTMLAttributes, 'data-toggle': '', 'data-open': node.attrs.open ? 'true' : 'false' },

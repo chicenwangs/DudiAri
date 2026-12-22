@@ -697,7 +697,7 @@
 		}
 	} // prettier-ignore
 
-	// #840: pasted pictures: uploaded files only (others are left out), always with a description
+	// pasted pictures: uploaded files only (others are left out), always with a description
 	const PageImage = Image.extend({
 		addAttributes() {
 			return {

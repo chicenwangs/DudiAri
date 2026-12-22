@@ -45,7 +45,7 @@ export function cleanName(name: string): string {
 		.filter((c) => c.charCodeAt(0) >= 32 && c.charCodeAt(0) !== 127 && !'"<>|*?:'.includes(c))
 		.join('')
 		.trim();
-	const chars = [...s]; // #853: cut the middle, by characters
+	const chars = [...s]; // cut the middle, by characters
 	if (chars.length <= MAX_NAME) return s || 'file';
 	return [...chars.slice(0, MAX_NAME - NAME_END - 1), '…', ...chars.slice(-NAME_END)].join('');
 }

@@ -113,12 +113,44 @@ export function exportDescendants(ownerId: string, id: string, viewer: string): 
 }
 
 // ---------- read ----------
-type Stored = { type?: string; text?: string; attrs?: Record<string, unknown>; content?: Stored[] };
-/** #775 #839: older versions stored empty texts and headings under H3; the editor cannot open the first */
+type Stored = { type?: string; text?: string; attrs?: Record<string, unknown>; marks?: unknown[]; content?: Stored[] }; // prettier-ignore
+const NEEDS_BLOCK = ['blockquote', 'callout', 'tableCell', 'tableHeader'];
+const NEEDS_PARAGRAPH_FIRST = ['listItem', 'taskItem', 'toggle'];
+/** #775 #839: older versions stored empty texts, empty containers and headings under H3, which the editor cannot hold */
 function heal(n: Stored): Stored {
 	if (n.type === 'heading' && n.attrs && Number(n.attrs.level) > 3) n.attrs.level = 3;
 	if (n.content) n.content = n.content.filter((c) => c.type !== 'text' || c.text !== '').map(heal);
+	const type = n.type ?? '';
+	if (
+		(NEEDS_BLOCK.includes(type) && !n.content?.length) ||
+		(NEEDS_PARAGRAPH_FIRST.includes(type) && n.content?.[0]?.type !== 'paragraph')
+	)
+		n.content = [{ type: 'paragraph' }, ...(n.content ?? [])];
 	return n;
+}
+
+/** #851: an old Image block whose file is not a picture is read as a File block, what the editor inserts for a file.
+ *  Only a file this page already makes readable to its viewers: no other name is ever shown. */
+function filesAsLinks(pageId: string, doc: Stored): void {
+	const ids = [...imagesIn(doc)];
+	if (!ids.length) return;
+	const rows = db().prepare(`SELECT a.id, a.original_name AS name FROM attachments a JOIN attachment_refs r ON r.attachment_id = a.id AND r.source_type = 'page_block' AND r.source_id = ? WHERE a.status = 'ready' AND a.deleted_at IS NULL AND a.id IN (${ids.map(() => '?').join(',')})`).all(pageId, ...ids) as { id: string; name: string }[]; // prettier-ignore
+	const files = new Map(rows.filter((f) => !attachments.isInlineName(f.name)).map((f) => [f.id, f.name]));
+	const walk = (n: Stored): Stored => {
+		const id = n.type === 'image' ? String(n.attrs?.src).replace('/api/attachments/', '') : '';
+		const name = files.get(id);
+		if (name !== undefined) {
+			const link = { type: 'link', attrs: { href: `/api/attachments/${id}`, target: '_blank', rel: 'noopener noreferrer nofollow', class: null, title: null } }; // prettier-ignore
+			return {
+				type: 'paragraph',
+				...(n.attrs?.id ? { attrs: { id: n.attrs.id } } : {}),
+				content: [{ type: 'text', text: `📎 ${name}`, marks: [link] }],
+			};
+		}
+		if (n.content) n.content = n.content.map(walk);
+		return n;
+	};
+	walk(doc);
 }
 
 /** viewer = who is looking (default: the owner). A shared viewer only sees crumbs + link titles they could open. */
@@ -130,8 +162,9 @@ export function get(ownerId: string, id: string, opened = true, viewer = ownerId
 	const blocks = db().prepare(`SELECT content_json FROM page_blocks WHERE page_id = ? ORDER BY position`).all(id) as { content_json: string }[]; // prettier-ignore
 	const doc = {
 		type: 'doc' as const,
-		content: blocks.map((b) => heal(JSON.parse(b.content_json) as Stored) as unknown),
+		content: blocks.map((b) => heal(JSON.parse(b.content_json) as Stored)) as unknown[],
 	};
+	filesAsLinks(id, doc as Stored);
 	// breadcrumbs: parents up to the root
 	const crumbs: { id: string; title: string }[] = [];
 	for (let p = r.parent_page_id, n = 0; p && n < 50; n++) {
@@ -266,7 +299,7 @@ function linksIn(n: unknown, out = new Set<string>()): Set<string> {
 }
 
 /** #851: the file ids shown by image blocks */
-export function imagesIn(n: unknown, out = new Set<string>()): Set<string> {
+function imagesIn(n: unknown, out = new Set<string>()): Set<string> {
 	const node = n as { type?: string; attrs?: { src?: unknown }; content?: unknown[] } | null;
 	if (node?.type === 'image') out.add(String(node.attrs?.src).replace('/api/attachments/', ''));
 	for (const c of node?.content ?? []) imagesIn(c, out);
@@ -275,8 +308,8 @@ export function imagesIn(n: unknown, out = new Set<string>()): Set<string> {
 
 /** #851: a new image block must show a picture. One the stored page already has stays, so old pages can be saved.
  *  Only files the actor could attach are judged: another person's id answers the same whatever it is. */
-function checkImages(pageId: string, doc: unknown, actor: string, carried: Set<string>): void {
-	const added = [...imagesIn(doc)].filter((a) => !carried.has(a));
+function checkImages(pageId: string, doc: unknown, actor: string): void {
+	const added = [...imagesIn(doc)];
 	if (!added.length) return;
 	const rows = db().prepare(`SELECT content_json FROM page_blocks WHERE page_id = ?`).all(pageId) as { content_json: string }[]; // prettier-ignore
 	const stored = imagesIn({ content: rows.map((r) => JSON.parse(r.content_json) as unknown) });
@@ -383,7 +416,6 @@ function save(
 	p: z.infer<typeof patchSchema>,
 	actor = ownerId,
 	journalTodo = true,
-	carried = new Set<string>(),
 ): SaveResult {
 	if (p.doc) {
 		check(p.doc, 0); // first: it bounds the depth docBytes walks
@@ -426,7 +458,7 @@ function save(
 			}
 		}
 		if (p.doc) {
-			checkImages(id, p.doc, actor, carried);
+			checkImages(id, p.doc, actor);
 			db().prepare(`DELETE FROM page_blocks WHERE page_id = ?`).run(id);
 			db().prepare(`DELETE FROM page_links WHERE source_page_id = ?`).run(id);
 			const ins = db().prepare(`INSERT INTO page_blocks (id, page_id, block_type, position, content_json, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`); // prettier-ignore
@@ -476,11 +508,9 @@ export function update(
 	id: string,
 	p: z.infer<typeof patchSchema>,
 	actor = ownerId,
-	/** #851: images a copy brings from its source */
-	carried?: Set<string>,
 ): PageDTO {
 	// an internal caller cannot show the tick toast, so no reminder undo entry may be left behind
-	return save(ownerId, id, p, actor, false, carried).page;
+	return save(ownerId, id, p, actor, false).page;
 }
 
 /** card 30: a page save that also settles the page's to-do reminders (tick undo + chips) */

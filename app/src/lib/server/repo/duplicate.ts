@@ -8,6 +8,7 @@ import * as databases from './databases';
 import * as attachments from '../attachments';
 import { level, need } from './shares';
 import { bad, notFound } from '../http';
+import { cutTitle } from '$lib/page-rules';
 import type { PageDTO } from '$lib/types';
 
 type Node = { type?: string; attrs?: Record<string, unknown>; content?: unknown[] };
@@ -40,16 +41,6 @@ function useDatabases(n: unknown, ids: Map<string, string>): void {
 		if (copy) node.attrs = { ...node.attrs, databaseId: copy };
 	}
 	for (const c of node?.content ?? []) useDatabases(c, ids);
-}
-
-/** ≤ 300 code points (the SQLite CHECK) and ≤ 300 UTF-16 units (patchSchema's max), never splitting an emoji */
-function cutTitle(s: string): string {
-	let out = '';
-	for (const c of s) {
-		if (out.length + c.length > 300) break;
-		out += c;
-	}
-	return out;
 }
 
 /**
@@ -89,8 +80,7 @@ function copyOf(
 		for (const old of databaseIds(doc)) ids.set(old, databases.copySchema(viewerId, old, copy.id));
 		useDatabases(doc, ids);
 		const patch = { icon: src.icon, doc, coverAttachmentId: cover };
-		// #851: what the source holds is copied as it is, old non-pictures too
-		const page = pages.update(viewerId, copy.id, patch, viewerId, pages.imagesIn(src.doc));
+		const page = pages.update(viewerId, copy.id, patch);
 		if (o.below) {
 			// SQL siblings, not tree(): a template is hidden from the tree but still has a position (card 22 review)
 			const sibs = pages.siblingIds(viewerId, parentId).filter((x) => x !== copy.id);

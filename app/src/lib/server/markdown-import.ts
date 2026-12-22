@@ -187,7 +187,8 @@ function itemBlocks(it: Tokens.ListItem): Node[] {
 			out.push(n.length ? { type: 'paragraph', content: n } : { type: 'paragraph' });
 		} else out.push(...blocks([t]));
 	}
-	return out.length ? out : [{ type: 'paragraph' }];
+	// the editor wants a list item to start with a paragraph
+	return out[0]?.type === 'paragraph' ? out : [{ type: 'paragraph' }, ...out];
 }
 
 function tableNode(t: Tokens.Table): Node {
@@ -226,7 +227,8 @@ function quoteNode(t: Tokens.Blockquote): Node {
 			};
 		}
 	}
-	return { type: 'blockquote', content: blocks(t.tokens) };
+	const content = blocks(t.tokens);
+	return { type: 'blockquote', content: content.length ? content : [{ type: 'paragraph' }] };
 }
 
 /** a `<details>` open token: its summary and the raw text up to the matching `</details>` (marked may put the
