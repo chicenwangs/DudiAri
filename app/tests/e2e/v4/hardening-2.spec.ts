@@ -108,13 +108,22 @@ test('waiting work is sent only for its own account, once', async () => {
 	expect(await count(page, t)).toBe(1);
 });
 
+/** a tab that misses the storage event (frozen, restored): only the request and submit checks are left */
+async function deafTab() {
+	const p = await ctx.newPage();
+	p.on('dialog', (d) => void d.accept());
+	await p.addInitScript(() => addEventListener('storage', (e) => e.stopImmediatePropagation(), true));
+	return p;
+}
+
 test('a tab left open sends nothing into the account signed in since', async () => {
 	const t = `stale ${stamp}`;
-	await page.goto('/keep?new', { waitUntil: 'networkidle' });
+	const tab1 = await deafTab();
+	await tab1.goto('/keep?new', { waitUntil: 'networkidle' });
 	const tab2 = await ctx.newPage();
 	await ctx.clearCookies();
 	await signInOther(tab2);
-	await page.locator('.note[role="dialog"] textarea.body').fill(t);
+	await tab1.locator('.note[role="dialog"] textarea.body').fill(t);
 	// refused, and kept for the account that typed it
 	await expect.poll(() => tab2.evaluate(() => localStorage.getItem('lt_keep_queue'))).toContain(t);
 	expect(await count(tab2, t)).toBe(0);
@@ -217,39 +226,35 @@ test('desktop quick add text not yet sent is still there after sign-in', async (
 
 test('sign-out leaves nothing in another open tab', async () => {
 	await page.goto('/keep', { waitUntil: 'networkidle' });
-	await page.evaluate(() => sessionStorage.setItem('lt_add_note_draft', 'left over'));
+	await page.evaluate(() => sessionStorage.setItem(`lt_add_note_draft:${localStorage.getItem('lt_last_user')}`, 'left over')); // prettier-ignore
 	const tab2 = await ctx.newPage();
 	await tab2.goto('/more', { waitUntil: 'networkidle' });
 	await tab2.getByRole('button', { name: 'Sign out' }).evaluate((b: HTMLButtonElement) => b.click());
 	await expect(tab2).toHaveURL(/\/login/);
 	await expect(page).toHaveURL(/\/login/);
-	expect(await page.evaluate(() => sessionStorage.getItem('lt_add_note_draft'))).toBeNull();
+	expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain('left over');
 });
 
-test('an edit refused for good says so and keeps the text', async ({ browser }, info) => {
-	const t = `revoked ${stamp}`;
-	const made = await api(page, 'POST', '/api/keep/notes', { title: t, body: 'shared' });
+test('an edit refused for good says so and keeps the text', async () => {
+	const t = `refused ${stamp}`;
+	const made = await api(page, 'POST', '/api/keep/notes', { title: t, body: 'first' });
 	const id = made.j.note.id as string;
-	expect((await api(page, 'POST', `/api/shares/note/${id}`, { username: OTHER, permission: 'edit' })).s).toBe(200); // prettier-ignore
-	const other = await browser.newContext({ baseURL: info.project.use.baseURL, serviceWorkers: 'block' });
-	const p = await other.newPage();
-	await signInOther(p);
-	await p.goto(`/keep?scope=shared`, { waitUntil: 'networkidle' });
-	await p.getByRole('button', { name: new RegExp(t) }).click();
-	const dlg = p.locator('.note[role="dialog"]');
-	await expect(dlg.locator('textarea.body')).toHaveValue('shared');
-	const [share] = (await api(page, 'GET', `/api/shares/note/${id}`)).j.shares as { id: string }[];
-	expect((await api(page, 'DELETE', `/api/shares/note/${id}`, { shareId: share!.id })).s).toBe(200);
+	await page.goto(`/keep?note=${id}`, { waitUntil: 'networkidle' });
+	const dlg = page.locator('.note[role="dialog"]');
+	await expect(dlg.locator('textarea.body')).toHaveValue('first');
+	await ctx.route(`**/api/keep/notes/${id}`, (r) =>
+		r.request().method() === 'PATCH'
+			? r.fulfill({ status: 413, contentType: 'application/json', body: '{"error":{"message":"Too big"}}' })
+			: r.continue(),
+	);
 	await dlg.locator('textarea.body').fill('my unsent words');
 	await expect(dlg).toContainText('Save failed');
-	p.on('dialog', (d) => void d.accept());
-	await p.goBack();
-	await expect(p.locator('.toast')).toContainText("Couldn't sync");
-	await p.goto('/keep');
-	const card = p.locator('article.note', { hasText: 'my unsent words' });
+	await page.goBack(); // closes without the close button (#209)
+	await expect(page.locator('.toast')).toContainText("Couldn't sync note");
+	const card = page.locator('article.note', { hasText: 'my unsent words' });
 	await expect(card).toContainText("Couldn't sync");
-	await expect(p.locator('body')).not.toContainText('Waiting to sync');
-	await other.close();
+	await expect(page.locator('body')).not.toContainText('Waiting to sync');
+	await page.evaluate(() => localStorage.removeItem('lt_keep_queue'));
 });
 
 test('entries held from the old version are offered once to each account', async () => {
@@ -267,6 +272,13 @@ test('entries held from the old version are offered once to each account', async
 	await signIn(page);
 	await expect(ask).toContainText('2 changes made on this device before the update are waiting');
 	await expect(ask).not.toContainText(t);
+	await expect(ask.getByRole('button', { name: 'No', exact: true })).toBeFocused(); // Enter never sends
+	await page.keyboard.press('Escape'); // closing is not an answer
+	await expect(ask).toHaveCount(0);
+	await page.getByRole('link', { name: 'Keep', exact: true }).first().click();
+	await page.waitForTimeout(1000);
+	await expect(ask).toHaveCount(0); // not again in this page visit
+	await page.reload();
 	await ask.getByRole('button', { name: 'No', exact: true }).click();
 	await page.goto('/keep', { waitUntil: 'networkidle' });
 	await page.waitForTimeout(1000);
@@ -328,4 +340,37 @@ test('kept text newer than the copy on screen waits for the fresh page', async (
 	await page.reload({ waitUntil: 'networkidle' });
 	await expect.poll(async () => (await server(id)).text).toContain('from the newer copy');
 	await expect.poll(drafts).toBe(0);
+});
+
+test('a tab of the account before leaves, keeping what was typed', async () => {
+	const t = `left ${stamp}`;
+	await page.goto('/keep?new', { waitUntil: 'networkidle' });
+	await ctx.route('**/api/keep/notes', (r) => (r.request().method() === 'POST' ? new Promise(() => {}) : r.continue())); // prettier-ignore
+	await page.locator('.note[role="dialog"] textarea.body').fill(t);
+	const tab2 = await ctx.newPage();
+	await ctx.clearCookies();
+	await signInOther(tab2);
+	await expect.poll(() => new URL(page.url()).pathname).toBe('/');
+	await expect(page.locator('body')).not.toContainText(t);
+	expect(await page.evaluate(() => localStorage.getItem('lt_keep_queue'))).toContain(t);
+	expect(await count(tab2, t)).toBe(0);
+	await page.evaluate(() => localStorage.removeItem('lt_keep_queue'));
+});
+
+test('a form left open is not sent as the account signed in since', async () => {
+	const name = `Typed before ${stamp}`;
+	const tab1 = await deafTab();
+	await tab1.goto('/settings/account', { waitUntil: 'networkidle' });
+	await tab1.getByLabel('Display name').fill(name);
+	const tab2 = await ctx.newPage();
+	await ctx.clearCookies();
+	await signInOther(tab2);
+	// storage reaches another tab a moment later
+	const last = (p: Page) => p.evaluate(() => localStorage.getItem('lt_last_user'));
+	const now = await last(tab2);
+	await expect.poll(() => last(tab1)).toBe(now);
+	await tab1.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect.poll(() => new URL(tab1.url()).pathname).toBe('/');
+	await tab2.goto('/settings/account');
+	await expect(tab2.getByLabel('Display name')).not.toHaveValue(name);
 });

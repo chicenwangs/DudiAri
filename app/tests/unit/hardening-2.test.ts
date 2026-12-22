@@ -1,6 +1,7 @@
 // Hardening regression tests
+import { readFileSync, readdirSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiFetch, onSignedOut, setTabUser } from '../../src/lib/client/api';
+import { apiFetch, apiRaw, leaveForOtherAccount, onSignedOut, setTabUser } from '../../src/lib/client/api';
 import {
 	claimQueue,
 	closeQueue,
@@ -20,9 +21,10 @@ import {
 	queuedNotes,
 	queuedOp,
 	settleSignOut,
+	wipe,
 	takeHeld,
 } from '../../src/lib/client/offline';
-import { NOTE_DRAFT, readDraft, writeDraft } from '../../src/lib/client/mobile.svelte';
+import { clearDraft, NOTE_DRAFT, readDraft, writeDraft } from '../../src/lib/client/mobile.svelte';
 import { saveLine } from '../../src/lib/client/page-saves';
 
 const storage = (m: Map<string, string>) => ({
@@ -159,15 +161,15 @@ describe('sign-out', () => {
 		expect(local.get('lt_keep_queue')).toContain('ben stays');
 		expect(local.get('lt_keep_queue')).not.toContain('anna goes');
 		expect([...local.keys()].some((k) => k.startsWith('lt_page_draft:anna'))).toBe(false);
-		expect(session.get(NOTE_DRAFT)).toBeUndefined();
+		expect([...session.values()]).not.toContain('anna draft');
 		expect(local.get('lt_signed_out')).toContain('anna');
 	});
 
 	it('a tab told about a sign-out stores nothing more', () => {
 		closeQueue();
-		note('late');
-		act('late');
-		keepPageDraft('pg_1', 1, { title: 'late' });
+		expect(note('late')).toBe(false);
+		expect(act('late')).toBe(false);
+		expect(keepPageDraft('pg_1', 1, { title: 'late' })).toBe(false);
 		expect(local.size).toBe(0);
 		closeQueue(false);
 	});
@@ -252,5 +254,61 @@ describe('entries held from the old version', () => {
 		await flushQueue();
 		expect(calls.map((c) => (JSON.parse(c.body) as { body: string }).body)).toEqual(['newer', 'old']);
 		expect(queued()).toBe(0);
+	});
+});
+
+describe('a second account in the same tab', () => {
+	it('leaves the drafts of the first one alone', () => {
+		writeDraft(NOTE_DRAFT, 'anna draft');
+		setTabUser('ben');
+		expect(readDraft(NOTE_DRAFT)).toBe('');
+		writeDraft(NOTE_DRAFT, '');
+		clearDraft(NOTE_DRAFT);
+		writeDraft(NOTE_DRAFT, 'ben draft');
+		wipe();
+		expect(readDraft(NOTE_DRAFT)).toBe('');
+		setTabUser('anna');
+		expect(readDraft(NOTE_DRAFT)).toBe('anna draft');
+	});
+
+	it('a draft under the old key goes to who is signed in at the first load', () => {
+		session.set(NOTE_DRAFT, 'old draft');
+		claimQueue();
+		expect(readDraft(NOTE_DRAFT)).toBe('old draft');
+		expect(session.has(NOTE_DRAFT)).toBe(false);
+	});
+});
+
+describe('a newer page draft', () => {
+	it('is not written over by text based on an older copy', () => {
+		keepPageDraft('pg_1', 7, { title: 'newer' });
+		expect(keepPageDraft('pg_1', 3, { title: 'older copy' })).toBe(false);
+		expect(pageDraft('pg_1')).toMatchObject({ revision: 7, title: 'newer' });
+	});
+});
+
+describe('a tab of an account that is no longer signed in', () => {
+	it('sends its account with uploads and other direct requests', async () => {
+		reply(200);
+		await apiRaw('/api/attachments', { method: 'POST', body: 'x' });
+		expect(calls[0]!.headers['x-lt-user']).toBe('anna');
+	});
+
+	it('stores what is typed, then sends nothing', async () => {
+		onSignedOut.add(() => note('typed'));
+		reply(200);
+		expect(leaveForOtherAccount()).toBe(true);
+		expect(queuedOp('kn_1')?.payload.body).toBe('typed');
+		await expect(apiFetch('POST', '/api/x', {})).rejects.toThrow(/copy/i);
+		await expect(apiRaw('/api/attachments')).rejects.toThrow(/copy/i);
+		expect(calls).toEqual([]);
+	});
+
+	it('no request to the api goes around the shared helpers', () => {
+		const direct = readdirSync('src', { recursive: true, encoding: 'utf8' })
+			.map((f) => f.replaceAll('\\', '/'))
+			.filter((f) => /\.(ts|svelte)$/.test(f) && !f.startsWith('lib/server') && f !== 'lib/client/api.ts')
+			.filter((f) => /(?<![\w.])fetch\(\s*[`'"]\/api\//.test(readFileSync(`src/${f}`, 'utf8')));
+		expect(direct).toEqual([]);
 	});
 });

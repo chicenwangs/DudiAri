@@ -86,13 +86,13 @@ test('a draft in another tab goes with the sign-out', async () => {
 	const sheet = await openSheet(page);
 	await sheet.getByRole('tab', { name: 'Quick note' }).click();
 	await sheet.getByLabel('Note').fill(t);
-	await expect.poll(() => page.evaluate(() => sessionStorage.getItem('lt_add_note_draft'))).toBe(t);
+	await expect.poll(() => page.evaluate(() => JSON.stringify(sessionStorage))).toContain(t);
 	const tab2 = await ctx.newPage();
 	await tab2.goto('/more', { waitUntil: 'networkidle' });
 	await tab2.getByRole('button', { name: 'Sign out' }).click();
 	await expect(tab2).toHaveURL(/\/login/);
 	await expect(page).toHaveURL(/\/login/);
-	expect(await page.evaluate(() => sessionStorage.getItem('lt_add_note_draft'))).toBeNull();
+	expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain(t);
 });
 
 test('note text typed when the session ends is sent after sign-in', async () => {
