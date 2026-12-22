@@ -380,3 +380,54 @@ test('Delete pressed while initial note create is in flight keeps text typed dur
 		await page.unroute('**/api/keep/notes');
 	}
 });
+
+test('an offline tick or edit in the item sheet stays on screen when an older reload answers late', async ({
+	browser,
+}, info) => {
+	const { viewport, isMobile, hasTouch, userAgent, deviceScaleFactor } = info.project.use;
+	// no service worker: its own requests never reach page.route
+	const ctx = await browser.newContext({ viewport, isMobile, hasTouch, userAgent, deviceScaleFactor, serviceWorkers: 'block' }); // prettier-ignore
+	const p = await ctx.newPage();
+	await signIn(p);
+	const id = await p.evaluate(async (title) => {
+		const r = await fetch('/api/items', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ title, date: '2031-05-07' }),
+		});
+		return ((await r.json()) as { item: { id: string } }).item.id;
+	}, `Late answer ${info.project.name} ${info.retry}`);
+	const square = p.locator('button.sq').first();
+	const secret = p.getByLabel('Keep secret');
+
+	for (const what of ['tick', 'edit'] as const) {
+		await p.goto(`/item/${id}`);
+		await expect(square).toHaveAttribute('aria-label', /Not started/);
+		let release = () => {};
+		const held = new Promise<void>((r) => (release = r));
+		let asked = 0;
+		await p.route('**/api/items/*/view', async (route) => {
+			const answer = await route.fetch();
+			asked++;
+			await held;
+			await route.fulfill({ response: answer });
+		});
+		// an edit saves; the reload behind it is slow
+		await secret.setChecked(what === 'tick');
+		await expect.poll(() => asked).toBeGreaterThan(0);
+		// the connection drops
+		await p.route(/\/api\/items\/[^/]+(\/cycle)?$/, (route) => route.abort('internetdisconnected'));
+		if (what === 'tick') await square.click();
+		else await secret.check();
+		await expect(p.locator('.toast')).toContainText('Waiting to sync');
+		const late = p.waitForResponse('**/api/items/*/view');
+		release();
+		await late;
+		await p.waitForTimeout(300);
+		if (what === 'tick') await expect(square).toHaveAttribute('aria-label', /In progress/);
+		else await expect(secret).toBeChecked();
+		await p.unrouteAll({ behavior: 'wait' });
+		await p.evaluate(() => localStorage.removeItem('lt_action_queue'));
+	}
+	await ctx.close();
+});
