@@ -19,7 +19,7 @@
 	import { TableKit } from '@tiptap/extension-table';
 	import { TaskItem, TaskList } from '@tiptap/extension-list';
 	import Image from '@tiptap/extension-image';
-	import { patch, get, post, apiFetch, NO_UNDO, database, dbSteps } from '$lib/client/api';
+	import { patch, get, post, apiFetch, NO_UNDO, database, dbSteps, apiRaw } from '$lib/client/api';
 	import { closeToast, showError, showToast, toast } from '$lib/client/toast.svelte';
 	import { closeHistory } from '@tiptap/pm/history';
 	import {
@@ -698,13 +698,13 @@
 		}
 	}
 	async function upload(f: File) {
-		const lim = await fetch('/api/attachments').then((r) => r.json());
+		const lim = await apiRaw('/api/attachments').then((r) => r.json());
 		if (f.size > lim.maxBytes) return showToast(`${f.name} is too big (max ${Math.round(lim.maxBytes / 1048576)} MB).`, { kind: 'error' });
 		const ext = (/\.([a-z0-9]+)$/i.exec(f.name)?.[1] ?? '').toLowerCase();
 		// #851: the file dialog's filter can be switched off
 		if (fileKind === 'image' && !lim.inlineTypes.includes(ext)) return showToast(`${f.name}: pictures only (PNG, JPG, GIF or WebP).`, { kind: 'error' });
 		if (!lim.types.includes(ext)) return showToast(`${f.name}: this file type isn't allowed.`, { kind: 'error' });
-		const r = await fetch(`/api/attachments?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { 'content-type': f.type || 'application/octet-stream' }, body: f });
+		const r = await apiRaw(`/api/attachments?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { 'content-type': f.type || 'application/octet-stream' }, body: f });
 		const j = await r.json();
 		if (!r.ok) throw new Error(j?.error?.message ?? 'Upload failed');
 		if (!editor) return;
@@ -778,6 +778,10 @@
 	export const discard = () => (pending = false);
 	export const retry = () => ((pending = true), flush());
 	export const dirty = () => pending || !!inflight;
+	/** the text the server may not have yet */
+	export const unsaved = () => (dirty() && editor ? (editor.getJSON() as PageDTO['doc']) : null);
+	/** put kept text back as an edit like any other */
+	export const restore = (doc: PageDTO['doc']) => void editor?.commands.setContent(doc as Content);
 	/** #545: the title's Enter / Down moves into the editor */
 	export const focus = () => editor?.commands.focus('start');
 

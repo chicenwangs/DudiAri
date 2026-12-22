@@ -18,7 +18,7 @@
 	import BottomSheet from './BottomSheet.svelte';
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { apiFetch, ApiError, get, patch, post } from '$lib/client/api';
+	import { apiFetch, ApiError, onSignedOut, get, patch, post, apiRaw } from '$lib/client/api';
 	import { isPhone } from '$lib/client/phone';
 	import { dropQueued, enqueue, isOffline, noteQueued, queuedOp, syncedNote } from '$lib/client/offline';
 	import {
@@ -202,9 +202,16 @@
 				lastSaveStatus = 0;
 				onchanged();
 			} catch (e) {
-				if (isOffline(e)) {
-					// D-06: kept on this device, sent when back online (clash = both copies kept)
-					enqueue({ key: id ?? localKey, noteId: id, revision, payload: id ? payload() : { ...payload(), id: newNoteId } }); // prettier-ignore
+				// D-06: kept on this device, sent when back online (clash = both copies kept)
+				if (
+					isOffline(e) &&
+					enqueue({
+						key: id ?? localKey,
+						noteId: id,
+						revision,
+						payload: id ? payload() : { ...payload(), id: newNoteId },
+					})
+				) {
 					initialSeed?.done?.();
 					saveState = 'offline';
 					queuedFailed = false;
@@ -352,7 +359,10 @@
 			if (dirty || saving || saveState === 'failed')
 				closing = flush().then(() => {
 					if (deleted || saveState !== 'failed') return;
-					const refused = lastSaveStatus === 403 || lastSaveStatus === 404 || queuedFailed;
+					// a clear no from the server stays on the device as "Couldn't sync"; 409 goes on to keep both copies
+					const refused =
+						queuedFailed ||
+						(lastSaveStatus >= 400 && lastSaveStatus < 500 && ![401, 408, 409, 429].includes(lastSaveStatus));
 					enqueue({
 						key: id ?? localKey,
 						noteId: id,
@@ -508,6 +518,15 @@
 			if (queuedFailed && saveState === 'offline') saveState = 'failed';
 		};
 		syncFailed();
+		// the session ended: what the server may not have goes into the queue before the page leaves
+		const keep = () => {
+			if (deleted || !(dirty || saving || saveState === 'failed') || (queuedFailed && !dirty)) return true;
+			if (!id && !hasContent()) return true;
+			const stored = enqueue({ key: id ?? localKey, noteId: id, revision, attempted: !!saving, payload: id ? payload() : { ...payload(), id: newNoteId } }); // prettier-ignore
+			if (stored) initialSeed?.done?.();
+			return stored;
+		};
+		onSignedOut.add(keep);
 		const editor = { save: flush, reload };
 		openEditors.add(editor);
 		window.addEventListener('lt:queue', syncFailed);
@@ -517,6 +536,7 @@
 		window.addEventListener('resize', syncKeepBot);
 		return () => {
 			openEditors.delete(editor);
+			onSignedOut.delete(keep);
 			editors.delete(me);
 			window.removeEventListener('lt:queue', syncFailed);
 			ro?.disconnect();
@@ -695,7 +715,7 @@
 	let uploading = $state(0);
 	async function addImages(files: FileList | null) {
 		if (!files?.length) return;
-		limits ??= await fetch('/api/attachments')
+		limits ??= await apiRaw('/api/attachments')
 			.then((r) => r.json())
 			.catch(() => null); // offline: skip the size pre-check, the upload below reports it (#311)
 		for (const f of Array.from(files)) {
@@ -712,7 +732,7 @@
 			}
 			uploading++;
 			try {
-				const r = await fetch(`/api/attachments?name=${encodeURIComponent(f.name)}`, {
+				const r = await apiRaw(`/api/attachments?name=${encodeURIComponent(f.name)}`, {
 					method: 'POST',
 					headers: { 'content-type': f.type || 'application/octet-stream' },
 					body: f,
@@ -824,7 +844,7 @@
 				dropQueued(localKey);
 				if (snap) {
 					showToast('Deleted offline draft', {
-						undo: () => enqueue(snap),
+						undo: () => void enqueue(snap),
 					});
 				}
 				return onclose();
