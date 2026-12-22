@@ -215,6 +215,7 @@ for (const [name, nodes] of OLD) {
 }
 
 test('#851 the Image picker takes pictures only', async ({ page }) => {
+	const chooser = page.waitForEvent('filechooser'); // listens from the start: on a slow machine it was too late
 	await open(page, 'Pick');
 	let uploads = 0;
 	page.on(
@@ -223,7 +224,6 @@ test('#851 the Image picker takes pictures only', async ({ page }) => {
 	);
 	await pm(page).click();
 	await page.keyboard.type('/image');
-	const chooser = page.waitForEvent('filechooser');
 	await page.keyboard.press('Enter');
 	await (await chooser).setFiles({ name: 'doc.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 x') }); // prettier-ignore
 	await expect(page.locator('.toast').first()).toContainText('PNG, JPG, GIF or WebP');
