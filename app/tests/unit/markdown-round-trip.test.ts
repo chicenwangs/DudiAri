@@ -602,6 +602,169 @@ describe('PR #889 · Markdown round trip fixes', () => {
 		expect(md2).toBe(md1);
 	});
 
+	it('#809 hardening: H1 titles strip HTML inside links/emphasis and nested split tags', () => {
+		const src = [
+			'# [<b>x</b>](https://a.com)',
+			'',
+			'body1',
+			'',
+			'# **<img src=x onerror=alert(1)>**',
+			'',
+			'body2',
+			'',
+			'# <scr<script>ipt>alert(1)</script>',
+			'',
+			'body3',
+		].join('\n');
+		const parsed = parseMarkdown('nested-html-title.md', src);
+		for (const pg of parsed.pages.slice(1)) {
+			expect(pg.title).not.toMatch(/<[^>]*>/);
+			expect(pg.title).not.toContain('<script');
+		}
+		expect(parsed.pages[1]?.title).toBe('x');
+	});
+
+	it('#812/#813 inline code with backslash+pipe in a table cell stays lossless and idempotent', () => {
+		const { back, md1, md2 } = roundTrip([
+			{
+				type: 'table',
+				content: [
+					{ type: 'tableRow', content: [{ type: 'tableHeader', content: [p('Code')] }] },
+					{
+						type: 'tableRow',
+						content: [
+							{
+								type: 'tableCell',
+								content: [{ type: 'paragraph', content: [txt('a\\|b', [{ type: 'code' }])] }],
+							},
+						],
+					},
+				],
+			},
+		]);
+		const cell = nodes(back)[0]?.content?.[1]?.content?.[0];
+		expect(cell?.content?.[0]?.content?.[0]?.text).toBe('a\\|b');
+		expect(md2).toBe(md1);
+	});
+
+	it('#723/#786/#812 nested database, codeBlock with ||, and link title with | inside table cells stay intact', () => {
+		const host = pages.create(me, { parentId: null, title: 'Deep Table DB' });
+		const made = dbs.create(me, { pageId: host.id, title: 'Inner DB' });
+		const titleProp = dbs.get(me, made.id).props.find((pr) => pr.type === 'title')!.id;
+		const note = dbs.addProp(me, made.id, { name: 'Note', type: 'text', config: {} });
+		dbs.addRecord(me, made.id, { [titleProp]: 'a\\|b', [note.id]: 'line1\nline2' });
+
+		pages.update(me, host.id, {
+			doc: doc({
+				type: 'table',
+				content: [
+					{
+						type: 'tableRow',
+						content: [
+							{ type: 'tableHeader', content: [p('DB in callout')] },
+							{ type: 'tableHeader', content: [p('Code')] },
+							{ type: 'tableHeader', content: [p('Link')] },
+						],
+					},
+					{
+						type: 'tableRow',
+						content: [
+							{
+								type: 'tableCell',
+								content: [
+									{
+										type: 'callout',
+										attrs: { tone: 'blue', emoji: '💡' },
+										content: [{ type: 'database', attrs: { databaseId: made.id } }],
+									},
+								],
+							},
+							{
+								type: 'tableCell',
+								content: [{ type: 'codeBlock', attrs: { language: 'js' }, content: [txt('a || b')] }],
+							},
+							{
+								type: 'tableCell',
+								content: [
+									{
+										type: 'paragraph',
+										content: [
+											txt('lbl', [{ type: 'link', attrs: { href: 'https://x.com', title: 'foo|bar' } }]),
+										],
+									},
+								],
+							},
+						],
+					},
+				],
+			}),
+		});
+
+		const md = exportPage(me, host.id, me).body;
+		const imp = importMarkdown(me, 'Deep Table DB.md', md, null);
+		const back = pages.get(me, imp.rootId, false);
+		const row = nodes(back)[0]?.content?.[1]?.content ?? [];
+		expect(row).toHaveLength(3);
+		// DB in callout keeps a\|b (single backslash) and line1/line2 in the same inner row
+		const innerCallout = row[0]?.content?.[0];
+		expect(innerCallout?.type).toBe('callout');
+		const innerTable = innerCallout?.content?.find((n) => n.type === 'table');
+		expect(innerTable?.content).toHaveLength(2);
+		expect(plainOf(innerTable?.content?.[1]?.content?.[0]?.content)).toBe('a\\|b');
+		expect(plainOf(innerTable?.content?.[1]?.content?.[1]?.content)).toBe('line1\nline2');
+		// codeBlock in cell keeps codeBlock type, language, and ||
+		expect(row[1]?.content?.[0]?.type).toBe('codeBlock');
+		expect(row[1]?.content?.[0]?.attrs?.language).toBe('js');
+		expect(plainOf(row[1]?.content?.[0]?.content)).toBe('a || b');
+		// link title with | stays intact
+		expect(row[2]?.content?.[0]?.content?.[0]?.marks?.[0]?.attrs?.title).toBe('foo|bar');
+	});
+
+	it('#687/#786 single-paragraph table cells starting with block markers stay paragraphs', () => {
+		const markers = ['- dash', '# heading', '> quote', '1. ord', '---'];
+		const { back, md1, md2 } = roundTrip([
+			{
+				type: 'table',
+				content: [
+					{
+						type: 'tableRow',
+						content: markers.map((_, i) => ({ type: 'tableHeader', content: [p(`C${i}`)] })),
+					},
+					{ type: 'tableRow', content: markers.map((m) => ({ type: 'tableCell', content: [p(m)] })) },
+				],
+			},
+		]);
+		const cells = nodes(back)[0]?.content?.[1]?.content ?? [];
+		expect(cells.map((c) => c.content?.[0]?.type)).toEqual(markers.map(() => 'paragraph'));
+		expect(cells.map((c) => plainOf(c.content))).toEqual(markers);
+		expect(md2).toBe(md1);
+	});
+
+	it('#785 HTML comments containing <details> or </details> do not confuse toggle or H1 splitting', () => {
+		const src = [
+			'<!-- <details> -->',
+			'',
+			'# Page 2',
+			'',
+			'<details>',
+			'<summary>Outer</summary>',
+			'',
+			'<!-- </details> -->',
+			'',
+			'still inside',
+			'</details>',
+			'',
+			'outside',
+		].join('\n');
+		const parsed = parseMarkdown('Comments.md', src);
+		expect(parsed.count).toBe(2);
+		expect(parsed.pages[1]?.title).toBe('Page 2');
+		const body = parsed.pages[1]?.doc.content as N[];
+		expect(body.map((n) => n.type)).toEqual(['toggle', 'paragraph']);
+		expect(plainOf(body[0]?.content)).toContain('still inside');
+		expect(plainOf(body[1]?.content)).toBe('outside');
+	});
+
 	it('seeded random pages round-trip identically (structure + export2 === export1)', () => {
 		// Deterministic PRNG (mulberry32)
 		let seed = 0x5eed889;
