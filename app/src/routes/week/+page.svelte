@@ -137,10 +137,15 @@
 
 	async function moveItem(id: string, date: string, endDate: string | null) {
 		const orig = data.cal.items.find((i) => i.id === id);
-		await wrap(() => patch(`/api/items/${id}`, { date, endDate }));
+		let undo: UndoRef | undefined;
+		await wrap(
+			async () => ({ undo } = await patch<{ undo?: UndoRef }>(`/api/items/${id}`, { date, endDate })),
+		);
+		const u = undo as UndoRef | undefined; // set inside wrap, which TS cannot see
 		if (orig?.date)
+			// the journal, not a second PATCH: a moved date of a series has left `id@date` behind
 			showToast(`Moved "${orig.title}" to ${prettyDate(date)}`, {
-				undo: () => wrap(() => patch(`/api/items/${id}`, { date: orig.date, endDate: orig.endDate })),
+				undo: u ? async () => void ((await undoLast(u.id)) && (await refresh())) : undefined,
 			});
 	}
 

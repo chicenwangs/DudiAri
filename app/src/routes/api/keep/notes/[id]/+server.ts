@@ -61,10 +61,9 @@ export const PATCH = api(async (e) => {
 		undo = r.undo;
 	} else {
 		const save = () => keep.update(owner, id, owner === u.id ? p : { title: p.title, body: p.body, type: p.type, items: p.items, revision: p.revision, editedAt: p.editedAt }); // prettier-ignore
-		// the owner's own save is in the undo list (typing too); someone editing a shared note has no entry
-		if (!retireId && owner === u.id) ({ result: note, undo } = noteSave(u.id, id, save));
-		else if (retireId && owner === u.id) note = noteReversed(u.id, retireId, id, save);
-		else note = save();
+		// every save is in the saver's own undo list (typing too)
+		if (!retireId) ({ result: note, undo } = noteSave(u.id, id, save, owner !== u.id));
+		else note = noteReversed(u.id, retireId, id, save);
 	}
 	recalcOwner(owner);
 	return json({
