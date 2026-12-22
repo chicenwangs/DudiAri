@@ -208,22 +208,25 @@ const STAMPS = {
 	pages: ['revision', 'updated_at', 'updated_by', 'last_opened_at'],
 } as const;
 
-/** A note's or page's revision only goes up, also on undo: entries that left it at `from` are told its new stamps,
- *  because it holds what they left again. */
-function rebase(t: keyof typeof STAMPS, userId: string, id: string, from: unknown, skip = ''): void {
-	const cur = get(t, id);
-	if (!cur) return;
-	const stamps = Object.fromEntries(STAMPS[t].map((c) => [c, cur[c]]));
+/** A note's or page's revision only goes up, also on undo: entries that left it at `from` (row id -> revision) are
+ *  told its new stamps, because it holds what they left again. One journal pass for all of them. */
+function rebase(t: keyof typeof STAMPS, userId: string, from: Map<string, unknown>, skip = ''): void {
+	const stamps = new Map<string, Row>();
+	for (const id of from.keys()) {
+		const cur = get(t, id);
+		if (cur) stamps.set(id, Object.fromEntries(STAMPS[t].map((c) => [c, cur[c]])));
+	}
+	if (!stamps.size) return;
 	const hits = db()
 		.prepare(
-			`SELECT id, rows FROM undo_actions WHERE user_id = ? AND undone_at IS NULL AND id <> ? AND instr(rows, ?) > 0`,
+			`SELECT id, rows FROM undo_actions WHERE user_id = ? AND undone_at IS NULL AND id <> ? AND EXISTS (SELECT 1 FROM json_each(?) j WHERE instr(undo_actions.rows, j.value) > 0)`,
 		)
-		.all(userId, skip, id) as { id: string; rows: string }[];
+		.all(userId, skip, JSON.stringify([...stamps.keys()])) as { id: string; rows: string }[];
 	for (const a of hits) {
 		const rows = JSON.parse(a.rows) as Snap[];
 		for (const s of rows)
-			if (s.t === t && s.id === id && s.after && s.after.revision === from)
-				s.after = { ...s.after, ...stamps };
+			if (s.t === t && s.after && stamps.has(s.id) && s.after.revision === from.get(s.id))
+				s.after = { ...s.after, ...stamps.get(s.id) };
 		db().prepare(`UPDATE undo_actions SET rows = ? WHERE id = ?`).run(JSON.stringify(rows), a.id);
 	}
 }
@@ -248,7 +251,7 @@ export function noteReversed<T>(userId: string, entryId: string, noteId: string,
 			step.after?.revision === was?.revision &&
 			flat(step.before) === flat(get('keep_notes', noteId))
 		)
-			rebase('keep_notes', userId, noteId, step.before.revision);
+			rebase('keep_notes', userId, new Map([[noteId, step.before.revision]]));
 		return result;
 	})();
 }
@@ -301,7 +304,7 @@ export function noteSave<T>(
 		if (all.every((s) => content(s.before) === content(s.after))) {
 			if (join) db().prepare(`UPDATE undo_actions SET undone_at = ? WHERE id = ?`).run(now, join.id);
 			const first = join ? had[0]?.before : was;
-			rebase('keep_notes', userId, noteId, first?.revision);
+			rebase('keep_notes', userId, new Map([[noteId, first?.revision]]));
 			return { result };
 		}
 		// the note's row is always kept (its revision shows a later change); a 500-row list is not stored per save
@@ -476,16 +479,20 @@ export function undo(userId: string, id?: string): { label: string } {
 					}
 				}
 				// an open editor or a queued edit must see a newer note, never an old revision again
+				const moved = (all: typeof notes) =>
+					new Map(all.filter(({ r, cur }) => cur && cur.revision === r.after?.revision).map(({ r }) => [r.id, r.before?.revision])); // prettier-ignore
 				for (const { r, cur } of notes) {
 					if (!cur) continue;
 					db().prepare(`UPDATE keep_notes SET revision = ?, updated_at = ? WHERE id = ?`).run(Number(cur.revision) + 1, now, r.id);
-					if (cur.revision === r.after?.revision) rebase('keep_notes', userId, r.id, r.before?.revision, a.id);
 				}
-				for (const { r, cur } of pagesWere) {
+				rebase('keep_notes', userId, moved(notes), a.id);
+				for (const { r } of pagesWere) {
 					// never a live page under a trashed one, or a shown one under an archived one: the tree would lose it
 					db().prepare(`UPDATE pages SET parent_page_id = NULL WHERE id = ? AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM pages p WHERE p.id = pages.parent_page_id AND (p.deleted_at IS NOT NULL OR (p.archived_at IS NOT NULL AND pages.archived_at IS NULL)))`).run(r.id);
-					if (cur && cur.revision === r.after?.revision) rebase('pages', userId, r.id, r.before?.revision, a.id);
+					// undone out of order: its parent may be under it by now
+					db().prepare(`UPDATE pages SET parent_page_id = NULL WHERE id = @id AND @id IN (WITH RECURSIVE up(id) AS (SELECT parent_page_id FROM pages WHERE id = @id UNION SELECT p.parent_page_id FROM pages p JOIN up ON p.id = up.id) SELECT id FROM up WHERE id IS NOT NULL)`).run({ id: r.id });
 				}
+				rebase('pages', userId, moved(pagesWere), a.id);
 				// a cell went back: its record's revision only goes up, so a stale table cannot save over it
 				if (!column)
 					for (const rec of new Set(rows.filter((r) => r.t === 'database_values').map((r) => r.id.split(':')[0] as string)))
