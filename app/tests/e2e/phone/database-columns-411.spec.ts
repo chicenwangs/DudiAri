@@ -243,3 +243,25 @@ test('#666 fast second multi-select pick keeps both on phone', async ({ page }) 
 		.toEqual(['red', 'blue']);
 	await page.unroute(`**/api/database-records/${recId}`);
 });
+
+test('#541 phone Back saves the typed column name, without an error', async ({ page }) => {
+	const errors: string[] = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	const db = await makeDb(page, 'PhoneTyped');
+	await api(page, 'POST', `/api/databases/${db.id}/properties`, { name: 'Notes', type: 'text' });
+	await page.goto(`/pages/${db.pageId}`);
+	await page.getByRole('button', { name: 'Show/hide columns' }).click();
+	await page.getByRole('button', { name: 'Edit Notes' }).click();
+	const sheet = page.getByRole('dialog', { name: 'Notes column settings' });
+	await sheet.getByLabel('Name', { exact: true }).fill('Stage');
+	await page.goBack();
+	await expect(sheet).toHaveCount(0);
+	await expect
+		.poll(async () => {
+			const r = await api(page, 'GET', `/api/databases/${db.id}`);
+			return (r.j as { database: { props: { name: string }[] } }).database.props.map((p) => p.name);
+		})
+		.toContain('Stage');
+	await expect(page).toHaveURL(new RegExp(`/pages/${db.pageId}`));
+	expect(errors).toEqual([]);
+});

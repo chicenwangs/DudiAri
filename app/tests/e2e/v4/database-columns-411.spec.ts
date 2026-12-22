@@ -1275,3 +1275,274 @@ test('#725 the Type box shows the saved type again when a type change is cancell
 	await expect(page.locator('.toast')).toBeVisible();
 	await expect(type).toHaveValue('select');
 });
+
+const twoTags = {
+	options: [
+		{ id: 'red', label: 'Red', color: 'exam' },
+		{ id: 'blue', label: 'Blue', color: 'work' },
+	],
+};
+
+/** a multi-select row, on the table or its record page; `plan` says what each PATCH does in turn */
+async function retryRow(page: Page, where: 'table' | 'record', plan: ('fail' | 'slow' | 'ok')[]) {
+	const db = await makeDb(page, 'RetryPick');
+	const titleId = db.props[0]!.id;
+	const tagsId = await addProp(page, db.id, 'Tags', 'multi_select', twoTags);
+	const recId = await addRecord(page, db.id, { [titleId]: 'Row1' });
+	const recPage = await api(page, 'POST', `/api/database-records/${recId}/page`);
+	const state = { sent: 0, done: 0 };
+	await page.route(`**/api/database-records/${recId}`, async (route) => {
+		if (route.request().method() !== 'PATCH') return route.continue();
+		const step = plan[state.sent++] ?? 'ok';
+		if (step === 'fail')
+			await route.fulfill({
+				status: 500,
+				contentType: 'application/json',
+				body: JSON.stringify({ error: { code: 'internal', message: 'Failed save' } }),
+			});
+		else {
+			if (step === 'slow') await new Promise((r) => setTimeout(r, 2000));
+			await route.fulfill({ response: await route.fetch() });
+		}
+		state.done++;
+	});
+	await page.goto(`/pages/${where === 'table' ? db.pageId : (recPage.j as { pageId: string }).pageId}`);
+	const summary = page.getByLabel(where === 'table' ? 'Tags of Row1' : 'Tags', { exact: true });
+	await summary.click();
+	const cell = summary.locator('..').locator('..');
+	const box = (name: string) => cell.getByRole('checkbox', { name });
+	const retry = cell.getByRole('button', { name: 'Retry' });
+	const stored = async () =>
+		(
+			(await api(page, 'GET', `/api/database-records/${recId}`)).j as {
+				row: { values: Record<string, unknown> };
+			}
+		).row.values[tagsId] ?? [];
+	/** every request answered: the screen and the database agree on `want` */
+	const settled = async (n: number, want: string[], names = ['Red', 'Blue']) => {
+		await expect.poll(() => state.done).toBe(n);
+		await expect.poll(stored).toEqual(want);
+		for (const name of names)
+			await expect(box(name)).toBeChecked({ checked: want.includes(name.toLowerCase()) });
+	};
+	return { db, tagsId, state, box, retry, settled };
+}
+
+for (const where of ['table', 'record'] as const) {
+	test(`#666 a tick while Retry runs keeps both picks (${where})`, async ({ page }) => {
+		const { box, retry, settled } = await retryRow(page, where, ['fail', 'slow']);
+		await box('Red').click();
+		await retry.click();
+		await box('Blue').check();
+		await settled(3, ['red', 'blue']);
+		await expect(retry).toHaveCount(0);
+	});
+
+	test(`#666 untick while Retry runs stores nothing (${where})`, async ({ page }) => {
+		const { box, retry, settled } = await retryRow(page, where, ['fail', 'slow']);
+		await box('Red').click();
+		await retry.click();
+		// ticked while the retry is still running, not only once it lands
+		await expect(box('Red')).toBeChecked({ timeout: 1000 });
+		await box('Red').uncheck();
+		await settled(3, []);
+		await expect(retry).toHaveCount(0);
+	});
+}
+
+test('#666 a failed pick, then another pick without Retry: screen and store agree', async ({ page }) => {
+	const { box, retry, settled } = await retryRow(page, 'table', ['fail']);
+	await box('Red').click();
+	await expect(retry).toBeVisible();
+	await box('Blue').check();
+	await settled(2, ['blue']);
+	await expect(retry).toHaveCount(0);
+});
+
+test('#666 two failed picks, then Retry saves what Retry stands for', async ({ page }) => {
+	const { box, retry, settled } = await retryRow(page, 'table', ['fail', 'fail']);
+	await box('Red').click();
+	await expect(retry).toBeVisible();
+	await box('Blue').click();
+	await settled(2, []);
+	await retry.click();
+	await settled(3, ['blue']);
+	await expect(retry).toHaveCount(0);
+});
+
+test('#666 Retry fails again, then a pick: screen and store agree', async ({ page }) => {
+	const { box, retry, settled } = await retryRow(page, 'table', ['fail', 'fail']);
+	await box('Red').click();
+	await retry.click();
+	await settled(2, []);
+	await expect(retry).toBeVisible();
+	await box('Blue').check();
+	await settled(3, ['blue']);
+	await expect(retry).toHaveCount(0);
+});
+
+test('#666 a choice removed between the failure and Retry is left out of the retry', async ({ page }) => {
+	const { db, tagsId, box, retry, settled } = await retryRow(page, 'table', ['ok', 'fail']);
+	await box('Red').check();
+	await settled(1, ['red']);
+	await box('Blue').click();
+	await expect(retry).toBeVisible();
+	await page.getByRole('button', { name: 'Column Tags' }).click();
+	const choices = page.getByLabel('Choices, separated by commas');
+	await choices.fill('Red');
+	await choices.blur();
+	await expect.poll(async () => (await storedProp(page, db.id, tagsId)).config.options?.length).toBe(1);
+	await expect(box('Blue')).toHaveCount(0);
+	// the menu lies over the cell's Retry button
+	await page.keyboard.press('Escape');
+	await retry.click();
+	await expect(retry).toHaveCount(0);
+	await expect(box('Red')).toBeChecked();
+	await settled(3, ['red'], ['Red']);
+});
+
+/** two database blocks on one page, both with a Notes column */
+async function twoBlocks(page: Page) {
+	const first = await makeDb(page, 'BlockA');
+	const made = await api(page, 'POST', '/api/databases', {
+		pageId: first.pageId,
+		title: `BlockB ${stamp()}`,
+	});
+	const second = (made.j as { database: { id: string } }).database.id;
+	await addProp(page, first.id, 'Notes', 'text');
+	await addProp(page, second, 'Notes', 'text');
+	const got = await api(page, 'GET', `/api/pages/${first.pageId}`);
+	const revision = (got.j as { page: { revision: number } }).page.revision;
+	const content = [first.id, second].map((databaseId) => ({ type: 'database', attrs: { databaseId } }));
+	await api(page, 'PATCH', `/api/pages/${first.pageId}`, { revision, doc: { type: 'doc', content } });
+	await page.goto(`/pages/${first.pageId}`);
+	const a = page.locator(`section[data-db="${first.id}"]`);
+	const b = page.locator(`section[data-db="${second}"]`);
+	await expect(a.getByRole('button', { name: 'Column Notes' })).toBeVisible();
+	await expect(b.getByRole('button', { name: 'Column Notes' })).toBeVisible();
+	return { a, b, pageId: first.pageId };
+}
+
+test('#541 a click in another database closes this database’s column menu', async ({ page }) => {
+	const { a, b, pageId } = await twoBlocks(page);
+	const menus = page.getByRole('group', { name: 'Notes column settings' });
+	await b.getByRole('button', { name: 'Column Notes' }).click();
+	await expect(b.getByRole('group', { name: 'Notes column settings' })).toBeVisible();
+	await a.getByRole('button', { name: 'Column Notes' }).click();
+	await expect(a.getByRole('group', { name: 'Notes column settings' })).toBeVisible();
+	await expect(menus).toHaveCount(1);
+	await page.goBack();
+	await expect(menus).toHaveCount(0);
+	await expect(page).toHaveURL(new RegExp(`/pages/${pageId}`));
+	// a toolbar tool too
+	await b.getByRole('button', { name: 'Column Notes' }).click();
+	await a.getByRole('button', { name: '+ Filter' }).click();
+	await expect(menus).toHaveCount(0);
+});
+
+test('#541 a click in another database closes this database’s toolbar panel', async ({ page }) => {
+	const { a, b } = await twoBlocks(page);
+	await b.getByRole('button', { name: 'Show/hide columns' }).click();
+	await expect(b.getByRole('group', { name: 'Columns' })).toBeVisible();
+	await a.getByRole('button', { name: 'Column Notes' }).click();
+	await expect(b.getByRole('group', { name: 'Columns' })).toHaveCount(0);
+	await expect(a.getByRole('group', { name: 'Notes column settings' })).toBeVisible();
+});
+
+for (const how of ['Esc', 'Back'] as const) {
+	test(`#541 ${how} saves the typed column name and choices, without an error`, async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (e) => errors.push(e.message));
+		const db = await makeDb(page, 'TypedClose');
+		const propId = await addProp(page, db.id, 'Status', 'select', workHome);
+		await page.goto(`/pages/${db.pageId}`);
+		const close = () => (how === 'Esc' ? page.keyboard.press('Escape') : page.goBack());
+
+		await page.getByRole('button', { name: 'Column Status' }).click();
+		const choices = page.getByLabel('Choices, separated by commas');
+		await choices.fill('Work, Home, Gym');
+		await close();
+		await expect(choices).toHaveCount(0);
+		expect.soft(errors, 'page errors after closing on choices').toEqual([]);
+		await expect
+			.poll(async () => (await storedProp(page, db.id, propId)).config.options?.map((o) => o.label))
+			.toEqual(['Work', 'Home', 'Gym']);
+
+		await page.getByRole('button', { name: 'Column Status' }).click();
+		await page.getByRole('group', { name: 'Status column settings' }).getByLabel('Name').fill('Stage');
+		await close();
+		await expect(page.getByRole('button', { name: 'Column Stage' })).toBeVisible();
+		await expect(page).toHaveURL(new RegExp(`/pages/${db.pageId}`));
+		expect(errors).toEqual([]);
+	});
+
+	test(`#725 ${how} with a typed rename of a used choice asks, and Rename saves it`, async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (e) => errors.push(e.message));
+		const db = await makeDb(page, 'TypedAsk');
+		const propId = await addProp(page, db.id, 'Status', 'select', workHome);
+		await addRecord(page, db.id, { [propId]: 'o2' });
+		await page.goto(`/pages/${db.pageId}`);
+		await page.getByRole('button', { name: 'Column Status' }).click();
+		await page.getByLabel('Choices, separated by commas').fill('Work, Dentist');
+		if (how === 'Esc') await page.keyboard.press('Escape');
+		else await page.goBack();
+		await page.getByRole('alertdialog').getByRole('button', { name: 'Rename' }).click();
+		await expect
+			.poll(async () => (await storedProp(page, db.id, propId)).config.options?.map((o) => o.label))
+			.toEqual(['Work', 'Dentist']);
+		await expect(page.getByRole('button', { name: 'Column Status' })).toBeVisible();
+		await expect(page.locator('.toast')).toHaveText(/Saved/);
+		expect(errors).toEqual([]);
+	});
+}
+
+test('a removed choice reads "Removed choice", never its id', async ({ page }) => {
+	const db = await makeDb(page, 'RemovedName');
+	const titleId = db.props[0]!.id;
+	const ids = ['13a7715f', 'o1'];
+	const config = {
+		options: [
+			{ id: ids[0], label: 'Gone', color: 'exam' },
+			{ id: ids[1], label: 'Also gone', color: 'work' },
+		],
+	};
+	const oneId = await addProp(page, db.id, 'One', 'select', config);
+	const manyId = await addProp(page, db.id, 'Many', 'multi_select', config);
+	const textId = await addProp(page, db.id, 'Was text', 'text');
+	await addRecord(page, db.id, {
+		[titleId]: 'Row1',
+		[oneId]: ids[0],
+		[manyId]: ids,
+		[textId]: 'My own words',
+	});
+	for (const prop of [oneId, manyId]) {
+		const r = await api(page, 'PATCH', `/api/database-properties/${prop}`, {
+			config: { options: [] },
+			confirm: true,
+		});
+		expect(r.s).toBe(200);
+	}
+	// typed text that no longer fits is not a removed choice: it stays as is (D-19)
+	await api(page, 'PATCH', `/api/database-properties/${textId}`, { type: 'select', confirm: true });
+	await page.goto(`/pages/${db.pageId}`);
+	const one = page.getByLabel('One of Row1');
+	await expect(one.locator('option:checked')).toHaveText('Removed choice');
+	await expect(page.getByLabel('Was text of Row1').locator('option:checked')).toContainText('My own words');
+	await page.getByLabel('Many of Row1').click();
+	await expect(page.locator('label.stale')).toHaveText(['Removed choice', 'Removed choice']);
+	const row = page.locator('section.dbv tbody tr').first();
+	for (const id of ids) await expect(row).not.toContainText(id);
+});
+
+test('#725 the choices box shows the saved choices after a save that changes nothing', async ({ page }) => {
+	const db = await makeDb(page, 'NoOp');
+	await addProp(page, db.id, 'Status', 'select', workHome);
+	await page.goto(`/pages/${db.pageId}`);
+	await page.getByRole('button', { name: 'Column Status' }).click();
+	const choices = page.getByLabel('Choices, separated by commas');
+	await choices.fill('  Work ,Home, Work,, ');
+	await choices.blur();
+	await expect(page.locator('.toast')).toHaveText(/Saved/);
+	await expect(choices).toHaveValue('Work, Home');
+});
