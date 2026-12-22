@@ -1,5 +1,5 @@
 // Undo puts the right thing back.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -24,7 +24,10 @@ beforeEach(() => {
 	other = newUser('partner');
 	me = user.id;
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+	vi.useRealTimers();
+	rmSync(dir, { recursive: true, force: true });
+});
 
 const sql = () => handle().sqlite;
 const undo = (id?: string, who = user) => call(who, 'POST /api/undo', { body: id ? { id } : {} });
@@ -323,6 +326,44 @@ describe('Undo of a page change out of order, or of many pages', () => {
 		await undone(first.undo);
 		const parents = Object.fromEntries(pages.tree(me).map((p) => [p.id, p.parentId]));
 		expect(parents).toEqual({ [a]: b, [b]: null });
+	});
+
+	it.each([
+		['icon, archive, rename', ['icon', 'archive', 'rename']],
+		['icon, archive, restore, rename', ['icon', 'archive', 'restore', 'rename']],
+		['rename, archive, restore, icon, rename', ['rename', 'archive', 'restore', 'icon', 'rename']],
+	])('%s: every step back in turn, down to the start', async (_, steps) => {
+		const id = page('P');
+		const row = () => {
+			const r = sql()
+				.prepare('SELECT title, icon, archived_at, parent_page_id FROM pages WHERE id = ?')
+				.get(id);
+			return JSON.stringify(r);
+		};
+		const states: string[] = [];
+		vi.useFakeTimers({ toFake: ['Date'] });
+		for (const [i, step] of steps.entries()) {
+			states.push(row());
+			vi.setSystemTime(Date.now() + 2000); // stored times have whole seconds
+			if (step === 'icon') await patchPage(id, { icon: '🌱' });
+			else if (step === 'rename') await patchPage(id, { title: `P${i}` });
+			else await ok(on(`POST /api/pages/[id]/${step}`, id));
+		}
+		for (const want of states.reverse()) {
+			vi.setSystemTime(Date.now() + 2000);
+			await ok(undo());
+			expect(row()).toBe(want);
+		}
+	});
+
+	it('never leaves a shown page under one that is archived again', async () => {
+		const a = page('A');
+		await ok(on('POST /api/pages/[id]/archive', a));
+		const back = await ok(on('POST /api/pages/[id]/restore', a));
+		const y = page('Y');
+		await ok(on('POST /api/pages/[id]/move', y, { parentId: a }));
+		await undone(back.undo);
+		expect(pages.tree(me).find((p) => p.id === y)?.parentId).toBeNull();
 	});
 
 	it('goes through the journal once, not once per page', async () => {
