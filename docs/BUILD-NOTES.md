@@ -3,6 +3,12 @@
 Caveman doc. Was P1-NOTES.md (renamed in v2 P1). Wins over REQUIREMENTS + TECHNICAL where they differ. History is in git log.
 Newest first. Latest release = v4.1.0 (2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
 
+## v4.3 (in progress, no migration)
+
+- **Markdown round trip (#687, #711, #723, #782, #783, #784, #785, #786, #787, #789, #790, #809, #812, #813, #814, #816, #817, #831, #832, #833, #834, #846):**
+  - Export (`markdown-export.ts`) escapes plain text (`*`, `_`, `~`, `` ` ``, `[`, `]`, `<`, `\`, autolinks), line-leading block markers (`#`, `-`, `+`, `*`, `>`, `=`, `|`, ordered numbers, 4-space indents), trailing ATX `#` sequences in headings, `\` + `|` in table/database snapshot cells, and Markdown characters in subtree child titles and `[[Title]]` page links; uses canonical mark order (`code` innermost, `italic`, `bold`, `strike`, `link` outermost) and preserves marks on `pageLink`; pads code spans containing backticks/edge spaces; keeps `<br>` for hard breaks inside headings/summaries/tables; avoids trimming `hardBreak` trailing spaces in lists/quotes/callouts; separates adjacent lists and delimiter collisions with `<!-- -->`; exports block `image` nodes as `![alt](src)`; preserves empty toggle summaries; and routes nested list item/table cell children through `blocks()` so callouts are not duplicated and databases/lists/toggles are kept.
+  - Import (`markdown-import.ts`) matches escaped characters inside `[[Title]]` without turning escaped `\[\[Title\]\]` or raw emphasized text into page links, handles escaped brackets inside `[label](href)` labels, preserves trailing newlines in fenced code blocks, maps empty `- [ ]` / `- [x]` items to empty `taskItem` nodes, tracks `<details>` nesting depth across tokens and H1 splitting, preserves empty `<summary></summary>`, parses block-level Markdown inside table cells (keeping single-paragraph `<br>` cells unchanged), and strips raw HTML tags in H1 page titles (#809 hardening).
+
 ## v4.1.1 (in progress, safety fixes, no migration)
 
 - **Offline queue & reliability (#664, #671, #739, #758, #773, #803, #818, #843, plus #242, #277, #308/#577, #630):**

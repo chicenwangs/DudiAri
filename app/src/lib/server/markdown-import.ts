@@ -2,7 +2,7 @@
 // dependency; no new package. One root page (file name) is always created under `Put under`, every `#` heading is
 // one child page of that root (siblings only), `##`/`###` become headings inside the child, and text before the
 // first `#` is the root's body. `[[Title]]` links resolve after every page exists; unsafe links become text.
-import { lexer, type Token, type Tokens } from 'marked';
+import { Lexer, lexer, type Token, type Tokens } from 'marked';
 import { txImmediate } from './db';
 import { bad } from './http';
 import * as pages from './repo/pages';
@@ -30,6 +30,7 @@ type Node = {
 };
 type Doc = { type: 'doc'; content: unknown[] };
 type Wiki = Node & { type: 'mdLink'; attrs: { title: string } };
+type CharRun = { ch: string; escaped: boolean };
 
 export type ImportPage = { title: string; depth: 0 | 1; doc: Doc };
 export type Parsed = { pages: [ImportPage, ...ImportPage[]]; count: number; empty: boolean };
@@ -52,6 +53,7 @@ const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"'
 /** drop raw HTML markup, keep its text (no {@html} anywhere near the importer) */
 function stripHtml(s: string): string {
 	return s
+		.replace(/<!--[\s\S]*?-->/g, ' ')
 		.replace(/<[^>]*>/g, ' ')
 		.replace(/&(#\d+|#x[\da-f]+|[a-z]+);/gi, (m, e: string) => {
 			if (e[0] === '#') {
@@ -66,86 +68,246 @@ function stripHtml(s: string): string {
 		.trim();
 }
 
-/** split text into text / [[wiki title]] / soft-break nodes, carrying any surrounding marks */
-function pushText(out: Node[], text: string, marks: Mark[]) {
-	const line = text.replace(/\r?\n$/, '');
-	line.split(/\r?\n/).forEach((part, i) => {
+/** push plain text (with soft breaks turned into hardBreak) carrying any surrounding marks */
+function pushPlain(out: Node[], text: string, marks: Mark[]) {
+	if (!text) return;
+	const parts = text.split(/\r?\n/);
+	parts.forEach((part, i) => {
 		if (i) out.push({ type: 'hardBreak' });
+		if (part) out.push(textNode(part, marks));
+	});
+}
+
+const ESC_OPEN = '\uE000';
+const ESC_CLOSE = '\uE001';
+
+/** scan a contiguous run of text/escape tokens for unescaped `[[Title]]` wiki links (#814, #846).
+ *  Escaped `\[` / `\]` never open or close a wiki link, while escaped chars inside `[[...]]` stay literal text. */
+function pushTextRun(out: Node[], chunks: { text: string; escaped: boolean }[], marks: Mark[]) {
+	// Fast path 1: no unescaped `[` at all (avoids per-char work on large 1 MB files)
+	if (!chunks.some((c) => !c.escaped && c.text.includes('['))) {
+		const joined = chunks
+			.map((c) => c.text.replaceAll(ESC_OPEN, '[').replaceAll(ESC_CLOSE, ']'))
+			.join('')
+			.replace(/\r?\n$/, '');
+		if (joined) pushPlain(out, joined, marks);
+		return;
+	}
+	// Fast path 2: single unescaped text chunk with no sentinel chars (e.g. 20,000 [[A]] links)
+	const only = chunks[0];
+	if (
+		chunks.length === 1 &&
+		only &&
+		!only.escaped &&
+		!only.text.includes(ESC_OPEN) &&
+		!only.text.includes(ESC_CLOSE)
+	) {
+		const line = only.text.replace(/\r?\n$/, '');
 		let at = 0;
-		for (const m of part.matchAll(/\[\[([^[\]]+)\]\]/g)) {
-			const before = part.slice(at, m.index);
-			if (before) out.push(textNode(before, marks));
+		for (const m of line.matchAll(/\[\[([^[\]\r\n]+)\]\]/g)) {
+			const before = line.slice(at, m.index);
+			if (before) pushPlain(out, before, marks);
 			const title = (m[1] ?? '').trim();
 			if (title) out.push({ type: 'mdLink', attrs: { title }, ...(marks.length ? { marks } : {}) });
-			else out.push(textNode(m[0], marks));
+			else pushPlain(out, m[0], marks);
 			at = (m.index ?? 0) + m[0].length;
 		}
-		const rest = part.slice(at);
-		if (rest) out.push(textNode(rest, marks));
-	});
+		const rest = line.slice(at);
+		if (rest) pushPlain(out, rest, marks);
+		return;
+	}
+	const chars: CharRun[] = [];
+	for (const c of chunks) {
+		for (const ch of c.text) {
+			if (ch === ESC_OPEN) chars.push({ ch: '[', escaped: true });
+			else if (ch === ESC_CLOSE) chars.push({ ch: ']', escaped: true });
+			else chars.push({ ch, escaped: c.escaped });
+		}
+	}
+	// drop a single trailing newline at the end of a run (matching marked's line terminator)
+	if (chars[chars.length - 1]?.ch === '\n') {
+		chars.pop();
+		if (chars[chars.length - 1]?.ch === '\r') chars.pop();
+	}
+	let buf = '';
+	const flush = () => {
+		if (buf) {
+			pushPlain(out, buf, marks);
+			buf = '';
+		}
+	};
+	let i = 0;
+	while (i < chars.length) {
+		const a = chars[i];
+		if (!a) break;
+		const b = chars[i + 1];
+		if (a.ch === '[' && !a.escaped && b?.ch === '[' && !b.escaped) {
+			let j = i + 2;
+			let found = -1;
+			while (j + 1 < chars.length) {
+				const c = chars[j];
+				const d = chars[j + 1];
+				if (!c || !d || c.ch === '\n' || c.ch === '\r') break;
+				if (c.ch === ']' && !c.escaped && d.ch === ']' && !d.escaped) {
+					found = j;
+					break;
+				}
+				j++;
+			}
+			if (found !== -1) {
+				const rawTitle = chars
+					.slice(i + 2, found)
+					.map((x) => x.ch)
+					.join('');
+				const title = rawTitle.trim();
+				if (title) {
+					flush();
+					out.push({ type: 'mdLink', attrs: { title }, ...(marks.length ? { marks } : {}) });
+				} else {
+					buf += `[[${rawTitle}]]`;
+				}
+				i = found + 2;
+				continue;
+			}
+		}
+		buf += a.ch;
+		i++;
+	}
+	flush();
+}
+
+/** extract the raw `[label]` text from a link token so `\[` / `\]` stay distinguishable after marked's link unescape */
+function rawLinkLabel(raw: string): string | null {
+	if (!raw.startsWith('[')) return null;
+	let depth = 1;
+	for (let i = 1; i < raw.length; i++) {
+		const ch = raw[i];
+		if (ch === '\\') {
+			i++;
+			continue;
+		}
+		if (ch === '[') depth++;
+		else if (ch === ']') {
+			depth--;
+			if (depth === 0) return raw.slice(1, i);
+		}
+	}
+	return null;
+}
+
+/** guard escaped `\[` / `\]` inside a link label so `marked`'s outputLinkReplace does not confuse literal `[[...]]` with a page link */
+function guardEscapedBrackets(label: string): string {
+	let out = '';
+	for (let i = 0; i < label.length; i++) {
+		const ch = label[i];
+		const next = label[i + 1];
+		if (ch === '\\' && next !== undefined) {
+			if (next === '[' || next === ']') {
+				out += next === '[' ? ESC_OPEN : ESC_CLOSE;
+			} else {
+				out += ch + next;
+			}
+			i++;
+		} else if (ch !== undefined) {
+			out += ch;
+		}
+	}
+	return out;
 }
 
 function inline(tokens: Token[] | undefined, marks: Mark[] = []): Node[] {
 	const out: Node[] = [];
-	for (const t of tokens ?? []) {
+	const list = tokens ?? [];
+	let run: { text: string; escaped: boolean }[] = [];
+	const flushRun = () => {
+		if (run.length) {
+			pushTextRun(out, run, marks);
+			run = [];
+		}
+	};
+	for (const t of list) {
 		switch (t.type) {
 			case 'text':
+				run.push({ text: (t as Tokens.Text).text ?? '', escaped: false });
+				break;
 			case 'escape':
-				pushText(out, (t as Tokens.Text).text ?? '', marks);
+				run.push({ text: (t as Tokens.Escape).text ?? '', escaped: true });
 				break;
 			case 'strong':
+				flushRun();
 				out.push(...inline((t as Tokens.Strong).tokens, [...marks, { type: 'bold' }]));
 				break;
 			case 'em':
+				flushRun();
 				out.push(...inline((t as Tokens.Em).tokens, [...marks, { type: 'italic' }]));
 				break;
 			case 'del':
+				flushRun();
 				out.push(...inline((t as Tokens.Del).tokens, [...marks, { type: 'strike' }]));
 				break;
 			case 'codespan': {
+				flushRun();
 				// a code span is code: a [[title]] inside it must never become a page link
 				const code = (t as Tokens.Codespan).text;
 				if (code) out.push(textNode(code, [...marks, { type: 'code' }]));
 				break;
 			}
 			case 'br':
+				flushRun();
 				out.push({ type: 'hardBreak' });
 				break;
 			case 'link': {
+				flushRun();
 				const l = t as Tokens.Link;
 				const link: Mark = { type: 'link', attrs: { href: l.href, ...(l.title ? { title: l.title } : {}) } };
+				let labelTokens = l.tokens;
+				if (l.raw?.startsWith('[') && (l.raw.includes('\\[') || l.raw.includes('\\]'))) {
+					const rawLabel = rawLinkLabel(l.raw);
+					if (
+						rawLabel !== null &&
+						!rawLabel.includes(ESC_OPEN) &&
+						!rawLabel.includes(ESC_CLOSE) &&
+						(rawLabel.includes('\\[') || rawLabel.includes('\\]'))
+					) {
+						labelTokens = Lexer.lexInline(guardEscapedBrackets(rawLabel)) as Token[];
+					}
+				}
 				// an unsafe href never fails the import: the label stays as plain text (C6)
-				out.push(...inline(l.tokens, SAFE_HREF.test(l.href) ? [...marks, link] : marks));
+				out.push(...inline(labelTokens, SAFE_HREF.test(l.href) ? [...marks, link] : marks));
 				break;
 			}
 			case 'image': {
+				flushRun();
 				// never an image node: an image from a file stays a link to its URL
 				const im = t as Tokens.Image;
 				const label = im.text?.trim() || im.href;
 				if (label) {
 					const link: Mark = { type: 'link', attrs: { href: im.href } };
-					pushText(out, label, SAFE_HREF.test(im.href) ? [...marks, link] : marks);
+					pushPlain(out, label, SAFE_HREF.test(im.href) ? [...marks, link] : marks);
 				}
 				break;
 			}
 			case 'html': {
+				flushRun();
 				if (/^<br\s*\/?>$/i.test((t as Tokens.HTML).text.trim())) {
 					out.push({ type: 'hardBreak' });
 					break;
 				}
 				const text = stripHtml((t as Tokens.HTML).text);
-				if (text) pushText(out, text, marks);
+				if (text) pushPlain(out, text, marks);
 				break;
 			}
 			case 'checkbox':
 			case 'space':
+				flushRun();
 				break;
 			default: {
 				const text = (t as { text?: string }).text;
-				if (typeof text === 'string' && text) pushText(out, text, marks);
+				if (typeof text === 'string' && text) run.push({ text, escaped: false });
 			}
 		}
 	}
+	flushRun();
 	return out;
 }
 
@@ -155,12 +317,26 @@ const itemInline = (t: Token): Node[] => {
 	return inline(nested?.length ? nested : [t]);
 };
 
+/** detect a marker-only `- [ ]` / `- [x]` empty task item that `marked` leaves with `task: false` (#832) */
+function emptyTaskState(it: Tokens.ListItem): boolean | null {
+	if (it.task) return null;
+	const first = it.tokens.find((t) => t.type !== 'space' && t.type !== 'def');
+	if (!first || (first.type !== 'text' && first.type !== 'paragraph')) return null;
+	const m = first.raw.match(/^\[([ xX])\](?:[ \t]*\r?\n|[ \t]*$)/);
+	if (!m) return null;
+	// escaped `\[ \]` stays a regular bullet item with literal text
+	const inner = (first as { tokens?: Token[] }).tokens;
+	if (inner && inner[0]?.type === 'escape') return null;
+	return (m[1] ?? '').toLowerCase() === 'x';
+}
+
 function listNodes(t: Tokens.List): Node[] {
-	const make = (items: Tokens.ListItem[], task: boolean): Node => {
-		const content = items.map((it) => {
-			const body = itemBlocks(it);
+	const make = (entries: { it: Tokens.ListItem; emptyChecked: boolean | null }[], task: boolean): Node => {
+		const content = entries.map(({ it, emptyChecked }) => {
+			const checked = emptyChecked !== null ? emptyChecked : !!it.checked;
+			const body = itemBlocks(it, emptyChecked !== null);
 			return task
-				? { type: 'taskItem', attrs: { checked: !!it.checked }, content: body }
+				? { type: 'taskItem', attrs: { checked }, content: body }
 				: { type: 'listItem', content: body };
 		});
 		if (task) return { type: 'taskList', content };
@@ -168,18 +344,26 @@ function listNodes(t: Tokens.List): Node[] {
 		return { type: t.ordered ? 'orderedList' : 'bulletList', ...start, content };
 	};
 	// a mixed list keeps its checked state: consecutive items with the same task flag form their own list
-	const runs: { task: boolean; items: Tokens.ListItem[] }[] = [];
+	const runs: { task: boolean; entries: { it: Tokens.ListItem; emptyChecked: boolean | null }[] }[] = [];
 	for (const it of t.items) {
+		const emptyChecked = emptyTaskState(it);
+		const isTask = !!it.task || emptyChecked !== null;
 		const last = runs[runs.length - 1];
-		if (last && last.task === !!it.task) last.items.push(it);
-		else runs.push({ task: !!it.task, items: [it] });
+		if (last && last.task === isTask) last.entries.push({ it, emptyChecked });
+		else runs.push({ task: isTask, entries: [{ it, emptyChecked }] });
 	}
-	return runs.map((r) => make(r.items, r.task));
+	return runs.map((r) => make(r.entries, r.task));
 }
-function itemBlocks(it: Tokens.ListItem): Node[] {
+function itemBlocks(it: Tokens.ListItem, stripEmptyCheckbox = false): Node[] {
 	const out: Node[] = [];
+	let stripped = !stripEmptyCheckbox;
 	for (const t of it.tokens) {
 		if (t.type === 'checkbox' || t.type === 'space' || t.type === 'def') continue;
+		if (!stripped && (t.type === 'text' || t.type === 'paragraph')) {
+			stripped = true;
+			out.push({ type: 'paragraph' });
+			continue;
+		}
 		if (t.type === 'list') out.push(...listNodes(t as Tokens.List));
 		else if (t.type === 'paragraph') {
 			const n = inline((t as Tokens.Paragraph).tokens);
@@ -192,8 +376,32 @@ function itemBlocks(it: Tokens.ListItem): Node[] {
 	return out.length ? out : [{ type: 'paragraph' }];
 }
 
+/** reconstruct raw Markdown for a table cell, converting unescaped `<br>` tokens back to newlines (#723, #786) */
+function cellRawWithBreaks(tokens: Token[] | undefined): string {
+	return (tokens ?? [])
+		.map((t) => {
+			if (t.type === 'html' && /^<br\s*\/?>$/i.test((t as Tokens.HTML).text.trim())) return '\n';
+			if (t.type === 'br') return '\n';
+			return t.raw ?? '';
+		})
+		.join('');
+}
+
 function tableNode(t: Tokens.Table): Node {
 	const cell = (c: Tokens.TableCell, header: boolean): Node => {
+		const rawMd = cellRawWithBreaks(c.tokens);
+		// #723, #786: parse cell contents as blocks only when it contains block-level Markdown (keeping #603 single-paragraph <br>)
+		if (rawMd.trim()) {
+			const parsed = (lexer(rawMd) as Token[]).filter((tk) => tk.type !== 'space');
+			const firstParsed = parsed[0];
+			if (parsed.length > 1 || (parsed.length === 1 && firstParsed && firstParsed.type !== 'paragraph')) {
+				const body = blocks(parsed);
+				return {
+					type: header ? 'tableHeader' : 'tableCell',
+					content: body.length ? body : [{ type: 'paragraph' }],
+				};
+			}
+		}
 		const n = inline(c.tokens);
 		return {
 			type: header ? 'tableHeader' : 'tableCell',
@@ -231,14 +439,35 @@ function quoteNode(t: Tokens.Blockquote): Node {
 	return { type: 'blockquote', content: blocks(t.tokens) };
 }
 
-/** a `<details>` open token: its summary and the raw text up to the matching `</details>` (marked may put the
- *  whole block in one HTML token when no blank line follows the summary — that body must not be lost) */
+/** scan `<details>` / `</details>` tags in `html`, returning the updated depth and the index of the closing tag if depth hits 0 (#785) */
+function scanDetailsTags(
+	html: string,
+	startDepth: number,
+): { depth: number; closeIndex: number; closeEnd: number } {
+	const re = /<(\/?)details\b[^>]*>/gi;
+	let depth = startDepth;
+	for (const m of html.matchAll(re)) {
+		if (m[1] === '/') {
+			depth--;
+			if (depth === 0) {
+				const idx = m.index ?? 0;
+				return { depth: 0, closeIndex: idx, closeEnd: idx + m[0].length };
+			}
+		} else {
+			depth++;
+		}
+	}
+	return { depth, closeIndex: -1, closeEnd: -1 };
+}
+
+/** a `<details>` open token: its summary and the raw text up to the matching `</details>` (depth-aware for nested toggles, #785) */
 function detailsParts(html: string): {
 	open: boolean;
 	summary: Node[];
 	inner: string;
 	tail: string;
 	closed: boolean;
+	depth: number;
 } | null {
 	const m = html.match(/<details\b([^>]*)>/i);
 	if (!m) return null;
@@ -246,17 +475,19 @@ function detailsParts(html: string): {
 	const s = after.match(/<summary\b[^>]*>([\s\S]*?)<\/summary>/i);
 	const summaryRaw = s ? (s[1] ?? '') : '';
 	const rest = s ? after.slice((s.index ?? 0) + s[0].length) : after;
-	const close = rest.match(/<\/details\s*>/i);
+	const scan = scanDetailsTags(rest, 1);
 	const summaryTokens = summaryRaw ? (lexer(summaryRaw) as Token[]) : [];
 	const summary = summaryTokens.flatMap((t) =>
 		t.type === 'paragraph' ? inline((t as Tokens.Paragraph).tokens) : [],
 	);
 	return {
 		open: /\bopen\b/i.test(m[1] ?? ''),
-		summary: summary.length ? summary : [textNode('')],
-		inner: close ? rest.slice(0, close.index ?? 0) : rest,
-		tail: close ? rest.slice((close.index ?? 0) + close[0].length) : '',
-		closed: !!close,
+		// #817: empty summary stays empty (no empty text node)
+		summary,
+		inner: scan.closeIndex >= 0 ? rest.slice(0, scan.closeIndex) : rest,
+		tail: scan.closeIndex >= 0 ? rest.slice(scan.closeEnd) : '',
+		closed: scan.closeIndex >= 0,
+		depth: scan.depth,
 	};
 }
 
@@ -289,10 +520,11 @@ function blocks(tokens: Token[]): Node[] {
 				break;
 			case 'code': {
 				const c = t as Tokens.Code;
+				// #790: marked already strips the closing fence newline; preserve every real trailing newline in c.text
 				out.push({
 					type: 'codeBlock',
 					...(c.lang ? { attrs: { language: c.lang } } : {}),
-					content: c.text ? [textNode(c.text.replace(/\n$/, ''))] : [],
+					content: c.text ? [textNode(c.text)] : [],
 				});
 				break;
 			}
@@ -308,15 +540,21 @@ function blocks(tokens: Token[]): Node[] {
 					const body: Token[] = [...(lexer(parts.inner) as Token[])];
 					let tail = parts.tail;
 					if (!parts.closed) {
+						let depth = parts.depth;
 						let j = i + 1;
 						for (; j < tokens.length; j++) {
 							const tk = tokens[j];
 							if (!tk) break;
-							const text = tk.type === 'html' ? (tk as Tokens.HTML).text : '';
-							const close = text.match(/<\/details\s*>/i);
-							if (close) {
-								tail = text.slice((close.index ?? 0) + close[0].length);
-								break;
+							if (tk.type === 'html') {
+								const htmlText = (tk as Tokens.HTML).text;
+								const scan = scanDetailsTags(htmlText, depth);
+								if (scan.closeIndex >= 0) {
+									const before = htmlText.slice(0, scan.closeIndex);
+									if (before.trim()) body.push({ ...tk, text: before, raw: before } as Tokens.HTML);
+									tail = htmlText.slice(scan.closeEnd);
+									break;
+								}
+								depth = scan.depth;
 							}
 							body.push(tk);
 						}
@@ -325,7 +563,10 @@ function blocks(tokens: Token[]): Node[] {
 					out.push({
 						type: 'toggle',
 						attrs: { open: parts.open },
-						content: [{ type: 'paragraph', content: parts.summary }, ...blocks(body)],
+						content: [
+							parts.summary.length ? { type: 'paragraph', content: parts.summary } : { type: 'paragraph' },
+							...blocks(body),
+						],
 					});
 					// content after </details> in the same HTML token (marked keeps the block together until a blank line)
 					if (tail.trim()) out.push(...blocks(lexer(tail) as Token[]));
@@ -344,10 +585,15 @@ function blocks(tokens: Token[]): Node[] {
 	return out;
 }
 
-/** the inline tokens' plain text: a heading title shows `Bold`, not `**Bold**` (decoration is not part of a title) */
+/** the inline tokens' plain text: a heading title shows `Bold`, not `**Bold**`, and raw HTML tags are stripped (#809) */
 function plainInline(tokens: Token[] | undefined): string {
 	return (tokens ?? [])
 		.map((t) => {
+			if (t.type === 'html') {
+				const raw = (t as Tokens.HTML).text;
+				if (/^<br\s*\/?>$/i.test(raw.trim())) return ' ';
+				return stripHtml(raw);
+			}
 			const text = (t as { text?: string }).text;
 			if (typeof text === 'string') return text;
 			const nested = (t as { tokens?: Token[] }).tokens;
@@ -361,17 +607,23 @@ function split(source: string): { root: Token[]; sections: { title: string; toke
 	const tokens = lexer(source) as Token[];
 	const root: Token[] = [];
 	const sections: { title: string; tokens: Token[] }[] = [];
-	let inDetails = false;
+	let detailsDepth = 0;
 	for (const t of tokens) {
 		const html = t.type === 'html' ? (t as Tokens.HTML).text : '';
-		if (!inDetails && /<details\b/i.test(html)) inDetails = true;
 		const last = sections[sections.length - 1];
 		const bucket = last ? last.tokens : root;
-		if (!inDetails && t.type === 'heading' && (t as Tokens.Heading).depth === 1) {
+		if (detailsDepth === 0 && t.type === 'heading' && (t as Tokens.Heading).depth === 1) {
 			const h = t as Tokens.Heading;
-			sections.push({ title: cut((plainInline(h.tokens) || h.text).trim()), tokens: [] });
-		} else bucket.push(t);
-		if (inDetails && /<\/details\s*>/i.test(html)) inDetails = false;
+			const rawTitle = h.tokens?.length ? plainInline(h.tokens) : stripHtml(h.text);
+			sections.push({ title: cut(rawTitle.trim()), tokens: [] });
+		} else {
+			bucket.push(t);
+		}
+		if (html) {
+			const opens = (html.match(/<details\b[^>]*>/gi) ?? []).length;
+			const closes = (html.match(/<\/details\s*>/gi) ?? []).length;
+			detailsDepth = Math.max(0, detailsDepth + opens - closes);
+		}
 	}
 	return { root, sections };
 }

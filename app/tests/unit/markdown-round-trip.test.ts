@@ -41,10 +41,7 @@ const plainOf = (list: N[] | undefined): string =>
 	(list ?? [])
 		.map((n) => (n.type === 'text' ? (n.text ?? '') : n.type === 'hardBreak' ? '\n' : plainOf(n.content)))
 		.join('');
-const markTypes = (n: N | undefined): string[] =>
-	(n?.marks ?? [])
-		.map((m) => m.type)
-		.sort();
+const markTypes = (n: N | undefined): string[] => (n?.marks ?? []).map((m) => m.type).sort();
 
 /** merge adjacent text nodes with identical marks so token splitting does not affect comparison */
 function normalize(node: N): N {
@@ -230,9 +227,7 @@ describe('PR #889 · Markdown round trip fixes', () => {
 		const { back, md1, md2 } = roundTrip([
 			{
 				type: 'bulletList',
-				content: [
-					li({ type: 'callout', attrs: { tone: 'yellow', emoji: '💡' }, content: [p(marker)] }),
-				],
+				content: [li({ type: 'callout', attrs: { tone: 'yellow', emoji: '💡' }, content: [p(marker)] })],
 			},
 		]);
 		expect(md1.split(marker).length - 1).toBe(1);
@@ -334,7 +329,9 @@ describe('PR #889 · Markdown round trip fixes', () => {
 							},
 							{
 								type: 'tableCell',
-								content: [{ type: 'callout', attrs: { tone: 'blue', emoji: '💡' }, content: [p('callout text')] }],
+								content: [
+									{ type: 'callout', attrs: { tone: 'blue', emoji: '💡' }, content: [p('callout text')] },
+								],
 							},
 							{
 								type: 'tableCell',
@@ -615,7 +612,7 @@ describe('PR #889 · Markdown round trip fixes', () => {
 			t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
 			return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 		};
-		const pick = <T,>(arr: T[]): T => arr[Math.floor(rand() * arr.length)]!;
+		const pick = <T>(arr: T[]): T => arr[Math.floor(rand() * arr.length)]!;
 		const int = (min: number, max: number) => min + Math.floor(rand() * (max - min + 1));
 
 		const targetA = pages.create(me, { parentId: null, title: 'Alpha *Star*' });
@@ -660,7 +657,8 @@ describe('PR #889 · Markdown round trip fixes', () => {
 					if (rand() < 0.2) marks.push({ type: 'strike' });
 					out.push({ type: 'pageLink', attrs: { pageId: t.id }, ...(marks.length ? { marks } : {}) });
 				} else {
-					const text = i === 0 ? pick(words) : ` ${pick(words)}`;
+					const afterBreak = i === 0 || out[out.length - 1]?.type === 'hardBreak';
+					const text = afterBreak ? pick(words) : ` ${pick(words)}`;
 					const marks: M[] = [];
 					const isCode = rand() < 0.2;
 					if (isCode) marks.push({ type: 'code' });
@@ -710,10 +708,7 @@ describe('PR #889 · Markdown round trip fixes', () => {
 					return {
 						type: 'bulletList',
 						content: Array.from({ length: int(1, 2) }, () =>
-							li(
-								genPara(),
-								...(depth < maxDepth && rand() < 0.35 ? [genBlock(depth + 1)] : []),
-							),
+							li(genPara(), ...(depth < maxDepth && rand() < 0.35 ? [genBlock(depth + 1)] : [])),
 						),
 					};
 				case 'orderedList':
@@ -768,8 +763,25 @@ describe('PR #889 · Markdown round trip fixes', () => {
 							{
 								type: 'tableRow',
 								content: [
-									{ type: 'tableCell', content: [pick([p('cell'), p('a\\|b'), { type: 'bulletList', content: [li(p('x')), li(p('y'))] }])] },
-									{ type: 'tableCell', content: [pick([p('val'), { type: 'callout', attrs: { tone: 'blue', emoji: '💡' }, content: [p('note')] }])] },
+									{
+										type: 'tableCell',
+										content: [
+											pick([
+												p('cell'),
+												p('a\\|b'),
+												{ type: 'bulletList', content: [li(p('x')), li(p('y'))] },
+											]),
+										],
+									},
+									{
+										type: 'tableCell',
+										content: [
+											pick([
+												p('val'),
+												{ type: 'callout', attrs: { tone: 'blue', emoji: '💡' }, content: [p('note')] },
+											]),
+										],
+									},
 								],
 							},
 						],
@@ -782,7 +794,14 @@ describe('PR #889 · Markdown round trip fixes', () => {
 		for (let i = 0; i < 40; i++) {
 			const blocks = Array.from({ length: int(1, 5) }, () => genBlock(0));
 			const md = pageToMarkdown(
-				{ title: `Fuzz ${i}`, links: { [targetA.id]: { title: targetA.title, icon: null, archived: false }, [targetB.id]: { title: targetB.title, icon: null, archived: false } }, doc: doc(...blocks) } as unknown as PageDTO,
+				{
+					title: `Fuzz ${i}`,
+					links: {
+						[targetA.id]: { title: targetA.title, icon: null, archived: false },
+						[targetB.id]: { title: targetB.title, icon: null, archived: false },
+					},
+					doc: doc(...blocks),
+				} as unknown as PageDTO,
 				() => null,
 			);
 			const imp1 = importMarkdown(me, `Fuzz${i}.md`, md, null);
