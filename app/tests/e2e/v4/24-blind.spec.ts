@@ -123,7 +123,7 @@ async function dbPage(label: string, props: { name: string; type: string }[] = [
 	const dbId = (created.json as { database: { id: string } }).database.id;
 	// creating on a page does not add the block; write it into the page doc
 	const doc = { type: 'doc', content: [{ type: 'database', attrs: { databaseId: dbId } }] };
-	const saved = await api(page, 'PATCH', `/api/pages/${p.id}`, { doc });
+	const saved = await api(page, 'PATCH', `/api/pages/${p.id}`, { revision: 1, doc });
 	expect(saved.status, JSON.stringify(saved.json)).toBe(200);
 	const ids: Record<string, DbProp> = {};
 	for (const pr of props) {
@@ -670,7 +670,9 @@ test('C11 desktop: loading, empty, no date property, stale property, unavailable
 		type: 'doc',
 		content: [{ type: 'database', attrs: { databaseId: 'pdb_0000000000000000' } }],
 	};
-	expect((await api(page, 'PATCH', `/api/pages/${gonePage.id}`, { doc: goneDoc })).status).toBe(200);
+	expect((await api(page, 'PATCH', `/api/pages/${gonePage.id}`, { revision: 1, doc: goneDoc })).status).toBe(
+		200,
+	);
 	await page.goto(`/pages/${gonePage.id}`);
 	await expect(page.getByText('This database is unavailable.')).toBeVisible();
 

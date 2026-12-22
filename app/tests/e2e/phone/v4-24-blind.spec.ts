@@ -47,7 +47,7 @@ async function makeDbPage(label: string) {
 	expect(created.status, JSON.stringify(created.json)).toBe(201);
 	const dbId = (created.json as { database: { id: string } }).database.id;
 	const doc = { type: 'doc', content: [{ type: 'database', attrs: { databaseId: dbId } }] };
-	expect((await api(page, 'PATCH', `/api/pages/${pageId}`, { doc })).status).toBe(200);
+	expect((await api(page, 'PATCH', `/api/pages/${pageId}`, { doc, revision: 1 })).status).toBe(200);
 	const prop = await api(page, 'POST', `/api/databases/${dbId}/properties`, {
 		name: 'Day',
 		type: 'date',

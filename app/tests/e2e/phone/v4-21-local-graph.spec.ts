@@ -30,7 +30,15 @@ async function linkPage(page: Page, source: string, ...targets: string[]) {
 			content: [{ type: 'pageLink', attrs: { pageId } }],
 		})),
 	};
-	expect((await api(page, 'PATCH', `/api/pages/${source}`, { doc })).s).toBe(200);
+	expect(
+		(
+			await api(page, 'PATCH', `/api/pages/${source}`, {
+				revision: ((await api(page, 'GET', `/api/pages/${source}`)).j as { page: { revision: number } }).page
+					.revision,
+				doc,
+			})
+		).s,
+	).toBe(200);
 }
 async function openLocal(page: Page) {
 	await page.getByRole('button', { name: 'Page menu' }).click();

@@ -103,9 +103,7 @@ async function makePage(title: string, content?: Block[]): Promise<string> {
 	const r = await getJson<{ page: PageJson }>(page, 'POST', '/api/pages', { title });
 	made.push(r.page.id);
 	if (content)
-		await getJson(page, 'PATCH', `/api/pages/${r.page.id}`, {
-			doc: { type: 'doc', content },
-		});
+		await getJson(page, 'PATCH', `/api/pages/${r.page.id}`, { revision: 1, doc: { type: 'doc', content } });
 	return r.page.id;
 }
 
@@ -642,6 +640,7 @@ test('C8 desktop: the handles and the ⋮⋮ menu are top-level only — a parag
 		})
 	).database.id;
 	await getJson(page, 'PATCH', `/api/pages/${host}`, {
+		revision: 1,
 		doc: {
 			type: 'doc',
 			content: [
@@ -713,7 +712,7 @@ test('C8 desktop: the handles and the ⋮⋮ menu are top-level only — a parag
 test('C10 desktop: every operation is reversible from the page editor history — a multi-block delete comes back in one Ctrl+Z — with no toast and no journal entry', async () => {
 	const id = await makePage(`Blind29 c10 ${stamp}`, [para('Alpha'), para('Bravo'), para('Charlie')]);
 	// one journaled action, so the app journal has a newest entry the page must not shadow
-	await getJson(page, 'PATCH', `/api/pages/${id}`, { icon: '📄' });
+	await getJson(page, 'PATCH', `/api/pages/${id}`, { revision: 2, icon: '📄' });
 	await page.goto(`/pages/${id}`);
 	await waitHandles(3);
 	const before = journalCount();

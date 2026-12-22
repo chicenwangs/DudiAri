@@ -274,7 +274,10 @@ test('C9 desktop: Created <name> toast with Undo moves the page to Trash in one 
 	const id = await tapStarter('Collection');
 	// a unique title makes the Trash row unambiguous when other tests left same-named pages behind
 	const unique = `Blind26 trash ${Date.now()}`;
-	await getJson(page, 'PATCH', `/api/pages/${id}`, { title: unique });
+	await getJson(page, 'PATCH', `/api/pages/${id}`, {
+		revision: (await getJson<{ page: { revision: number } }>(page, 'GET', `/api/pages/${id}`)).page.revision,
+		title: unique,
+	});
 
 	const toast = page.locator('.toast');
 	await expect(toast).toContainText('Created Collection');

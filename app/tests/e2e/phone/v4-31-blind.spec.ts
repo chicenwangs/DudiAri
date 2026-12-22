@@ -96,7 +96,7 @@ test.afterEach(async () => {
 // ---- C11 ---------------------------------------------------------------------------------------------------
 test('C11 phone: cover rows in the page actions sheet at 48 dp, the platform picker, a 120 px banner (44 px icon, 28 px overlap), tapping the banner opens the sheet, Back closes it, no hints, offline disables it', async () => {
 	const id = await makePage(PREFIX + 'C11');
-	expect((await api(page, 'PATCH', `/api/pages/${id}`, { icon: '📗' })).status).toBe(200);
+	expect((await api(page, 'PATCH', `/api/pages/${id}`, { revision: 1, icon: '📗' })).status).toBe(200);
 	await page.goto(`/pages/${id}`);
 	await expect(page.getByLabel('Page title')).toHaveValue(PREFIX + 'C11');
 

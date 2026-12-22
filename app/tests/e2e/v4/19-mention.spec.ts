@@ -42,7 +42,7 @@ async function mkPage(page: Page, title: string, parentId: string | null = null,
 	const r = await api(page, 'POST', '/api/pages', { parentId, title });
 	expect(r.s).toBe(201);
 	const id = (r.j as { page: { id: string } }).page.id;
-	if (icon) expect((await api(page, 'PATCH', `/api/pages/${id}`, { icon })).s).toBe(200);
+	if (icon) expect((await api(page, 'PATCH', `/api/pages/${id}`, { revision: 1, icon })).s).toBe(200);
 	return id;
 }
 
@@ -276,7 +276,15 @@ test('C7 the chip shows the target icon + title, opens /pages/<id>, survives a r
 			{ type: 'paragraph', content: [{ type: 'pageLink', attrs: { pageId: gone } }] },
 		],
 	};
-	expect((await api(page, 'PATCH', `/api/pages/${id}`, { doc })).s).toBe(200);
+	expect(
+		(
+			await api(page, 'PATCH', `/api/pages/${id}`, {
+				revision: ((await api(page, 'GET', `/api/pages/${id}`)).j as { page: { revision: number } }).page
+					.revision,
+				doc,
+			})
+		).s,
+	).toBe(200);
 	expect((await api(page, 'DELETE', `/api/pages/${gone}`)).s).toBe(200);
 	await page.reload();
 	await expect(page.locator('a.pl.gone')).toHaveText('Unavailable page');

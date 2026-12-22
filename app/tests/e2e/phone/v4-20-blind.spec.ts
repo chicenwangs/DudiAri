@@ -45,7 +45,7 @@ async function makePage(title: string, linkTo?: string, text?: string): Promise<
 			type: 'doc',
 			content: [{ type: 'paragraph', content: [{ type: 'text', text }, { type: 'pageLink', attrs: { pageId: linkTo } }] }], // prettier-ignore
 		};
-		const saved = await api('PATCH', `/api/pages/${id}`, { doc });
+		const saved = await api('PATCH', `/api/pages/${id}`, { revision: 1, doc });
 		expect(saved.status, JSON.stringify(saved.json)).toBe(200);
 	}
 	return id;

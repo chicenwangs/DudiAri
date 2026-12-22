@@ -39,6 +39,7 @@ test.beforeAll(async ({ browser }, info) => {
 	const r = await api(page, 'POST', '/api/pages', { parentId: null, title });
 	id = (r.j as { page: { id: string } }).page.id;
 	await api(page, 'PATCH', `/api/pages/${id}`, {
+		revision: 1,
 		doc: {
 			type: 'doc',
 			content: [

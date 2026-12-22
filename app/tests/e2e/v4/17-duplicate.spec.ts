@@ -45,7 +45,9 @@ async function mkPage(page: Page, title: string, content?: unknown[]) {
 	expect(r.s).toBe(201);
 	const id = (r.j as { page: { id: string } }).page.id;
 	if (content) {
-		expect((await api(page, 'PATCH', `/api/pages/${id}`, { doc: { type: 'doc', content } })).s).toBe(200);
+		expect(
+			(await api(page, 'PATCH', `/api/pages/${id}`, { revision: 1, doc: { type: 'doc', content } })).s,
+		).toBe(200);
 	}
 	return id;
 }
@@ -89,7 +91,7 @@ test('C7 Duplicate sits in the second menu group after Move to…; the toast say
 	const title = `Dup c7 ${stamp()}`;
 	const nextTitle = `Dup c7 next ${stamp()}`;
 	const id = await mkPage(page, title, [p('Alpha text')]);
-	expect((await api(page, 'PATCH', `/api/pages/${id}`, { icon: '📄' })).s).toBe(200);
+	expect((await api(page, 'PATCH', `/api/pages/${id}`, { revision: 2, icon: '📄' })).s).toBe(200);
 	await mkPage(page, nextTitle);
 	await page.goto(`/pages/${id}`);
 	await menu(page).click();
@@ -266,6 +268,8 @@ test('C6 a page shared with me offers Duplicate; the copy is mine, at my root, w
 	expect(
 		(
 			await api(page, 'PATCH', `/api/pages/${id}`, {
+				revision: ((await api(page, 'GET', `/api/pages/${id}`)).j as { page: { revision: number } }).page
+					.revision,
 				doc: {
 					type: 'doc',
 					content: [
@@ -323,7 +327,7 @@ test('C9 two duplicates are independent; a failed duplicate shows the error and 
 	const title = `Dup c9 ${stamp()}`;
 	const id = await mkPage(page, title, [p('Original words')]);
 	const one = (await api(page, 'POST', `/api/pages/${id}/duplicate`)).j as { page: { id: string } };
-	expect((await api(page, 'PATCH', `/api/pages/${one.page.id}`, { doc: { type: 'doc', content: [p('only in one')] } })).s).toBe(200); // prettier-ignore
+	expect((await api(page, 'PATCH', `/api/pages/${one.page.id}`, { revision: ((await api(page, 'GET', `/api/pages/${one.page.id}`)).j as { page: { revision: number } }).page.revision, doc: { type: 'doc', content: [p('only in one')] } })).s).toBe(200); // prettier-ignore
 	const two = (await api(page, 'POST', `/api/pages/${id}/duplicate`)).j as { page: { id: string } };
 	expect(two.page.id).not.toBe(one.page.id);
 	const twoDoc = (await api(page, 'GET', `/api/pages/${two.page.id}`)).j as { page: { doc: unknown } };
