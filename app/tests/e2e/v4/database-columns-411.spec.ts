@@ -748,3 +748,54 @@ test('#726 duplicate stale multi-select ids in SQLite render safely without each
 	await expect(summary.locator('..').locator('label.stale')).toHaveCount(1);
 	expect(errors).toEqual([]);
 });
+
+test('D-X164-2 legacy empty-string option id in SQLite does not crash Board view', async ({ page }) => {
+	const db = await makeDb(page, 'LegacyEmpty');
+	const titleId = db.props[0]!.id;
+	const statusId = await addProp(page, db.id, 'Status', 'select', {
+		options: [{ id: 'o1', label: 'One', color: 'work' }],
+	});
+	await addRecord(page, db.id, { [titleId]: 'Item1' });
+	expect((await api(page, 'POST', `/api/databases/${db.id}/views`, { name: 'Board', type: 'board' })).s).toBe(
+		201,
+	);
+	const dir = process.env.E2E_DIR;
+	if (!dir) throw new Error('E2E_DIR missing');
+	const sql = new Database(join(dir, 'app.db'));
+	try {
+		sql
+			.prepare('UPDATE database_properties SET config_json = ? WHERE id = ?')
+			.run(JSON.stringify({ options: [{ id: '', label: 'Blank1', color: 'work' }] }), statusId);
+	} finally {
+		sql.close();
+	}
+	const errors: string[] = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	await page.goto(`/pages/${db.pageId}`);
+	await page.getByRole('tab', { name: /Board/ }).click();
+	await expect(page.getByRole('group', { name: 'Board' })).toBeVisible();
+	expect(errors).toEqual([]);
+});
+
+test('#541 DB-1 & DB-3 opening column menu focuses inside menu and closes open toolbar panel', async ({
+	page,
+}) => {
+	const db = await makeDb(page, 'MenuFocus');
+	await addProp(page, db.id, 'Status', 'select', {
+		options: [{ id: 'o1', label: 'Todo', color: 'work' }],
+	});
+	await page.goto(`/pages/${db.pageId}`);
+	// Open View settings, then click column header -> View settings must close
+	await page.getByRole('button', { name: 'View settings' }).click();
+	await expect(page.getByRole('group', { name: 'View settings' })).toBeVisible();
+	await page.getByRole('button', { name: 'Column Status' }).click();
+	const menu = page.getByRole('group', { name: 'Status column settings' });
+	await expect(menu).toBeVisible();
+	await expect(page.getByRole('group', { name: 'View settings' })).toHaveCount(0);
+	// Focus must move into the opened menu (Name input) so Tab walks menu controls first
+	const inMenu = await page.evaluate(() => {
+		const el = document.activeElement;
+		return !!el && !!el.closest('.pmenu');
+	});
+	expect(inMenu).toBe(true);
+});
