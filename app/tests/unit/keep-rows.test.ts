@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { regroup, restoreRows, textToRows } from '../../src/lib/keep-rows';
+import { BODY_MAX, putBack, regroup, restoreRows, ROWS_MAX, textToRows } from '../../src/lib/keep-rows';
 
 const texts = (body: string) => textToRows(body).map((r) => r.text);
 
@@ -130,5 +130,29 @@ describe('regroup: a row belongs to the row it is shown under', () => {
 			null,
 		]);
 		expect(parents([r('a', 'gone'), r('b')])).toEqual([null, null]);
+	});
+});
+
+describe('putBack: deleted rows into the note as it is now', () => {
+	const r = (id: string, text = id) => ({ id, text, checked: false, parentId: null as string | null });
+	const list = (...ids: string[]) => ({ type: 'checklist' as const, items: ids.map((x) => r(x)), body: '' });
+	const ids = (x: unknown) => (x as { items: { id: string }[] }).items.map((i) => i.id);
+	it('checklist: under the row it followed, the given note untouched', () => {
+		const note = list('new', 'a', 'c');
+		expect(ids(putBack(note, [r('b')], 'a', 1))).toEqual(['new', 'a', 'b', 'c']);
+		expect(ids(note)).toEqual(['new', 'a', 'c']);
+	});
+	it('checklist: at the old place when that row is gone', () => {
+		expect(ids(putBack(list('x', 'c'), [r('b')], 'a', 1))).toEqual(['x', 'b', 'c']);
+	});
+	it('plain text: lines at the old place, ticks kept', () => {
+		const note = { type: 'text' as const, items: [], body: 'a\nc' };
+		expect(putBack(note, [{ ...r('b'), checked: true }], 'a', 1)).toEqual({ items: [], body: 'a\n[x] b\nc' });
+	});
+	it('refuses past the limits', () => {
+		const full = list(...Array.from({ length: ROWS_MAX }, (_, i) => `r${i}`));
+		expect(putBack(full, [r('b')], undefined, 0)).toBe('rows');
+		const long = { type: 'text' as const, items: [], body: 'x'.repeat(BODY_MAX) };
+		expect(putBack(long, [r('b')], undefined, 0)).toBe('long');
 	});
 });
