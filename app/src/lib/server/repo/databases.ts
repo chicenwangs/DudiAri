@@ -10,6 +10,7 @@ import type { Target } from '../undo';
 import {
 	checkValue,
 	compare,
+	isValidFilter,
 	matches,
 	NO_VALUE_OPS,
 	OPS,
@@ -469,12 +470,9 @@ function pruneStaleViewConfig(merged: Record<string, unknown>, incoming: ViewCon
 		if (!has(sp)) delete merged.sort;
 	}
 	if (incoming.filters === undefined && Array.isArray(merged.filters)) {
-		merged.filters = (merged.filters as { prop: string; op: string; value?: unknown }[]).filter((f) => {
-			const p = ps.find((x) => x.id === f.prop);
-			if (!p || !OPS[p.type].includes(f.op)) return false;
-			if (!NO_VALUE_OPS.includes(f.op) && p.type === 'number' && typeof f.value !== 'number') return false;
-			return true;
-		});
+		merged.filters = (merged.filters as { prop: string; op: string; value?: unknown }[]).filter((f) =>
+			isValidFilter(f, ps),
+		);
 	}
 	if (incoming.cardProps === undefined && Array.isArray(merged.cardProps)) {
 		merged.cardProps = (merged.cardProps as unknown[]).filter(has);

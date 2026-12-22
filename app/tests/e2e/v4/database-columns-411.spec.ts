@@ -540,9 +540,7 @@ test('#764 slow failing view PATCH 1 is not silently applied by queued PATCH 2',
 	await expect(extra).not.toBeChecked();
 	await page.reload();
 	await page.getByRole('button', { name: 'Show/hide columns' }).click();
-	await expect(
-		panel.locator('label', { hasText: 'Notes' }).locator('input[type=checkbox]'),
-	).toBeChecked();
+	await expect(panel.locator('label', { hasText: 'Notes' }).locator('input[type=checkbox]')).toBeChecked();
 	await expect(
 		panel.locator('label', { hasText: 'Extra' }).locator('input[type=checkbox]'),
 	).not.toBeChecked();
@@ -629,17 +627,15 @@ test('D-X164-2 legacy duplicate option ids in SQLite do not crash Table, Filter,
 	if (!dir) throw new Error('E2E_DIR missing');
 	const sql = new Database(join(dir, 'app.db'));
 	try {
-		sql
-			.prepare('UPDATE database_properties SET config_json = ? WHERE id = ?')
-			.run(
-				JSON.stringify({
-					options: [
-						{ id: 'dup', label: 'First', color: 'work' },
-						{ id: 'dup', label: 'Second', color: 'hobby' },
-					],
-				}),
-				statusId,
-			);
+		sql.prepare('UPDATE database_properties SET config_json = ? WHERE id = ?').run(
+			JSON.stringify({
+				options: [
+					{ id: 'dup', label: 'First', color: 'work' },
+					{ id: 'dup', label: 'Second', color: 'hobby' },
+				],
+			}),
+			statusId,
+		);
 	} finally {
 		sql.close();
 	}

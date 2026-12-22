@@ -13,7 +13,7 @@
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
 	import BottomSheet from '$lib/components/BottomSheet.svelte';
-	import { asText, boardDefaults, cardDefaults, dateProps, NO_VALUE_OPS, OP_LABEL, OPTION_COLORS, OPS, PROP_TYPES, reconcileOptions, uniqueOptions, type Filter, type PropType, type ViewConfig } from '$lib/dbvalues'; // prettier-ignore
+	import { asText, boardDefaults, cardDefaults, dateProps, dedupeLabels, isValidFilter, NO_VALUE_OPS, OP_LABEL, OPTION_COLORS, OPS, PROP_TYPES, reconcileOptions, uniqueOptions, type Filter, type PropType, type ViewConfig } from '$lib/dbvalues'; // prettier-ignore
 	import type { DatabaseDTO, DbProp, DbRow, UndoRef } from '$lib/types';
 	import BoardView from './BoardView.svelte';
 	import CalendarView from './CalendarView.svelte';
@@ -59,12 +59,14 @@
 		type: 'table',
 		name: '',
 	});
-	// a view config save is queued per call with optimistic local state so quick toggles never drop one (#764)
+	// a view config save is queued per call against server-confirmed config so rapid toggles never drop one
+	// and a failed save is never silently re-applied by the next queued save (#764)
+	type ViewPatch = Partial<ViewConfig> | ((cur: ViewConfig) => Partial<ViewConfig>);
 	let saveCount = $state(0);
 	const saving = $derived(saveCount > 0);
 	let viewChain: Promise<unknown> = Promise.resolve();
-	const pendingByView = new SvelteMap<string, number>();
-	const pendingPatch = new SvelteMap<string, Partial<ViewConfig>>();
+	const viewConfirmed = new SvelteMap<string, ViewConfig>();
+	const viewOps = new SvelteMap<string, ViewPatch[]>();
 	let online = $state(true);
 	let loadingMore = $state(false);
 	let failedMsg = $state<string | null>(null); // #569: a failed load is a message + Retry, not an endless skeleton
@@ -108,8 +110,7 @@
 				d = (await get<{ database: DatabaseDTO }>(`/api/databases/${databaseId}?limit=500${q}`)).database;
 			// preserve optimistic view edits still in flight so a concurrent load never flashes stale state (#764)
 			const active = d.views.find((v) => v.id === d?.viewId);
-			const queued = active && pendingByView.get(active.id) ? pendingPatch.get(active.id) : undefined;
-			if (active && queued) active.config = { ...active.config, ...queued };
+			if (active && viewOps.get(active.id)?.length) recomputeViewPreview(active.id);
 			failedMsg = null;
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 404) gone = true;
@@ -184,35 +185,57 @@
 		await load();
 		return true;
 	}
-	const saveView = (c: Partial<ViewConfig>): Promise<void> => {
-		const viewId = d?.viewId;
-		if (!viewId) return Promise.resolve();
-		const clean: Partial<ViewConfig> = { ...c };
+	function applyViewPatch(base: ViewConfig, op: ViewPatch): Partial<ViewConfig> {
+		const raw = typeof op === 'function' ? op(base) : op;
+		const clean: Partial<ViewConfig> = { ...raw };
 		// a dead dateProp (deleted or retyped) must not block an unrelated filter/sort save
 		if (clean.dateProp && !dateCols.some((p) => p.id === clean.dateProp)) delete clean.dateProp;
-		// apply optimistically so rapid toggles/moves read the updated config (#764)
+		return clean;
+	}
+	function recomputeViewPreview(viewId: string) {
 		const target = d?.views.find((v) => v.id === viewId);
-		if (target) target.config = { ...target.config, ...clean };
-		pendingPatch.set(viewId, { ...(pendingPatch.get(viewId) ?? {}), ...clean });
-		pendingByView.set(viewId, (pendingByView.get(viewId) ?? 0) + 1);
+		const confirmed = viewConfirmed.get(viewId);
+		if (!target || !confirmed) return;
+		const ops = viewOps.get(viewId) ?? [];
+		let preview: ViewConfig = { ...confirmed };
+		for (const op of ops) preview = { ...preview, ...applyViewPatch(preview, op) };
+		target.config = preview;
+	}
+	const saveView = (op: ViewPatch): Promise<void> => {
+		const viewId = d?.viewId;
+		if (!viewId) return Promise.resolve();
+		const target = d?.views.find((v) => v.id === viewId);
+		if (!viewConfirmed.has(viewId)) viewConfirmed.set(viewId, { ...(target?.config ?? {}) });
+		const ops = viewOps.get(viewId) ?? [];
+		ops.push(op);
+		viewOps.set(viewId, ops);
+		recomputeViewPreview(viewId);
 		saveCount++;
 		const next = viewChain.then(async () => {
-			let ok = false;
+			const queue = viewOps.get(viewId);
+			const current = queue?.[0];
+			if (!current) {
+				saveCount--;
+				return;
+			}
+			const confirmed = viewConfirmed.get(viewId) ?? {};
+			const clean = applyViewPatch(confirmed, current);
 			try {
-				await patch(`/api/database-views/${viewId}`, { config: clean });
-				ok = true;
+				if (Object.keys(clean).length) {
+					await patch(`/api/database-views/${viewId}`, { config: clean });
+					viewConfirmed.set(viewId, { ...confirmed, ...clean });
+				}
 			} catch (e) {
 				showError(e);
 			} finally {
+				queue.shift();
 				saveCount--;
-				const left = Math.max(0, (pendingByView.get(viewId) ?? 1) - 1);
-				pendingByView.set(viewId, left);
-				if (left === 0) {
-					pendingPatch.delete(viewId);
-					pendingByView.delete(viewId);
+				if (queue.length === 0) {
+					viewOps.delete(viewId);
+					viewConfirmed.delete(viewId);
 					if (d?.viewId === viewId) await load(viewId);
-				} else if (!ok && d?.viewId === viewId) {
-					// keep queued patches running; final settle reloads server state
+				} else {
+					recomputeViewPreview(viewId);
 				}
 			}
 		});
@@ -237,11 +260,15 @@
 		}, false);
 	}
 	function setCard(i: number, v: string) {
-		const next = [...cardShows];
-		const j = next.indexOf(v); // picking the other slot's property swaps the two
-		if (j >= 0 && j !== i) next[j] = next[i] ?? '';
-		next[i] = v;
-		void saveView({ cardProps: [...new Set(next.filter(Boolean))].slice(0, 2) });
+		if (!d) return;
+		const props = d.props;
+		void saveView((c) => {
+			const next = [...cardDefaults(props, c)];
+			const j = next.indexOf(v); // picking the other slot's property swaps the two
+			if (j >= 0 && j !== i) next[j] = next[i] ?? '';
+			next[i] = v;
+			return { cardProps: [...new Set(next.filter(Boolean))].slice(0, 2) };
+		});
 	}
 	async function renameView() {
 		const name = await askText('Rename the view', { value: view?.name, ok: 'Rename' });
@@ -266,7 +293,9 @@
 		const value =
 			p.type === 'number' ? Number(nf.value) : p.type === 'checkbox' ? nf.value === 'yes' : nf.value;
 		const f: Filter = noValue ? { prop: p.id, op: nf.op } : { prop: p.id, op: nf.op, value };
-		void saveView({ filters: [...(cfg.filters ?? []), f] });
+		void saveView((c) => ({
+			filters: [...(c.filters ?? []).filter((x) => isValidFilter(x, d?.props ?? [])), f],
+		}));
 		panel = null;
 		nf = { prop: '', op: '', value: '' };
 	}
@@ -286,16 +315,27 @@
 
 	// ---------- columns ----------
 	function toggleHidden(id: string) {
-		const h = cfg.hidden ?? [];
-		void saveView({ hidden: h.includes(id) ? h.filter((x) => x !== id) : [...h, id] });
+		void saveView((c) => {
+			const h = c.hidden ?? [];
+			return { hidden: h.includes(id) ? h.filter((x) => x !== id) : [...h, id] };
+		});
+	}
+	function orderedIds(c: ViewConfig): string[] {
+		if (!d) return [];
+		const order = c.order ?? [];
+		const ix = (p: DbProp) => (order.includes(p.id) ? order.indexOf(p.id) : 1e6);
+		return [...d.props].sort((a, b) => ix(a) - ix(b)).map((p) => p.id);
 	}
 	function shift(id: string, dir: -1 | 1) {
-		const ids = ordered.map((p) => p.id);
-		const i = ids.indexOf(id);
-		const j = i + dir;
-		if (j < 0 || j >= ids.length) return;
-		[ids[i], ids[j]] = [ids[j] as string, ids[i] as string];
-		void saveView({ order: ids });
+		void saveView((c) => {
+			const ids = orderedIds(c);
+			const i = ids.indexOf(id);
+			const j = i + dir;
+			if (j < 0 || j >= ids.length) return {};
+			[ids[i], ids[j]] = [ids[j] as string, ids[i] as string];
+			return { order: ids };
+		});
+		if (openProp && !narrow) void tick().then(placeMenu);
 	}
 	async function addProp(type: PropType) {
 		const name = np.trim() || TYPE_LABEL[type].replace(/^\S+ /, '');
@@ -337,14 +377,14 @@
 		optDraft[p.id] = undefined;
 		void confirmed((confirm) => patch(`/api/database-properties/${p.id}`, { config: { options }, confirm })).then((ok) => ok && showToast('Saved')); // prettier-ignore
 	}
-	/** chips under the choices box: what the typed text will become (existing colours kept) */
+	/** chips under the choices box: what the typed text will become (existing colours kept, duplicates dropped) */
 	const previewOpts = (p: DbProp) => {
 		const opts = uniqueOptions(p.config.options);
-		return (optDraft[p.id] ?? '').split(',').map((x) => x.trim()).filter(Boolean).map((label, i) => ({ label, color: opts.find((o) => o.label === label)?.color ?? (OPTION_COLORS[(opts.length + i) % OPTION_COLORS.length] as string) })); // prettier-ignore
+		return dedupeLabels(optDraft[p.id] ?? '').map((label, i) => ({ label, color: opts.find((o) => o.label === label)?.color ?? (OPTION_COLORS[(opts.length + i) % OPTION_COLORS.length] as string) })); // prettier-ignore
 	};
-	function deleteProp(p: DbProp) {
+	function deleteProp(id: string) {
 		closePropMenu();
-		void confirmed((c) => del(`/api/database-properties/${p.id}${c ? '?confirm=1' : ''}`));
+		void confirmed((c) => del(`/api/database-properties/${id}${c ? '?confirm=1' : ''}`));
 	}
 	function placeMenu() {
 		if (!openPropAnchor || narrow) return;
@@ -531,9 +571,15 @@
 			</div>
 		{/if}
 	{/if}
+	{@const pIdx = ordered.findIndex((x) => x.id === p.id)}
 	<div class="colrow">
-		<button type="button" class="btn sm" onclick={() => shift(p.id, -1)}>← Move</button>
-		<button type="button" class="btn sm" onclick={() => shift(p.id, 1)}>Move →</button>
+		<button type="button" class="btn sm" disabled={pIdx <= 0} onclick={() => shift(p.id, -1)}>← Move</button>
+		<button
+			type="button"
+			class="btn sm"
+			disabled={pIdx === -1 || pIdx >= ordered.length - 1}
+			onclick={() => shift(p.id, 1)}>Move →</button
+		>
 	</div>
 	{#if p.type !== 'title'}
 		<div class="colrow">
@@ -541,11 +587,12 @@
 				type="button"
 				class="btn sm"
 				onclick={() => {
+					const id = p.id;
 					closePropMenu();
-					toggleHidden(p.id);
+					toggleHidden(id);
 				}}>Hide</button
 			>
-			<button type="button" class="btn sm danger" onclick={() => deleteProp(p)}>Delete…</button>
+			<button type="button" class="btn sm danger" onclick={() => deleteProp(p.id)}>Delete…</button>
 		</div>
 	{/if}
 {/snippet}
@@ -594,6 +641,7 @@
 						role="tab"
 						aria-selected={v.id === d.viewId}
 						onclick={() => {
+							closePropMenu();
 							panel = null;
 							void load(v.id);
 						}}>{VIEW_ICON[v.type] ?? '▤'} {v.name}</button
@@ -658,8 +706,10 @@
 							type="button"
 							class="pill on"
 							aria-label="Remove filter: {filterText(f)}"
-							onclick={() => saveView({ filters: (cfg.filters ?? []).filter((_, j) => j !== i) })}
-							>{filterText(f)} ✕</button
+							onclick={() =>
+								saveView((c) => ({
+									filters: (c.filters ?? []).filter((x, j) => j !== i && isValidFilter(x, d?.props ?? [])),
+								}))}>{filterText(f)} ✕</button
 						>
 					{:else}
 						<span class="pill on">{filterText(f)}</span>
@@ -684,7 +734,7 @@
 						type="button"
 						class="pill"
 						title="Switch how filters combine"
-						onclick={() => saveView({ conj: cfg.conj === 'or' ? 'and' : 'or' })}
+						onclick={() => saveView((c) => ({ conj: c.conj === 'or' ? 'and' : 'or' }))}
 						>{cfg.conj === 'or' ? 'Any filter can match' : 'All filters must match'}</button
 					>
 				{/if}
@@ -1537,6 +1587,16 @@
 		.soft,
 		.tool {
 			min-width: 48px;
+		}
+		.panel.col .colrow {
+			min-width: 0;
+			max-width: 100%;
+			box-sizing: border-box;
+		}
+		.panel.col .colrow label {
+			flex: 1 0 100%;
+			min-width: 0;
+			overflow-wrap: anywhere;
 		}
 	}
 	@media (max-width: 699px) {

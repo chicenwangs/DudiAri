@@ -27,13 +27,16 @@
 	let lastAttempt = $state<{ v: unknown; typed?: string } | null>(null);
 	// #666: keep local multi-select state while PATCHes are in flight so rapid clicks never drop the first pick
 	let pendingPicked = $state<string[] | null>(null);
+	let pickOpen = $state(false);
 	let pickSeq = 0;
+	let attemptSeq = 0;
 	let lastPropId = '';
 	$effect(() => {
 		if (prop.id !== lastPropId) {
 			lastPropId = prop.id;
 			pendingPicked = null;
 			pickSeq = 0;
+			attemptSeq = 0;
 		}
 	});
 	const shown = $derived(draft ?? (invalid ? String(value ?? '') : value == null ? '' : String(value)));
@@ -46,11 +49,14 @@
 	);
 
 	async function save(v: unknown, typed?: string): Promise<string | null> {
+		const seq = ++attemptSeq;
 		lastAttempt = { v, typed };
 		const msg = await onsave(v);
-		err = msg;
-		if (!msg) lastAttempt = null;
-		draft = msg && typed !== undefined ? typed : null;
+		if (seq === attemptSeq) {
+			err = msg;
+			if (!msg) lastAttempt = null;
+			draft = msg && typed !== undefined ? typed : null;
+		}
 		return msg;
 	}
 	async function toggleOption(id: string, checked: boolean) {
@@ -103,7 +109,7 @@
 			{#each opts as o (o.id)}<option value={o.id} selected={o.id === value}>{o.label}</option>{/each}
 		</select>
 	{:else if prop.type === 'multi_select'}
-		<details>
+		<details ontoggle={(e) => (pickOpen = e.currentTarget.open)}>
 			<summary aria-label={label}>
 				{#each opts.filter((o) => shownPicked.includes(o.id)) as o (o.id)}<span
 						class="chip"
@@ -159,7 +165,7 @@
 			>⚠ <span class="why">Doesn't fit this column</span>
 			<span class="sr-only">{asText('text', value)} doesn't fit the column type</span></span
 		>{/if}
-	{#if err}<div class="err" role="alert">
+	{#if err}<div class="err" role="alert" class:above={pickOpen}>
 			{#if err === 'Changed elsewhere'}Changed elsewhere · <button
 					type="button"
 					class="retry"
@@ -228,6 +234,9 @@
 		color: var(--danger);
 		font-size: 12px;
 		white-space: normal;
+	}
+	.err.above {
+		order: -1;
 	}
 	.warn {
 		color: var(--danger);

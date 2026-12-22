@@ -30,11 +30,9 @@ export function uniqueOptions(options: SelectOption[] = []): SelectOption[] {
 	return options.filter((o) => (seen.has(o.id) ? false : (seen.add(o.id), true)));
 }
 
-/** parse comma-separated choice labels while preserving option ids and colours for exact matches
- *  and in-place renames at the same index (#725). Deduplicates labels and guarantees unique ids. */
-export function reconcileOptions(old: SelectOption[], text: string, makeId: () => string): SelectOption[] {
-	const base = uniqueOptions(old);
-	const labels = [
+/** parse comma-separated choice labels, trimmed, non-empty, and deduplicated in order (#725) */
+export function dedupeLabels(text: string): string[] {
+	return [
 		...new Set(
 			text
 				.split(',')
@@ -42,6 +40,13 @@ export function reconcileOptions(old: SelectOption[], text: string, makeId: () =
 				.filter(Boolean),
 		),
 	];
+}
+
+/** parse comma-separated choice labels while preserving option ids and colours for exact matches
+ *  and in-place renames at the same index (#725). Deduplicates labels and guarantees unique ids. */
+export function reconcileOptions(old: SelectOption[], text: string, makeId: () => string): SelectOption[] {
+	const base = uniqueOptions(old);
+	const labels = dedupeLabels(text);
 	const usedOld = new Set<string>();
 	const exact = labels.map((label) => {
 		const match = base.find((o) => o.label === label && !usedOld.has(o.id));
@@ -127,6 +132,13 @@ export interface Filter {
 	prop: string;
 	op: string;
 	value?: unknown;
+}
+/** true when a filter still references an existing column with a valid operator and value type (#752) */
+export function isValidFilter(f: Filter, props: { id: string; type: PropType }[]): boolean {
+	const p = props.find((x) => x.id === f.prop);
+	if (!p || !OPS[p.type].includes(f.op)) return false;
+	if (!NO_VALUE_OPS.includes(f.op) && p.type === 'number' && typeof f.value !== 'number') return false;
+	return true;
 }
 export interface ViewConfig {
 	sort?: { prop: string; dir: 'asc' | 'desc' } | null;

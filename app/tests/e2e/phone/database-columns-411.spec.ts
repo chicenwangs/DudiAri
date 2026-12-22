@@ -143,7 +143,7 @@ test('#541 DB-2 phone can rename, retype, set Select choices, move, hide, and de
 	await page.getByRole('button', { name: 'Show/hide columns' }).click();
 	await colsPanel.getByRole('button', { name: 'Edit Stage' }).click();
 	await expect(sheet2).toBeVisible();
-	await sheet2.getByLabel('Type', { exact: true }).selectOption('text');
+	await sheet2.getByLabel('Type').selectOption('text');
 	await expect
 		.poll(async () => {
 			const r = await api(page, 'GET', `/api/databases/${db.id}`);
@@ -157,9 +157,7 @@ test('#541 DB-2 phone can rename, retype, set Select choices, move, hide, and de
 	await expect
 		.poll(async () => {
 			const r = await api(page, 'GET', `/api/databases/${db.id}`);
-			return (r.j as { database: { props: { id: string }[] } }).database.props.some(
-				(x) => x.id === propId,
-			);
+			return (r.j as { database: { props: { id: string }[] } }).database.props.some((x) => x.id === propId);
 		})
 		.toBe(false);
 });
