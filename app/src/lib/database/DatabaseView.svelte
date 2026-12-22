@@ -404,15 +404,15 @@
 	function setOptions(p: DbProp, text: string, input?: HTMLInputElement) {
 		const options = reconcileOptions(p.config.options ?? [], text, () => uid().slice(0, 8));
 		optDraft[p.id] = undefined;
+		const id = p.id; // the menu (and `p` with it) may be gone by the time a question is answered
 		void confirmed((confirm) =>
-			patch(`/api/database-properties/${p.id}`, { config: { options }, confirm }),
+			patch(`/api/database-properties/${id}`, { config: { options }, confirm }),
 		).then((ok) => {
 			if (ok) showToast('Saved');
-			// only a "no" puts the saved choices back: after a failed save the typed text stays
-			else if (ok === null && input && document.contains(input))
-				input.value = uniqueOptions(p.config.options)
-					.map((o) => o.label)
-					.join(', ');
+			// after a failed save the typed text stays. A "no" puts the saved choices back; a save shows them as
+			// stored (no duplicates or spare spaces), unless the box was typed in again meanwhile
+			if (ok === false || !input || !document.contains(input) || (ok && input.value !== text)) return;
+			input.value = (ok ? options : uniqueOptions(p.config.options)).map((o) => o.label).join(', ');
 		});
 	}
 	/** chips under the choices box: what the typed text will become (existing colours kept, duplicates dropped) */
@@ -468,6 +468,9 @@
 		}
 	}
 	function closePropMenu(restoreFocus = false) {
+		// save typed text first (its change event): Esc and Back remove the box while it still has the focus
+		const act = document.activeElement;
+		if (act instanceof HTMLInputElement && act.closest('.pmenu') && root?.contains(act)) act.blur();
 		const anchor = openPropAnchor;
 		if (openProp) optDraft[openProp] = undefined;
 		openProp = null;
@@ -486,31 +489,38 @@
 		}
 	}
 	// a toolbar panel takes layout space: closing it on pointerdown would move the target before the click lands
-	let closePanel = false;
+	let closeOnClick = false;
 	const KEEPS = '[role="alertdialog"], .dlg, .pmenu, .panel, .tool, .tabs, button.th, .toast';
+	/** dialogs, toasts and this block's own controls; another database's are outside */
+	function keeps(t: Element) {
+		const block = t.closest('section[data-db]');
+		return (!block || block === root) && !!t.closest(KEEPS);
+	}
 	function onWindowDown(e: PointerEvent) {
-		closePanel = false;
+		closeOnClick = false;
 		if (!openProp && !panel) return;
 		const t = e.target as Element | null;
 		if (!t) return;
-		if (t.closest(KEEPS)) return;
-		if (openProp && !narrow) {
-			// commit any pending text edit inside the column popover before unmounting it
-			const act = document.activeElement;
-			if (act instanceof HTMLInputElement && act.closest('.pmenu')) act.blur();
-			closePropMenu();
-		}
+		if (keeps(t)) return;
+		// another database's control may open its own menu: closing on the press would send a history.back() that
+		// races that menu's new entry, so ours closes on the click
+		const block = t.closest('section[data-db]');
+		if (openProp && !narrow && (!block || block === root)) closePropMenu();
 		// only the main button ends in a click; another one must not arm a later keyboard click
-		closePanel = e.button === 0 && !!panel && !t.closest('.scrim');
+		closeOnClick = e.button === 0 && !!(panel || openProp) && !t.closest('.scrim');
 	}
 	/** a press released inside a panel is not an outside click */
 	function onWindowUp(e: PointerEvent) {
-		if ((e.target as Element | null)?.closest(KEEPS)) closePanel = false;
+		const t = e.target as Element | null;
+		if (t && keeps(t)) closeOnClick = false;
 	}
 	function onWindowClick(e: MouseEvent) {
 		// detail 0 = keyboard: a press whose release never clicked (outside the window) stays harmless
-		if (closePanel && e.detail) panel = null;
-		closePanel = false;
+		if (closeOnClick && e.detail) {
+			panel = null;
+			if (openProp && !narrow) closePropMenu();
+		}
+		closeOnClick = false;
 	}
 
 	// ---------- records ----------

@@ -30,15 +30,6 @@
 	let pickOpen = $state(false);
 	let pickSeq = 0;
 	let attemptSeq = 0;
-	let lastPropId = '';
-	$effect(() => {
-		if (prop.id !== lastPropId) {
-			lastPropId = prop.id;
-			pendingPicked = null;
-			pickSeq = 0;
-			attemptSeq = 0;
-		}
-	});
 	const shown = $derived(draft ?? (invalid ? String(value ?? '') : value == null ? '' : String(value)));
 	const opts = $derived(uniqueOptions(prop.config.options));
 	const picked = $derived(Array.isArray(value) ? (value as string[]) : []);
@@ -46,6 +37,11 @@
 	const stalePicked = $derived([...new Set(shownPicked.filter((id) => !opts.some((o) => o.id === id)))]);
 	const staleSelect = $derived(
 		prop.type === 'select' && value != null && !opts.some((o) => o.id === value) ? String(value) : null,
+	);
+	const REMOVED = 'Removed choice';
+	// a removed choice leaves its id (the app makes 8 hex, starters o0, o1…); typed text left by a type change stays as is (D-19)
+	const staleText = $derived(
+		staleSelect && (/^([0-9a-f]{8}|o\d+)$/.test(staleSelect) ? REMOVED : `${staleSelect} (removed)`),
 	);
 
 	async function save(v: unknown, typed?: string): Promise<string | null> {
@@ -59,16 +55,24 @@
 		}
 		return msg;
 	}
-	async function toggleOption(id: string, checked: boolean) {
+	/** a multi-select save, from a tick or from Retry: the next tick builds on it */
+	async function pick(ids: string[]) {
 		// #726: drop removed option ids when the user edits the cell so PATCH never resubmits stale ids
 		const valid = new Set(opts.map((o) => o.id));
-		const base = pendingPicked ?? picked;
-		const raw = checked ? [...base, id] : base.filter((x) => x !== id);
-		const next = [...new Set(raw.filter((x) => valid.has(x)))];
+		const next = [...new Set(ids.filter((x) => valid.has(x)))];
 		pendingPicked = next;
 		const seq = ++pickSeq;
 		await save(next);
 		if (seq === pickSeq) pendingPicked = null;
+	}
+	function toggleOption(id: string, checked: boolean) {
+		const base = pendingPicked ?? picked;
+		void pick(checked ? [...base, id] : base.filter((x) => x !== id));
+	}
+	function retry() {
+		if (!lastAttempt) return;
+		if (prop.type === 'multi_select') void pick(lastAttempt.v as string[]);
+		else void save(lastAttempt.v, lastAttempt.typed);
 	}
 	// colour is a token name; anything else (old rows from before the schema check) falls back, never raw CSS
 	const chip = (c: string) => (
@@ -105,7 +109,7 @@
 			onchange={(e) => save(e.currentTarget.value || null)}
 		>
 			<option value="" selected={value == null}>—</option>
-			{#if staleSelect}<option value={staleSelect} selected disabled>{staleSelect} (removed)</option>{/if}
+			{#if staleSelect}<option value={staleSelect} selected disabled>{staleText}</option>{/if}
 			{#each opts as o (o.id)}<option value={o.id} selected={o.id === value}>{o.label}</option>{/each}
 		</select>
 	{:else if prop.type === 'multi_select'}
@@ -134,7 +138,7 @@
 				{#each stalePicked as sid (sid)}
 					<label class="stale"
 						><input type="checkbox" checked={true} onchange={() => toggleOption(sid, false)} />
-						{sid} (removed)</label
+						{REMOVED}</label
 					>
 				{/each}
 			</div>
@@ -163,7 +167,11 @@
 	{#if invalid && !err}<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<span class="warn" tabindex="0" title="This value doesn't fit the column type. Edit it to fix."
 			>⚠ <span class="why">Doesn't fit this column</span>
-			<span class="sr-only">{asText('text', value)} doesn't fit the column type</span></span
+			<span class="sr-only"
+				>{prop.type === 'multi_select' && Array.isArray(value)
+					? REMOVED
+					: (staleText ?? asText('text', value))} doesn't fit the column type</span
+			></span
 		>{/if}
 	{#if err}<div class="err" role="alert" class:above={pickOpen}>
 			{#if err === 'Changed elsewhere'}Changed elsewhere · <button
@@ -171,11 +179,7 @@
 					class="retry"
 					onclick={() => location.reload()}>Reload</button
 				>{:else}{err}
-				{#if lastAttempt}<button
-						type="button"
-						class="retry"
-						onclick={() => lastAttempt && save(lastAttempt.v, lastAttempt.typed)}>Retry</button
-					>{/if}{/if}
+				{#if lastAttempt}<button type="button" class="retry" onclick={retry}>Retry</button>{/if}{/if}
 		</div>{/if}
 </div>
 
