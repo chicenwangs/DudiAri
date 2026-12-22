@@ -43,9 +43,12 @@ export function dedupeLabels(text: string): string[] {
 }
 
 /** parse comma-separated choice labels while preserving option ids and colours for exact matches
- *  and in-place renames at the same index (#725). Deduplicates labels and guarantees unique ids. */
+ *  and in-place renames at the same index (#725). Deduplicates labels and guarantees unique ids.
+ *  A new label takes the old slot's id only when nothing was removed or moved: otherwise records on a
+ *  dropped choice would silently switch to it. */
 export function reconcileOptions(old: SelectOption[], text: string, makeId: () => string): SelectOption[] {
-	const base = uniqueOptions(old);
+	// the server refuses an empty id, so a legacy one is replaced
+	const base = uniqueOptions(old).map((o) => (o.id ? o : { ...o, id: makeId() }));
 	const labels = dedupeLabels(text);
 	const usedOld = new Set<string>();
 	const exact = labels.map((label) => {
@@ -56,12 +59,13 @@ export function reconcileOptions(old: SelectOption[], text: string, makeId: () =
 		}
 		return null;
 	});
+	const renameOnly = labels.length >= base.length && exact.every((o, i) => !o || base[i] === o);
 	const usedIds = new Set<string>(usedOld);
 	return labels.map((label, i) => {
 		const keep = exact[i];
 		if (keep) return keep;
 		const at = base[i];
-		if (at && !usedOld.has(at.id)) {
+		if (renameOnly && at && !usedOld.has(at.id)) {
 			usedOld.add(at.id);
 			usedIds.add(at.id);
 			return { ...at, label };

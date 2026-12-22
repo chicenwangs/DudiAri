@@ -905,21 +905,24 @@
 				<p class="rowin">Row in {rec.dbTitle || 'database'}</p>
 				<a href="/pages/{rec.dbPageId}">← Back to {rec.dbTitle || 'database'}</a>
 				<h2 class="detl">Details</h2>
-				<dl>
-					{#each rec.props.filter((p) => p.type !== 'title') as p (p.id)}
-						<dt>{p.name}</dt>
-						<dd>
-							<DbCell
-								prop={p}
-								value={rec.row.values[p.id] ?? null}
-								invalid={rec.row.invalid?.includes(p.id)}
-								readonly={pg.access === 'view'}
-								label={p.name}
-								onsave={(v) => setValue(p.id, v)}
-							/>
-						</dd>
-					{/each}
-				</dl>
+				<!-- keyed by record: a reused cell would carry one record's pending picks and errors to the next -->
+				{#key rec.recordId}
+					<dl>
+						{#each rec.props.filter((p) => p.type !== 'title') as p (p.id)}
+							<dt>{p.name}</dt>
+							<dd>
+								<DbCell
+									prop={p}
+									value={rec.row.values[p.id] ?? null}
+									invalid={rec.row.invalid?.includes(p.id)}
+									readonly={pg.access === 'view'}
+									label={p.name}
+									onsave={(v) => setValue(p.id, v)}
+								/>
+							</dd>
+						{/each}
+					</dl>
+				{/key}
 			</div>
 		{/if}
 		{#key pg.id}

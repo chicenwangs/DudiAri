@@ -14,7 +14,7 @@
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
 	import BottomSheet from '$lib/components/BottomSheet.svelte';
-	import { asText, boardDefaults, cardDefaults, dateProps, dedupeLabels, isValidFilter, NO_VALUE_OPS, OP_LABEL, OPTION_COLORS, OPS, PROP_TYPES, reconcileOptions, uniqueOptions, type Filter, type PropType, type ViewConfig } from '$lib/dbvalues'; // prettier-ignore
+	import { asText, boardDefaults, cardDefaults, dateProps, isValidFilter, NO_VALUE_OPS, OP_LABEL, OPTION_COLORS, OPS, PROP_TYPES, reconcileOptions, uniqueOptions, type Filter, type PropType, type ViewConfig } from '$lib/dbvalues'; // prettier-ignore
 	import type { DatabaseDTO, DbProp, DbRow, UndoRef } from '$lib/types';
 	import BoardView from './BoardView.svelte';
 	import CalendarView from './CalendarView.svelte';
@@ -317,10 +317,19 @@
 	}
 
 	// ---------- columns ----------
-	function toggleHidden(id: string) {
+	// queued saves replay on the confirmed config, so each one names the wanted state, never "toggle" (#764)
+	function setHidden(id: string, hide: boolean) {
 		void saveView((c) => {
-			const h = c.hidden ?? [];
-			return { hidden: h.includes(id) ? h.filter((x) => x !== id) : [...h, id] };
+			const h = (c.hidden ?? []).filter((x) => x !== id);
+			return { hidden: hide ? [...h, id] : h };
+		});
+	}
+	/** by content, not index: an earlier queued removal may have failed and shifted the list */
+	function removeFilter({ prop, op, value }: Filter) {
+		void saveView((c) => {
+			const all = c.filters ?? [];
+			const at = all.findIndex((x) => x.prop === prop && x.op === op && x.value === value);
+			return { filters: all.filter((x, j) => j !== at && isValidFilter(x, d?.props ?? [])) };
 		});
 	}
 	function orderedIds(c: ViewConfig): string[] {
@@ -390,8 +399,8 @@
 	}
 	/** chips under the choices box: what the typed text will become (existing colours kept, duplicates dropped) */
 	const previewOpts = (p: DbProp) => {
-		const opts = uniqueOptions(p.config.options);
-		return dedupeLabels(optDraft[p.id] ?? '').map((label, i) => ({ label, color: opts.find((o) => o.label === label)?.color ?? (OPTION_COLORS[(opts.length + i) % OPTION_COLORS.length] as string) })); // prettier-ignore
+		let n = 0;
+		return reconcileOptions(p.config.options ?? [], optDraft[p.id] ?? '', () => `preview${n++}`);
 	};
 	function deleteProp(id: string) {
 		closePropMenu();
@@ -452,7 +461,10 @@
 			panel = null;
 		}
 	}
+	// a toolbar panel takes layout space: closing it on pointerdown would move the target before the click lands
+	let closePanel = false;
 	function onWindowDown(e: PointerEvent) {
+		closePanel = false;
 		if (!openProp && !panel) return;
 		const t = e.target as Element | null;
 		if (!t) return;
@@ -463,7 +475,11 @@
 			if (act instanceof HTMLInputElement && act.closest('.pmenu')) act.blur();
 			closePropMenu();
 		}
-		if (panel && !t.closest('.scrim')) panel = null;
+		closePanel = !!panel && !t.closest('.scrim');
+	}
+	function onWindowClick() {
+		if (closePanel) panel = null;
+		closePanel = false;
 	}
 
 	// ---------- records ----------
@@ -542,6 +558,7 @@
 <svelte:window
 	onkeydown={onWindowKey}
 	onpointerdown={onWindowDown}
+	onclick={onWindowClick}
 	onresize={() => openProp && !narrow && placeMenu()}
 />
 
@@ -610,8 +627,9 @@
 				class="btn sm"
 				onclick={() => {
 					const id = p.id;
+					const hide = !(cfg.hidden ?? []).includes(id);
 					closePropMenu();
-					toggleHidden(id);
+					setHidden(id, hide);
 				}}>{(cfg.hidden ?? []).includes(p.id) ? 'Show' : 'Hide'}</button
 			>
 			<button type="button" class="btn sm danger" onclick={() => deleteProp(p.id)}>Delete…</button>
@@ -728,10 +746,7 @@
 							type="button"
 							class="pill on"
 							aria-label="Remove filter: {filterText(f)}"
-							onclick={() =>
-								saveView((c) => ({
-									filters: (c.filters ?? []).filter((x, j) => j !== i && isValidFilter(x, d?.props ?? [])),
-								}))}>{filterText(f)} ✕</button
+							onclick={() => removeFilter(f)}>{filterText(f)} ✕</button
 						>
 					{:else}
 						<span class="pill on">{filterText(f)}</span>
@@ -756,7 +771,7 @@
 						type="button"
 						class="pill"
 						title="Switch how filters combine"
-						onclick={() => saveView((c) => ({ conj: c.conj === 'or' ? 'and' : 'or' }))}
+						onclick={() => saveView({ conj: cfg.conj === 'or' ? 'and' : 'or' })}
 						>{cfg.conj === 'or' ? 'Any filter can match' : 'All filters must match'}</button
 					>
 				{/if}
@@ -845,7 +860,7 @@
 								type="checkbox"
 								checked={!(cfg.hidden ?? []).includes(p.id)}
 								disabled={p.type === 'title'}
-								onchange={() => toggleHidden(p.id)}
+								onchange={(e) => setHidden(p.id, !e.currentTarget.checked)}
 							/>
 							{p.name}</label
 						>
