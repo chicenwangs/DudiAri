@@ -546,3 +546,106 @@ test('closed editor Undo on a note shared with edit rights', async ({ page, brow
 	await expect.poll(() => k.stored(page, id)).toEqual(['a', 'b', 'c']);
 	await p.context().close();
 });
+
+/** a,b,c opened from the list; the save that deletes b is held, then Back and the note opened again */
+async function backWhileSaving(page: Page, status?: number) {
+	const note = await abc(page);
+	await close(page);
+	await reopen(page, note.t);
+	let release = () => {};
+	let seen = () => {};
+	const gate = new Promise<void>((r) => (release = r));
+	const held = new Promise<void>((r) => (seen = r));
+	let first = true;
+	await page.route(`**/api/keep/notes/${note.id}`, async (route) => {
+		if (!first || route.request().method() !== 'PATCH') return route.fallback();
+		first = false;
+		seen();
+		await gate;
+		if (status) await route.fulfill({ status, contentType: 'application/json', body: '{"message":"Broke"}' });
+		else await route.continue();
+	});
+	await delB(page);
+	await held;
+	await page.goBack();
+	await expect(k.editor(page)).toBeHidden();
+	await reopen(page, note.t);
+	await expect(k.rows(page)).toHaveCount(3);
+	await k.undo(page);
+	release();
+	return note;
+}
+
+for (const status of [undefined, 500])
+	test(`closed editor Undo while its save is in flight${status ? ' and fails' : ''}: every row once`, async ({
+		page,
+	}) => {
+		const { id } = await backWhileSaving(page, status);
+		await k.both(page, id, ['a', 'b', 'c']);
+		await append(page, 2, ' later');
+		await k.both(page, id, ['a', 'b', 'c later']);
+		noErrors();
+	});
+
+test('closed editor Undo while the queued deletion is being sent: the row is sent next', async ({ page }) => {
+	const { id, t } = await abc(page);
+	await page.context().setOffline(true);
+	await delB(page);
+	await expect(k.state(page)).toContainText('Offline');
+	await close(page);
+	const h = await k.hold(page, 'PATCH');
+	await page.context().setOffline(false);
+	await page.evaluate(() => dispatchEvent(new Event('online')));
+	await h.held;
+	await k.undo(page);
+	await expect(page.locator('article.note', { hasText: t })).toContainText('b');
+	h.release();
+	await expect.poll(() => k.stored(page, id)).toEqual(['a', 'b', 'c']);
+	await expect
+		.poll(() => page.evaluate(() => localStorage.getItem('lt_keep_queue')), { timeout: 10_000 })
+		.toBeNull();
+	await expect(page.locator('article.note', { hasText: `${t} (offline copy)` })).toHaveCount(0);
+	noErrors();
+});
+
+test('closed editor Undo offline, the draft already sent by another tab: nothing queued, newer text kept', async ({
+	page,
+}) => {
+	const t = k.title('othertab');
+	await page.goto('/keep?new');
+	await expect(k.editor(page)).toBeVisible();
+	await page.evaluate(() => navigator.serviceWorker?.ready.then(() => null));
+	await page.waitForLoadState('networkidle');
+	await page.context().setOffline(true);
+	await k.editor(page).locator('input.title').fill(t);
+	await toggle(page, 'Checklist');
+	await add(page);
+	for (const x of ['a', 'b', 'c']) {
+		if (x !== 'a') await page.keyboard.press('Enter');
+		await page.keyboard.type(x);
+	}
+	await delB(page);
+	await expect(k.state(page)).toContainText('Offline');
+	await close(page);
+	// "another tab": sends the waiting entry, then changes the note
+	const [op] = await page.evaluate(() => {
+		const q = JSON.parse(localStorage.getItem('lt_keep_queue') ?? '[]');
+		localStorage.removeItem('lt_keep_queue');
+		return q as { payload: { id: string; items: unknown[] } }[];
+	});
+	const headers = { origin: new URL(page.url()).origin };
+	const id = op!.payload.id;
+	expect((await page.request.post('/api/keep/notes', { headers, data: op!.payload })).ok()).toBe(true);
+	const newer = `${t} newer`;
+	expect((await page.request.patch(`/api/keep/notes/${id}`, { headers, data: { title: newer } })).ok()).toBe(
+		true,
+	);
+	await k.undo(page);
+	await expect(page.locator('.toast')).toContainText("Undo again when you're back online.");
+	expect(await page.evaluate(() => localStorage.getItem('lt_keep_queue'))).toBeNull();
+	await page.context().setOffline(false);
+	await k.undo(page);
+	await expect.poll(() => k.stored(page, id)).toEqual(['a', 'b', 'c']);
+	expect((await k.api(page, 'GET', `/api/keep/notes/${id}`)).note.title).toBe(newer);
+	noErrors();
+});

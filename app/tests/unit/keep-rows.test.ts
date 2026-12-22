@@ -156,3 +156,12 @@ describe('putBack: deleted rows into the note as it is now', () => {
 		expect(putBack(long, [r('b')], undefined, 0)).toBe('long');
 	});
 });
+
+describe('putBack: a row the note already has', () => {
+	const r = (id: string) => ({ id, text: id, checked: false, parentId: null as string | null });
+	it('is not added twice', () => {
+		const note = { type: 'checklist' as const, items: [r('a'), r('b')], body: '' };
+		expect(putBack(note, [r('b'), r('c')], 'a', 1)).toEqual({ items: [r('a'), r('c'), r('b')], body: '' });
+		expect(putBack(note, [r('b')], 'a', 1)).toEqual({ items: [r('a'), r('b')], body: '' });
+	});
+});
