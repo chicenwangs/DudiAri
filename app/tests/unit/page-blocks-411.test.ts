@@ -148,3 +148,74 @@ describe('#761 the selection follows a move', () => {
 		expect(blockSelection(view.state)).toBeNull();
 	});
 });
+
+describe('#745 a page link becomes its name only where its line became code', () => {
+	const plugins = () =>
+		(PageLink.config.addProseMirrorPlugins as () => Plugin[]).call({
+			storage: { titles: { pg_abc: { title: 'NAME' } } },
+		});
+	const t = (text: string): J => ({ type: 'text', text });
+	const link: J = { type: 'pageLink', attrs: { pageId: 'pg_abc' } };
+	const para = (...content: J[]): J => ({ type: 'paragraph', content });
+	const code: J = { type: 'codeBlock', content: [t('code')] };
+	const open = (...blocks: J[]) => viewOf(blocks, plugins());
+	/** each block's text, a link written as [] */
+	const lines = (v: ReturnType<typeof viewOf>) =>
+		Array.from({ length: v.state.doc.childCount }, (_, i) =>
+			v.state.doc.child(i).textBetween(0, v.state.doc.child(i).content.size, '/', '[]'),
+		);
+
+	it.each([
+		['link last', [t('see '), link], 'see NAME'],
+		['link first', [link, t(' here')], 'NAME here'],
+		['only a link', [link], 'NAME'],
+		['two links', [link, t(' and '), link, t('.')], 'NAME and NAME.'],
+	])('a line turned into code keeps the name: %s', (_name, content, want) => {
+		const v = open(para(t('top')), para(...content), code);
+		const at = v.state.doc.child(0).nodeSize + 1;
+		v.dispatch(v.state.tr.setBlockType(at, at, schema.nodes.codeBlock!));
+		expect(lines(v)).toEqual(['top', want, 'code']);
+	});
+	it('several lines at once, one inside a quote', () => {
+		const v = open(para(link), { type: 'blockquote', content: [para(t('q '), link)] }, code);
+		v.dispatch(v.state.tr.setBlockType(1, v.state.doc.content.size - 7, schema.nodes.codeBlock!));
+		expect(lines(v)).toEqual(['NAME', 'q NAME', 'code']);
+	});
+	it('text removed by the ``` shortcut in the same step stays removed', () => {
+		const v = open(para(t('```'), link), code);
+		v.dispatch(v.state.tr.delete(1, 4).setBlockType(1, 1, schema.nodes.codeBlock!));
+		expect(lines(v)).toEqual(['NAME', 'code']);
+	});
+
+	const selection = (v: ReturnType<typeof viewOf>, i: number) => blockOps.moveSelection(asView(v), [i], 1);
+	it('moving a line past a code block writes nothing', () => {
+		const v = open(para(t('has '), link), code, para(t('end')));
+		selection(v, 0);
+		expect(lines(v)).toEqual(['code', 'has []', 'end']);
+	});
+	it('moving a code block past a line writes nothing', () => {
+		const v = open(code, para(t('has '), link), para(t('end')));
+		selection(v, 0);
+		expect(lines(v)).toEqual(['has []', 'code', 'end']);
+	});
+	it('replacing the whole page writes nothing', () => {
+		const v = open(para(t('has '), link), code);
+		const { doc, tr } = v.state;
+		v.dispatch(tr.replaceWith(0, doc.content.size, [doc.child(1), doc.child(1), doc.child(0)]));
+		expect(lines(v)).toEqual(['code', 'code', 'has []']);
+	});
+	it.each([
+		['the whole line', 0, 0],
+		['only its text', 1, -1],
+	])('deleting %s above a code block writes nothing', (_name, a, b) => {
+		const v = open(para(t('top')), para(t('has '), link), code);
+		const from = v.state.doc.child(0).nodeSize;
+		v.dispatch(v.state.tr.delete(from + a, from + v.state.doc.child(1).nodeSize + b));
+		expect(lines(v).filter(Boolean)).toEqual(['top', 'code']);
+	});
+	it('joining a line into the code block above it writes nothing twice', () => {
+		const v = open(code, para(t('has '), link));
+		v.dispatch(v.state.tr.delete(5, v.state.doc.content.size - 1));
+		expect(lines(v)).toEqual(['code']);
+	});
+});

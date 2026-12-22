@@ -105,6 +105,33 @@ test("#745 Code from the / menu keeps a page link's name as text", async ({ page
 	await expect(page.locator('.pm > pre')).toContainText('Turn target');
 });
 
+test('#745 moving a line past a code block writes no text; ``` on that line keeps the name', async ({
+	page,
+}) => {
+	await signIn(page);
+	const target = await mkPage(page, 'Turn target');
+	const link: J = { type: 'pageLink', attrs: { pageId: target } };
+	const line: J = { type: 'paragraph', content: [{ type: 'text', text: 'see ' }, link] };
+	const code: J = { type: 'codeBlock', content: [{ type: 'text', text: 'code' }] };
+	const end: J = { type: 'paragraph', content: [{ type: 'text', text: 'end' }] };
+	const id = await mkPage(page, 'Move past code', [line, code, end]);
+	await show(page, id);
+	const types = async () => (await doc(page, id)).map((b) => b.type).join();
+	await page.locator('.ProseMirror p', { hasText: 'see' }).click({ position: { x: 5, y: 8 } });
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('Alt+ArrowDown');
+	await expect.poll(types).toBe('codeBlock,paragraph,paragraph');
+	await page.waitForTimeout(1200); // a second save would bring the extra text
+	expect(JSON.stringify(await doc(page, id))).not.toContain('Turn target');
+	expect(await types()).toBe('codeBlock,paragraph,paragraph');
+
+	await page.locator('.ProseMirror p', { hasText: 'see' }).click({ position: { x: 5, y: 8 } });
+	await page.keyboard.press('Home');
+	await page.keyboard.type('``` ');
+	await expect.poll(types).toBe('codeBlock,codeBlock,paragraph');
+	await expect.poll(async () => (await doc(page, id))[1]?.content?.[0]?.text).toBe('see Turn target');
+});
+
 test('#682 a block picked in a closed toggle opens it and is there', async ({ page }) => {
 	const id = await mkPage(page, 'Slash in toggle');
 	await show(page, id);
