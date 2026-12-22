@@ -8,7 +8,8 @@
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { askConfirm } from '$lib/client/dialog.svelte';
 	import { invalidateAll, refreshing } from '$lib/client/refresh';
-	import { del, get, patch, post, apiFetch, ApiError, NO_UNDO } from '$lib/client/api';
+	import { del, get, patch, post, apiFetch, ApiError, NO_UNDO, onSignedOut } from '$lib/client/api';
+	import { dropPageDraft, pageDraft } from '$lib/client/offline';
 	import { takeFocusTitle, takeStarterHint } from '$lib/client/newPage';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
@@ -133,6 +134,42 @@
 			serverTitle = pg.title;
 			if (!titleDirty) title = pg.title;
 		}
+	});
+
+	// the session ended: title and text stay on this device and come back on the next visit
+	onMount(() => {
+		const keep = () => {
+			if (!canEdit) return true;
+			const doc = editor?.unsaved();
+			return line.keep({ ...(titleDirty ? { title: cutTitle(title) } : {}), ...(doc ? { doc } : {}) });
+		};
+		onSignedOut.add(keep);
+		return () => void onSignedOut.delete(keep);
+	});
+	let offered: PageEditor | undefined;
+	$effect(() => {
+		const into = editor;
+		if (!into || into === offered) return;
+		offered = into;
+		untrack(() => {
+			const d = pageDraft(pg.id);
+			if (!d || !canEdit) return;
+			const has = (d.title ?? pg.title) === pg.title && (!d.doc || JSON.stringify(d.doc) === JSON.stringify(pg.doc)); // prettier-ignore
+			if (has) return dropPageDraft(pg.id);
+			// same revision: it goes back as an unsaved edit. Another one: saving meets "changed elsewhere"
+			line.rebase(d.revision);
+			if (d.title !== undefined && d.title !== pg.title) {
+				title = d.title;
+				onTitle();
+			}
+			if (d.doc) into.restore(d.doc as PageDTO['doc']);
+		});
+	});
+	$effect(() => {
+		if (saveState !== 'saved') return;
+		const id = pg.id;
+		// after the save has let go of the text: until then the editor still calls itself dirty
+		setTimeout(() => pg.id === id && !titleDirty && !editor?.dirty() && dropPageDraft(id));
 	});
 
 	const rec = $derived(data.record);
@@ -290,6 +327,7 @@
 		tt = null;
 		titleDirty = false;
 		editor?.discard();
+		dropPageDraft(pg.id);
 	}
 	const askWithout = (action: string) =>
 		askConfirm(`Unsaved changes couldn't be saved. ${action} without them?`, {
@@ -672,7 +710,8 @@
 					onclick={() => void retryAll()}>Save failed · Retry</button
 				>{:else if saveState === 'conflict'}Changed elsewhere: copy your text, then <a
 					href="/pages/{pg.id}"
-					data-sveltekit-reload>reload</a
+					data-sveltekit-reload
+					onclick={() => dropPageDraft(pg.id)}>reload</a
 				>{/if}
 		</span>
 		{#if mine && !pg.archived}

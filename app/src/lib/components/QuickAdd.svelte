@@ -20,7 +20,9 @@
 	import TimelinePreview from './TimelinePreview.svelte';
 	import { parseQuickAdd, type QATarget } from '$lib/quickadd';
 	import { addDays, nowLocalMinutes, prettyDate, prettyTime, todayLocal } from '$lib/time';
-	import { del, get, post } from '$lib/client/api';
+	import { ApiError, del, get, onSignedOut, post } from '$lib/client/api';
+	import { clearDraft, readDraft, writeDraft } from '$lib/client/mobile.svelte';
+	import { onMount } from 'svelte';
 	import { enqueueAction, isOffline } from '$lib/client/offline';
 	import { calendarBus, calendarChanged } from '$lib/client/bus.svelte';
 	import type { BlockDTO, ItemType } from '$lib/types';
@@ -120,11 +122,26 @@
 		return s.split('`').map((t, i) => ({ code: i % 2 === 1, t }));
 	}
 
+	// typed and not sent when the session ends: there again after sign-in (a send in flight queues itself)
+	const DRAFT = 'lt_qa_draft';
+	onMount(() => {
+		const keep = () => {
+			if (!open || !text.trim()) return true;
+			const stored = writeDraft(DRAFT, text);
+			if (busy) clearDraft(DRAFT);
+			return stored;
+		};
+		onSignedOut.add(keep);
+		return () => void onSignedOut.delete(keep);
+	});
+
 	let prevOverflow = '';
 	export async function show() {
 		if (open) return;
 		open = true;
 		problems = [];
+		text ||= readDraft(DRAFT);
+		clearDraft(DRAFT);
 		prevOverflow = document.body.style.overflow;
 		document.body.style.overflow = 'hidden';
 		await tick();
@@ -181,9 +198,17 @@
 			calendarChanged();
 			scrollLog();
 		} catch (e) {
-			if (isOffline(e)) {
-				// kept on this device, sent when back online (#277)
-				enqueueAction({ key: `qa_${Date.now()}_${Math.random().toString(36).slice(2)}`, method: 'POST', path: '/api/quickadd', payload: { text: sent } }); // prettier-ignore
+			const later = isOffline(e) || (e instanceof ApiError && e.status === 401);
+			// kept on this device, sent when back online (#277) or after signing in; not if it cannot be stored
+			if (
+				later &&
+				enqueueAction({
+					key: `qa_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+					method: 'POST',
+					path: '/api/quickadd',
+					payload: { text: sent },
+				})
+			) {
 				history.push(sent);
 				log.push({ kind: 'me', text: sent });
 				log.push({ kind: 'info', text: `Added "${p.title}" · Waiting to sync` });

@@ -14,7 +14,9 @@ Status: **Accepted (P8, 2026-11-14)**, rewritten 2026-11-23 to match the shipped
     - 400 / 403 / 404 → dropped (unshared, deleted).
   - Planner: adds, ticks and field edits of items and blocks (`ActionOp`, one PATCH entry per path, fields merged, each with `editedAt`). Server rule (`repo/items.ts`, `repo/blocks.ts`): if the row's `updatedAt` is later than `editedAt`, the server version stays and the offline edit is dropped. Same 400 / 403 / 404 drop.
   - Network, 401, 408, 429 and 5xx keep the rest of the queue for next time.
-  - Sign-out wipes both queues (after a successful sign-out only).
+  - Each entry and draft belongs to one account: only that account sees, counts or sends it. Requests carry `x-lt-user`; the server answers 401 when the session is another account's. Entries saved by 4.1.0 go to who is signed in at the first page load, else they are held and never sent.
+  - On 401, open editors store what the server may not have before the page goes to `/login`: Keep and desktop quick add use the queues, a page keeps one draft (revision it was based on; a newer server copy = "changed elsewhere"). If the device cannot store it, the page stays.
+  - Sign-out removes that account's queue entries and drafts (after a successful sign-out only), in every open tab.
 - Pages, databases: online only (FEATURES §10 "Offline Pages = later"), except what the data cache shows read-only.
 
 ## Why localStorage, not IndexedDB (DESIGN §17 said IndexedDB)

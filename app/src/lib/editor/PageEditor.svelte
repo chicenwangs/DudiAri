@@ -778,6 +778,10 @@
 	export const discard = () => (pending = false);
 	export const retry = () => ((pending = true), flush());
 	export const dirty = () => pending || !!inflight;
+	/** the text the server may not have yet */
+	export const unsaved = () => (dirty() && editor ? (editor.getJSON() as PageDTO['doc']) : null);
+	/** put kept text back as an edit like any other */
+	export const restore = (doc: PageDTO['doc']) => void editor?.commands.setContent(doc as Content);
 	/** #545: the title's Enter / Down moves into the editor */
 	export const focus = () => editor?.commands.focus('start');
 

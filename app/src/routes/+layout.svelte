@@ -11,6 +11,7 @@
 	import MobileBar from '$lib/components/MobileBar.svelte';
 	import PullRefresh from '$lib/components/PullRefresh.svelte';
 	import MobileAdd from '$lib/components/MobileAdd.svelte';
+	import { addSheet } from '$lib/client/mobile.svelte';
 	import ItemPeek from '$lib/components/ItemPeek.svelte';
 	import { browser } from '$app/environment';
 	import { initHours } from '$lib/client/hours.svelte';
@@ -23,8 +24,11 @@
 	import { invalidateAll } from '$lib/client/refresh';
 	import { leavingPage } from '$lib/client/layers';
 	import Tour from '$lib/components/Tour.svelte';
-	import { patch } from '$lib/client/api';
+	import { patch, setTabUser, getTabUser } from '$lib/client/api';
 	import {
+		claimQueue,
+		closeQueue,
+		SIGNED_OUT_KEY,
 		flushQueue,
 		hydrateOfflineQueue,
 		markSignOut,
@@ -39,6 +43,12 @@
 	let { data, children } = $props();
 	// svelte-ignore state_referenced_locally
 	if (browser) initHours(data.hours);
+	// before any child reads the queue; once per page load, so the tab never turns into another account's
+	// svelte-ignore state_referenced_locally
+	if (browser) setTabUser(data.user?.id ?? null);
+	$effect.pre(() => {
+		if (data.user && !getTabUser()) setTabUser(data.user.id);
+	});
 	// browser only (effects never run in SSR): module state on the server would be shared between users
 	$effect.pre(() => initTypes(data.types, data.user?.hiddenTypes ?? []));
 	onMount(() => (data.user ? watchInbox() : undefined));
@@ -120,6 +130,18 @@
 		navigator.serviceWorker?.register('/sw.js', { scope: '/' }).catch(() => {});
 		if (data.user && navigator.serviceWorker) void resyncPush().catch(() => {});
 		const wiped = settleSignOut(!!data.user);
+		claimQueue();
+		// signed out in another tab: clear this one and leave
+		const signedOut = (e: StorageEvent) => {
+			const user = getTabUser();
+			if (e.key !== SIGNED_OUT_KEY || (user && !e.newValue?.startsWith(`${user} `))) return;
+			for (const k of ['lt_add_plan_draft', 'lt_add_note_draft', 'lt_qa_draft']) sessionStorage.removeItem(k);
+			Object.assign(addSheet, { open: false, text: '' }); // closed first: an open sheet writes its draft back
+			if (!user) return;
+			closeQueue();
+			location.replace('/login');
+		};
+		addEventListener('storage', signedOut);
 		online = navigator.onLine;
 		waiting = queued();
 		const probeServer = async () => {
@@ -141,6 +163,7 @@
 		// #671: restore any queued ops from durable storage if WebView lost localStorage on force-stop
 		if (!wiped) {
 			void hydrateOfflineQueue().then(() => {
+				claimQueue(); // what the durable copy brought back
 				waiting = queued();
 				if (online && !serverDown) void back();
 			});
@@ -220,6 +243,7 @@
 			clearInterval(probeTimer);
 			navigator.serviceWorker?.removeEventListener('message', onSwMsg);
 			visualViewport?.removeEventListener('resize', keep);
+			removeEventListener('storage', signedOut);
 			removeEventListener('offline', off);
 			removeEventListener('online', on);
 			removeEventListener('lt:queue', syncCount);

@@ -75,6 +75,11 @@ export const handle: Handle = async ({ event, resolve }) => {
 	event.locals.user = s?.user ?? null;
 	event.locals.session = s?.session ?? null;
 
+	// a tab still showing another account must not read or write through this session
+	const as = event.request.headers.get('x-lt-user');
+	if (api && as && event.locals.user && as !== event.locals.user.id)
+		return jsonOr(true, 401, 'unauthorized', 'Log in first');
+
 	// 4 guard
 	if (!event.locals.user && !isPublic(path)) {
 		if (api) return jsonOr(true, 401, 'unauthorized', 'Log in first');
