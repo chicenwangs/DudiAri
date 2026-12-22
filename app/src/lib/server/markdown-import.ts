@@ -231,6 +231,13 @@ function quoteNode(t: Tokens.Blockquote): Node {
 	return { type: 'blockquote', content: content.length ? content : [{ type: 'paragraph' }] };
 }
 
+/** the lines of text in a block, however deep */
+function lines(n: Node): Node[][] {
+	const content = (n.content ?? []) as Node[];
+	if (!['paragraph', 'heading', 'codeBlock'].includes(n.type as string)) return content.flatMap(lines);
+	return content.length ? [content] : [];
+}
+
 /** a `<details>` open token: its summary and the raw text up to the matching `</details>` (marked may put the
  *  whole block in one HTML token when no blank line follows the summary — that body must not be lost) */
 function detailsParts(html: string): {
@@ -248,9 +255,10 @@ function detailsParts(html: string): {
 	const rest = s ? after.slice((s.index ?? 0) + s[0].length) : after;
 	const close = rest.match(/<\/details\s*>/i);
 	const summaryTokens = summaryRaw ? (lexer(summaryRaw) as Token[]) : [];
-	const summary = summaryTokens.flatMap((t) =>
-		t.type === 'paragraph' ? inline((t as Tokens.Paragraph).tokens) : [],
-	);
+	// the title is one line: whatever blocks it was written as, their text stays
+	const summary = blocks(summaryTokens)
+		.flatMap(lines)
+		.flatMap((l, i) => (i ? [{ type: 'text', text: ' ' }, ...l] : l));
 	return {
 		open: /\bopen\b/i.test(m[1] ?? ''),
 		summary,

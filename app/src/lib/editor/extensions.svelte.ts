@@ -377,7 +377,8 @@ export const TableOfContents = Node.create({
 	atom: true,
 	selectable: true,
 	draggable: false,
-	parseHTML: () => [{ tag: 'div[data-toc]' }],
+	// ours is empty: another site's block with this name keeps its text
+	parseHTML: () => [{ tag: 'div[data-toc]', getAttrs: (el) => (el.textContent?.trim() ? false : null) }],
 	renderHTML: () => ['div', { 'data-toc': '' }],
 	addNodeView() {
 		return ({ editor }) => {
