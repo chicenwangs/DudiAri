@@ -109,3 +109,13 @@ it('C7 digest: the next local 07:30 instant and the text for that date; off or n
 	meta.set(digestKey(user.id, '2026-11-14'), 'x'); // the web push handled it (D-V4-13)
 	expect(nativeSync(on, NOW).digest).toBeNull();
 });
+
+it('#741: a repeating row the widget ticks comes back done (its own row) on the next sync', () => {
+	items.create(user.id, items.itemCreateSchema.parse({ title: 'Daily', date: '2026-11-12', time: '09:00', rrule: 'FREQ=DAILY' })); // prettier-ignore
+	const before = nativeSync(user, NOW).rows[0]!;
+	expect(before.id).toMatch(/@2026-11-13$/);
+	items.patch(user.id, before.id, { status: 'done' });
+	const after = nativeSync(user, NOW).rows;
+	expect(after.map((r) => [r.title, r.status])).toEqual([['Daily', 'done']]);
+	expect(after[0]!.id).not.toContain('@'); // so a second tap (undo) works too
+});
