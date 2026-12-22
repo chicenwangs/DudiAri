@@ -255,7 +255,7 @@
 	{/if}
 
 	<div class="chipsbar" role="tablist" aria-label="Board columns">
-		{#each columns as c, i (c.option?.id ?? '')}
+		{#each columns as c, i (c.option ? `opt:${c.option.id}` : '__none')}
 			<button type="button" role="tab" class="chipbtn" aria-selected={current === i} onclick={() => choose(i)}
 				>{label(c)} {c.rows.length}</button
 			>
@@ -270,7 +270,7 @@
 		ontouchend={swEnd}
 		ontouchcancel={() => (swipeX = null)}
 	>
-		{#each columns as c, i (c.option?.id ?? '')}
+		{#each columns as c, i (c.option ? `opt:${c.option.id}` : '__none')}
 			<div
 				class="col"
 				role="group"
@@ -354,7 +354,7 @@
 										onclick={() => (moveOpen = !moveOpen)}>Move to ▸</button
 									>
 									{#if moveOpen}
-										{#each columns as col (col.option?.id ?? '')}
+										{#each columns as col (col.option ? `opt:${col.option.id}` : '__none')}
 											<button type="button" role="menuitem" onclick={() => move(r, col.option?.id ?? null)}
 												>Move to {label(col)}</button
 											>

@@ -424,12 +424,14 @@
 			closePropMenu();
 			return;
 		}
+		panel = null;
 		openPropAnchor = anchor;
 		openProp = id;
 		if (!narrow) {
 			placeMenu();
 			await tick();
 			placeMenu();
+			menuEl?.querySelector<HTMLElement>('input, select, button')?.focus({ preventScroll: true });
 		}
 	}
 	function closePropMenu(restoreFocus = false) {
