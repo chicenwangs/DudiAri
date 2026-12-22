@@ -193,18 +193,14 @@ function shiftRRule(r: ParsedRRule, shift: number): { rule: ParsedRRule } | { re
 		);
 		return { rule: { ...r, byday: shifted } };
 	}
+	if (r.freq === 'MONTHLY' && r.byday?.length) {
+		// rrule.ts treats bare monthly BYDAY as 1st weekday, and multi/ordinal tokens cannot be shifted without drift
+		return { reason: 'repeat rule shifts across midnight, not supported' };
+	}
 	if (r.freq === 'MONTHLY' && r.bymonthday) {
 		const moved = r.bymonthday + shift;
 		const wrapped = moved > 31 ? moved - 31 : moved < 1 ? 31 + moved : moved;
 		return { rule: { ...r, bymonthday: wrapped } };
-	}
-	if (r.freq === 'MONTHLY' && r.byday?.length === 1) {
-		const m = /^(-1|[1-5])?(MO|TU|WE|TH|FR|SA|SU)$/.exec(r.byday[0] ?? '');
-		if (m) {
-			if (!m[1]) return { rule: { ...r, byday: [shiftWd(m[2] ?? '', shift)] } };
-			// Ordinal monthly weekdays (1..5, -1) cannot be shifted accurately as a single nWD token
-			return { reason: 'repeat rule shifts across midnight, not supported' };
-		}
 	}
 	return { rule: r };
 }

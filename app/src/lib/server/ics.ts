@@ -65,6 +65,7 @@ function rfcMonthlyDates(startUtc: string, target: number, interval: number, end
 	for (let k = 0; k < 600; k++) {
 		const tot = y0 * 12 + (m0 - 1) + k * interval;
 		const y = Math.floor(tot / 12);
+		if (y > 9999) break;
 		const m = (tot % 12) + 1;
 		if (target > daysInMonth(y, m)) continue;
 		const d = makeDate(y, m, target);
@@ -83,6 +84,7 @@ function rfcYearlyDates(startUtc: string, interval: number, endUtc: string): str
 	const out: string[] = [];
 	for (let k = 0; k < 200; k++) {
 		const y = y0 + k * interval;
+		if (y > 9999) break;
 		if (d0 > daysInMonth(y, m0)) continue;
 		const d = makeDate(y, m0, d0);
 		if (d > endUtc) break;
@@ -137,10 +139,15 @@ function feedAdjust(
 	const endRef = allDay ? endLocal : sameOffsetIso(start, startIso, endLocal).slice(0, 10);
 
 	const utcStartDay = Number(startRef.slice(8, 10));
+	const moved = localTarget + utcShift;
 	const utcTarget = isMonthlyDom
 		? localTarget === startDay
 			? utcStartDay
-			: Math.min(31, Math.max(1, localTarget + utcShift))
+			: moved > 31
+				? moved - 31
+				: moved < 1
+					? 31 + moved
+					: moved
 		: 0;
 	const rfcDates = isMonthlyDom
 		? rfcMonthlyDates(startRef, utcTarget, rule.interval, endRef)

@@ -822,7 +822,9 @@ describe('Pass 2 review fixes', () => {
 			['m-combined', 'FREQ=MONTHLY;BYMONTHDAY=7;BYDAY=1TU'],
 		]) {
 			const p = parseIcs(
-				ics(ev([`UID:${uid}`, `SUMMARY:${uid}`, 'DTSTART;TZID=Europe/Berlin:20260707T230000', `RRULE:${rule}`])),
+				ics(
+					ev([`UID:${uid}`, `SUMMARY:${uid}`, 'DTSTART;TZID=Europe/Berlin:20260707T230000', `RRULE:${rule}`]),
+				),
 				KL,
 			);
 			expect(p.events, rule).toHaveLength(0);
