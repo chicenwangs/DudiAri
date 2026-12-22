@@ -43,13 +43,16 @@ test.beforeAll(async ({ browser }) => {
 });
 
 test.beforeEach(async () => {
-	await page.unrouteAll();
+	await page.context().unrouteAll();
 	await page.goto('/today');
 	await page.waitForLoadState('networkidle');
 });
 
 test.afterAll(async () => {
-	await page.unrouteAll().catch(() => {});
+	await page
+		.context()
+		.unrouteAll()
+		.catch(() => {});
 	await page
 		.evaluate(
 			async ({ items, pages }) => {
@@ -68,7 +71,7 @@ test('#672: arrowing down past new async result count clamps selection and Enter
 	await expect(pal().getByRole('option')).toHaveCount(10);
 
 	// Delay the search response so ArrowDown runs against the 10 action rows before the 1-row result lands
-	await page.route('**/api/search**', async (route) => {
+	await page.context().route('**/api/search**', async (route) => {
 		await new Promise((r) => setTimeout(r, 300));
 		await route.continue();
 	});
@@ -156,7 +159,7 @@ test('#765: closing or editing after Enter during in-flight search ignores the s
 	const hit = new Promise<void>((r) => (release = r));
 	let seen = 0;
 
-	await page.route('**/api/search**', async (route) => {
+	await page.context().route('**/api/search**', async (route) => {
 		const url = route.request().url();
 		if (url.includes(encodeURIComponent(itemTitle))) {
 			seen++;
@@ -182,8 +185,8 @@ test('#765: closing or editing after Enter during in-flight search ignores the s
 	let release2: (() => void) | null = null;
 	const gate2 = new Promise<void>((r) => (release2 = r));
 	let seen2 = 0;
-	await page.unrouteAll();
-	await page.route('**/api/search**', async (route) => {
+	await page.context().unrouteAll();
+	await page.context().route('**/api/search**', async (route) => {
 		const url = route.request().url();
 		if (url.includes(encodeURIComponent(itemTitle))) {
 			seen2++;
@@ -214,7 +217,7 @@ test('#736: failed search clears previous results, shows inline error + Retry, a
 
 	// 2. Next search fails with network abort
 	let fail = true;
-	await page.route('**/api/search**', (route) => (fail ? route.abort('failed') : route.continue()));
+	await page.context().route('**/api/search**', (route) => (fail ? route.abort('failed') : route.continue()));
 
 	await searchInput().fill(retryPageTitle);
 	await expect(pal().getByRole('alert')).toBeVisible();
@@ -236,7 +239,7 @@ test('#736: server 500 clears previous results and never leaks a stale error aft
 	await searchInput().fill(pageTitle);
 	await expect(pal().getByRole('option').filter({ hasText: pageTitle })).toHaveCount(1);
 
-	await page.route('**/api/search**', (route) =>
+	await page.context().route('**/api/search**', (route) =>
 		route.fulfill({
 			status: 500,
 			contentType: 'application/json',
@@ -250,7 +253,7 @@ test('#736: server 500 clears previous results and never leaks a stale error aft
 	await expect(pal().getByText(pageTitle)).toHaveCount(0);
 	await expect(pal().getByRole('button', { name: 'Retry' })).toBeVisible();
 
-	await page.unrouteAll();
+	await page.context().unrouteAll();
 	await pal().getByLabel('Include archived').check();
 	await expect(pal().getByRole('alert')).toHaveCount(0);
 	await expect(pal().getByRole('option').filter({ hasText: retryPageTitle })).toHaveCount(1);

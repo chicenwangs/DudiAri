@@ -45,7 +45,10 @@ test.beforeAll(async ({ browser }, info) => {
 });
 
 test.afterAll(async () => {
-	await page.unrouteAll().catch(() => {});
+	await page
+		.context()
+		.unrouteAll()
+		.catch(() => {});
 	await page
 		.evaluate(async (ids) => {
 			for (const id of ids) await fetch(`/api/pages/${id}`, { method: 'DELETE' }).catch(() => {});
@@ -62,7 +65,7 @@ test('#736: failed search clears previous results, shows inline error + 48 dp Re
 	await expect(dlg().getByRole('option').filter({ hasText: staleTitle })).toHaveCount(1);
 
 	let fail = true;
-	await page.route('**/api/search**', (route) => (fail ? route.abort('failed') : route.continue()));
+	await page.context().route('**/api/search**', (route) => (fail ? route.abort('failed') : route.continue()));
 
 	await input.fill(nextTitle);
 	await expect(dlg().getByRole('alert')).toBeVisible();
