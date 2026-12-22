@@ -79,10 +79,12 @@ export function putBack<T extends Row & { text: string; checked: boolean }>(
 	at: number,
 ): 'rows' | 'long' | { items: T[]; body: string } {
 	if (note.type === 'checklist') {
-		if (note.items.length + removed.length > ROWS_MAX) return 'rows';
+		// the deletion may never have reached this copy of the note: a row it still has is not added again
+		const gone = removed.filter((r) => !note.items.some((x) => x.id === r.id));
+		if (note.items.length + gone.length > ROWS_MAX) return 'rows';
 		const items = [...note.items];
 		const i = items.findIndex((x) => x.id === above);
-		restoreRows(items, removed, i < 0 ? at : i + 1);
+		restoreRows(items, gone, i < 0 ? at : i + 1);
 		return { items, body: note.body };
 	}
 	// the note was switched to plain text: the lines go back where the rows were (#760)

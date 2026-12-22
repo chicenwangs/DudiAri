@@ -1,8 +1,8 @@
 <!-- Keep note editor (FEATURES §5 K-NOTE, K-CHECK, K-IMG, K-LABEL, K-BINDER, K-PIN). Autosave ~600 ms + on close.
      A new note is only created once it has content; an empty one is simply dropped on close. -->
 <script module lang="ts">
-	import type { ChecklistItem as Item } from '$lib/types';
-	type Deleted = { rows: Item[]; above: string | undefined; at: number; undo: () => void };
+	import type { ChecklistItem as Item, NoteDTO } from '$lib/types';
+	type Deleted = { rows: Item[]; above: string | undefined; at: number; undo: () => void; saved?: NoteDTO };
 	/** the editors on screen: an Undo from one that was closed since hands its rows to the same note here */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing renders from it
 	const editors = new Set<{ key: () => string; takeBack: (d: Deleted) => boolean }>();
@@ -31,7 +31,7 @@
 	} from '$lib/client/speech';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
-	import type { BinderDTO, ChecklistItem, LabelDTO, NoteDTO, UndoRef } from '$lib/types';
+	import type { BinderDTO, ChecklistItem, LabelDTO, UndoRef } from '$lib/types';
 	import { uid } from '$lib/client/uid';
 	import { BODY_MAX, putBack, regroup, ROWS_MAX, textToRows, toLine } from '$lib/keep-rows';
 
@@ -132,6 +132,7 @@
 	let dirty = false;
 	let deleted = false;
 	let saving: Promise<void> | null = null;
+	let lastSaved: NoteDTO | undefined; // the server's copy as of this editor's last save
 	// a row keeps its id on screen for good (#729 #740); this says what the server calls it
 	let serverIds: Record<string, string> = {};
 	let copied = false; // "Save as new note": the row ids of the old note stay with the old note
@@ -187,6 +188,7 @@
 					: await post<{ note: NoteDTO }>('/api/keep/notes', { ...payload(), id: newNoteId });
 				id = r.note.id;
 				revision = r.note.revision;
+				lastSaved = r.note;
 				// #547: clear any superseded offline draft so a later queue retry cannot overwrite this save
 				dropQueued(localKey);
 				dropQueued(r.note.id);
@@ -557,7 +559,17 @@
 			showToast('Item removed', { undo });
 		}
 	}
+	/** opened while the closed editor's save was on its way: untouched here, so take what that save stored */
+	function catchUp(n: NoteDTO) {
+		if (n.id !== id || n.revision <= revision || (saveState !== 'idle' && saveState !== 'saved')) return;
+		({ type, title, body, color, revision, images } = n);
+		pinned = !!n.pinned;
+		items = grouped(n.items);
+		noteLabels = n.labels;
+		noteBinders = n.binders;
+	}
 	function takeBack(d: Deleted) {
+		if (d.saved) catchUp(d.saved);
 		const r = fit({ type, items, body }, d);
 		if (!r) return false;
 		({ items, body } = r);
@@ -576,6 +588,7 @@
 		// another editor knows the rows only by what the server calls them
 		const theirs: Deleted = {
 			...d,
+			saved: lastSaved,
 			above: d.above && serverId(d.above),
 			rows: d.rows.map((x) => ({
 				id: serverId(x.id),
@@ -606,10 +619,15 @@
 					showToast(e instanceof Error ? e.message : 'Something went wrong', { kind: 'error', undo: d.undo });
 					return false;
 				}
+				// with no revision to check against, a queued create could replace newer text
+				if (!id) {
+					showToast("You're offline. Undo again when you're back online.", { kind: 'error', undo: d.undo });
+					return false;
+				}
 				// no fresh copy to be had: what this editor last saved waits on this device
 				const r = fit({ type, items: rows(), body }, theirs);
 				if (!r) return false;
-				enqueue({ key: id ?? localKey, noteId: id, revision, payload: { ...payload(), ...r, ...(id ? {} : { id: newNoteId }) } }); // prettier-ignore
+				enqueue({ key: id, noteId: id, revision, payload: { ...payload(), ...r } });
 			}
 		}
 		onchanged();
