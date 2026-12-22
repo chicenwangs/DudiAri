@@ -96,7 +96,7 @@ async function mkPage(page: Page, title: string, content: unknown[]) {
 	const r = await api(page, 'POST', '/api/pages', { parentId: null, title });
 	expect(r.s).toBe(201);
 	const id = (r.j as { page: { id: string } }).page.id;
-	const saved = await api(page, 'PATCH', `/api/pages/${id}`, { doc: { type: 'doc', content } });
+	const saved = await api(page, 'PATCH', `/api/pages/${id}`, { revision: 1, doc: { type: 'doc', content } });
 	expect(saved.s, JSON.stringify(saved.j)).toBe(200);
 	return id;
 }

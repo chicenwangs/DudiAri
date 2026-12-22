@@ -43,6 +43,7 @@ async function mkPage(page: Page, title: string, text?: string) {
 	const id = (r.j as { page: { id: string } }).page.id;
 	if (text)
 		await api(page, 'PATCH', `/api/pages/${id}`, {
+			revision: 1,
 			doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] },
 		});
 	return id;

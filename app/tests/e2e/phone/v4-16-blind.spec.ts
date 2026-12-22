@@ -54,7 +54,7 @@ async function makePage(title: string, icon?: string): Promise<string> {
 	const id = (r.json as { page: { id: string } }).page.id;
 	made.push(id);
 	if (icon) {
-		const set = await api(page, 'PATCH', `/api/pages/${id}`, { icon });
+		const set = await api(page, 'PATCH', `/api/pages/${id}`, { revision: 1, icon });
 		expect(set.status, JSON.stringify(set.json)).toBe(200);
 	}
 	return id;

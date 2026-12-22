@@ -90,7 +90,10 @@ async function createPage(title: string, parentId: string | null = null, p: Page
 	return r.page.id;
 }
 async function setDoc(id: string, content: DocNode[], p: Page = page) {
-	await getJson(p, 'PATCH', `/api/pages/${id}`, { doc: docOfNodes(content) });
+	await getJson(p, 'PATCH', `/api/pages/${id}`, {
+		revision: (await getJson<{ page: { revision: number } }>(p, 'GET', `/api/pages/${id}`)).page.revision,
+		doc: docOfNodes(content),
+	});
 }
 async function sharePage(id: string, username: string, permission: 'view' | 'edit' = 'view') {
 	await getJson(page, 'POST', `/api/shares/page/${id}`, { username, permission });
@@ -536,7 +539,7 @@ test('C7 desktop: exporting writes nothing — revision unchanged, no journal en
 	const id = await createPage(`Blind28 write free ${stamp}`);
 	await setDoc(id, [para(text('body stays'))]);
 	// one journaled mutation, so Ctrl+Z has a previous action to undo
-	await getJson(page, 'PATCH', `/api/pages/${id}`, { icon: '📄' });
+	await getJson(page, 'PATCH', `/api/pages/${id}`, { revision: (await docOf(id)).revision, icon: '📄' });
 
 	await page.goto(`/pages/${id}`);
 	const revision = (await docOf(id)).revision;

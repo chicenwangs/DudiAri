@@ -70,7 +70,7 @@ async function makePage(title: string, icon?: string): Promise<PageDTO> {
 	const created = (r.json as { page: PageDTO }).page;
 	made.push(created.id);
 	if (icon) {
-		const set = await api(page, 'PATCH', `/api/pages/${created.id}`, { icon });
+		const set = await api(page, 'PATCH', `/api/pages/${created.id}`, { revision: 1, icon });
 		expect(set.status, JSON.stringify(set.json)).toBe(200);
 		return { ...created, icon };
 	}
@@ -79,7 +79,10 @@ async function makePage(title: string, icon?: string): Promise<PageDTO> {
 const getPage = async (id: string): Promise<PageDTO> =>
 	((await api(page, 'GET', `/api/pages/${id}`)).json as { page: PageDTO }).page;
 const setCover = async (id: string, coverAttachmentId: string | null) => {
-	const r = await api(page, 'PATCH', `/api/pages/${id}`, { coverAttachmentId });
+	const r = await api(page, 'PATCH', `/api/pages/${id}`, {
+		revision: (await getPage(id)).revision,
+		coverAttachmentId,
+	});
 	expect(r.status, JSON.stringify(r.json)).toBe(200);
 };
 const share = (id: string, permission: 'view' | 'edit') =>
@@ -260,7 +263,10 @@ test('C2 desktop: a png uploads through POST /api/attachments then PATCH {coverA
 	await choose(page, addCover());
 	const uploaded = await post;
 	expect(new URL(uploaded.url()).searchParams.get('name')).toBe('cover.png');
-	expect((await patchReq).postDataJSON()).toEqual({ coverAttachmentId: expect.stringMatching(/^att_/) });
+	expect((await patchReq).postDataJSON()).toEqual({
+		coverAttachmentId: expect.stringMatching(/^att_/),
+		revision: expect.any(Number),
+	});
 	await expect(coverImg()).toBeVisible();
 	const first = (await getPage(p.id)).coverAttachmentId!;
 	expect(first).toMatch(/^att_/);

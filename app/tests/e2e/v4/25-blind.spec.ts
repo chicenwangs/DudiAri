@@ -109,6 +109,7 @@ async function makeDbPage(
 	});
 	await getJson(p, 'PATCH', `/api/pages/${created.page.id}`, {
 		doc: { type: 'doc', content: [{ type: 'database', attrs: { databaseId: db.database.id } }] },
+		revision: 1,
 	});
 	for (const s of specs)
 		await getJson(p, 'POST', `/api/databases/${db.database.id}/properties`, {
@@ -335,7 +336,7 @@ test('C3 desktop: a card cover is --ground with the record page icon, else the n
 	const title = titleOf(d);
 	const icon = await addRecord(f.dbId, { [title]: PREFIX + 'C3 icon' });
 	const iconPage = await getJson<{ pageId: string }>(page, 'POST', `/api/database-records/${icon.id}/page`); // prettier-ignore
-	await getJson(page, 'PATCH', `/api/pages/${iconPage.pageId}`, { icon: '📘' });
+	await getJson(page, 'PATCH', `/api/pages/${iconPage.pageId}`, { icon: '📘', revision: 1 });
 	const plain = await addRecord(f.dbId, { [title]: PREFIX + 'C3 plain page' });
 	await getJson(page, 'POST', `/api/database-records/${plain.id}/page`); // a page without an icon
 	const bare = await addRecord(f.dbId, { [title]: PREFIX + 'C3 no page yet' });
@@ -528,6 +529,7 @@ test('C9 desktop: loading / unavailable / offline / read-only each show the desi
 	made.add(ghost.page.id);
 	await getJson(page, 'PATCH', `/api/pages/${ghost.page.id}`, {
 		doc: { type: 'doc', content: [{ type: 'database', attrs: { databaseId: 'pdb_0000000000000000' } }] },
+		revision: 1,
 	});
 	await page.goto(`/pages/${ghost.page.id}`);
 	await expect(page.getByText('This database is unavailable.', { exact: true })).toBeVisible();

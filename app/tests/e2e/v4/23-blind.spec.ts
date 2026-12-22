@@ -789,7 +789,9 @@ test('C12 desktop: loading, empty, no select, missing database, offline and view
 	});
 	made.add(broken.json.page.id);
 	const doc = { type: 'doc', content: [{ type: 'database', attrs: { databaseId: 'pdb_missing23' } }] };
-	expect((await api(page, 'PATCH', `/api/pages/${broken.json.page.id}`, { doc })).status).toBe(200);
+	expect((await api(page, 'PATCH', `/api/pages/${broken.json.page.id}`, { doc, revision: 1 })).status).toBe(
+		200,
+	);
 	await page.goto(`/pages/${broken.json.page.id}`);
 	await expect(page.getByText('This database is unavailable.')).toBeVisible();
 

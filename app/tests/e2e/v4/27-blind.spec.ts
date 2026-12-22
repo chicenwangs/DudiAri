@@ -628,7 +628,7 @@ test('C9 desktop: the toast reads Imported N pages · Undo, Undo moves every cre
 		type: 'doc' as const,
 		content: [{ type: 'paragraph', content: [{ type: 'text', text: 'host body stays' }] }],
 	};
-	await getJson(page, 'PATCH', `/api/pages/${host}`, { doc: hostDoc });
+	await getJson(page, 'PATCH', `/api/pages/${host}`, { revision: 1, doc: hostDoc });
 	const before = await docOf(host);
 	const title = `Blind27 undo root ${stamp}`;
 
