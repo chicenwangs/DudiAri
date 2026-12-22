@@ -44,7 +44,8 @@ export function makeDate(y: number, m: number, d: number): string {
 }
 export function addDays(date: string, n: number): string {
 	const [y, m, d] = parts(date);
-	return fromUtcMidnight(Date.UTC(y, m - 1, d + n));
+	// never a five-digit year: dates are compared as text (an UNTIL of 9999-12-31 plus one day)
+	return fromUtcMidnight(Math.min(Date.UTC(y, m - 1, d + n), Date.UTC(9999, 11, 31)));
 }
 export function diffDays(a: string, b: string): number {
 	const [y1, m1, d1] = parts(a);

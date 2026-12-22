@@ -21,12 +21,11 @@ import {
 } from '$lib/time';
 import { nextStatus, type BlockDTO, type ItemType } from '$lib/types';
 import {
-	countBefore,
 	expandRRule,
 	formatRRule,
 	parseExdates,
 	parseRRule,
-	retargetRRule,
+	moveSeries,
 	splitOccId,
 	withUntil,
 } from '$lib/rrule';
@@ -191,7 +190,11 @@ const zRule = z
 	.string()
 	.max(200)
 	.nullable()
-	.refine((r) => r === null || !!parseRRule(r), 'repeat rule not understood');
+	.refine((r) => r === null || !!parseRRule(r), 'repeat rule not understood')
+	.transform((r) => {
+		const p = parseRRule(r);
+		return p ? formatRRule(p) : r;
+	});
 
 export const blockCreateSchema = z
 	.object({
@@ -218,6 +221,7 @@ export function create(
 	const endAt = input.endAt ?? isoPlus(input.startAt, 60 * 60_000);
 	checkRange(input.startAt, endAt);
 	const cal = calendarsRepo.defaultFor(meId);
+	if (input.rrule) itemsRepo.checkRuleEnd(utcToLocal(input.startAt, tzOf(cal.id)).date, input.rrule);
 	itemsRepo.checkCap(blocks, cal.id);
 	const now = nowUtcIso();
 	const id = newId('blk');
@@ -332,26 +336,13 @@ export function patch(meId: string, rawId: string, p: BlockPatch): BlockRow {
 			if (cut >= first)
 				return handle().sqlite.transaction(() => {
 					const rule = cur.rrule as string;
-					const r = parseRRule(rule);
-					// COUNT: the new series gets what is left of it
-					const left = r?.count ? formatRRule({ ...r, count: Math.max(1, r.count - countBefore(first, rule, addDays(cut, 1))) }) : rule; // prettier-ignore
-					db().update(blocks).set({ rrule: withUntil(rule, cut), updatedAt: nowUtcIso(), updatedBy: meId }).where(eq(blocks.id, cur.id)).run(); // prettier-ignore
-					const made = single(
-						meId,
-						cur,
-						occ,
-						set,
-						set.rrule !== undefined ? set.rrule : retargetRRule(left, occDate, moved),
-					);
-					// #567: the dates already deleted from the old half stay deleted, shifted with the series;
-					// review: dates between the new start and the split stay unshifted
-					const shift = diffDays(occDate, moved);
 					const earliest = moved < occDate ? moved : occDate;
-					const ex = parseExdates(cur.exdates)
-						.filter((d) => d >= earliest)
-						.map((d) => (d >= occDate ? addDays(d, shift) : d));
-					if (ex.length && made.rrule)
-						db().update(blocks).set({ exdates: ex }).where(eq(blocks.id, made.id)).run();
+					// #155/#567/#694: the new half gets what is left of the COUNT or end date and the deleted dates
+					const m = moveSeries(rule, first, earliest, occDate, moved, moved, parseExdates(cur.exdates), true);
+					db().update(blocks).set({ rrule: withUntil(rule, cut), updatedAt: nowUtcIso(), updatedBy: meId }).where(eq(blocks.id, cur.id)).run(); // prettier-ignore
+					const made = single(meId, cur, occ, set, set.rrule !== undefined ? set.rrule : m.rrule);
+					if (m.exdates.length && made.rrule)
+						db().update(blocks).set({ exdates: m.exdates }).where(eq(blocks.id, made.id)).run();
 					return mustOwn(meId, made.id);
 				})();
 		}
@@ -363,9 +354,19 @@ export function patch(meId: string, rawId: string, p: BlockPatch): BlockRow {
 		if (set.startAt || set.endAt) {
 			next.startAt = isoPlus(cur.startAt, dS);
 			next.endAt = isoPlus(cur.endAt, dE);
-			if (set.startAt && set.rrule === undefined) {
-				const moved = utcToLocal(set.startAt, tz).date;
-				if (moved !== occDate) next.rrule = retargetRRule(cur.rrule, occDate, moved);
+			const moved = set.startAt ? utcToLocal(set.startAt, tz).date : occDate;
+			if (moved !== occDate && set.rrule === undefined) {
+				const start = utcToLocal(next.startAt, tz).date;
+				const ex = parseExdates(cur.exdates);
+				const m = moveSeries(cur.rrule, first, first, occDate, moved, start, ex, true);
+				const days = diffDays(start, m.start) * 86_400_000;
+				next.rrule = m.rrule;
+				next.startAt = isoPlus(next.startAt, days);
+				next.endAt = isoPlus(next.endAt, days);
+				return handle().sqlite.transaction(() => {
+					db().update(blocks).set({ exdates: m.exdates }).where(eq(blocks.id, cur.id)).run();
+					return patchRow(meId, cur, next);
+				})();
 			}
 		}
 		return patchRow(meId, cur, next);
@@ -380,6 +381,13 @@ function patchRow(meId: string, cur: BlockRow, p: Omit<BlockPatch, 'scope' | 'ed
 	const s = p.startAt ?? cur.startAt;
 	const e = p.endAt ?? cur.endAt;
 	checkRange(s, e);
+	const rule = p.rrule !== undefined ? p.rrule : cur.rrule;
+	// only when the rule or the first day changes: an old row with a dateless rule stays editable (#709)
+	if (rule && (rule !== cur.rrule || p.startAt)) {
+		const tz = tzOf(cur.calendarId);
+		const day = utcToLocal(s, tz).date;
+		if (rule !== cur.rrule || day !== utcToLocal(cur.startAt, tz).date) itemsRepo.checkRuleEnd(day, rule);
+	}
 	if (p.itemId) itemsRepo.mustOwn(meId, p.itemId);
 	// unlinking from a private item: its title (copied into the label) must not become shareable text
 	if (p.itemId === null && cur.itemId && p.label === undefined && itemsRepo.getOwn(meId, cur.itemId)?.private)
