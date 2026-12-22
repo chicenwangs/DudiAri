@@ -22,7 +22,13 @@ async function signIn(page: Page) {
 	if (await skip.isVisible().catch(() => false)) await skip.click();
 }
 
-type Pg = { title: string; revision: number; coverAttachmentId: string | null; doc: unknown };
+type Pg = {
+	title: string;
+	revision: number;
+	icon: string | null;
+	coverAttachmentId: string | null;
+	doc: unknown;
+};
 const api = (page: Page, method: string, path: string, body?: unknown) =>
 	page.evaluate(
 		async ([m, u, b]) => {
@@ -327,4 +333,99 @@ test('a failed text save stays marked while the title still saves', async ({ pag
 	await expect.poll(async () => (await server(page, id)).title).toBe('Mark text x');
 	await page.waitForTimeout(500); // let the reply reach the bar
 	await expect(bar(page)).toContainText('Save failed · Retry');
+});
+
+test('old tab: a failed save of an unchanged title does not let old text win', async ({ page }) => {
+	const id = await open(page, 'Unchanged');
+	await onPatch(page, id, 'title', (route, n) => (n === 1 ? route.abort() : route.continue()));
+	await typeTitle(page, 'x');
+	await page.keyboard.press('Backspace');
+	await expect(bar(page)).toContainText('Save failed');
+	const { revision } = await server(page, id);
+	const doc = {
+		type: 'doc',
+		content: [{ type: 'paragraph', content: [{ type: 'text', text: 'newer elsewhere' }] }],
+	};
+	expect((await api(page, 'PATCH', `/api/pages/${id}`, { doc, revision })).s).toBe(200);
+	await oldTextMustNotWin(page, id);
+});
+
+async function pickFirstIcon(page: Page) {
+	await page.getByRole('button', { name: 'Add icon' }).click();
+	const picker = page.getByRole('dialog', { name: 'Icon' });
+	await picker.getByRole('group', { name: 'Emoji' }).getByRole('button').first().click();
+	await expect(picker).toHaveCount(0);
+}
+/** hold this page's first PATCH of `field` until released */
+async function holdPatch(page: Page, id: string, field: string) {
+	const held = gate();
+	const arrived = gate();
+	await onPatch(page, id, field, async (route) => {
+		arrived.release();
+		await held.done;
+		await route.continue();
+	});
+	return { arrived: arrived.done, release: held.release };
+}
+
+for (const [what, field, change] of [
+	['cover', 'coverAttachmentId', upload],
+	['icon', 'icon', pickFirstIcon],
+] as const) {
+	test(`leaving and coming back during a slow ${what} save: typing still saves`, async ({ page }) => {
+		const b = await mkPage(page, `Away ${what}`);
+		const a = await open(page, `Home ${what}`);
+		const slow = await holdPatch(page, a, field);
+		await change(page);
+		await slow.arrived;
+		await visit(page, b, `Away ${what}`);
+		await visit(page, a, `Home ${what}`);
+		const sent = patched(page, field);
+		slow.release();
+		expect((await sent).status()).toBe(200);
+		const saved = patched(page, 'doc');
+		await typeText(page, 'after return');
+		expect.soft((await saved).status(), 'text PATCH').toBe(200);
+		await expect.soft(bar(page)).toHaveText('Saved');
+		expect(await serverText(page, a)).toContain('after return');
+	});
+}
+
+test('Trash asks when the text typed during a save then fails to save', async ({ page }) => {
+	const id = await open(page, 'Second save');
+	const held = gate();
+	const arrived = gate();
+	await onPatch(page, id, 'doc', async (route, n) => {
+		if (n > 1) return fail500(route);
+		arrived.release();
+		await held.done;
+		await route.continue();
+	});
+	let deletes = 0;
+	page.on('request', (r) => void (r.method() === 'DELETE' && deletes++));
+	await typeText(page, 'one');
+	await arrived.done;
+	await page.keyboard.type(' two');
+	await page.waitForTimeout(800); // past the 600 ms text debounce: its save is now queued behind the first
+	await menuClick(page, 'Move to Trash');
+	held.release();
+	await expect.soft(page.getByRole('alertdialog')).toBeVisible();
+	expect(deletes, 'DELETE sent without asking').toBe(0);
+});
+
+test('Move to Trash during a slow icon save keeps the icon', async ({ page }) => {
+	const id = await open(page, 'Icon trash');
+	const slow = await holdPatch(page, id, 'icon');
+	await pickFirstIcon(page);
+	await slow.arrived;
+	const deleted = page.waitForResponse((r) => r.request().method() === 'DELETE');
+	await menuClick(page, 'Move to Trash');
+	// give a DELETE that does not wait for the icon the time to overtake it; a waiting one stays unsent
+	await Promise.race([deleted, page.waitForTimeout(1000)]);
+	const sent = patched(page, 'icon');
+	slow.release();
+	expect.soft((await sent).status(), 'icon PATCH').toBe(200);
+	const { batch } = (await (await deleted).json()) as { batch: string };
+	expect((await api(page, 'POST', `/api/pages/trash/${batch}/restore`)).s).toBe(200);
+	expect((await server(page, id)).icon).toBeTruthy();
 });
