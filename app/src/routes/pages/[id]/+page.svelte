@@ -1,5 +1,6 @@
 <!-- One page: breadcrumbs, title, ⋯ menu (pin, move, export markdown, archive, delete, copy link), "Archived · Restore" bar, editor. -->
 <script lang="ts">
+	import { clampTitle } from '$lib/page-rules';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { backCloses, leave } from '$lib/client/layers';
@@ -171,6 +172,14 @@
 	}
 
 	function onTitle() {
+		// #807: 300 characters as the server counts them (maxlength counts an emoji twice)
+		if (titleEl) {
+			const [fit, caret] = clampTitle(titleEl.value, titleEl.selectionStart ?? titleEl.value.length);
+			if (fit !== titleEl.value) {
+				title = titleEl.value = fit;
+				titleEl.setSelectionRange(caret, caret);
+			}
+		}
 		titleDirty = true;
 		pendingEditId = titleEditId ??= uid();
 		titleState = 'saving';
@@ -916,7 +925,6 @@
 				autocomplete="off"
 				placeholder="Untitled"
 				aria-label="Page title"
-				maxlength="300"
 				readonly={pg.access === 'view'}
 				bind:this={titleEl}
 				bind:value={title}

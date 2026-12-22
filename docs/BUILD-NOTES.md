@@ -5,6 +5,7 @@ Newest first. Latest release = v4.1.0 (2026-12-11, QA-loop reliability, offline,
 
 ## v4.1.1 (in progress, safety fixes, no migration)
 
+- **Page content (#712, #713, #775, #807, #838, #839, #840, #851, #853):** editor, Markdown import, title box and server share `lib/page-rules.ts`. Links the server refuses become plain text; pasted pictures are kept only when they are this app's uploads; headings are H1-H3 (h4-h6 paste as H3). Old pages with empty texts or small headings are fixed on read. The 1 MB page limit ignores block ids; a page save may send 4 MB; a too-big request is refused in the browser with the reason. Image blocks take pictures only (an old wrong one stays). Long file names are cut in the middle.
 - **Offline queue & reliability (#664, #671, #739, #758, #773, #803, #818, #843, plus #242, #277, #308/#577, #630):**
   - Every queued Keep note op and planner action op carries a stable `opId` (sent in `X-Idempotency-Key`, deduplicated server-side by an in-memory per-user TTL cache in `lib/server/idempotency.ts`, plus verify-before-copy on Keep 409 replays) and optional `meta` for future fields — lost replies never create duplicate notes, blocks, or false `(offline copy)` notes.
   - Queue writes mirror synchronously to Android `OfflineStorePlugin` (`SharedPreferences.commit()`, cleared on sign-out) and IndexedDB (`durability: 'strict'`), and `hydrateOfflineQueue()` restores any queue entries missing from `localStorage` on startup before flushing.

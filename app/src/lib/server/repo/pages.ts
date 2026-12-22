@@ -11,6 +11,16 @@ import { accessOf, level } from './shares';
 import { recalcOwner, hasOpenTodoReminders, syncPageTodos } from '../reminders';
 import { undoable, type Target, type UndoRef } from '../undo';
 import { NODE_ID } from '$lib/block-ids';
+import {
+	docBytes,
+	HEADING_LEVELS,
+	IMAGE_SRC,
+	MAX_DOC_BYTES,
+	PAGE_TOO_BIG,
+	SAFE_HREF,
+	safeRel,
+	safeTarget,
+} from '$lib/page-rules';
 import { nowUtcIso } from '$lib/time';
 import type { PageDTO, PageNode, BacklinkDTO } from '$lib/types';
 
@@ -18,7 +28,7 @@ export const MAX_PINS = 3;
 export const TRASH_DAYS = 30; // D-18
 export const SUGGEST_DAYS = 90; // PG-1b
 /** card 27 (Markdown import) measures each page against the same cap a normal save enforces */
-export const MAX_DOC_BYTES = 1_000_000;
+export { MAX_DOC_BYTES };
 /** the most top-level blocks one page may hold: the same cap `patchSchema` enforces on every save */
 export const MAX_BLOCKS = 5000;
 
@@ -103,6 +113,14 @@ export function exportDescendants(ownerId: string, id: string, viewer: string): 
 }
 
 // ---------- read ----------
+type Stored = { type?: string; text?: string; attrs?: Record<string, unknown>; content?: Stored[] };
+/** #775 #839: older versions stored empty texts and headings under H3; the editor cannot open the first */
+function heal(n: Stored): Stored {
+	if (n.type === 'heading' && n.attrs && Number(n.attrs.level) > 3) n.attrs.level = 3;
+	if (n.content) n.content = n.content.filter((c) => c.type !== 'text' || c.text !== '').map(heal);
+	return n;
+}
+
 /** viewer = who is looking (default: the owner). A shared viewer only sees crumbs + link titles they could open. */
 export function get(ownerId: string, id: string, opened = true, viewer = ownerId): PageDTO {
 	const r = own(ownerId, id);
@@ -110,7 +128,10 @@ export function get(ownerId: string, id: string, opened = true, viewer = ownerId
 	if (opened && viewer === ownerId)
 		db().prepare(`UPDATE pages SET last_opened_at = ? WHERE id = ?`).run(nowUtcIso(), id);
 	const blocks = db().prepare(`SELECT content_json FROM page_blocks WHERE page_id = ? ORDER BY position`).all(id) as { content_json: string }[]; // prettier-ignore
-	const doc = { type: 'doc' as const, content: blocks.map((b) => JSON.parse(b.content_json) as unknown) };
+	const doc = {
+		type: 'doc' as const,
+		content: blocks.map((b) => heal(JSON.parse(b.content_json) as Stored) as unknown),
+	};
 	// breadcrumbs: parents up to the root
 	const crumbs: { id: string; title: string }[] = [];
 	for (let p = r.parent_page_id, n = 0; p && n < 50; n++) {
@@ -182,8 +203,6 @@ const MARKS: Record<string, string[]> = {
 	code: [],
 	link: ['href', 'target', 'rel', 'class', 'title'],
 };
-const SAFE_HREF = /^(https?:\/\/|mailto:|\/api\/attachments\/att_[0-9a-z]+$)/i;
-
 function check(n: unknown, depth: number): void {
 	if (depth > 40) bad('Page is nested too deep.');
 	if (!n || typeof n !== 'object' || Array.isArray(n)) bad('bad block');
@@ -201,11 +220,15 @@ function check(n: unknown, depth: number): void {
 	}
 	if (node.type === 'image') {
 		const { src, alt } = node.attrs ?? {};
-		if (typeof src !== 'string' || !/^\/api\/attachments\/att_[0-9a-z]+$/.test(src)) bad('Images must be uploaded files.');
+		if (typeof src !== 'string' || !IMAGE_SRC.test(src)) bad('Images must be uploaded files.');
 		if (typeof alt !== 'string' || !alt.trim()) bad('Images need alt text.', 'alt_required');
 	}
 	if (node.type === 'pageLink' && !/^pg_[0-9a-z]+$/.test(String(node.attrs?.pageId ?? ''))) bad('bad page link');
 	if (node.type === 'database' && !/^pdb_[0-9a-z]+$/.test(String(node.attrs?.databaseId ?? ''))) bad('bad database'); // the viewer's browser fetches /api/databases/<id>
+	if (node.type === 'heading') {
+		const level = node.attrs?.level;
+		if (level !== undefined && !HEADING_LEVELS.includes(level as number)) bad('bad heading level');
+	}
 	// card 18: a callout is four tones + one emoji, a toggle's open state is a boolean, a TOC carries no attrs
 	if (node.type === 'callout') {
 		const { emoji, tone } = node.attrs ?? {};
@@ -222,11 +245,9 @@ function check(n: unknown, depth: number): void {
 			for (const k of Object.keys(m.attrs ?? {})) if (!ma?.includes(k)) bad(`unknown attribute ${k}`);
 			if (m.type === 'link') {
 				if (!SAFE_HREF.test(String(m.attrs?.href ?? ''))) bad('Links must start with http(s):// or mailto:.', 'bad_link');
-				// stored values beat the editor's defaults: no rel=opener (tabnabbing), no class (a.pl = same-tab nav)
+				// stored values beat the editor's defaults
 				const { target, rel, class: cls } = m.attrs ?? {};
-				if ((target ?? null) !== null && target !== '_blank') bad('bad link');
-				if ((rel ?? null) !== null && !/^(noopener|noreferrer|nofollow)( (noopener|noreferrer|nofollow))*$/.test(String(rel))) bad('bad link');
-				if ((cls ?? null) !== null) bad('bad link');
+				if (!safeTarget(target) || !safeRel(rel) || (cls ?? null) !== null) bad('bad link');
 			}
 		}
 	}
@@ -242,6 +263,29 @@ function linksIn(n: unknown, out = new Set<string>()): Set<string> {
 	if (node.type === 'pageLink' && node.attrs?.pageId) out.add(node.attrs.pageId);
 	for (const c of node.content ?? []) linksIn(c, out);
 	return out;
+}
+
+/** #851: the file ids shown by image blocks */
+export function imagesIn(n: unknown, out = new Set<string>()): Set<string> {
+	const node = n as { type?: string; attrs?: { src?: unknown }; content?: unknown[] } | null;
+	if (node?.type === 'image') out.add(String(node.attrs?.src).replace('/api/attachments/', ''));
+	for (const c of node?.content ?? []) imagesIn(c, out);
+	return out;
+}
+
+/** #851: a new image block must show a picture. One the stored page already has stays, so old pages can be saved.
+ *  Only files the actor could attach are judged: another person's id answers the same whatever it is. */
+function checkImages(pageId: string, doc: unknown, actor: string, carried: Set<string>): void {
+	const added = [...imagesIn(doc)].filter((a) => !carried.has(a));
+	if (!added.length) return;
+	const rows = db().prepare(`SELECT content_json FROM page_blocks WHERE page_id = ?`).all(pageId) as { content_json: string }[]; // prettier-ignore
+	const stored = imagesIn({ content: rows.map((r) => JSON.parse(r.content_json) as unknown) });
+	const file = db().prepare(`SELECT original_name AS name FROM attachments WHERE id = ? AND (owner_id = ? OR id IN (SELECT attachment_id FROM attachment_refs WHERE source_type = 'page_block' AND source_id = ?))`); // prettier-ignore
+	for (const a of added) {
+		if (stored.has(a)) continue;
+		const f = file.get(a, actor, pageId) as { name: string } | undefined;
+		if (f && !attachments.isInlineName(f.name)) bad('Images must be PNG, JPG, GIF or WebP.', 'bad_image');
+	}
 }
 
 /** card 27: a produced document is checked before anything is written, the same way a normal save checks it */
@@ -339,11 +383,11 @@ function save(
 	p: z.infer<typeof patchSchema>,
 	actor = ownerId,
 	journalTodo = true,
+	carried = new Set<string>(),
 ): SaveResult {
 	if (p.doc) {
-		if (JSON.stringify(p.doc).length > MAX_DOC_BYTES)
-			bad('This page is too big to save (1 MB max). Split it.', 'too_large');
-		check(p.doc, 0);
+		check(p.doc, 0); // first: it bounds the depth docBytes walks
+		if (docBytes(p.doc) > MAX_DOC_BYTES) bad(PAGE_TOO_BIG, 'too_large');
 	}
 	return txImmediate(() => {
 		const cur = own(ownerId, id);
@@ -382,6 +426,7 @@ function save(
 			}
 		}
 		if (p.doc) {
+			checkImages(id, p.doc, actor, carried);
 			db().prepare(`DELETE FROM page_blocks WHERE page_id = ?`).run(id);
 			db().prepare(`DELETE FROM page_links WHERE source_page_id = ?`).run(id);
 			const ins = db().prepare(`INSERT INTO page_blocks (id, page_id, block_type, position, content_json, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`); // prettier-ignore
@@ -431,9 +476,11 @@ export function update(
 	id: string,
 	p: z.infer<typeof patchSchema>,
 	actor = ownerId,
+	/** #851: images a copy brings from its source */
+	carried?: Set<string>,
 ): PageDTO {
 	// an internal caller cannot show the tick toast, so no reminder undo entry may be left behind
-	return save(ownerId, id, p, actor, false).page;
+	return save(ownerId, id, p, actor, false, carried).page;
 }
 
 /** card 30: a page save that also settles the page's to-do reminders (tick undo + chips) */

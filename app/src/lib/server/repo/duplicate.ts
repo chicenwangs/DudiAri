@@ -88,7 +88,9 @@ function copyOf(
 		const ids = new Map<string, string>();
 		for (const old of databaseIds(doc)) ids.set(old, databases.copySchema(viewerId, old, copy.id));
 		useDatabases(doc, ids);
-		const page = pages.update(viewerId, copy.id, { icon: src.icon, doc, coverAttachmentId: cover });
+		const patch = { icon: src.icon, doc, coverAttachmentId: cover };
+		// #851: what the source holds is copied as it is, old non-pictures too
+		const page = pages.update(viewerId, copy.id, patch, viewerId, pages.imagesIn(src.doc));
 		if (o.below) {
 			// SQL siblings, not tree(): a template is hidden from the tree but still has a position (card 22 review)
 			const sibs = pages.siblingIds(viewerId, parentId).filter((x) => x !== copy.id);

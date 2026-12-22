@@ -16,6 +16,7 @@ import { mount, unmount } from 'svelte';
 import SlashMenu from './SlashMenu.svelte';
 import LinkMenu from './LinkMenu.svelte';
 import { chipLabel, newNodeId, NODE_ID } from '$lib/block-ids';
+import { linkOk, SAFE_HREF } from '$lib/page-rules';
 import type { ReminderDTO } from '$lib/types';
 import {
 	duplicatePlan,
@@ -528,6 +529,34 @@ function fillBlockIds(state: EditorState): Transaction | null {
 	return tr === null ? null : (tr as Transaction).setMeta('addToHistory', false);
 } // prettier-ignore
 
+/** A link the server refuses never stays in the page, however it got in (paste, drop, autolink).
+ *  The text stays; a good address with another app's target/rel/class gets ours. */
+export const SafeLinks = Extension.create({
+	name: 'safeLinks',
+	addProseMirrorPlugins() {
+		return [
+			new Plugin({
+				key: new PluginKey('safeLinks'),
+				appendTransaction: (trs, _old, state) => {
+					const link = state.schema.marks.link;
+					if (!link || !trs.some((tr) => tr.docChanged)) return null;
+					const tr = state.tr;
+					state.doc.descendants((node, pos) => {
+						const mark = node.marks.find((m) => m.type === link);
+						if (!mark || linkOk(mark.attrs)) return;
+						const { href, title } = mark.attrs;
+						tr.removeMark(pos, pos + node.nodeSize, mark);
+						if (SAFE_HREF.test(String(href)))
+							tr.addMark(pos, pos + node.nodeSize, link.create({ href, title }));
+					});
+					// or autolink answers the change and puts the link back
+					return tr.steps.length ? tr.setMeta('preventAutolink', true) : null;
+				},
+			}),
+		];
+	},
+});
+
 /** page to-do identity (card 30): top-level blocks and task items carry a compact `id` in the saved JSON */
 export const BlockIds = Extension.create({
 	name: 'blockIds',
@@ -538,7 +567,11 @@ export const BlockIds = Extension.create({
 				attributes: {
 					id: {
 						default: null,
-						parseHTML: (el) => (el as HTMLElement).getAttribute('data-id'),
+						// web pages have data-id too: only our own shape is taken (the server refuses others)
+						parseHTML: (el) => {
+							const id = (el as HTMLElement).getAttribute('data-id');
+							return id && NODE_ID.test(id) ? id : null;
+						},
 						renderHTML: (attrs) =>
 							typeof attrs.id === 'string' && NODE_ID.test(attrs.id) ? { 'data-id': attrs.id } : {},
 					},
