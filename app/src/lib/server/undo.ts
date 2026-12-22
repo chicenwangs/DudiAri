@@ -20,8 +20,11 @@ const TABLES = [
 	'blocks',
 	'item_types',
 	'pages',
+	'page_databases',
+	'database_properties',
 	'database_records',
 	'database_values',
+	'database_views',
 	'reminders',
 	'attachment_refs',
 	'keep_labels',
@@ -89,6 +92,17 @@ const IN_USE: Partial<Record<Table, string[]>> = {
 		`SELECT id FROM page_shares WHERE page_id = ?`,
 		`SELECT id FROM page_databases WHERE page_id = ?`,
 	],
+	page_databases: [
+		`SELECT id FROM database_records WHERE database_id = ?`,
+		`SELECT id FROM database_properties WHERE database_id = ?`,
+		`SELECT id FROM database_views WHERE database_id = ?`,
+		// a saved page shows it
+		`SELECT page_id AS id FROM page_blocks WHERE content_json LIKE '%' || ? || '%'`,
+	],
+	database_properties: [
+		`SELECT record_id || ':' || property_id AS id FROM database_values WHERE property_id = ?`,
+	],
+	database_records: [`SELECT record_id || ':' || property_id AS id FROM database_values WHERE record_id = ?`],
 	keep_notes: [`SELECT id FROM keep_note_shares WHERE note_id = ?`],
 	keep_labels: [`SELECT note_id AS id FROM keep_note_labels WHERE label_id = ?`],
 	keep_binders: [`SELECT note_id AS id FROM keep_note_binders WHERE binder_id = ?`],
@@ -111,8 +125,22 @@ export function undoable<T>(
 	label: string,
 	targets: Target[],
 	fn: () => { result: T; created?: Target[] },
+	opts: { skipNoop: true },
+): { result: T; undo?: UndoRef };
+export function undoable<T>(
+	userId: string,
+	label: string,
+	targets: Target[],
+	fn: () => { result: T; created?: Target[] },
 	opts?: { coalesceKey?: string },
-): { result: T; undo: UndoRef } {
+): { result: T; undo: UndoRef };
+export function undoable<T>(
+	userId: string,
+	label: string,
+	targets: Target[],
+	fn: () => { result: T; created?: Target[] },
+	opts?: { coalesceKey?: string; skipNoop?: boolean },
+): { result: T; undo?: UndoRef } {
 	return db().transaction(() => {
 		const now = nowUtcIso();
 		const key = opts?.coalesceKey;
@@ -159,6 +187,8 @@ export function undoable<T>(
 			after: get(s.t, s.id) ?? null,
 			...(key ? { key } : {}),
 		}));
+		if (opts?.skipNoop && rows.every((s) => comparable(s.t, s.before, s.cols) === comparable(s.t, s.after, s.cols)))
+			return { result };
 		const id = newId('und');
 		db()
 			.prepare(`INSERT INTO undo_actions (id, user_id, label, rows, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)`)
@@ -294,6 +324,8 @@ function withoutVolatile(row: Row): Row {
  *  every save), which is not an edit — any other column changing still blocks the undo. */
 function comparable(t: Table, row: Row | null, cols?: string[]): string {
 	if (row && cols?.length) return JSON.stringify(Object.fromEntries(cols.map((c) => [c, row[c]])));
+	// their stamps move on saves that change nothing, and a record's on every sibling cell
+	if (row && (t === 'page_databases' || t.startsWith('database_'))) return content(row);
 	if (row && (t === 'pages' || t === 'reminders')) {
 		const out = { ...row };
 		// reminders: every planner write re-stamps all open ones (recalcOwner), which is not a change
@@ -313,7 +345,7 @@ function withoutIcsUid(row: Row, id: string): Row {
 }
 
 /** undo the newest live action of this user (or a given one). Returns its label. */
-export function undo(userId: string, id?: string): { label: string } {
+export function undo(userId: string, id?: string): { id: string; label: string } {
 	// #571 review: an entry the restore cannot replay is retired after the rollback, or it blocks Ctrl+Z forever
 	let stuck: string | undefined;
 	let found: { id: string; label: string } | undefined;
@@ -329,6 +361,8 @@ export function undo(userId: string, id?: string): { label: string } {
 			if (!a) throw new ApiFail(404, 'nothing_to_undo', 'Nothing to undo.');
 			found = a;
 			const rows = JSON.parse(a.rows) as Snap[];
+			const records = new Set(rows.filter((r) => r.t === 'database_records').map((r) => r.id));
+			const column = rows.some((r) => r.t === 'database_properties');
 			for (const r of rows) {
 				const cur = get(r.t, r.id);
 				const ref = cur ?? r.before;
@@ -343,17 +377,15 @@ export function undo(userId: string, id?: string): { label: string } {
 						if ((ref?.ref_type === 'page_cover' || ref?.ref_type === 'page_block') && typeof ref.ref_id === 'string')
 							need('page', userId, ref.ref_id, 'edit');
 						else throw new ApiFail(404, 'not_found', 'Not found');
+					} else if (r.t === 'page_databases' || r.t === 'database_properties' || r.t === 'database_views') {
+						// schema and views are the owner's alone
+						needDb(userId, String(r.t === 'page_databases' ? r.id : ref?.database_id), 'owner');
 					} else if (r.t === 'database_records') {
-						if (typeof ref?.database_id === 'string') needDb(userId, ref.database_id, 'edit');
-						else throw new ApiFail(404, 'not_found', 'Not found');
+						needDb(userId, String(ref?.database_id), 'edit');
 					} else if (r.t === 'database_values') {
-						const recRow = rows.find((x) => x.t === 'database_records' && x.id === ref?.record_id);
-						const dbId =
-							(recRow?.before?.database_id as string | undefined) ??
-							(recRow?.after?.database_id as string | undefined);
-						if (dbId) needDb(userId, dbId, 'edit');
-						else if (typeof ref?.record_id === 'string') needRecord(userId, ref.record_id, 'edit');
-						else throw new ApiFail(404, 'not_found', 'Not found');
+						const rec = r.id.split(':')[0] as string;
+						// a record in the entry is checked above; one deleted since its column was takes no value back
+						if (!records.has(rec) && !(column && !get('database_records', rec))) needRecord(userId, rec, 'edit');
 					}
 				} catch (e) {
 					stuck = a.id;
@@ -391,6 +423,7 @@ export function undo(userId: string, id?: string): { label: string } {
 						!get('keep_notes', String(r.before.note_id))
 					)
 						continue;
+					if (r.t === 'database_values' && !get('database_records', String(r.before.record_id))) continue;
 					if (get(r.t, r.id)) {
 						// UPDATE, never INSERT OR REPLACE: REPLACE deletes the row first and fires ON DELETE SET NULL on children
 						const key = KEYS[r.t] ?? ['id'];
@@ -408,6 +441,12 @@ export function undo(userId: string, id?: string): { label: string } {
 					db().prepare(`UPDATE keep_notes SET revision = ?, updated_at = ? WHERE id = ?`).run(Number(cur.revision) + 1, now, r.id);
 					if (cur.revision === r.after?.revision) rebaseNote(userId, r.id, r.before?.revision, a.id);
 				}
+				// a cell went back: its record's revision only goes up, so a stale table cannot save over it
+				if (!column)
+					for (const rec of new Set(rows.filter((r) => r.t === 'database_values').map((r) => r.id.split(':')[0] as string)))
+						if (!records.has(rec))
+							db().prepare(`UPDATE database_records SET revision = revision + 1, updated_at = ? WHERE id = ?`).run(now, rec);
+				titlesFollow(rows, now);
 				// #542 #575: keep FTS search index aligned after restoring or removing pages and Keep notes
 				for (const r of rows) {
 					if (r.t === 'pages') {
@@ -427,7 +466,7 @@ export function undo(userId: string, id?: string): { label: string } {
 				throw e;
 			}
 			db().prepare(`UPDATE undo_actions SET undone_at = ? WHERE id = ?`).run(now, a.id);
-			return { label: a.label };
+			return { id: a.id, label: a.label };
 		})();
 	} catch (e) {
 		// a bug or a broken entry must not block the older ones either; a busy database passes, so keep the entry
@@ -442,6 +481,27 @@ export function undo(userId: string, id?: string): { label: string } {
 		throw broken ? new ApiFail(409, 'cant_undo', `Can't undo "${broken.label}".`) : e;
 	}
 } // prettier-ignore
+
+/** a title cell went back, and its record has a page this entry does not hold (made since, or renamed from
+ *  the table): the page title follows, unless it was changed on its own since */
+function titlesFollow(rows: Snap[], now: string): void {
+	const text = (row: Row | null) => (row ? String(JSON.parse(String(row.value_json))) : '');
+	for (const r of rows) {
+		if (r.t !== 'database_values') continue;
+		const [record, prop] = r.id.split(':');
+		const page = db()
+			.prepare(
+				`SELECT p.id, p.owner_id, p.title FROM database_records r
+				 JOIN pages p ON p.id = r.page_id AND p.deleted_at IS NULL
+				 JOIN database_properties c ON c.id = ? AND c.property_type = 'title' WHERE r.id = ?`,
+			)
+			.get(prop, record) as { id: string; owner_id: string; title: string } | undefined;
+		if (!page || rows.some((x) => x.t === 'pages' && x.id === page.id)) continue;
+		if (page.title.trim() !== text(r.after).trim()) continue;
+		db().prepare(`UPDATE pages SET title = ?, updated_at = ? WHERE id = ?`).run(text(r.before), now, page.id);
+		reindexPage(page.owner_id, page.id);
+	}
+}
 
 export function purgeExpired(now: number = Date.now()): void {
 	db().prepare(`DELETE FROM undo_actions WHERE expires_at < ?`).run(nowUtcIso(now));

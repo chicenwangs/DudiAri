@@ -19,7 +19,7 @@
 	import { TableKit } from '@tiptap/extension-table';
 	import { TaskItem, TaskList } from '@tiptap/extension-list';
 	import Image from '@tiptap/extension-image';
-	import { patch, get, post, apiFetch, NO_UNDO } from '$lib/client/api';
+	import { patch, get, post, apiFetch, NO_UNDO, database, dbSteps } from '$lib/client/api';
 	import { closeToast, showError, showToast, toast } from '$lib/client/toast.svelte';
 	import { closeHistory } from '@tiptap/pm/history';
 	import {
@@ -823,7 +823,9 @@
 				transformPastedHTML: (html) => html.replace(/<(\/?)h[456](?=[\s>/])/gi, '<$1h3'),
 			},
 			onCreate: () => requestAnimationFrame(syncTables),
-			onUpdate: () => {
+			onUpdate: ({ transaction }) => {
+				// the user's change, not the editor's own normalising: the text is now the newest thing
+				if (transaction.docChanged && transaction.getMeta('addToHistory') !== false) dbSteps.clear();
 				syncTables();
 				changed();
 			},
@@ -873,11 +875,21 @@
 		wrap?.addEventListener('dragleave', dragLeave);
 		// Ctrl+Z / Ctrl+Y on a page = this page's undo, even after a toolbar click took focus out of the text
 		// (the app-wide undo would otherwise undo the last planner action instead)
+		// except when a database change is newer than the text's: that is on the server journal, so the app's
+		dbSteps.clear();
+		database.changed = false;
 		const keys = (e: KeyboardEvent) => {
 			const k = e.key.toLowerCase();
 			if (!(e.ctrlKey || e.metaKey) || e.altKey || (k !== 'z' && k !== 'y') || !ed.isEditable) return;
 			const t = e.target as HTMLElement;
-			if (ed.view.dom.contains(t) || t.closest?.('input, textarea, select, [contenteditable]')) return;
+			// a field keeps its own undo; a database's tick box has none
+			if (t.closest?.('input:not([data-undo]), textarea, select')) return;
+			const inDb = !!t.closest?.('[data-db]');
+			if (!inDb && ed.view.dom.contains(t)) return;
+			// nothing typed to take back, after or inside a database: the app's undo still works
+			if (k === 'z' && !e.shiftKey && (dbSteps.size || ((inDb || database.changed) && !ed.can().undo())))
+				return;
+			if (!inDb && t.closest?.('[contenteditable]')) return;
 			if (document.querySelector('[aria-modal="true"]')) return;
 			e.preventDefault();
 			e.stopImmediatePropagation();

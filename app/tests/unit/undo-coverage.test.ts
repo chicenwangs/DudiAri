@@ -91,6 +91,21 @@ const dbRecord = () => {
 	const d = dbs.create(me, { pageId: null, title: 'Table' });
 	return dbs.addRecord(me, d.id);
 };
+/** a table with a choice column that one record, and the view's sort and filter, use */
+function dbTable() {
+	const { id } = dbs.create(me, { pageId: null, title: 'Table' });
+	const d = dbs.get(me, id);
+	const options = [{ id: 'o0', label: 'To do', color: 'work' }];
+	const status = dbs.addProp(me, id, { name: 'Status', type: 'select', config: { options } }).id;
+	const name = d.props[0]!.id;
+	const rec = dbs.addRecord(me, id, { [name]: 'Row', [status]: 'o0' }).id;
+	const config = {
+		sort: { prop: status, dir: 'asc' as const },
+		filters: [{ prop: status, op: 'is', value: 'o0' }],
+	};
+	dbs.patchView(me, d.viewId, { config });
+	return { id, name, status, rec, view: d.viewId };
+}
 const act =
 	(key: string, o: Parameters<typeof call>[2] = {}) =>
 	() =>
@@ -106,7 +121,6 @@ const FOREVER = 'permanent delete: asks first and says it cannot be undone';
 const ACCESS = 'access and accounts: Ctrl+Z must never bring access back';
 const SETTING = 'setting: the same control sets it back';
 const PUSH = 'push subscription of this device: the same switch sets it back';
-const DB_880 = 'waits for PR 880 (databases)';
 const OWN_TOAST = 'its own message Undo moves the made pages to Trash (D-V4-23); not a Ctrl+Z step';
 const TOAST_ITSELF = 'this is the Undo of the message itself';
 
@@ -325,7 +339,51 @@ const TABLE: Record<string, Scenario | string> = {
 		pages.setPins(me, [a, b]); // the two swap places
 		return act('PUT /api/page-shortcuts', { body: { ids: [b, a] } });
 	}),
-	'POST /api/pages/[id]/from-template #with database': DB_880,
+	'POST /api/pages/[id]/from-template #with database': needed(() => {
+		const p = page('Tpl');
+		const { id } = dbs.create(me, { pageId: p.id, title: 'Table' });
+		pages.update(me, p.id, {
+			doc: { type: 'doc', content: [{ type: 'database', attrs: { databaseId: id } }] },
+		});
+		pages.setTemplate(me, p.id, true);
+		return on('POST /api/pages/[id]/from-template', p.id, {});
+	}),
+	'POST /api/databases': needed(() => act('POST /api/databases', { body: { title: 'New' } })),
+	'PATCH /api/databases/[id]': needed(() =>
+		on('PATCH /api/databases/[id]', dbTable().id, { title: 'Renamed' }),
+	),
+	'POST /api/databases/[id]/properties': needed(() =>
+		on('POST /api/databases/[id]/properties', dbTable().id, { name: 'kg', type: 'number' }),
+	),
+	'POST /api/databases/[id]/records': needed(() => {
+		const t = dbTable();
+		return on('POST /api/databases/[id]/records', t.id, { values: { [t.name]: 'Second' } });
+	}),
+	'POST /api/databases/[id]/views': needed(() =>
+		on('POST /api/databases/[id]/views', dbTable().id, { name: 'Board', type: 'board' }),
+	),
+	'PATCH /api/database-properties/[id]': needed(() =>
+		on('PATCH /api/database-properties/[id]', dbTable().status, { name: 'State', position: 7 }),
+	),
+	'DELETE /api/database-properties/[id]': needed(() =>
+		act('DELETE /api/database-properties/[id]', { params: { id: dbTable().status }, query: '?confirm=1' }),
+	),
+	'PATCH /api/database-records/[id]': needed(() => {
+		const t = dbTable();
+		dbs.recordPage(me, t.rec);
+		return on('PATCH /api/database-records/[id]', t.rec, { values: { [t.name]: 'Other', [t.status]: null } });
+	}),
+	'POST /api/database-records/[id]/page': needed(() =>
+		on('POST /api/database-records/[id]/page', dbTable().rec),
+	),
+	'PATCH /api/database-views/[id]': needed(() =>
+		on('PATCH /api/database-views/[id]', dbTable().view, { name: 'Mine', config: { conj: 'or' } }),
+	),
+	'DELETE /api/database-views/[id]': needed(() => {
+		const t = dbTable();
+		dbs.addView(me, t.id, 'Second');
+		return on('DELETE /api/database-views/[id]', t.view);
+	}),
 	'POST /api/pages/[id]/duplicate': OWN_TOAST,
 	'POST /api/pages/import': OWN_TOAST,
 	'DELETE /api/pages/import': TOAST_ITSELF,
@@ -333,18 +391,7 @@ const TABLE: Record<string, Scenario | string> = {
 	'DELETE /api/pages/starter': TOAST_ITSELF,
 
 	// ---------- databases ----------
-	'POST /api/databases': DB_880,
-	'PATCH /api/databases/[id]': DB_880,
-	'POST /api/databases/[id]/properties': DB_880,
-	'POST /api/databases/[id]/records': DB_880,
-	'POST /api/databases/[id]/views': DB_880,
-	'PATCH /api/database-properties/[id]': DB_880,
-	'DELETE /api/database-properties/[id]': DB_880,
-	'PATCH /api/database-records/[id]': DB_880,
 	'DELETE /api/database-records/[id]': existing(() => on('DELETE /api/database-records/[id]', dbRecord().id)),
-	'POST /api/database-records/[id]/page': DB_880,
-	'PATCH /api/database-views/[id]': DB_880,
-	'DELETE /api/database-views/[id]': DB_880,
 
 	// ---------- no entry ----------
 	'POST /api/undo': 'undo itself',

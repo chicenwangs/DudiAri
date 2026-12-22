@@ -11,7 +11,7 @@
 	import { del, get, patch, post, apiFetch, ApiError, NO_UNDO } from '$lib/client/api';
 	import { takeFocusTitle, takeStarterHint } from '$lib/client/newPage';
 	import { showError, showToast } from '$lib/client/toast.svelte';
-	import { undoLast } from '$lib/client/undo.svelte';
+	import { openEditors, undoLast } from '$lib/client/undo.svelte';
 	import { saveLine, type SaveLine } from '$lib/client/page-saves';
 	import PageEditor from '$lib/editor/PageEditor.svelte';
 	import DbCell from '$lib/database/DbCell.svelte';
@@ -90,6 +90,15 @@
 			removeEventListener('offline', set);
 		};
 	});
+	// an undo waits for a field save still queued behind another (and a title not sent yet)
+	onMount(() => {
+		const editor = {
+			save: async () => void (await Promise.all([...Object.values(recChains), flushTitle()])),
+			reload: async () => {}, // every Undo refreshes the route itself
+		};
+		openEditors.add(editor);
+		return () => void openEditors.delete(editor);
+	});
 	// new page opened: take its title; a reload of the same page keeps what is being typed
 	let tt: ReturnType<typeof setTimeout> | null = null;
 	let titleDirty = false;
@@ -154,6 +163,7 @@
 		v: unknown,
 	): Promise<string | null> {
 		const id = row.recordId;
+		await flushTitle(); // a title on its way moves the row's revision
 		const rev = Math.max(recRevs[id] ?? 0, row.row.revision ?? 0) || undefined;
 		try {
 			const out = await patch<{ values: Record<string, unknown>; revision?: number }>(
@@ -991,7 +1001,7 @@
 			</div>
 		{/if}
 		{#if rec}
-			<div class="rec">
+			<div class="rec" data-db={rec.databaseId}>
 				<p class="rowin">Row in {rec.dbTitle || 'database'}</p>
 				<a href="/pages/{rec.dbPageId}">← Back to {rec.dbTitle || 'database'}</a>
 				<h2 class="detl">Details</h2>

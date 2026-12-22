@@ -5,7 +5,7 @@ import { handle, txImmediate } from '../db';
 import { newId } from '../crypto';
 import { ApiFail, bad, notFound } from '../http';
 import * as pages from './pages';
-import { needDb } from './shares';
+import { accessOf, needDb } from './shares';
 import type { Target } from '../undo';
 import {
 	checkValue,
@@ -55,6 +55,58 @@ const props = (dbId: string): DbProp[] =>
 const views = (dbId: string): DbView[] =>
 	(db().prepare(`SELECT * FROM database_views WHERE database_id = ? ORDER BY position`).all(dbId) as { id: string; name: string; view_type: DbView['type']; config_json: string }[]).map((v) => ({ id: v.id, name: v.name, type: v.view_type, config: JSON.parse(v.config_json) as ViewConfig })); // prettier-ignore
 const maxPos = (sql: string, a: string) => ((db().prepare(sql).get(a) as { m: number | null }).m ?? 0) + 1;
+
+// ---------- undo targets ----------
+const found = (t: Target['t'], sql: string, ...args: string[]): Target[] =>
+	(
+		db()
+			.prepare(sql)
+			.all(...args) as { id: string }[]
+	).map((r) => ({ t, id: r.id }));
+
+export const createdTargets = (dbId: string): Target[] => [
+	{ t: 'page_databases', id: dbId },
+	...found('database_properties', `SELECT id FROM database_properties WHERE database_id = ?`, dbId),
+	...found('database_views', `SELECT id FROM database_views WHERE database_id = ?`, dbId),
+];
+export const databasesOn = (pageId: string): Target[] =>
+	found('page_databases', `SELECT id FROM page_databases WHERE page_id = ?`, pageId).flatMap((x) => createdTargets(x.id)); // prettier-ignore
+
+/** a column, its values and the views whose settings name it */
+export function propTargets(ownerId: string, propId: string): Target[] {
+	const p = propOf(ownerId, propId);
+	return [
+		{ t: 'database_properties', id: propId },
+		...found('database_values', `SELECT record_id || ':' || property_id AS id FROM database_values WHERE property_id = ?`, propId), // prettier-ignore
+		...found('database_views', `SELECT id FROM database_views WHERE database_id = ? AND instr(config_json, ?) > 0`, p.database_id, propId), // prettier-ignore
+	];
+}
+
+const titlePropId = (dbId: string) =>
+	(db().prepare(`SELECT id FROM database_properties WHERE database_id = ? AND property_type = 'title'`).get(dbId) as { id: string } | undefined)?.id; // prettier-ignore
+
+/** the cells a save names, plus the record page's title when the title cell is one of them */
+export function valueTargets(ownerId: string, recordId: string, propIds: string[]): Target[] {
+	const r = recordOf(ownerId, recordId);
+	const out: Target[] = propIds.map((p) => ({ t: 'database_values', id: `${recordId}:${p}` }));
+	const title = titlePropId(r.database_id);
+	if (
+		r.page_id &&
+		title &&
+		propIds.includes(title) &&
+		db().prepare(`SELECT 1 FROM pages WHERE id = ? AND deleted_at IS NULL`).get(r.page_id)
+	)
+		// prettier-ignore
+		out.push({ t: 'pages', id: r.page_id, cols: ['title'] });
+	return out;
+}
+
+/** a page rename also writes the record's title cell: journal it too, if `userId` may edit the database */
+export function titleTargets(userId: string, pageId: string): Target[] {
+	const r = db().prepare(`SELECT r.id, r.database_id, d.page_id FROM database_records r JOIN page_databases d ON d.id = r.database_id WHERE r.page_id = ?`).get(pageId) as { id: string; database_id: string; page_id: string } | undefined; // prettier-ignore
+	if (!r || !['owner', 'edit'].includes(accessOf('page', userId, r.page_id) ?? '')) return [];
+	return [{ t: 'database_values', id: `${r.id}:${titlePropId(r.database_id)}` }];
+}
 
 // ---------- create ----------
 /** new database on a page I own (an inline block), or on a new page of its own (pageId = null). Title prop + table view. */
@@ -366,7 +418,10 @@ export function setValues(
 			if (v === null) db().prepare(`DELETE FROM database_values WHERE record_id = ? AND property_id = ?`).run(recordId, p.id);
 			else db().prepare(`INSERT INTO database_values (record_id, property_id, value_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (record_id, property_id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`).run(recordId, p.id, JSON.stringify(v), t); // prettier-ignore
 			out[p.id] = v;
-			if (p.type === 'title' && r.page_id) db().prepare(`UPDATE pages SET title = ?, updated_at = ? WHERE id = ?`).run((v as string | null) ?? '', t, r.page_id); // prettier-ignore
+			if (p.type === 'title' && r.page_id) {
+				db().prepare(`UPDATE pages SET title = ?, updated_at = ? WHERE id = ?`).run((v as string | null) ?? '', t, r.page_id); // prettier-ignore
+				pages.reindex(ownerId, r.page_id);
+			}
 		}
 		db()
 			.prepare(`UPDATE database_records SET updated_at = ?, revision = revision + 1 WHERE id = ?`)
@@ -425,6 +480,12 @@ export function syncTitleFromPage(pageId: string, title: string): void {
 	if (!r) return;
 	const tp = db().prepare(`SELECT id FROM database_properties WHERE database_id = ? AND property_type = 'title'`).get(r.database_id) as { id: string } | undefined; // prettier-ignore
 	if (!tp) return;
+	const was = db().prepare(`SELECT value_json FROM database_values WHERE record_id = ? AND property_id = ?`).get(r.id, tp.id) as { value_json: string } | undefined; // prettier-ignore
+	if (was?.value_json === (title.trim() ? JSON.stringify(title.trim()) : undefined)) return;
+	// a table that has not seen the new title must not save its old one over it
+	db()
+		.prepare(`UPDATE database_records SET revision = revision + 1, updated_at = ? WHERE id = ?`)
+		.run(now(), r.id);
 	if (!title.trim()) db().prepare(`DELETE FROM database_values WHERE record_id = ? AND property_id = ?`).run(r.id, tp.id);
 	else db().prepare(`INSERT INTO database_values (record_id, property_id, value_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (record_id, property_id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`).run(r.id, tp.id, JSON.stringify(title.trim()), now()); // prettier-ignore
 }

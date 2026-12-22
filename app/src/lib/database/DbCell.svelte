@@ -98,6 +98,7 @@
 	{:else if prop.type === 'checkbox'}
 		<input
 			type="checkbox"
+			data-undo
 			aria-label={label}
 			checked={value === true}
 			onchange={(e) => save(e.currentTarget.checked)}
@@ -125,6 +126,7 @@
 					<label
 						><input
 							type="checkbox"
+							data-undo
 							checked={shownPicked.includes(o.id)}
 							onchange={(e) => toggleOption(o.id, e.currentTarget.checked)}
 						/>
@@ -137,7 +139,7 @@
 					>{/each}
 				{#each stalePicked as sid (sid)}
 					<label class="stale"
-						><input type="checkbox" checked={true} onchange={() => toggleOption(sid, false)} />
+						><input type="checkbox" data-undo checked={true} onchange={() => toggleOption(sid, false)} />
 						{REMOVED}</label
 					>
 				{/each}
