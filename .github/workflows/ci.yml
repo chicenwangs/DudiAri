@@ -39,6 +39,14 @@ jobs:
       - run: npm run test:e2e:phone
         env:
           TZ: Asia/Kuala_Lumpur
+      # what was on the page when a test failed, also when a retry passed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: failed-pages
+          path: app/test-results/**/error-context.md
+          if-no-files-found: ignore
+          retention-days: 7
 
   image:
     runs-on: ubuntu-24.04
