@@ -130,7 +130,7 @@
 		await tick();
 		cmd?.focus();
 	}
-	function hide() {
+	export function hide() {
 		if (!open) return;
 		open = false;
 		problems = [];

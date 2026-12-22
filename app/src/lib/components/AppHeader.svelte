@@ -242,7 +242,7 @@
 		</div>
 	</div>
 </header>
-<CommandPalette bind:this={cmdk} onquickadd={() => qa?.show()} />
+<CommandPalette bind:this={cmdk} onquickadd={() => qa?.show()} onopen={() => qa?.hide()} />
 {#if acct}<AccountSheet {user} onclose={() => (acct = false)} />{/if}
 {#if help}
 	<div class="scrim" role="presentation" onclick={() => (help = false)}></div>

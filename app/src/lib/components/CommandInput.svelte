@@ -129,6 +129,7 @@
 	}
 
 	function onKey(e: KeyboardEvent) {
+		if (e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey) && !e.altKey) return;
 		e.stopPropagation(); // planner/week keys never see typing
 		if (menuOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
 			e.preventDefault();

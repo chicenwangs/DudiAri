@@ -3,6 +3,10 @@
 Caveman doc. Was P1-NOTES.md (renamed in v2 P1). Wins over REQUIREMENTS + TECHNICAL where they differ. History is in git log.
 Newest first. Latest release = v4.1.0 (2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
 
+## v4.4 (in progress, polish and search fixes, no migration)
+
+- **Search palette (#672, #673, #736, #765):** `CommandPalette.svelte` now tracks `loading`, `error`, `settledKey`, and `pendingEnter`. Pressing `Enter` before the 150 ms debounce or while a search fetch is in flight runs the current query and opens its result instead of an old action (editing or closing cancels the pending open). Selection is clamped whenever results update or shrink (and never goes negative on empty lists), so `aria-activedescendant` always points to an existing option. Failed searches (offline/network abort or HTTP error) ignore stale requests, clear old results, and show an inline `role="alert"` message (plain `"You're offline. Could not search."` offline) with a `Retry` button (`48 dp` on phone); toggling `Include archived` immediately fetches fresh results. `CommandInput.svelte` lets `Ctrl+K`/`Cmd+K` bubble through so search opens from Quick add (closing Quick add while keeping its draft and returning focus to `+ Add` on `Escape`, with palette z-index raised above Quick add's outro).
+
 ## v4.1.1 (in progress, safety fixes, no migration)
 
 - **Offline queue & reliability (#664, #671, #739, #758, #773, #803, #818, #843, plus #242, #277, #308/#577, #630):**
