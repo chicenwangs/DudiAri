@@ -1,4 +1,4 @@
-// 4.1.1 page content (#775 #712 #713 #807 #839 #851 #853): only what can be saved gets in, old pages still open.
+// 4.1.1 page content (#775 #712 #713 #807 #839 #851): only what can be saved gets in, old pages still open.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshDb } from './helpers';
 import { handle } from '../../src/lib/server/db';
@@ -8,6 +8,13 @@ import { duplicate } from '../../src/lib/server/repo/duplicate';
 import { parseMarkdown } from '../../src/lib/server/markdown-import';
 import { cleanName } from '../../src/lib/server/attachments';
 import { apiFetch } from '../../src/lib/client/api';
+import * as md from '../../src/lib/server/markdown-import';
+import { getSchema } from '@tiptap/core';
+import StarterKit from '@tiptap/starter-kit';
+import { TableKit } from '@tiptap/extension-table';
+import { TaskItem, TaskList } from '@tiptap/extension-list';
+import Image from '@tiptap/extension-image';
+import { BlockIds, Callout, DatabaseBlock, PageLink, TableOfContents, Toggle } from '../../src/lib/editor/extensions.svelte'; // prettier-ignore
 
 let me: string;
 beforeEach(() => {
@@ -35,6 +42,12 @@ const file = (id: string, name: string) =>
 		) // prettier-ignore
 		.run(id, me, id, name);
 const image = (id: string) => ({ type: 'image', attrs: { src: `/api/attachments/${id}`, alt: 'a' } });
+const ref = (pageId: string, att: string) =>
+	handle()
+		.sqlite.prepare(
+			`INSERT INTO attachment_refs (id, attachment_id, owner_id, source_type, source_id, created_at) VALUES (?, ?, ?, 'page_block', ?, '2026-01-01')`,
+		) // prettier-ignore
+		.run(`ref_${pageId}_${att}`, att, me, pageId);
 
 describe('#775 import and old pages', () => {
 	it('an imported toggle without a title and an empty code fence hold no empty text', () => {
@@ -114,7 +127,6 @@ describe('#851 image blocks', () => {
 		file(PDF, 'a.pdf');
 		file(PNG, 'a.png');
 	});
-
 	it('take pictures only', () => {
 		const a = page();
 		expect(() => pages.update(me, a.id, { doc: doc(image(PDF)) })).toThrow(/PNG, JPG, GIF or WebP/);
@@ -124,6 +136,7 @@ describe('#851 image blocks', () => {
 	it('an old page with a wrong one can still be saved and duplicated, but gains no new one', () => {
 		const a = page();
 		store(a.id, image(PDF));
+		ref(a.id, PDF); // every save of the older version referenced the page's files
 		pages.update(me, a.id, { doc: doc(image(PDF), { type: 'paragraph', content: [text('more')] }) });
 		expect(() => duplicate(me, a.id)).not.toThrow();
 		file('att_0000000000pdf200', 'b.pdf');
@@ -131,7 +144,7 @@ describe('#851 image blocks', () => {
 	});
 });
 
-describe('#853 long file names', () => {
+describe('long file names', () => {
 	it('what is cut is the middle, the ending stays', () => {
 		const out = cleanName('a'.repeat(197) + '.jpeg');
 		expect([...out].length).toBeLessThanOrEqual(200);
@@ -140,5 +153,128 @@ describe('#853 long file names', () => {
 		const emoji = cleanName('😀'.repeat(300) + '.png');
 		expect(emoji.endsWith('.png')).toBe(true);
 		expect(emoji.isWellFormed()).toBe(true);
+	});
+});
+
+// the node and mark types PageEditor.svelte builds its editor from
+const schema = getSchema([StarterKit, TableKit, TaskList, TaskItem.configure({ nested: true }), BlockIds, Image, PageLink, DatabaseBlock, Callout, Toggle, TableOfContents]); // prettier-ignore
+/** throws what the editor cannot hold; an empty page is fine */
+const holds = (d: { content: unknown[] }) => d.content.forEach((n) => schema.nodeFromJSON(n).check());
+
+const ODD: [string, string][] = [
+	['empty quote', '>'],
+	['nested empty quote', '> >'],
+	['quote with only a link definition', '> [a]: https://example.org'],
+	['empty quote in a list', '- >'],
+	['quote in a list', '- > q'],
+	['code in a list', '- ```\n  x\n  ```'],
+	['heading in a list', '- # h'],
+	['list in a list', '- - a'],
+	['quote in a task', '- [ ] > q'],
+	['list in a task', '- [x] - a'],
+	['empty callout', '> [!note]'],
+	['callout with only a quote', '> [!note]\n> >'],
+	['empty list item', '-'],
+	['empty ordered item', '1.'],
+	['empty task', '- [ ]'],
+	['empty table cells', '| |\n|-|\n| |'],
+	['empty code', '```\n```'],
+	['empty heading', '##'],
+	['empty toggle', '<details></details>'],
+	['toggle with only a quote', '<details>\n\n>\n\n</details>'],
+	['only blank lines', 'a\n\n# b\n\n\n\n'],
+	['empty html', '<div></div>'],
+];
+
+describe('an import holds only what the editor can', () => {
+	it.each(ODD)('%s', (_name, src) => {
+		// a second heading keeps the import from being "nothing to import"
+		const r = md.importMarkdown(me, 'odd.md', `${src}\n\n# z\n`, null);
+		for (const id of r.pageIds) holds(pages.get(me, id).doc);
+	});
+
+	it('an empty quote holds an empty paragraph', () => {
+		expect(md.parseMarkdown('q.md', '>').pages[0].doc.content).toEqual([
+			{ type: 'blockquote', content: [{ type: 'paragraph' }] },
+		]);
+	});
+
+	it.each([
+		['blockquote', { type: 'blockquote' }],
+		['blockquote with an empty list', { type: 'blockquote', content: [] }],
+		['nested blockquote', { type: 'blockquote', content: [{ type: 'blockquote', content: [] }] }],
+		['callout', { type: 'callout', attrs: { tone: 'blue', emoji: 'x' }, content: [] }],
+		['list item', { type: 'bulletList', content: [{ type: 'listItem', content: [] }] }],
+		['list item starting with a quote', { type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'blockquote' }] }] }], // prettier-ignore
+		['task', { type: 'taskList', content: [{ type: 'taskItem', attrs: { checked: false } }] }],
+		['table cell', { type: 'table', content: [{ type: 'tableRow', content: [{ type: 'tableCell', content: [] }] }] }], // prettier-ignore
+		['toggle', { type: 'toggle', attrs: { open: true }, content: [] }],
+	])('a stored empty %s is repaired when read', (_name, node) => {
+		const a = page();
+		store(a.id, node);
+		const got = pages.get(me, a.id).doc;
+		holds(got);
+		expect(() => pages.update(me, a.id, { doc: got })).not.toThrow();
+	});
+});
+
+describe('#851 an old Image block with a file that is not a picture is read as a File block', () => {
+	const PDF = 'att_00000000000pdf00';
+	const PNG = 'att_00000000000png00';
+	/** what PageEditor inserts for an uploaded file */
+	const link = (id: string, name: string, attrs?: object) => ({
+		type: 'paragraph',
+		...(attrs ? { attrs } : {}),
+		content: [
+			{
+				type: 'text',
+				text: `📎 ${name}`,
+				marks: [{ type: 'link', attrs: { href: `/api/attachments/${id}`, target: '_blank', rel: 'noopener noreferrer nofollow', class: null, title: null } }], // prettier-ignore
+			},
+		],
+	});
+	const old = () => {
+		file(PDF, 'a.pdf');
+		file(PNG, 'a.png');
+		const a = page();
+		const bad = { type: 'image', attrs: { ...image(PDF).attrs, id: 'abcd1234' } };
+		store(a.id, bad, image(PNG), { type: 'callout', content: [image(PDF)] } as never);
+		ref(a.id, PDF);
+		ref(a.id, PNG);
+		return a;
+	};
+
+	it('wherever it sits; pictures stay, and it saves and comes back after a delete', () => {
+		const a = old();
+		const got = pages.get(me, a.id).doc;
+		expect(got.content).toEqual([
+			link(PDF, 'a.pdf', { id: 'abcd1234' }),
+			image(PNG),
+			{ type: 'callout', content: [link(PDF, 'a.pdf')] },
+		]);
+		pages.update(me, a.id, { doc: doc({ type: 'paragraph' }) });
+		expect(() => pages.update(me, a.id, { doc: got })).not.toThrow();
+	});
+
+	it('so a copy has the File block', () => {
+		const a = old();
+		expect(duplicate(me, a.id).doc.content[0]).toMatchObject(link(PDF, 'a.pdf'));
+	});
+
+	it('a missing file, or one the page may not show, stays as it is', () => {
+		file(PDF, 'secret.pdf'); // no ref: nobody reads it through this page
+		const a = page();
+		store(a.id, image(PDF), image('att_000000000missing'));
+		expect(pages.get(me, a.id).doc.content).toEqual([image(PDF), image('att_000000000missing')]);
+	});
+});
+
+describe('#807 a copy title is cut by characters', () => {
+	it('300 emoji are taken by the server and survive a copy', () => {
+		const title = '😀'.repeat(300);
+		expect(() => pages.patchSchema.parse({ title })).not.toThrow();
+		const a = page();
+		pages.update(me, a.id, { title });
+		expect(duplicate(me, a.id).title).toBe('Copy of ' + '😀'.repeat(292));
 	});
 });

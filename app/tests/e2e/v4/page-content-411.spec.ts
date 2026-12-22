@@ -120,13 +120,13 @@ test.afterEach(async ({ page }) => {
 });
 
 for (const [name, html, words] of SAMPLES) {
-	test(`#838 #839 #840 what you paste can be saved: ${name}`, async ({ page }) => {
+	test(`#839 what you paste can be saved: ${name}`, async ({ page }) => {
 		const got = await pasteAndKeep(page, html, words);
 		expect(JSON.stringify(got.doc)).not.toMatch(/"level":[456]/); // small headings become H3
 	});
 }
 
-test('#840 what you paste can be saved: a picture from this site keeps its picture', async ({ page }) => {
+test('what you paste can be saved: a picture from this site keeps its picture', async ({ page }) => {
 	await page.goto('/');
 	const url = await page.evaluate(async () => {
 		const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0)); // prettier-ignore
@@ -139,7 +139,7 @@ test('#840 what you paste can be saved: a picture from this site keeps its pictu
 	expect(img).toMatchObject({ attrs: { src: url, alt: 'Pasted image' } });
 });
 
-test('#838 what you type can be saved: an address the server refuses stays plain text', async ({ page }) => {
+test('what you type can be saved: an address the server refuses stays plain text', async ({ page }) => {
 	const id = await open(page, 'Typed');
 	const got = answers(page, id);
 	await pm(page).click();
@@ -248,4 +248,184 @@ test('#807 a title with emoji grows to 300 characters and no further', async ({ 
 	await page.keyboard.type('q'); // full: typing at the front must not eat the end
 	await expect(box).toHaveValue('x'.repeat(299) + 'y');
 	await expect.poll(async () => (await server(page, id)).title).toBe('x'.repeat(299) + 'y');
+});
+
+// ---------- copy, cut, paste and drag keep every block ----------
+
+type N = { type: string; text?: string; attrs?: Record<string, unknown>; content?: N[] };
+/** block ids are new after a paste, and the editor keeps a blank line after a last block that is not text */
+function bare(content: unknown[]) {
+	const out = JSON.parse(JSON.stringify(content), (k, v: unknown) => {
+		if (k === 'id') return undefined;
+		if (k === 'attrs' && v && Object.entries(v).every(([a]) => a === 'id')) return undefined;
+		return v;
+	}) as N[];
+	while (out.at(-1)?.type === 'paragraph' && !out.at(-1)?.content) out.pop();
+	return out;
+}
+/** copy or cut the current selection: what the editor puts on the clipboard */
+const copy = (page: Page, type: 'copy' | 'cut' = 'copy') =>
+	pm(page).evaluate((el, type) => {
+		const data = new DataTransfer();
+		el.dispatchEvent(new ClipboardEvent(type, { clipboardData: data, bubbles: true, cancelable: true }));
+		return { html: data.getData('text/html'), text: data.getData('text/plain') };
+	}, type);
+const upload = (page: Page, name: string, type: string, b64: string) =>
+	page.evaluate(
+		async ([name, type, b64]) => {
+			const body = Uint8Array.from(atob(b64 as string), (c) => c.charCodeAt(0));
+			const r = await fetch(`/api/attachments?name=${name}`, { method: 'POST', headers: { 'content-type': type as string }, body }); // prettier-ignore
+			return ((await r.json()) as { attachment: { id: string; url: string } }).attachment;
+		},
+		[name, type, b64] as const,
+	);
+const DOT =
+	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+const PDF = 'JVBERi0xLjQgeA==';
+const p = (...content: N[]): N => ({ type: 'paragraph', ...(content.length ? { content } : {}) });
+const fileBlock = (url: string, name: string) =>
+	p({ type: 'text', text: `📎 ${name}`, marks: [{ type: 'link', attrs: { href: url, target: '_blank', rel: 'noopener noreferrer nofollow', class: null, title: null } }] } as N); // prettier-ignore
+const cell = (type: string, text: string): N => ({
+	type,
+	attrs: { colspan: 1, rowspan: 1, colwidth: null, align: null },
+	content: [p(t(text))],
+});
+const li = (type: string, text: string, attrs?: object): N => ({ type, ...(attrs ? { attrs } : {}), content: [p(t(text))] }) as N; // prettier-ignore
+
+const write = async (page: Page, id: string, content: unknown[]) =>
+	api(page, 'PATCH', `/api/pages/${id}`, {
+		doc: { type: 'doc', content },
+		revision: (await server(page, id)).revision,
+	});
+type Made = { page: string; db: string };
+const KINDS: [string, (page: Page, m: Made) => N[] | Promise<N[]>][] = [
+	['text with marks and a break', () => [p({ type: 'text', text: 'bold', marks: [{ type: 'bold' }] } as N, { type: 'hardBreak' }, t('next'))]], // prettier-ignore
+	['headings', () => [1, 2, 3].map((level) => ({ type: 'heading', attrs: { level }, content: [t(`h${level}`)] }))], // prettier-ignore
+	['lists', () => [{ type: 'bulletList', content: [li('listItem', 'a')] }, { type: 'orderedList', attrs: { start: 3, type: null }, content: [li('listItem', 'b')] }]], // prettier-ignore
+	['to-dos', () => [{ type: 'taskList', content: [li('taskItem', 'done', { checked: true }), li('taskItem', 'open', { checked: false })] }]], // prettier-ignore
+	['quote, code and line', () => [{ type: 'blockquote', content: [p(t('q'))] }, { type: 'codeBlock', attrs: { language: 'js' }, content: [t('x()')] }, { type: 'horizontalRule' }, p(t('end'))]], // prettier-ignore
+	['table', () => [{ type: 'table', content: [{ type: 'tableRow', content: [cell('tableHeader', 'h'), cell('tableHeader', 'i')] }, { type: 'tableRow', content: [cell('tableCell', 'c'), cell('tableCell', 'd')] }] }]], // prettier-ignore
+	['callout', () => [{ type: 'callout', attrs: { emoji: '🔥', tone: 'red' }, content: [p(t('hot'))] }]],
+	['toggle', () => [{ type: 'toggle', attrs: { open: true }, content: [p(t('sum')), p(t('body'))] }]],
+	['table of contents', () => [p(t('top')), { type: 'toc' }, p(t('end'))]],
+	['page link', (_page, m) => [p(t('see '), { type: 'pageLink', attrs: { pageId: m.page } }, t(' now'))]],
+	['database', (_page, m) => [p(t('top')), { type: 'database', attrs: { databaseId: m.db } }, p(t('end'))]],
+	['file', async (page) => [fileBlock((await upload(page, 'a.pdf', 'application/pdf', PDF)).url, 'a.pdf')]],
+	['image', async (page) => [{ type: 'image', attrs: { src: (await upload(page, 'dot.png', 'image/png', DOT)).url, alt: 'dot', title: null, width: null, height: null } }, p(t('end'))]], // prettier-ignore
+];
+for (const [name, build] of KINDS) {
+	test(`copy and paste keeps every block: ${name}`, async ({ page }) => {
+		const target = await mkPage(page, 'Target');
+		const source = await mkPage(page, 'Source');
+		const d = await api(page, 'POST', '/api/databases', { title: 'D' });
+		const db = (d.j as { database: { id: string; pageId: string } }).database;
+		made.push(db.pageId);
+		const content = await build(page, { page: target, db: db.id });
+		const r = await write(page, source, content);
+		expect(r.s).toBe(200);
+		await show(page, source);
+		const stored = bare((await server(page, source)).doc.content);
+		await pm(page).focus();
+		await page.keyboard.press('ControlOrMeta+a');
+		const clip = await copy(page);
+		await show(page, target);
+		const got = answers(page, target);
+		await pm(page).click();
+		await paste(page, clip.html, clip.text);
+		await expect.poll(() => got.at(-1)).toBe('200');
+		await page.waitForTimeout(900);
+		expect(got.filter((s) => s !== '200')).toEqual([]);
+		await page.reload();
+		expect(bare((await server(page, target)).doc.content)).toEqual(stored);
+	});
+}
+
+test('cut, paste and drag within a page keep the page link', async ({ page }) => {
+	const target = await mkPage(page, 'Target');
+	const id = await mkPage(page, 'Source');
+	const link = { type: 'pageLink', attrs: { pageId: target } };
+	const content = [p(t('one '), link as N), p(t('two '))];
+	expect((await write(page, id, content)).s).toBe(200);
+	await show(page, id);
+	const chip = pm(page).locator(`[data-page-link="${target}"]`);
+	const stored = async () => bare((await server(page, id)).doc.content);
+	const select = () =>
+		chip.evaluate((el) => {
+			const r = document.createRange();
+			r.selectNode(el);
+			getSelection()!.removeAllRanges();
+			getSelection()!.addRange(r);
+		});
+	await pm(page).focus();
+	await select();
+	await page.waitForTimeout(100); // the editor reads the selection
+	const clip = await copy(page, 'cut');
+	await expect(chip).toHaveCount(0);
+	await pm(page).locator('p').nth(1).click();
+	await page.keyboard.press('End');
+	await paste(page, clip.html, clip.text);
+	await expect.poll(stored).toEqual([p(t('one ')), p(t('two '), link as N)]);
+
+	await select(); // drag the selected link
+	await page.waitForTimeout(100);
+	await chip.dragTo(pm(page).locator('p').first(), { targetPosition: { x: 200, y: 10 } });
+	await expect.poll(stored).toEqual([p(t('one '), link as N), p(t('two '))]);
+});
+
+test('a foreign page link, database or callout pasted in can still be saved', async ({ page }) => {
+	const got = await pasteAndKeep(
+		page,
+		'<p>a <a data-page-link="note-1" href="https://example.org">site</a> <a data-page-link="x">bare</a> b</p><div data-database="42"><p>rows</p></div><div data-callout tone="pink" data-tone="pink" databaseid="1"><p>boxed</p></div><div data-toggle open="yes"><p>fold</p></div><p><a pageid="zz" data-page-link="pg_ab12" href="">page</a></p>', // prettier-ignore
+		['site', 'bare', 'rows', 'boxed', 'fold'],
+	);
+	const all = JSON.stringify(got.doc);
+	expect(all).toContain('https://example.org');
+	expect(all).toContain('"pageId":"pg_ab12"');
+	expect(all).not.toMatch(/note-1|"databaseId"|pink|"yes"|zz/);
+});
+
+test('#851 an old Image block with a file that is not a picture: delete it, Undo, and it saves', async ({
+	page,
+}) => {
+	// prettier-ignore
+	const id = await mkPage(page, 'Old');
+	await page.goto('/');
+	const att = await upload(page, 'a.pdf', 'application/pdf', PDF);
+	storeOld(id, [p(t('before')), { type: 'image', attrs: { src: att.url, alt: 'a' } } as N, p(t('AFTER'))]);
+	const db = new Database(join(process.env.E2E_DIR!, 'app.db'));
+	db.prepare(`INSERT INTO attachment_refs (id, attachment_id, owner_id, source_type, source_id, created_at) SELECT ?, id, owner_id, 'page_block', ?, '2026-01-01' FROM attachments WHERE id = ?`).run(`ref_${id}`, id, att.id); // prettier-ignore
+	db.close();
+	await show(page, id);
+	const file = pm(page).locator(`a[href="${att.url}"]`);
+	await expect(file).toHaveText('📎 a.pdf');
+	const got = answers(page, id);
+	await pm(page).getByText('AFTER').click();
+	await page.keyboard.press('ControlOrMeta+a');
+	await page.keyboard.press('Backspace');
+	await expect.poll(() => got.length).toBe(1);
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(file).toHaveCount(1);
+	await expect.poll(() => got.length).toBe(2);
+	expect(got).toEqual(['200', '200']);
+});
+
+test('a title composed at the limit keeps the character typed', async ({ page }) => {
+	const full = 'x'.repeat(299);
+	const id = await open(page, full);
+	const sent: number[] = [];
+	page.on('request', (r) => {
+		const title = r.method() === 'PATCH' ? (r.postDataJSON() as { title?: string }).title : undefined;
+		if (title !== undefined) sent.push([...title].length);
+	});
+	const box = page.getByLabel('Page title');
+	await box.click();
+	await page.keyboard.press('End');
+	const cdp = await page.context().newCDPSession(page);
+	for (const s of ['n', 'ni', 'nih'])
+		await cdp.send('Input.imeSetComposition', { text: s, selectionStart: s.length, selectionEnd: s.length });
+	await page.waitForTimeout(900); // a pause mid-word saves nothing over the limit
+	await cdp.send('Input.insertText', { text: '日本' });
+	await expect(box).toHaveValue(full + '日');
+	await expect.poll(async () => (await server(page, id)).title).toBe(full + '日');
+	expect(sent.filter((n) => n > 300)).toEqual([]);
 });

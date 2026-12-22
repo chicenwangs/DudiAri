@@ -51,3 +51,16 @@ test('#807 a title with emoji can be extended', async ({ page }) => {
 	await page.keyboard.type('b');
 	await expect.poll(async () => (await server(page)).title).toBe(emoji + 'b');
 });
+
+test('a title composed at the limit keeps the character typed', async ({ page }) => {
+	const full = 'x'.repeat(299);
+	await open(page, full);
+	await page.getByLabel('Page title').tap();
+	await page.keyboard.press('End');
+	const cdp = await page.context().newCDPSession(page);
+	for (const s of ['n', 'ni', 'nih'])
+		await cdp.send('Input.imeSetComposition', { text: s, selectionStart: s.length, selectionEnd: s.length });
+	await cdp.send('Input.insertText', { text: '日本' });
+	await expect(page.getByLabel('Page title')).toHaveValue(full + '日');
+	await expect.poll(async () => (await server(page)).title).toBe(full + '日');
+});
