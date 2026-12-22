@@ -288,7 +288,8 @@ type Flushed = { sent: number; copies: number; copyFailed: number; planner: numb
 let running: Promise<Flushed> | null = null;
 let again = false;
 export function flushQueue(): Promise<Flushed> {
-	// asked while a flush runs (back online while the last requests still fail): go over what is left once more
+	// asked while a flush runs (back online while the last requests still fail): go over what is left once more,
+	// only once: the answers of the flush itself ask too (lt:net)
 	if (running) again = true;
 	running ??= flushAll().finally(() => (running = null));
 	return running;
@@ -298,11 +299,11 @@ async function flushAll(): Promise<Flushed> {
 	// queue once it runs). No locks (http origin, old browser) = today's per-tab guard only.
 	const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
 	const total: Flushed = { sent: 0, copies: 0, copyFailed: 0, planner: 0 };
-	do {
-		again = false;
+	again = false;
+	for (let round = 0; round < 2 && (!round || again); round++) {
 		const r = await (locks ? locks.request('lt-flush', flushOnce) : flushOnce());
 		for (const k of Object.keys(total) as (keyof Flushed)[]) total[k] += r[k];
-	} while (again);
+	}
 	return total;
 }
 async function flushOnce(): Promise<Flushed> {
