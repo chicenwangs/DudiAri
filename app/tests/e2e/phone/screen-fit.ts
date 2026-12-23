@@ -162,6 +162,14 @@ export const offenders = (page: Page, only = '', min = 48) =>
 				if (text.length > 20 && b.width < 2 * parseFloat(getComputedStyle(el).fontSize))
 					out.add(`text "${text.slice(0, 24)}" in ${name(el)}: squeezed to ${Math.round(b.width)} px`);
 				if (why) out.add(`text "${text.slice(0, 24)}" in ${name(el)}: ${why}`);
+				// only a word too long for the screen may break in the middle
+				for (const m of n.textContent!.matchAll(/[\p{L}\p{N}]+/gu)) {
+					if (m[0].length > 13) continue;
+					range.setStart(n, m.index);
+					range.setEnd(n, m.index + m[0].length);
+					const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
+					if (lines.size > 1) out.add(`word "${m[0]}" in ${name(el)} is broken over ${lines.size} lines`);
+				}
 			}
 			// a fixed time column must not paint over the title next to it
 			for (const tm of root.querySelectorAll<HTMLElement>('.tm')) {

@@ -157,6 +157,9 @@ async function fits(path: string, open?: (p: Page) => Promise<unknown>, p: Page 
 		await p.goto(path);
 		await p.waitForLoadState('networkidle');
 		if (open) await open(p);
+		// a sheet fetches its item first: text that comes later would miss bigText
+		await expect(p.getByText('Loading…')).toHaveCount(0);
+		await p.waitForLoadState('networkidle');
 		if (m.big) await bigText(p);
 		await settled(p);
 		const found = await offenders(p, only);
@@ -184,7 +187,10 @@ test('row actions sheet', () =>
 			.click(),
 	));
 test('item sheet (#708 #731)', () =>
-	fits('/today', (p) => p.locator('.tl button.t', { hasText: 'It' }).first().click()));
+	fits('/today', async (p) => {
+		await p.locator('.tl button.t', { hasText: 'It' }).first().click();
+		await expect(p.getByRole('dialog').locator('.props')).toBeVisible();
+	}));
 test('item sheet, custom repeat (#692)', () =>
 	fits('/today', async (p) => {
 		await p.locator('.tl button.t', { hasText: 'Rep' }).first().click();
