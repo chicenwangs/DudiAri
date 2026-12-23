@@ -1,6 +1,6 @@
 // One save line per open page: title, text, icon and cover share one revision, so they must go out one at a time.
 import { ApiError, get, patch } from './api';
-import { keepPageDraft } from './offline';
+import { keepPageDraft, type PageDraft } from './offline';
 import type { PageDTO, UndoRef, ReminderDTO } from '$lib/types';
 
 type Fields = {
@@ -55,6 +55,7 @@ export function saveLine(page: Known) {
 		)
 			take(saved);
 		const seen = known;
+		const unanswered = lost;
 		try {
 			const body = {
 				...fields,
@@ -65,9 +66,9 @@ export function saveLine(page: Known) {
 			const r = await patch<Saved>(url, body);
 			take((queue.saved = r.page));
 			// a rename can pass over text written elsewhere: that text is not on this screen, so the next
-			// text save still has to meet "changed elsewhere"
+			// text save still has to meet "changed elsewhere" (unless it was our own, sent with no answer)
 			if (fields.doc === undefined && r.page.revision > seen.revision + 1 && !same(r.page.doc, seen.doc))
-				known = { ...seen, title: r.page.title };
+				[known, lost] = [{ ...seen, title: r.page.title }, unanswered];
 			// a title renamed elsewhere is not in the title box yet: a rename from here still has to meet it
 			if (fields.title === undefined) known = { ...known, title: seen.title };
 			return r;
@@ -96,9 +97,14 @@ export function saveLine(page: Known) {
 		},
 		keep,
 		/** text put back from an older revision: saving it must meet "changed elsewhere", not overwrite */
-		rebase(revision: number, title = known.title) {
-			// the text of that revision is unknown here: `doc` must match nothing, so no save takes over newer text
-			known = { ...known, revision, title, ...(revision === known.revision ? {} : { doc: null as never }) };
+		rebase({ revision, titleWas: title = known.title, doc }: PageDraft) {
+			// the text the draft was based on is unknown here: `doc` must match nothing, so no save takes over newer text
+			known = {
+				...known,
+				revision,
+				title,
+				...(doc && revision !== known.revision ? { doc: null as never } : {}),
+			};
 		},
 		/** Undo puts fields back without a new revision: a refresh of the same revision is what we now know.
 		 *  The title box follows every refresh unless it is being typed in, so what it saw does too */
