@@ -3,6 +3,10 @@
 Caveman doc. Was P1-NOTES.md (renamed in v2 P1). Wins over REQUIREMENTS + TECHNICAL where they differ. History is in git log.
 Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items, databases, hardening, no migration; v4.1.0 2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
 
+## v4.2 (in progress)
+
+- **Your partner's items on the phone (#774, #836, #841):** Today, the Now card, Week and Month use the same rule as desktop: `theirClasses()` (`.lt-theirs`) and `PartnerBadge.svelte` (`.lt-who`, read out as "Ana's"). `.lt-row` on phone tints the stripes away from the text colour, so text keeps 4.5:1 in every type colour. A partner's or Busy row opens nothing and has no actions. The partner switch is on phone Week and Month too, only when someone shares with you.
+
 ## Dialogs, sheets and menus behave the same (4.2, #668 #680 #696 #715 #721 #746 #768 #770 #791 #819 #822 #825 #826 #827 #829 #830, no migration)
 
 - One stack (`lib/client/modal.ts`): `use:modal` for dialogs and sheets, `use:menu` for popover menus, `use:keepFocus` for lists whose focused row can go. Escape and Tab belong to the top layer; focus goes back to the opener or the nearest control left.
