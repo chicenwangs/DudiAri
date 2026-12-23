@@ -131,6 +131,7 @@ test('C9 phone types table keeps Colour/Name/Quick add/Month calendar at 48 dp w
 	// a phone shows each type as a list row, without the column heads
 	for (const control of [
 		page.getByRole('combobox', { name: 'Colour of Work' }),
+		page.getByRole('textbox', { name: 'Name of Work' }),
 		page.getByRole('textbox', { name: 'Quick-add word for Work' }),
 		page.getByRole('switch', { name: 'Month calendar for Work' }),
 	])
