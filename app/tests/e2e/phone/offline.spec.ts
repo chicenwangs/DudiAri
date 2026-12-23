@@ -403,6 +403,7 @@ test('an offline tick or edit in the item sheet stays on screen when an older re
 	for (const what of ['tick', 'edit'] as const) {
 		await p.goto(`/item/${id}`);
 		await expect(square).toHaveAttribute('aria-label', /Not started/);
+		await p.locator('summary', { hasText: 'More' }).click(); // Keep secret lives there
 		let release = () => {};
 		const held = new Promise<void>((r) => (release = r));
 		let asked = 0;

@@ -9,7 +9,9 @@ import {
 	WD_CODES,
 	type Freq,
 	type WdCode,
+	splitOccId,
 } from '$lib/rrule';
+import { change } from '$lib/client/rowOps';
 import { addDays, isDate, utcToLocal, weekdayOf } from '$lib/time';
 import type { ItemDTO } from '$lib/types';
 import { isOccurrence, reschedule, rescheduleTo, skipRow, type RescheduleKind } from '$lib/client/reschedule';
@@ -25,6 +27,16 @@ export class ItemSchedule {
 	}
 
 	// ---------- repeat (#72) ----------
+	/** what repeats: the item's date, or (no date, or a time that repeats by itself) the shown planner block */
+	readonly subject = $derived.by(() => {
+		const { it, v, block } = this.view;
+		if (!it) return null;
+		const own = !it.parentId && block && (!it.date || (!!block.rrule && !it.rrule));
+		const series = own ? v?.blocks.find((b) => b.id === splitOccId(block.id).id) : undefined;
+		return series && v
+			? { block: series, date: utcToLocal(series.startAt, v.tz).date, rrule: series.rrule ?? null }
+			: { block: null, date: it.date, rrule: it.rrule ?? null };
+	});
 	customRepeat = $state(false);
 	cFreq = $state<Freq>('WEEKLY');
 	cInterval = $state(1);
@@ -32,7 +44,7 @@ export class ItemSchedule {
 	cMonthKind = $state<'day' | 'nth'>('day');
 
 	openCustomRepeat = () => {
-		const it = this.view.it;
+		const it = this.subject;
 		if (!it?.date) return;
 		const p = parseRRule(it.rrule);
 		this.cFreq = p?.freq ?? 'WEEKLY';
@@ -54,16 +66,19 @@ export class ItemSchedule {
 	#repeatQ: Promise<void> = Promise.resolve();
 	saveRule = (build: (p: ReturnType<typeof parseRRule>) => string | null | undefined) => {
 		this.#repeatQ = this.#repeatQ.then(async () => {
-			const rule = build(parseRRule(this.view.it?.rrule ?? ''));
+			const rule = build(parseRRule(this.subject?.rrule ?? ''));
 			if (rule === undefined) return;
 			if (this.seriesStart && endsBeforeFirst(this.seriesStart, rule)) return void showToast(NO_DATE);
-			await this.view.save({ rrule: rule });
+			const block = this.subject?.block;
+			// a planner time's rule is about the whole series, so it does not ask which dates
+			if (block) await change(block, { rrule: rule }, 'Saved', this.view.changed);
+			else await this.view.save({ rrule: rule });
 		});
 		return this.#repeatQ;
 	};
 	/** Custom… sets the pattern only; the end lives on the "Repeat ends" row (one place, owner review) */
 	applyCustomRepeat = async () => {
-		const it = this.view.it;
+		const it = this.subject;
 		if (!it?.date) return;
 		const dNum = Number(it.date.slice(8, 10));
 		const nth = nthWeekdayOfDate(it.date);
@@ -100,16 +115,16 @@ export class ItemSchedule {
 					}),
 		);
 	};
-	readonly seriesStart: string | null = $derived.by(
-		() => this.view.it?.seriesDate ?? this.view.it?.date ?? null,
+	readonly seriesStart: string | null = $derived.by(() =>
+		this.subject?.block ? this.subject.date : (this.view.it?.seriesDate ?? this.view.it?.date ?? null),
 	);
 	setRepeatEnd = async (date: string | null, input: HTMLInputElement) => {
-		const p = parseRRule(this.view.it?.rrule ?? '');
+		const p = parseRRule(this.subject?.rrule ?? '');
 		if (!p) return;
 		const next = date && formatRRule({ ...p, until: date, count: undefined });
 		if (date && this.seriesStart && next && endsBeforeFirst(this.seriesStart, next)) {
 			showToast(date < this.seriesStart ? 'The end date must be on or after the start date' : NO_DATE);
-			input.value = parseRRule(this.view.it?.rrule ?? '')?.until ?? ''; // put the input back
+			input.value = parseRRule(this.subject?.rrule ?? '')?.until ?? ''; // put the input back
 			return;
 		}
 		await this.saveRule((q) =>

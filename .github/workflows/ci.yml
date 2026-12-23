@@ -36,6 +36,31 @@ jobs:
       - run: npm run test:e2e
         env:
           TZ: Asia/Kuala_Lumpur
+      # what was on the page when a test failed, also when a retry passed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: failed-pages
+          path: app/test-results/**/error-context.md
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # beside `test`, not after it: together they no longer fit in one job's time
+  phone:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e:phone
         env:
           TZ: Asia/Kuala_Lumpur
@@ -43,7 +68,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: failed-pages
+          name: failed-pages-phone
           path: app/test-results/**/error-context.md
           if-no-files-found: ignore
           retention-days: 7

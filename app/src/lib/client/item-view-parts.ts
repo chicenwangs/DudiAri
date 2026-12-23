@@ -1,5 +1,6 @@
 // What item-view.svelte.ts stands on: the view's shapes, the "came from" memory and the textarea auto-height.
-import type { BlockDTO, ItemDTO } from '$lib/types';
+import type { ViewBlock } from '$lib/item-sheet';
+import type { ItemDTO } from '$lib/types';
 
 /** #278: split/detached row id -> the row the user came from. In sessionStorage: survives the page route
  *  remounting the view and a reload; storage may throw (private mode), then the view just stays */
@@ -25,7 +26,7 @@ export interface View {
 	item: ItemDTO & { notes: string | null };
 	parent: { id: string; title: string } | null;
 	steps: ItemDTO[];
-	blocks: BlockDTO[];
+	blocks: ViewBlock[];
 	history: {
 		createdAt: string | null;
 		startedAt: string | null;
@@ -43,6 +44,8 @@ export interface ItemViewProps {
 	readonly id: string;
 	readonly initial: View | null;
 	readonly peek: boolean;
+	/** the planner block that was tapped to open the item */
+	readonly block?: string | null;
 	readonly onclose?: () => void;
 	/** any write: host refreshes its calendar */
 	readonly onchanged?: () => void;

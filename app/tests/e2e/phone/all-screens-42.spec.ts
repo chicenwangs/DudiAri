@@ -192,12 +192,40 @@ test('row actions sheet', () =>
 test('item sheet (#708 #731)', () =>
 	fits('/today', async (p) => {
 		await p.locator('.tl button.t', { hasText: 'It' }).first().click();
-		await expect(p.getByRole('dialog').locator('.props')).toBeVisible();
+		await expect(p.getByRole('dialog').locator('.props').first()).toBeVisible();
 	}));
 test('item sheet, custom repeat (#692)', () =>
 	fits('/today', async (p) => {
 		await p.locator('.tl button.t', { hasText: 'Rep' }).first().click();
 		await p.getByRole('combobox', { name: 'Repeat', exact: true }).selectOption('__custom__');
+	}));
+// 4.2 item sheet: the states that only open on a tap
+const itemSheet = async (p: Page) => {
+	await p.locator('.tl button.t', { hasText: 'It' }).first().click();
+	await expect(p.getByRole('dialog').locator('.props').first()).toBeVisible();
+	return p.getByRole('dialog', { name: 'Item' });
+};
+test('item sheet, More open (4.2)', () =>
+	fits('/today', async (p) => {
+		await (await itemSheet(p)).locator('summary', { hasText: 'More' }).click();
+	}));
+test('item sheet, page search (4.2)', () =>
+	fits('/today', async (p) => {
+		await (await itemSheet(p)).getByRole('button', { name: 'Add page' }).click();
+		await expect(p.getByRole('searchbox', { name: 'Find a page' })).toBeVisible();
+	}));
+test('item sheet, Times and a new time (4.2)', () =>
+	fits('/today', async (p) => {
+		const title = long(`Many${stamp()}`);
+		const { item } = await post<{ item: { id: string } }>(p, '/api/items', { title, date: d.day, time: '12:00' }); // prettier-ignore
+		for (const h of ['02', '05'])
+			await post(p, '/api/blocks', { itemId: item.id, startAt: `${d.day}T${h}:00:00Z` });
+		await p.reload({ waitUntil: 'networkidle' });
+		await p.locator('.tl button.t', { hasText: title }).first().click();
+		const sheet = p.getByRole('dialog', { name: 'Item' });
+		await sheet.getByRole('button', { name: /^Times/ }).click();
+		await sheet.getByRole('button', { name: '+ Another time' }).click();
+		await expect(sheet.getByRole('group', { name: 'New time' })).toBeVisible();
 	}));
 test('item page (#850 #708)', () => fits(`/item/${d.item}`));
 test('add sheet', () => fits('/today', (p) => bottomBar(p).locator('button.add').click()));

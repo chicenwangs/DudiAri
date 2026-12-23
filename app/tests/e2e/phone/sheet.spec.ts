@@ -84,7 +84,9 @@ test('item peek uses the same sheet and Back closes it', async () => {
 	const sheet = page.getByRole('dialog', { name: 'Item' });
 	await expect(sheet).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Expand sheet' })).toBeVisible();
-	await expect(sheet.getByRole('button', { name: 'Close' })).toHaveCount(1); // no duplicate ×
+	// no duplicate ×: the sheet's own, plus the 4.2 "Close" button at the foot of the item
+	await expect(sheet.locator('.top .close')).toBeHidden();
+	await expect(sheet.getByRole('button', { name: 'Close' })).toHaveCount(2);
 
 	await page.goBack();
 	await expect(sheet).toBeHidden();

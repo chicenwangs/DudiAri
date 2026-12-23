@@ -476,7 +476,7 @@ test('an item title typed, then the sheet closed as the session ends, is sent af
 	await page.locator('button.title-btn').click();
 	await page.getByLabel('Title', { exact: true }).fill(t);
 	await ctx.clearCookies();
-	await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
+	await page.getByRole('dialog').locator('button.close').click(); // the X, not the foot's "Close"
 	await expect(page).toHaveURL(/\/login/);
 	await signIn(page);
 	await expect.poll(async () => (await itemNow(id)).title).toBe(t);

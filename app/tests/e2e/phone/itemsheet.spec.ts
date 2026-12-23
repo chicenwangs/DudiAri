@@ -60,7 +60,10 @@ test('Open full: Back + title, fields as 48 dp rows', async () => {
 	await expect(sheet()).toBeHidden();
 	await expect(page.getByRole('banner').getByRole('button', { name: 'Back' })).toBeVisible();
 	await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toBeHidden();
-	for (const f of ['Type', 'Date', 'Time', 'Last day']) {
+	// 4.2 sheet: Type sits beside the title, Last day under More (closed on a phone)
+	expect((await page.getByLabel('Type').boundingBox())!.height).toBeGreaterThanOrEqual(48);
+	await page.locator('summary', { hasText: 'More' }).click();
+	for (const f of ['Date', 'Time', 'Last day']) {
 		const b = await page.locator('label.prop', { hasText: f }).first().boundingBox();
 		expect(b!.height).toBeGreaterThanOrEqual(48);
 	}

@@ -93,7 +93,8 @@ export interface BlockDTO {
 	busy?: boolean;
 	/** own blocks in calendar answers only: start of the item's notes, its page, and which time of several */
 	notes?: string;
-	page?: { id: string; title: string; icon: string | null };
+	/** visible to the user, or their own in Trash */
+	page?: PageRef;
 	part?: { n: number; of: number };
 }
 

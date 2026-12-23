@@ -1,22 +1,17 @@
-<!-- Item view: the rest. Postpone (button and list), steps, Keep secret, Duplicate and Delete, history. -->
+<!-- Item view: "More" (last day, steps, Keep secret, Postpone, Duplicate, history), then Delete / Close. -->
 <script lang="ts">
 	import StatusSquare from './StatusSquare.svelte';
 	import { colorsFor } from '$lib/colors';
 	import { baseItemId } from '$lib/rrule';
 	import { prettyDate, todayLocal, utcToLocal } from '$lib/time';
 	import { isOccurrence, PICK_DATE, RESCHEDULE, SKIP_LABEL } from '$lib/client/reschedule';
-	import { backCloses } from '$lib/client/layers';
+	import { backCloses, closeInside } from '$lib/client/layers';
+	import { commit } from '$lib/client/commit';
 	import { removeItem } from '$lib/client/remove';
 	import { duplicate } from '$lib/client/altdrag';
 	import type { ItemViewState } from '$lib/client/item-view.svelte';
 
-	let {
-		iv,
-		part,
-	}: {
-		iv: ItemViewState;
-		part: 'postpone' | 'secret' | 'postpone-list' | 'steps' | 'actions' | 'history';
-	} = $props();
+	let { iv }: { iv: ItemViewState } = $props();
 	// svelte-ignore state_referenced_locally
 	const s = iv.schedule;
 
@@ -24,10 +19,12 @@
 		if (!iv.it) return;
 		const parent = iv.it.parentId;
 		// card 09 SHOULD 2: a from-completion series is one row — delete it whole, no this/following/all
+		let first = true;
 		const ok = await removeItem(
 			iv.it.id,
 			iv.it.title,
-			() => iv.props.onchanged?.(),
+			// #667: this page's item is gone: reloading it now would show "not found". We leave instead
+			() => (first && !iv.props.peek ? void (first = false) : iv.props.onchanged?.()),
 			!!iv.it.rrule && !iv.it.repeatFromCompletion,
 		);
 		if (ok) iv.props.ondeleted?.(parent);
@@ -36,60 +33,45 @@
 	/** #251: the item equivalent of Alt-drag copy, reachable by click or keyboard. */
 	function duplicateItem() {
 		if (!iv.it) return;
-		void duplicate('item', baseItemId(iv.it.id), {
-			date: iv.it.date ?? todayLocal(iv.v?.tz ?? 'Asia/Kuala_Lumpur'),
-		});
+		// a Planner-only item copies as one: the shown time, never a date of today
+		const b = !iv.it.date && iv.block;
+		void duplicate(
+			'item',
+			baseItemId(iv.it.id),
+			b
+				? { startAt: b.startAt, endAt: b.endAt }
+				: { date: iv.it.date ?? todayLocal(iv.v?.tz ?? 'Asia/Kuala_Lumpur') },
+		);
 	}
 
 	// #608: history stamps are UTC; show the owner-local day, not the UTC one
 	const fmtZ = (z: string | null) =>
 		z ? prettyDate(utcToLocal(z, iv.v?.tz ?? 'Asia/Kuala_Lumpur').date) : '—';
+	// open on a desktop, shut on a phone; after that it is the user's: a saved change must not fold it
+	let open = $derived(!iv.phone);
 	const stepsDone = $derived(iv.v ? iv.v.steps.filter((x) => x.status === 'done').length : 0);
 </script>
 
 {#if iv.v && iv.it}
 	{@const v = iv.v}
 	{@const it = iv.it}
-	{#if part === 'postpone'}
-		{#if it.date}
-			<div class="prop pmenu">
-				<button
-					class="postp"
-					type="button"
-					aria-haspopup="true"
-					aria-expanded={s.postponeOpen}
-					onclick={() => (s.postponeOpen = !s.postponeOpen)}>Postpone ▾</button
-				>
-			</div>
-		{/if}
-	{:else if part === 'secret'}
-		<label class="prop check" title="Shows as Busy to anyone you share with">
-			<input
-				type="checkbox"
-				checked={it.private}
-				onchange={(e) => iv.save({ private: e.currentTarget.checked })}
-			/>
-			<span>Keep secret</span>
-			<span class="hint">Shows as Busy to anyone you share with</span>
-		</label>
-	{:else if part === 'postpone-list'}
-		{#if s.postponeOpen && it.date}
-			<div
-				class="card box resched"
-				role="group"
-				aria-label="Postpone"
-				use:backCloses={() => (s.postponeOpen = false)}
-			>
-				{#each RESCHEDULE as a (a.kind)}
-					<button class="ra" type="button" onclick={() => s.postpone(a.kind)}>{a.label}</button>
-				{/each}
-				<button class="ra" type="button" onclick={s.pickPostpone}>{PICK_DATE}</button>
-				{#if isOccurrence(it)}
-					<button class="ra" type="button" onclick={s.skipThisOne}>{SKIP_LABEL}</button>
-				{/if}
-			</div>
-		{/if}
-	{:else if part === 'steps'}
+	<details class="more" data-part="more" bind:open>
+		<summary>More</summary>
+		<div class="props">
+			<label class="prop">
+				<span>Last day</span>
+				<input
+					type="date"
+					min={it.date ?? undefined}
+					disabled={!it.date}
+					use:commit={{
+						value: it.endDate ?? '',
+						save: (d) => iv.save({ endDate: d || null }),
+						last: (d) => iv.last({ endDate: d || null }),
+					}}
+				/>
+			</label>
+		</div>
 		{#if v.steps.length}
 			<div class="steps">
 				<h2>Steps <span class="muted">{stepsDone}/{v.steps.length}</span></h2>
@@ -107,14 +89,51 @@
 				{/each}
 			</div>
 		{/if}
-	{:else if part === 'actions'}
-		<div class="card box delbox">
-			<button class="btn sm" type="button" onclick={duplicateItem}>Duplicate</button>
-			<button class="btn danger sm" type="button" onclick={del}>Delete item</button>
-			<a href="/trash" class="hint">Trash</a>
+		<div class="props">
+			<label class="prop check" title="Shows as Busy to anyone you share with">
+				<input
+					type="checkbox"
+					checked={it.private}
+					onchange={async (e) => {
+						const el = e.currentTarget;
+						await iv.save({ private: el.checked });
+						el.checked = !!iv.it?.private;
+					}}
+				/>
+				<span>Keep secret</span>
+				<span class="hint">Shows as Busy to anyone you share with</span>
+			</label>
 		</div>
-	{:else}
-		<div class="card box hist">
+		<div class="acts">
+			{#if it.date}
+				<button
+					class="btn sm"
+					type="button"
+					aria-haspopup="true"
+					aria-expanded={s.postponeOpen}
+					onclick={() => (s.postponeOpen = !s.postponeOpen)}>Postpone ▾</button
+				>
+			{/if}
+			<button class="btn sm" type="button" onclick={duplicateItem}>Duplicate</button>
+			<a href="/trash" class="hint trash">Trash</a>
+		</div>
+		{#if s.postponeOpen && it.date}
+			<div
+				class="card box resched"
+				role="group"
+				aria-label="Postpone"
+				use:backCloses={() => (s.postponeOpen = false)}
+			>
+				{#each RESCHEDULE as a (a.kind)}
+					<button class="ra" type="button" onclick={() => s.postpone(a.kind)}>{a.label}</button>
+				{/each}
+				<button class="ra" type="button" onclick={s.pickPostpone}>{PICK_DATE}</button>
+				{#if isOccurrence(it)}
+					<button class="ra" type="button" onclick={s.skipThisOne}>{SKIP_LABEL}</button>
+				{/if}
+			</div>
+		{/if}
+		<div class="hist">
 			<h2>History</h2>
 			<dl>
 				<dt>Created</dt>
@@ -127,28 +146,66 @@
 				<dd>{fmtZ(v.history.updatedAt)}{v.history.updatedBy ? ` by ${v.history.updatedBy}` : ''}</dd>
 			</dl>
 		</div>
-	{/if}
+	</details>
+	<div class="end" data-part="end">
+		<button class="btn danger" type="button" onclick={del}>Delete</button>
+		{#if iv.props.peek}
+			<button
+				class="btn primary"
+				type="button"
+				onclick={(e) =>
+					closeInside(e.currentTarget.closest('[role="dialog"]') as HTMLElement, () => iv.props.onclose?.())}
+				>Close</button
+			>
+		{/if}
+	</div>
 {/if}
 
 <style>
-	.postp {
-		height: 30px;
-		padding: 0 12px;
-		border: 0;
-		border-radius: 8px;
-		background: none;
-		color: var(--ink);
-		font: inherit;
-		font-size: 13px;
+	summary {
+		min-height: 32px;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		font-size: 14px;
 		font-weight: 600;
 		cursor: pointer;
+		border-bottom: 1px solid var(--rule);
 	}
-	.postp:hover {
-		background: var(--hover);
+	summary::after {
+		content: '▸';
+		color: var(--quiet);
+	}
+	details[open] > summary::after {
+		content: '▾';
+	}
+	details[open] {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+	details > :global(* + *) {
+		margin-top: 10px;
+	}
+	.acts {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+	}
+	.end {
+		display: flex;
+		gap: 8px;
+	}
+	.end .btn {
+		flex: 1;
+		justify-content: center;
 	}
 	/* card 03: the reschedule list (inline panel; phone = one 48 dp row each) */
 	.resched {
 		padding: 8px;
+		display: flex;
+		flex-direction: column;
 		gap: 2px;
 	}
 	.ra {
@@ -170,8 +227,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: 8px;
-		border-top: 1px solid var(--rule);
-		padding-top: 12px;
 	}
 	h2 {
 		font-size: 14px;
@@ -191,19 +246,6 @@
 	.done {
 		text-decoration: line-through;
 	}
-	/* after .resched on purpose: the box's padding and gap win over the list's */
-	.box {
-		padding: 14px;
-		display: flex;
-		flex-direction: column;
-		gap: 10px;
-	}
-	.delbox {
-		flex-direction: row;
-		align-items: center;
-		justify-content: flex-start;
-		flex-wrap: wrap;
-	}
 	dl {
 		margin: 0;
 		display: grid;
@@ -218,6 +260,11 @@
 		margin: 0;
 	}
 	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		summary,
+		.acts .btn,
+		.end .btn {
+			min-height: 48px;
+		}
 		.step {
 			padding-left: 16px; /* room for the square's 48 dp (#731) */
 		}
@@ -230,12 +277,8 @@
 			grid-template-columns: fit-content(40%) minmax(0, 1fr);
 		}
 		/* Trash: account sheet */
-		.delbox .hint {
+		.trash {
 			display: none;
-		}
-		.postp {
-			height: 48px;
-			font-size: 15px;
 		}
 		.ra {
 			min-height: 48px;

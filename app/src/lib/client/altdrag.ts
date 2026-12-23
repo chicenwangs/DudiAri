@@ -17,7 +17,7 @@ if (typeof window !== 'undefined')
 export async function duplicate(
 	kind: 'item' | 'block',
 	id: string,
-	target: { date: string } | { startAt: string },
+	target: { date: string } | { startAt: string; endAt?: string },
 ) {
 	try {
 		const r = await post<{ undo: UndoRef }>(

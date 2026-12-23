@@ -617,12 +617,12 @@ describe('notes, page and part on calendar blocks', () => {
 		expect(got[0]?.page).toEqual({ id: page, title: 'Lecture notes', icon: null });
 	});
 
-	it('one block: no part; a trashed page: no page', async () => {
+	it('one block: no part; my own page in Trash is said without its title', async () => {
 		const { id, page } = setup();
 		blocks.softDelete(me, liveBlocks(id)[1]?.id as string);
 		pages.trash(me, page);
 		const [b] = (await api(user)).blocks;
-		expect([b?.part, b?.page, b?.notes?.startsWith('secret')]).toEqual([undefined, undefined, true]);
+		expect([b?.part, b?.page, b?.notes?.startsWith('secret')]).toEqual([undefined, { id: page, gone: 'trash' }, true]); // prettier-ignore
 	});
 
 	it('Home, Today and Week get them', () => {
@@ -642,6 +642,44 @@ describe('notes, page and part on calendar blocks', () => {
 		expect(theirs).toHaveLength(2);
 		for (const b of theirs) expect([b.notes, b.page, b.part]).toEqual([undefined, undefined, undefined]);
 		expect(JSON.stringify(getCalendar(partner, ...range))).not.toMatch(/secret|Lecture|pg_/);
+	});
+
+	it('a partner gets none of it after a new time, a move, a resize, a tick or a trashed page', async () => {
+		const partner = newUser('neina');
+		keys.redeem(partner.id, keys.create(me, { types: ['Work', 'Blocks'], hiddenAs: 'busy', expiry: '7d' }).code); // prettier-ignore
+		const { id, page } = setup();
+		const clean = async () => {
+			const got = await api(partner);
+			expect(got.blocks.length).toBeGreaterThan(1);
+			for (const b of got.blocks)
+				expect([b.notes, b.page, b.part]).toEqual([undefined, undefined, undefined]);
+			expect(JSON.stringify(got)).not.toMatch(/secret|Lecture|pg_/);
+		};
+		const first = () => liveBlocks(id)[0]?.id as string;
+		mkBlock(id, at(7));
+		await clean();
+		blocks.patch(me, first(), { startAt: at(1), endAt: at(2) });
+		await clean();
+		blocks.patch(me, first(), { endAt: at(3) });
+		await clean();
+		blocks.cycle(me, first());
+		await clean();
+		pages.trash(me, page);
+		await clean();
+	});
+
+	it.each([
+		[true, 'Busy'],
+		[false, 'Payslip'],
+	])('a copy of a dated item is as secret as it was (%s)', async (secret, shown) => {
+		const partner = newUser('neina');
+		keys.redeem(partner.id, keys.create(me, { types: ['Work', 'Blocks'], hiddenAs: 'none', expiry: '7d' }).code); // prettier-ignore
+		const id = mkItem({ title: 'Payslip', type: 'Work', date: D, private: secret });
+		const r = await call(user, 'POST /api/items/[id]/duplicate', { params: { id }, body: { date: '2026-12-10' } }); // prettier-ignore
+		expect([r.status, r.body.item.private]).toEqual([201, secret]);
+		const copy = getCalendar(partner, ...range).items.filter((i) => i.date === '2026-12-10');
+		expect(copy.map((i) => i.title)).toEqual([shown]);
+		if (secret) expect(JSON.stringify(getCalendar(partner, ...range))).not.toContain('Payslip');
 	});
 
 	it('widgets and the feed data never carry them', () => {

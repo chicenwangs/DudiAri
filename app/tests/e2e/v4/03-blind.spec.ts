@@ -86,21 +86,13 @@ function pretty(date: string) {
 }
 const LIST5 = ['Today', 'Tomorrow', 'Next weekday', '+1 week', 'Pick date…'];
 
-test('C3 ItemView: Postpone beside Date, exactly five moves in order, and Skip last on a repeat occurrence', async () => {
+test('C3 ItemView: Postpone under More, exactly five moves in order, and Skip last on a repeat occurrence', async () => {
 	const plain = await makeItem({ title: 'Blind C3 plain', date: '2030-05-10', time: '11:00' });
 	await page.goto(`/item/${plain.id}`);
 	const btn = page.getByRole('button', { name: 'Postpone ▾' });
 	await expect(btn).toBeVisible();
-	// sits beside the Date field: same prop row, to the right of a date input, same visual line
-	const beside = await btn.evaluate((n) => {
-		const row = n.closest('.props');
-		const date = row?.querySelector<HTMLInputElement>('input[type=date]');
-		if (!date) return false;
-		const a = n.getBoundingClientRect();
-		const b = date.getBoundingClientRect();
-		return a.left > b.left && Math.abs(a.top - b.top) < 40;
-	});
-	expect(beside).toBe(true);
+	// 4.2 sheet: it lives under More, which is open on desktop
+	await expect(page.locator('[data-part="more"]').getByRole('button', { name: 'Postpone ▾' })).toBeVisible(); // prettier-ignore
 
 	await btn.click();
 	const list = page.getByRole('group', { name: 'Postpone' });

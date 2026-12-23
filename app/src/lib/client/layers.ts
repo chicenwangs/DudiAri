@@ -73,11 +73,20 @@ if (typeof window !== 'undefined')
 			)
 				return;
 			e.preventDefault(); // SvelteKit's router skips it; the layer's own click handler still closes it
-			addEventListener('popstate', () => void goto(url.pathname + url.search + url.hash), { once: true });
-			history.back();
+			addEventListener('popstate', () => setTimeout(() => void goto(url.pathname + url.search + url.hash)), { once: true }); // prettier-ignore
+			// off every layer at once (a menu inside a sheet): one popstate, and Back lands under all of them
+			skip++;
+			history.go(-stack.length);
+			for (const l of stack.splice(0).reverse()) {
+				l.gone = true;
+				l.close();
+			}
 		},
 		true,
 	);
+
+/** how many history entries are open layers (the item sheet's own included) */
+export const layerCount = () => stack.length;
 
 // SvelteKit keeps shallow state here; unlike page.state it survives invalidateAll()
 const ours = (id: number) => history.state?.['sveltekit:states']?.layer === id;

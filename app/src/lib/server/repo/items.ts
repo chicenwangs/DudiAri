@@ -594,8 +594,8 @@ export function updateFromIcs(
 	if (cur.rrule && !rrule) settleStatus(meId, id);
 }
 
-/** Alt-drag copy (D-09 allowlist): title, type, time, span length, notes. Never status, audit, steps, secret flag. */
-export function duplicateTo(meId: string, id: string, date: string): ItemRow {
+/** Alt-drag copy (D-09 allowlist): title, type, time, span length, notes, "Keep secret". Never status, audit, steps. */
+export function duplicateTo(meId: string, id: string, date: string | null): ItemRow {
 	const src = mustOwn(meId, id);
 	return create(
 		meId,
@@ -603,8 +603,9 @@ export function duplicateTo(meId: string, id: string, date: string): ItemRow {
 			title: src.title,
 			type: src.type,
 			date,
-			time: src.time,
-			endDate: src.date && src.endDate ? addDays(date, diffDays(src.date, src.endDate)) : null,
+			time: date ? src.time : null,
+			endDate: date && src.date && src.endDate ? addDays(date, diffDays(src.date, src.endDate)) : null,
+			private: src.private,
 			notes: src.notes,
 			// the link travels like the notes, as far as the page can still be opened
 			pageId: src.pageId && level('page', meId, src.pageId) ? src.pageId : null,

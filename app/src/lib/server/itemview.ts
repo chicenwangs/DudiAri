@@ -1,7 +1,7 @@
 // Item view payload (centre peek + /item/[id] page). Own items only (P2 adds partner read-only card).
 import * as items from './repo/items';
 import * as blocks from './repo/blocks';
-import { splitOccId } from '$lib/rrule';
+import { parseExdates, splitOccId } from '$lib/rrule';
 import { notFound } from './http';
 import { addDays, diffDays, todayLocal } from '$lib/time';
 
@@ -25,7 +25,8 @@ export function itemView(me: App.SafeUser, rawId: string) {
 		item: dto,
 		parent: parent ? { id: parent.id, title: parent.title } : null,
 		steps: items.withCounts(items.steps(me.id, it.id)),
-		blocks: blocks.forItem(me.id, it.id).map((b) => blocks.toDTO(b, it.type)),
+		// skipped dates too: the sheet works out which date of a repeating time to show
+		blocks: blocks.forItem(me.id, it.id).map((b) => ({ ...blocks.toDTO(b, it.type), exdates: parseExdates(b.exdates) })), // prettier-ignore
 		history: {
 			createdAt: it.createdAt,
 			startedAt: it.startedAt,

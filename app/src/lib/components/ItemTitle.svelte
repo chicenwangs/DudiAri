@@ -1,31 +1,23 @@
-<!-- Item view: the tick and type line, the title (edits in place) and the Type row. -->
+<!-- Item view: the tick, the title (edits in place) and the type, on one line. -->
 <script lang="ts">
 	import StatusSquare from './StatusSquare.svelte';
-	import { typeOf, typesState } from '$lib/client/itemtypes.svelte';
+	import { typesState } from '$lib/client/itemtypes.svelte';
 	import { grow, type ItemViewState } from '$lib/client/item-view.svelte';
 	import type { ItemType } from '$lib/types';
 
-	let { iv, part }: { iv: ItemViewState; part: 'head' | 'type' } = $props();
-
-	const STATUS_WORD = { todo: 'Not started', doing: 'In progress', done: 'Done' } as const;
+	let { iv }: { iv: ItemViewState } = $props();
 </script>
 
 {#if iv.it}
 	{@const it = iv.it}
-	{#if part === 'head'}
-		<div class="kick" style:color={iv.c.edge}>
+	<div class="head" data-part="head">
+		<div class="kick">
 			<StatusSquare
 				status={it.status}
 				size={22}
 				ink={iv.c.edge}
 				oncycle={() => iv.cycle(it.id, it.status, it.title, it.date)}
 			/>
-			<span
-				>{(typeOf(it.type)?.name ?? 'No type').toUpperCase()} · {STATUS_WORD[it.status].toUpperCase()}</span
-			>
-			{#if iv.cd}
-				<span class="count" class:soon={iv.cd.days <= 3}>{iv.cd.long}</span>
-			{/if}
 		</div>
 
 		<h1 class="title" class:done={it.status === 'done'}>
@@ -66,32 +58,64 @@
 				</button>
 			{/if}
 		</h1>
-	{:else}
-		<label class="prop">
-			<span>Type</span>
+
+		<label class="type">
+			<span class="sr-only">Type</span>
 			<select
 				value={it.type ?? ''}
-				onchange={(e) => iv.save({ type: (e.currentTarget.value || null) as ItemType | null })}
+				style:background-color={it.type ? iv.c.bg : null}
+				style:color={it.type ? iv.c.ink : null}
+				onchange={async (e) => {
+					const el = e.currentTarget;
+					await iv.save({ type: (el.value || null) as ItemType | null });
+					el.value = iv.it?.type ?? ''; // cancelled or refused: back to what is saved
+				}}
 			>
-				<option value="">None</option>
+				<option value="">No type</option>
 				{#each typesState.list as t (t.key)}<option value={t.key}>{t.name}</option>{/each}
 			</select>
 		</label>
+	</div>
+	{#if iv.cd}
+		<span class="count" class:soon={iv.cd.days <= 3}>{iv.cd.long}</span>
 	{/if}
 {/if}
 
 <style>
+	.head {
+		display: flex;
+		flex-wrap: wrap; /* big text: the type drops under the title */
+		align-items: center;
+		gap: 10px;
+		padding-bottom: 10px;
+		border-bottom: 1px solid var(--rule);
+	}
 	.kick {
 		display: flex;
 		align-items: center;
-		gap: 10px;
-		font-size: max(var(--fs-min), 11px);
-		font-weight: 700;
-		letter-spacing: 0.06em;
+		justify-content: center;
+		min-width: 24px;
 		min-height: 24px;
 	}
+	.type {
+		display: flex;
+		max-width: 100%;
+	}
+	.type select {
+		max-width: 100%;
+		min-height: 28px;
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		padding: 0 6px;
+		background: var(--card);
+		color: var(--ink);
+		font: inherit;
+		font-size: 12px;
+		font-weight: 600;
+		cursor: pointer;
+	}
 	.count {
-		letter-spacing: 0;
+		align-self: flex-start;
 		font-size: 12px;
 		padding: 2px 8px;
 		border-radius: 999px;
@@ -105,7 +129,11 @@
 
 	/* ---- title: hover = dotted underline + pencil ---- */
 	.title {
-		font-size: 30px;
+		flex: 1 1 9ch;
+		min-width: 0;
+		overflow-wrap: anywhere;
+		margin: 0;
+		font-size: 24px;
 		font-weight: 700;
 		line-height: 1.2;
 	}
@@ -168,7 +196,17 @@
 		}
 		/* the status square's 48 dp reaches 13 px past its box: room, or the sheet cuts it (#731) */
 		.kick {
-			padding-left: 16px;
+			margin-left: 14px;
+		}
+		.title {
+			font-size: 20px;
+		}
+		.type select {
+			min-height: 48px;
+			font-size: 13px;
+		}
+		.pen {
+			display: none;
 		}
 	}
 </style>

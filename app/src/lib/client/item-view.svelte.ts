@@ -9,12 +9,14 @@ import { addDays, examCountdown, utcToLocal } from '$lib/time';
 import { nextStatus, type BlockDTO, type Status, type UndoRef } from '$lib/types';
 import { cycleRow } from '$lib/client/rowOps';
 import { undoLast } from '$lib/client/undo.svelte';
-import { get, patch, post, ApiError, apiRaw, onSignedOut } from '$lib/client/api';
+import { get, patch, post, ApiError, onSignedOut, sendLast } from '$lib/client/api';
 import { enqueueAction, isOffline } from '$lib/client/offline';
 import { calendarBus } from '$lib/client/bus.svelte';
 import { showError, showToast } from '$lib/client/toast.svelte';
 import { isPhone } from '$lib/client/phone';
 import { ItemSchedule } from './item-schedule.svelte';
+import { ItemTimes } from './item-times.svelte';
+import { shownBlock } from '$lib/item-sheet';
 import { grow, setCameFrom, takeCameFrom, type ItemViewProps, type View } from './item-view-parts';
 
 export { grow, type View };
@@ -30,6 +32,11 @@ export class ItemViewState {
 	failed = $state(false);
 	missing = $state(false); // #627: the row was deleted elsewhere
 	planDate = $state('');
+	/** the time the sheet speaks about: the tapped one, then the one last edited */
+	blockId = $state<string | null>(null);
+	readonly block = $derived.by(() => (this.v ? shownBlock(this.v.blocks, this.v.tz, this.v.today, this.blockId) : null)); // prettier-ignore
+	/** counts loads, so parts with data of their own (reminders) reload with the item */
+	loads = $state(0);
 	dayBlocks = $state<BlockDTO[]>([]);
 	// #158: editing one date of a repeating item detaches it into its own row; keep showing that row
 	detached = $state<string | null>(null);
@@ -45,6 +52,7 @@ export class ItemViewState {
 	phone = $state(false); // phone wording (#108); set after mount so SSR and hydration agree
 	postponedDetach = false;
 	readonly schedule: ItemSchedule;
+	readonly times: ItemTimes;
 
 	// sequence numbers: a slow older response never overwrites a newer one
 	#loadSeq = 0;
@@ -56,6 +64,9 @@ export class ItemViewState {
 		this.v = props.initial;
 		this.fromCompletion = !!props.initial?.item.repeatFromCompletion;
 		this.schedule = new ItemSchedule(this);
+		this.times = new ItemTimes(this);
+		this.blockId = props.block ?? null;
+		this.times.rowOpen = !!props.block;
 
 		// #278: Undo (Ctrl+Z or a toast) and other writes bump the bus: refetch what this sheet shows
 		let busSeen = calendarBus.version;
@@ -69,7 +80,8 @@ export class ItemViewState {
 		onMount(async () => {
 			this.phone = isPhone();
 			if (!this.v) await this.load();
-			this.planDate = this.v ? this.#startDay(this.v) : '';
+			const day = this.block && this.v ? utcToLocal(this.block.startAt, this.v.tz).date : '';
+			this.planDate = this.v ? (this.blockId ? day : this.#startDay(this.v)) : '';
 			await this.loadDay();
 		});
 		// a save still waiting on its 700 ms timer must not be dropped when the view closes or the page unloads
@@ -103,7 +115,8 @@ export class ItemViewState {
 	};
 	/** #278: the address follows the row on screen, so a reload or a copied link shows the same item */
 	showAt = (itemId: string) => {
-		if (!itemId) return; // #626: the sheet closed while a load was in flight; the prop is null now
+		// #626 #763: the view closed while a load or a save was in flight: the address is no longer its own
+		if (!itemId || this.#gone) return;
 		const url = `/item/${encodeURIComponent(itemId)}`;
 		try {
 			// the page route must move through the router: with a raw replaceState invalidateAll re-runs the old URL's load (#362)
@@ -123,6 +136,7 @@ export class ItemViewState {
 			this.fromCompletion = !!r.item.repeatFromCompletion;
 			this.failed = false;
 			this.missing = false;
+			this.loads++;
 		} catch (e) {
 			if (n !== this.#loadSeq) return;
 			const back = takeCameFrom(this.viewId);
@@ -169,7 +183,8 @@ export class ItemViewState {
 		await nav;
 		await Promise.all([this.load(), this.loadDay()]);
 		await nav; // #375: a fallback after Undo moves the address; the host refresh must see the new URL, not the deleted row's
-		this.props.onchanged?.();
+		// #667: the item page of a deleted item must not be reloaded into a 404
+		if (this.props.peek || !this.missing) this.props.onchanged?.();
 	};
 
 	/** planner opens on: next upcoming block of this item, else today (block time before it's due), else its date */
@@ -209,8 +224,13 @@ export class ItemViewState {
 			body = { ...p, scope };
 		}
 		try {
-			const r = await patch<{ item: { id: string }; undo?: UndoRef }>(`/api/items/${encodeURIComponent(this.#row.id)}`, body); // prettier-ignore
+			const r = await patch<{ item: View['item']; undo?: UndoRef }>(`/api/items/${encodeURIComponent(this.#row.id)}`, body); // prettier-ignore
 			this.follow(this.#row.id, r);
+			// shown from the answer: a change made offline before the reload arrives keeps it on screen
+			if (this.v) {
+				const notes = 'notes' in p ? (p.notes as string | null) : this.v.item.notes;
+				this.v = { ...this.v, item: { ...this.v.item, ...r.item, notes } };
+			}
 			const u = r.undo; // #293: touch has no Ctrl+Z
 			// toast before the refetch: a message raised meanwhile (e.g. a refused end date) must not be overwritten
 			showToast('Saved', {
@@ -228,7 +248,7 @@ export class ItemViewState {
 					path: `/api/items/${now.id}`,
 					payload: { ...body }, // #208: with the repeat scope the user picked
 				});
-				showToast('Saved · Waiting to sync');
+				showToast('Waiting to sync');
 				return;
 			}
 			showError(e);
@@ -284,7 +304,7 @@ export class ItemViewState {
 	editingNotes = $state(false);
 	notesDraft = $state('');
 	notesEl: HTMLTextAreaElement | undefined = $state();
-	saveState = $state<'idle' | 'saving' | 'saved'>('idle');
+	saveState = $state<'idle' | 'saving' | 'saved' | 'waiting'>('idle');
 	#saveTimer: ReturnType<typeof setTimeout> | null = null;
 	// #243: notes on a repeating item ask the same scope as every other field, once per edit
 	#notesScope: RepeatScope | null = null;
@@ -348,9 +368,9 @@ export class ItemViewState {
 				enqueueAction({ key: path, method: 'PATCH', path, payload: body });
 				this.#loadSeq++; // as in save()
 				if (this.v) this.v = { ...this.v, item: { ...this.v.item, notes: val } };
-				this.saveState = 'saved';
+				this.saveState = 'waiting';
 				stored();
-				showToast('Saved · Waiting to sync');
+				showToast('Waiting to sync');
 				return true;
 			}
 			this.saveState = 'idle';
@@ -375,19 +395,22 @@ export class ItemViewState {
 		}
 		return ok;
 	};
+	/** the page is going away with a field still being typed */
+	last = (p: Record<string, unknown>) => {
+		const it = this.it;
+		// shortcut: a repeating item's typed value is not sent, nobody has said which dates it is for
+		if (it && !(it.rrule && !it.repeatFromCompletion)) sendLast(`/api/items/${it.id}`, p);
+	};
 	onUnload = () => {
 		const it = this.it;
-		if (!this.#saveTimer || !it) return;
-		// keepalive: the request outlives the page
-		void apiRaw(`/api/items/${it.id}`, {
-			method: 'PATCH',
-			keepalive: true,
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({
+		if (!it) return;
+		const title = this.titleDraft.replace(/\s+/g, ' ').trim();
+		if (this.editingTitle && title && title !== it.title) this.last({ title });
+		if (this.#saveTimer)
+			sendLast(`/api/items/${it.id}`, {
 				notes: this.notesDraft.trim() === '' ? null : this.notesDraft,
 				...(this.#notesScope ? { scope: this.#notesScope } : {}),
-			}),
-		}).catch(() => {});
+			});
 	};
 	endNotes = async () => {
 		// failed save: stay in the editor so the draft isn't lost
