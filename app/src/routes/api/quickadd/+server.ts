@@ -1,7 +1,8 @@
 import { json } from '@sveltejs/kit';
 import { z } from 'zod';
-import { api, body, me } from '$lib/server/http';
-import { quickAdd } from '$lib/server/quickadd-server';
+import { api, body, check, me } from '$lib/server/http';
+import { withIdempotency } from '$lib/server/idempotency';
+import { add, addSchema, quickAdd } from '$lib/server/quickadd-server';
 import { isDate } from '$lib/time';
 
 // slot = range dragged on a timeline (planner / week), or a month day (`day`: no time, start/end ignored).
@@ -19,8 +20,17 @@ const slotSchema = z
 
 export const POST = api(async (e) => {
 	const u = me(e);
-	const { text, slot, day } = await body(
-		e,
+	const raw = await body(e, z.unknown());
+	if (raw && typeof raw === 'object' && 'add' in raw) {
+		const fields = check(raw, z.object({ add: addSchema }).strict()).add;
+		// shortcut: the reply store is in memory, so a resend after a server restart makes a second item;
+		// a keys table (a migration) closes that
+		return withIdempotency(u.id, 'POST', '/api/quickadd#add', fields.key, async () =>
+			json(add(u, fields), { status: 201 }),
+		);
+	}
+	const { text, slot, day } = check(
+		raw,
 		z
 			.object({
 				text: z.string().max(500),

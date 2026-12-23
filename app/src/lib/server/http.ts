@@ -49,6 +49,11 @@ export async function body<T extends z.ZodType>(event: RequestEvent, schema: T):
 	} catch {
 		bad('Body must be JSON');
 	}
+	return check(raw, schema);
+}
+
+/** `raw` as `schema` reads it, else 400 naming the first field that is wrong */
+export function check<T extends z.ZodType>(raw: unknown, schema: T): z.infer<T> {
 	const p = schema.safeParse(raw);
 	if (!p.success) {
 		const i = p.error.issues[0];

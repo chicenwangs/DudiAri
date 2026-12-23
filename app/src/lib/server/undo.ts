@@ -450,8 +450,11 @@ export function undo(userId: string, id?: string): { id: string; label: string }
 					throw e;
 				}
 				const created = !r.before && !!r.after;
+				// a reminder made together with what it reminds about goes with it, fired or not
+				const ownReminder =
+					created && r.t === 'reminders' && rows.some((x) => !x.before && x.id === r.after?.source_id);
 				if (
-					comparable(r.t, cur ?? null, r.cols) !== comparable(r.t, r.after, r.cols) ||
+					(!ownReminder && comparable(r.t, cur ?? null, r.cols) !== comparable(r.t, r.after, r.cols)) ||
 					(created && inUse(r, rows))
 				) {
 					// retire refused entry so earlier undo entries remain reachable

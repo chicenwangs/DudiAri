@@ -1,0 +1,216 @@
+// 4.2 Add (docs/v4.2/ADD-SHEET.md): typed text + picks + where you started -> what is saved.
+// PURE. The screens only draw what this returns; POST /api/quickadd { add } saves `add` as it is.
+import { clock, diffDays, localToUtc, prettyDate, prettyInstant } from './time';
+import { parseQuickAdd, type QAContext, type QASpan, type QATarget } from './quickadd';
+import { OFFSET_LABEL, itemRef, offsetMs, parseOffset, type Offset } from './remind';
+import { describeRRule } from './rrule';
+import type { ItemType } from './types';
+
+export type AddReminder = { offset: string } | { at: string };
+
+/** what was chosen by hand. A key that is present wins over typed words; delete it to clear it. */
+export interface AddPicks {
+	date?: string;
+	/** minutes from the start day's 00:00 */
+	time?: { start: number; end?: number } | 'allDay';
+	on?: QATarget;
+	type?: ItemType | null;
+	rrule?: string | null;
+	reminders?: AddReminder[];
+	notes?: string;
+	page?: { id: string; title: string } | null;
+}
+
+/** where Add was opened from; none = plain Add */
+export type AddStart =
+	| { kind: 'month'; date: string }
+	| { kind: 'range'; date: string; start: number; end: number }
+	| { kind: 'day'; date: string; planner?: boolean };
+
+export type AddPrefs = Pick<
+	QAContext,
+	'today' | 'nowMinutes' | 'types' | 'qaTarget' | 'blockMin' | 'region'
+> & {
+	tz: string;
+	defaultReminder: string | null;
+};
+
+/** the `add` body of POST /api/quickadd, without its key */
+export interface AddFields {
+	title: string;
+	date: string;
+	start?: number;
+	end?: number;
+	on: QATarget;
+	type: ItemType | null;
+	rrule?: string;
+	reminders: AddReminder[];
+	notes?: string;
+	pageId?: string;
+}
+
+export const TITLE_MAX = 200;
+export const TEXT_MAX = 500;
+const NOTES_MAX = 20_000;
+const DAY = 1440;
+const ON_LABEL: Record<QATarget, string> = { planner: 'Planner', calendar: 'Calendar', both: 'Both' };
+/** parser problems that only mean "something is still missing": `missing` says those */
+const MISSING = /^(`\/both` also adds|Planner entries need a time|Add a title first|Type something)/;
+
+const snap = (min: number) => Math.round(min / 15) * 15;
+const blank = (text: string, spans: QASpan[]) =>
+	spans.reduce((t, s) => t.slice(0, s.from) + ' '.repeat(s.to - s.from) + t.slice(s.to), text);
+
+/** picked times: 15 min steps, end before start = next day, at least 15 min */
+function pickedRange(p: { start: number; end?: number }, len: number) {
+	const start = Math.min(snap(p.start), DAY - 15);
+	let end = p.end === undefined ? start + len : snap(p.end);
+	if (p.end !== undefined && p.end < p.start && end <= start) end += DAY;
+	return { start, end: Math.max(end, start + 15) };
+}
+
+function buttonFor(date: string, today: string): string {
+	const away = diffDays(today, date);
+	if (away === 0) return 'Add to today';
+	const [weekday, day, month, year] = prettyDate(date).split(' ');
+	if (away > 0 && away < 7) return `Add to ${weekday}`;
+	return `Add to ${day} ${month}${date.slice(0, 4) === today.slice(0, 4) ? '' : ` ${year}`}`;
+}
+
+export function addDraft(
+	text: string,
+	picks: AddPicks = {},
+	from: AddStart | undefined,
+	prefs: AddPrefs,
+	keep: number[] = [],
+) {
+	const typed = parseQuickAdd(text, { ...prefs, keep });
+	const pickedTime = typeof picks.time === 'object' ? picks.time : undefined;
+	const allDay = picks.time === 'allDay' || (!picks.time && !!typed.allDay);
+
+	const startOn: QATarget =
+		from?.kind === 'month'
+			? 'calendar'
+			: from?.kind === 'range' || (from?.kind === 'day' && from.planner)
+				? 'planner'
+				: (prefs.qaTarget ?? 'planner');
+	const typedOn = typed.targetSet ? typed.target : undefined;
+	// a repeat with no time anywhere goes to the calendar, as typing it always has
+	const noTime = !pickedTime && from?.kind !== 'range' && typed.startMinutes === null;
+	const on = picks.on ?? (allDay ? 'calendar' : (typedOn ?? (typed.rrule && noTime ? 'calendar' : startOn)));
+
+	// read the day and time again as `on` reads them, without the words a pick replaces
+	const replaced = typed.used.filter(
+		(u) => u.field === 'on' || (picks.time && u.field === 'time') || (picks.date && u.field === 'day'),
+	);
+	const baseDate = picks.date ?? from?.date ?? prefs.today;
+	const slot = pickedTime
+		? { date: baseDate, start: pickedTime.start, end: pickedTime.start + 15 }
+		: !picks.time && from?.kind === 'range'
+			? { date: baseDate, start: from.start, end: from.end }
+			: undefined;
+	// in front, so a half-typed last word ("every") is not read together with it
+	const lead = on === 'calendar' ? '/calendar ' : '/both ';
+	const read = parseQuickAdd(lead + blank(text, replaced), {
+		...prefs,
+		keep: keep.map((k) => k + lead.length),
+		day: baseDate,
+		slot,
+	});
+
+	const date = picks.date ?? (read.dateSet ? read.date : baseDate);
+	let start: number | undefined;
+	let end: number | undefined;
+	if (pickedTime) {
+		const r = on === 'calendar' ? pickedTime : pickedRange(pickedTime, prefs.blockMin ?? 60);
+		start = r.start;
+		if (on !== 'calendar') end = r.end;
+	} else if (!allDay && read.startMinutes !== null) {
+		start = read.startMinutes;
+		if (on !== 'calendar' && read.endMinutes !== null) end = read.endMinutes;
+	}
+	const rrule = picks.rrule !== undefined ? picks.rrule : (read.rrule ?? null);
+	const type = picks.type !== undefined ? picks.type : typed.type;
+	const chosen: AddReminder[] =
+		picks.reminders ??
+		(typed.reminders.length ? typed.reminders : prefs.defaultReminder ? [prefs.defaultReminder] : []).map(
+			(offset) => ({ offset }),
+		);
+	const reminders = [...new Map(chosen.map((r) => [JSON.stringify(r), r])).values()];
+	const title = typed.fullTitle;
+	const notes = picks.notes?.trim() ? picks.notes : '';
+
+	const errors: string[] = [];
+	if (title.length > TITLE_MAX)
+		errors.push(`Title can be at most ${TITLE_MAX} characters (${title.length} now).`);
+	if (text.length > TEXT_MAX) errors.push(`Text can be at most ${TEXT_MAX} characters (${text.length} now).`);
+	if (notes.length > NOTES_MAX) errors.push(`Notes can be at most ${NOTES_MAX} characters.`);
+	if (start !== undefined && end !== undefined && end - start > 7 * DAY)
+		errors.push('A block can be at most 7 days.');
+	// the 24 h limit belongs to typing; a picked block may run for days
+	for (const p of read.problems)
+		if (!MISSING.test(p) && !(pickedTime && p.startsWith('A planner block')))
+			errors.push(p.replace(/`/g, ''));
+
+	const missing: ('title' | 'start')[] = [];
+	if (!title) missing.push('title');
+	if (on !== 'calendar' && start === undefined) missing.push('start');
+
+	const h12 = prefs.region === 'us';
+	const warnings = read.warnings.filter((w) => / is a .+, not a /.test(w));
+	const past = date === prefs.today && start !== undefined && start <= prefs.nowMinutes;
+	if (date < prefs.today) warnings.push('Date is in the past.');
+	else if (past) warnings.push('Time already passed today.');
+	// relative ones count from the start (all day = 09:00); a repeat still has later dates to remind for
+	const ref = start === undefined ? itemRef(date, null, prefs.tz) : localToUtc(date, start, prefs.tz);
+	const now = Date.parse(localToUtc(prefs.today, prefs.nowMinutes, prefs.tz));
+	const remind = reminders.map((r) => {
+		const off = 'offset' in r ? parseOffset(r.offset) : null;
+		const label = 'at' in r ? prettyInstant(r.at, prefs.tz, h12) : OFFSET_LABEL[r.offset as Offset];
+		const due =
+			'at' in r ? Date.parse(r.at) : off && !rrule ? Date.parse(ref) - offsetMs(off.value, off.unit) : null;
+		if (due !== null && due <= now && !missing.includes('start'))
+			warnings.push(`${label}: that time has already passed.`);
+		return label;
+	});
+
+	const add: AddFields = {
+		title,
+		date,
+		...(start === undefined ? {} : { start }),
+		...(end === undefined ? {} : { end }),
+		on,
+		type,
+		...(rrule ? { rrule } : {}),
+		reminders,
+		...(notes ? { notes } : {}),
+		...(picks.page ? { pageId: picks.page.id } : {}),
+	};
+	const time =
+		start === undefined
+			? on === 'calendar'
+				? 'All day'
+				: 'Pick a time'
+			: end === undefined
+				? clock(start, h12)
+				: `${clock(start, h12)} – ${clock(end, h12)}`;
+	return {
+		add,
+		missing,
+		errors,
+		warnings,
+		/** the typed words understood, to mark in the title box */
+		used: typed.used,
+		button: buttonFor(date, prefs.today),
+		shows: {
+			day: prettyDate(date),
+			time,
+			on: ON_LABEL[on],
+			type: type === null ? 'No type' : ((prefs.types?.find((t) => t.key === type)?.name ?? type) as string),
+			remind: remind.join(', ') || 'None',
+			repeat: describeRRule(rrule),
+			notes: notes.split('\n')[0] ?? '',
+			page: picks.page?.title ?? '',
+		},
+	};
+}
