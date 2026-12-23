@@ -186,6 +186,18 @@
 		border: 1.5px solid currentColor;
 		border-radius: 8px;
 	}
+	/* a long title ends in "…" after three lines, so Undo and × stay in the toast */
+	.toast > span,
+	.open {
+		min-width: 0;
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 3;
+		line-clamp: 3;
+		-webkit-box-pack: center;
+		overflow: hidden;
+		overflow-wrap: anywhere;
+	}
 	.open {
 		flex: 1;
 		padding: 0;
@@ -273,8 +285,6 @@
 		.open {
 			flex: 1;
 			min-height: 48px;
-			display: flex;
-			align-items: center;
 		}
 		.undo,
 		.x {

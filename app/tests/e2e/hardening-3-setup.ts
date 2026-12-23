@@ -25,7 +25,7 @@ export async function api<T = Record<string, never>>(p: Page, method: string, ur
 }
 
 /** a second account with the invite code flow (the same as the other v4 specs) */
-export async function partner(browser: Browser, admin: Page) {
+export async function partner(browser: Browser, admin: Page, displayName = 'Hard Partner') {
 	await admin.goto('/settings/users');
 	await admin.locator('input[name="open"][value="0"]').check();
 	await admin.getByRole('button', { name: 'Save' }).click();
@@ -48,7 +48,7 @@ export async function partner(browser: Browser, admin: Page) {
 	await p.goto('/signup');
 	await p.fill('#code', code);
 	await p.fill('#nu', username);
-	await p.fill('#dn', 'Hard Partner');
+	await p.fill('#dn', displayName);
 	await p.fill('#np', 'hard partner phrase');
 	await p.fill('#cp', 'hard partner phrase');
 	await p.getByRole('button', { name: 'Create account' }).click();

@@ -104,4 +104,23 @@
 		color: var(--quiet);
 		font-size: 20px;
 	}
+	/* big text: the value drops under its label, the chevron stays at the right edge */
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		a {
+			position: relative;
+			flex-wrap: wrap;
+			padding-right: 34px;
+		}
+		.l {
+			flex: 1 0 auto;
+		}
+		.v {
+			max-width: 100%;
+			margin-left: auto;
+		}
+		.chev {
+			position: absolute;
+			right: 14px;
+		}
+	}
 </style>

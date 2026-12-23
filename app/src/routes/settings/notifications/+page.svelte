@@ -325,4 +325,15 @@
 			min-width: 48px;
 		}
 	}
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		dl.state {
+			grid-template-columns: fit-content(45%) minmax(0, 1fr);
+		}
+	}
+	/* the narrowest phones: the answer goes under its question */
+	@media (max-width: 359px) {
+		dl.state {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
 </style>
