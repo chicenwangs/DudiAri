@@ -283,6 +283,28 @@ h3 {
 	outline-offset: -1.5px;
 	cursor: default !important;
 }
+/* phone rows (.lt-row) carry their text right on the stripes: tint away from the text colour, so a stripe never
+   costs contrast in any type colour or theme (#836). The top layer only shows on a near-white or near-black fill
+   (Duck Pond's Event), where that tint cannot be seen. An older WebView keeps the stripes above. */
+@supports (color: oklch(from red l c h)) {
+	.lt-theirs.lt-row {
+		background-image:
+			repeating-linear-gradient(
+				135deg,
+				transparent 0 6px,
+				oklch(
+						from var(--bg) clamp(0, (0.5 - l) * 100, 1) 0 0 /
+							calc(max(clamp(0, (l - 0.97) * 100, 1), clamp(0, (0.3 - l) * 100, 1)) * 0.12)
+					)
+					6px 9px
+			),
+			repeating-linear-gradient(
+				135deg,
+				transparent 0 6px,
+				oklch(from var(--fg) clamp(0, (0.6 - l) * 100, 1) 0 0 / 45%) 6px 9px
+			) !important;
+	}
+}
 .lt-busy {
 	font-style: italic;
 }

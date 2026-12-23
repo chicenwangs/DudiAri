@@ -4,7 +4,9 @@
 	import { showMore } from '$lib/client/showMore';
 	import GestureHint from '$lib/components/GestureHint.svelte';
 	import { shown, shownOnMonth } from '$lib/client/itemtypes.svelte';
-	import { entryColors } from '$lib/client/partner';
+	import { entryColors, theirClasses } from '$lib/client/partner';
+	import OverlapToggle from '$lib/components/OverlapToggle.svelte';
+	import PartnerBadge from '$lib/components/PartnerBadge.svelte';
 	import { addDays, clipBoundsMs, clipToDay, dayBoundsMs, hhmm, prettyDate, weekStartOf } from '$lib/time';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -99,6 +101,7 @@
 		week="/week?w={weekStartOf(sel, data.user?.region === 'us' ? 7 : 1)}"
 		month="/month?m={data.ym}"
 	/>
+	<OverlapToggle />
 	<GestureHint
 		id="month"
 		text="Swipe the month sideways for the one before or after. Tap a day to see its plans below."
@@ -146,6 +149,7 @@
 			{@const c = entryColors(t)}
 			{#snippet body()}
 				<span class="tm">{timeOf(t) || 'All day'}</span><span class="tt">{labelOf(t)}</span>
+				{#if t.theirs && t.owner}<PartnerBadge owner={t.owner} />{/if}
 			{/snippet}
 			<div
 				class="rw"
@@ -153,12 +157,14 @@
 					? { done: () => toggleDone(t, refresh), remove: () => deleteRow(t, refresh) }
 					: {}}
 			>
-				{#if id}
+				{#if id && !t.theirs}
 					<button class="row" type="button" style:--bg={c.bg} style:--fg={c.ink} onclick={() => openItem(id)}
 						>{@render body()}</button
 					>
 				{:else}
-					<div class="row" style:--bg={c.bg} style:--fg={c.ink}>{@render body()}</div>
+					<div class={['row', 'lt-row', ...theirClasses(t)]} style:--bg={c.bg} style:--fg={c.ink}>
+						{@render body()}
+					</div>
 				{/if}
 				{#if mine(t)}<button
 						class="more"
@@ -252,6 +258,7 @@
 		flex: none;
 	}
 	.tt {
+		flex: 1;
 		font-weight: 600;
 		min-width: 0;
 		overflow-wrap: anywhere;

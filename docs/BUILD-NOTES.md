@@ -6,6 +6,7 @@ Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items
 ## v4.2 (in progress)
 
 - **Small screens and big text (#692, #699, #700, #708, #720, #731, #771, #779, #780, #781, #788, #820, #821, #823, #824, #837, #842, #848, #849, #850, #856, #858, #859):** `tests/e2e/phone/all-screens-42.spec.ts` opens every screen at 320 px with 200 % text and with 200-letter words, in both phone layouts: nothing sticks out, every control is on screen and 48 dp, no ordinary word breaks in the middle. A new screen goes in that list. On phone `body` breaks long words anywhere; buttons, hints, headings and labels only when a word is longer than the line. Five-column tables become lists on phone.
+- **Your partner's items on the phone (#774, #836, #841):** Today, the Now card, Week and Month use the same rule as desktop: `theirClasses()` (`.lt-theirs`) and `PartnerBadge.svelte` (`.lt-who`, read out as "Ana's"). `.lt-row` on phone tints the stripes away from the text colour, so text keeps 4.5:1 in every type colour. A partner's or Busy row opens nothing and has no actions. The partner switch is on phone Week and Month too, only when someone shares with you.
 
 ## Dialogs, sheets and menus behave the same (4.2, #668 #680 #696 #715 #721 #746 #768 #770 #791 #819 #822 #825 #826 #827 #829 #830, no migration)
 
