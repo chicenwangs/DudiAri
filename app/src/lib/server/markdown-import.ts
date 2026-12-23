@@ -49,8 +49,9 @@ const para = (text: string): Node => ({ type: 'paragraph', content: [textNode(te
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 /** drop raw HTML markup, keep its text (no {@html} anywhere near the importer) */
 function stripHtml(s: string): string {
-	return s
-		.replace(/<[^<>]*>/g, ' ') // no "<" inside: many of them would take minutes
+	// no tag starts after the last ">": looking for one from every "<" there would take minutes
+	const end = s.lastIndexOf('>') + 1;
+	return (s.slice(0, end).replace(/<(?=[a-z/!?])[^>]*>/gi, ' ') + s.slice(end))
 		.replace(/&(#\d+|#x[\da-f]+|[a-z]+);/gi, (m, e: string) => {
 			if (e[0] === '#') {
 				const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
@@ -240,12 +241,15 @@ function detailsParts(html: string): {
 	tail: string;
 	closed: boolean;
 } | null {
-	const m = html.match(/<details\b([^>]*)>/i);
+	const m = html.match(/<details\b([^<>]*)>/i);
 	if (!m) return null;
 	const after = html.slice((m.index ?? 0) + m[0].length);
-	const s = after.match(/<summary\b[^>]*>([\s\S]*?)<\/summary>/i);
-	const summaryRaw = s ? (s[1] ?? '') : '';
-	const rest = s ? after.slice((s.index ?? 0) + s[0].length) : after;
+	// the summary's end is looked for once, not again from every <summary>
+	const s = after.match(/<summary\b[^<>]*>/i);
+	const from = s ? after.slice((s.index ?? 0) + s[0].length) : '';
+	const end = from.match(/<\/summary>/i);
+	const summaryRaw = end ? from.slice(0, end.index ?? 0) : '';
+	const rest = end ? from.slice((end.index ?? 0) + end[0].length) : after;
 	const close = rest.match(/<\/details\s*>/i);
 	// one line of inline text: "1. Install" or "# 1 rule" is a title, not a list or a heading
 	const summary = inline(new Lexer().inlineTokens(summaryRaw.trim()));
@@ -257,6 +261,9 @@ function detailsParts(html: string): {
 		closed: !!close,
 	};
 }
+
+/** characters one import may still read twice */
+let reread = 0;
 
 /** `toggles` = how many toggles this is in; deeper than 20 the text stays, without a toggle of its own */
 function blocks(tokens: Token[], toggles = 0): Node[] {
@@ -303,8 +310,14 @@ function blocks(tokens: Token[], toggles = 0): Node[] {
 				out.push(tableNode(t as Tokens.Table));
 				break;
 			case 'html': {
-				const parts = toggles < 20 ? detailsParts((t as Tokens.HTML).text) : null;
-				if (parts) {
+				let html = (t as Tokens.HTML).text;
+				for (;;) {
+					const parts = toggles < 20 ? detailsParts(html) : null;
+					if (!parts) {
+						const text = stripHtml(html);
+						if (text) out.push(para(text));
+						break;
+					}
 					const body: Token[] = [...(lexer(parts.inner) as Token[])];
 					let tail = parts.tail;
 					if (!parts.closed) {
@@ -315,6 +328,8 @@ function blocks(tokens: Token[], toggles = 0): Node[] {
 							const text = tk.type === 'html' ? (tk as Tokens.HTML).text : '';
 							const close = text.match(/<\/details\s*>/i);
 							if (close) {
+								const head = text.slice(0, close.index ?? 0);
+								if (head.trim()) body.push({ type: 'html', raw: head, text: head } as Token);
 								tail = text.slice((close.index ?? 0) + close[0].length);
 								break;
 							}
@@ -331,12 +346,16 @@ function blocks(tokens: Token[], toggles = 0): Node[] {
 						],
 					});
 					// content after </details> in the same HTML token (marked keeps the block together until a blank line)
-					// a blank line after each close: the next ones become tokens of their own, not one deeper read each
-					if (tail.trim())
-						out.push(...blocks(lexer(tail.replace(/<\/details\s*>/gi, '$&\n\n')) as Token[], toggles));
-				} else {
-					const text = stripHtml((t as Tokens.HTML).text);
-					if (text) out.push(para(text));
+					if (!tail.trim()) break;
+					html = tail;
+					if (/^\s*<details\b/i.test(tail)) continue; // the next toggle: nothing to read as Markdown first
+					// other text is read again as Markdown, toggles in it too: a file made for it would never end
+					reread -= tail.length;
+					if (reread > 0) {
+						out.push(...blocks(lexer(tail) as Token[], toggles));
+						break;
+					}
+					toggles = 20;
 				}
 				break;
 			}
@@ -387,6 +406,7 @@ export function rootTitle(fileName: string): string {
 }
 
 export function parseMarkdown(fileName: string, source: string): Parsed {
+	reread = 5_000_000;
 	const { root, sections } = split(source.replace(/^\uFEFF/, '')); // Notepad/Word exports may start with a BOM
 	const title = rootTitle(fileName);
 	const list: [ImportPage, ...ImportPage[]] = [
