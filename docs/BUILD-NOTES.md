@@ -7,6 +7,7 @@ Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items
 
 - Verified on the joined code: 1599 unit (1 skipped) · desktop e2e 849 · phone e2e 413 + 399 landscape (14 skipped). CI reruns all of it.
 
+- **Database overwrites (#620, seen again):** a board move goes through the table's save queue and sends the revision it saw; a card changed elsewhere stays put with "Changed elsewhere" + Reload. A record's title is written by the table and by its page: a rename sends `titleWas` (optional, both PATCH routes) and is refused only when the title itself changed since. A rename that passes over other changes keeps the old revision in the client, so the next text or cell save still conflicts. A tab still running 4.1.0 sends no `titleWas` until it is reloaded.
 - **Hardening (#701, #704, #844).**
 - **Hardening (#202, #748, #750, #772, #835).**
 - **Hardening: last pass before the release.** Imported Markdown turns at most 20 toggles inside each other into toggles; deeper text stays as text.
