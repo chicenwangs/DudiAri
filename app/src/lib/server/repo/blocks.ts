@@ -265,6 +265,9 @@ export function create(
 				updatedBy: meId,
 			})
 			.run();
+		// one more time to do: a done item is open again
+		if (input.itemId && itemsRepo.mustOwn(meId, itemId).status === 'done')
+			itemsRepo.statusFromBlocks(meId, itemId);
 	})();
 	return mustOwn(meId, id);
 }
@@ -450,6 +453,8 @@ function patchRow(meId: string, cur: BlockRow, p: Omit<BlockPatch, 'scope' | 'ed
 		const itemId = p.itemId ?? cur.itemId;
 		if (itemId) itemsRepo.statusFromBlocks(meId, itemId);
 	}
+	if ((p.itemId !== undefined && p.itemId !== cur.itemId) || (p.rrule !== undefined && p.rrule !== cur.rrule))
+		for (const itemId of new Set([cur.itemId, p.itemId])) if (itemId) itemsRepo.settleStatus(meId, itemId);
 	return mustOwn(meId, id);
 }
 
@@ -492,6 +497,7 @@ export function softDelete(
 			.where(eq(blocks.id, id))
 			.run();
 		if (cur.itemId && !keepItem) itemsRepo.dropIfEmpty(cur.itemId, batch, now);
+		if (cur.itemId) itemsRepo.settleStatus(meId, cur.itemId);
 	})();
 	return { batch };
 }

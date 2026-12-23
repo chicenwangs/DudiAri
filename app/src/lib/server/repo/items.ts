@@ -361,16 +361,21 @@ function tickBlocks(meId: string, itemId: string): void {
 		.run();
 }
 
-/** an item with one block shows one tick: that block takes any status, unless it repeats */
-function tickOnlyBlock(meId: string, itemId: string, status: Status): void {
-	const [only, more] = db()
+/** an item with one block shows one tick: that block takes any status, unless it repeats.
+ *  With more, only an untick reaches them: a thing that is not done has open blocks again. */
+function untickBlocks(meId: string, itemId: string, from: string, status: Status): void {
+	const rows = db()
 		.select({ id: blocks.id, rrule: blocks.rrule })
 		.from(blocks)
 		.where(and(eq(blocks.itemId, itemId), isNull(blocks.deletedAt)))
-		.limit(2)
 		.all();
-	if (!only || more || only.rrule) return;
-	db().update(blocks).set({ status, updatedBy: meId }).where(eq(blocks.id, only.id)).run();
+	const ids = rows.filter((b) => !b.rrule).map((b) => b.id);
+	if (!ids.length || (rows.length > 1 && from !== 'done')) return;
+	db()
+		.update(blocks)
+		.set({ status: rows.length > 1 ? 'todo' : status, updatedBy: meId })
+		.where(inArray(blocks.id, ids))
+		.run();
 }
 
 /** after a block's tick: done when all are (never while one repeats), doing when one is started, else to do.
@@ -399,6 +404,26 @@ export function statusFromBlocks(meId: string, itemId: string): void {
 		.set({ status, ...statusStamps(cur, status, nowUtcIso()), updatedBy: meId })
 		.where(eq(items.id, itemId))
 		.run();
+}
+
+/** after a block came, left or changed item: only a done item with an open block, or an open item whose
+ *  blocks are all done, is put right. Any other status is the user's own. */
+export function settleStatus(meId: string, itemId: string): void {
+	const cur = db()
+		.select({ status: items.status })
+		.from(items)
+		.where(and(eq(items.id, itemId), live))
+		.get();
+	const rows = db()
+		.select({ status: blocks.status, rrule: blocks.rrule })
+		.from(blocks)
+		.where(and(eq(blocks.itemId, itemId), isNull(blocks.deletedAt)))
+		.all();
+	const wrong =
+		cur?.status === 'done'
+			? rows.some((b) => !b.rrule && b.status !== 'done')
+			: rows.length > 0 && rows.every((b) => !b.rrule && b.status === 'done');
+	if (wrong) statusFromBlocks(meId, itemId);
 }
 
 /** the last block of an item without a date is gone: the item goes with it, in the same Trash batch.
@@ -880,7 +905,7 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 	if (fields.type !== undefined && fields.type !== cur.type) followType(id, cur.type, fields.type);
 	if (fields.status && !rrule) {
 		if (fields.status === 'done') tickBlocks(meId, id);
-		else if (fields.status !== cur.status) tickOnlyBlock(meId, id, fields.status);
+		else if (fields.status !== cur.status) untickBlocks(meId, id, cur.status, fields.status);
 	}
 	return mustOwn(meId, id);
 }
@@ -977,6 +1002,7 @@ export function restore(meId: string, batch: string): number {
 	handle().sqlite.transaction(() => {
 		// found while the blocks still carry the batch
 		const stranded = strandedItems(cals, batch);
+		const withBlocks = itemsOfBlocks(cals, batch);
 		// card 11: a re-import may own this UID with a live twin; the restored row becomes an ordinary item
 		const freeUid = (which: string, args: string[]) =>
 			handle()
@@ -1007,6 +1033,7 @@ export function restore(meId: string, batch: string): number {
 				.where(inArray(items.id, stranded))
 				.run().changes;
 		}
+		for (const id of withBlocks) settleStatus(meId, id);
 		// a step restored without its (still deleted) parent would be invisible: make it a normal item
 		handle()
 			.sqlite.prepare(
@@ -1036,12 +1063,34 @@ function strandedItems(cals: string[], batch: string): string[] {
 	).map((r) => r.id);
 }
 
-/** the rows restore() brings back, for the undo list */
-export function restoreTargets(meId: string, batch: string): { t: 'items' | 'blocks'; id: string }[] {
+/** the items this batch's blocks belong to */
+const itemsOfBlocks = (cals: string[], batch: string): string[] =>
+	db()
+		.selectDistinct({ id: blocks.itemId })
+		.from(blocks)
+		.where(and(eq(blocks.deletedBatch, batch), inArray(blocks.calendarId, cals), isNotNull(blocks.itemId)))
+		.all()
+		.map((r) => r.id as string);
+
+/** the rows restore() brings back or changes, for the undo list */
+export function restoreTargets(
+	meId: string,
+	batch: string,
+): { t: 'items' | 'blocks'; id: string; opt?: boolean }[] {
 	const cals = myCalendarIds(meId);
 	const q = cals.map(() => '?').join(',');
 	return [
 		...(cals.length ? strandedItems(cals, batch) : []).map((id) => ({ t: 'items' as const, id })),
+		// a live item may be reopened by its block (settleStatus)
+		...(cals.length ? itemsOfBlocks(cals, batch) : [])
+			.filter((id) =>
+				db()
+					.select({ id: items.id })
+					.from(items)
+					.where(and(eq(items.id, id), live))
+					.get(),
+			)
+			.map((id) => ({ t: 'items' as const, id, opt: true })),
 		...(['items', 'blocks'] as const).flatMap(
 			(t) =>
 			(handle().sqlite.prepare(`SELECT id FROM ${t} WHERE deleted_batch = ? AND calendar_id IN (${q})`).all(batch, ...cals) as { id: string }[]).map((r) => ({ t, id: r.id })), // prettier-ignore
