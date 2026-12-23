@@ -98,8 +98,8 @@
 		gap: 8px;
 	}
 	.sw {
-		width: 48px;
-		height: 48px;
+		width: var(--opt-h, 48px);
+		height: var(--opt-h, 48px);
 		border-radius: 10px;
 		border: 1.5px solid var(--border);
 		cursor: pointer;

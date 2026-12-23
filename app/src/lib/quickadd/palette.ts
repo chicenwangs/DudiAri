@@ -1,7 +1,6 @@
-// Quick add: the "/" menu, ghost hint and destination switch (pure, used by the palette).
+// Quick add: the "/" menu and ghost hint (pure, used by the palette).
 import { LEGACY_SLUGS, defaultTypes } from '../itemtypes';
-import type { QAContext, QAOption, QAParse, QATarget } from './types';
-import { TARGET_WORDS, own } from './words';
+import type { QAContext, QAOption, QAParse } from './types';
 
 /** the "/" menu: the user's types (default marked), then destinations (default marked) */
 export function slashOptions(ctx: Pick<QAContext, 'types' | 'qaTarget'> = {}): QAOption[] {
@@ -66,20 +65,4 @@ export function ghostHint(
 	if (!p.targetSet) missing.push(slotted === 'day' ? '/both' : '/calendar or /both');
 	if (!missing.length) return '';
 	return (text.endsWith(' ') ? ' ' : '  ') + missing.join('  ');
-}
-
-const TARGET_TOKEN: Record<QATarget, string> = { planner: '', calendar: '/calendar', both: '/both' };
-/** Replace any destination option in the text with `target` (planner = no token, it is the default). */
-export function withTarget(text: string, target: QATarget): string {
-	const kept = text
-		.split(/(\s+)/)
-		.filter((t) => {
-			const k = t.toLowerCase().replace(/[,.;:!?]+$/, '');
-			return !(k.startsWith('/') && own(TARGET_WORDS, k.slice(1)));
-		})
-		.join('')
-		.replace(/\s{2,}/g, ' ')
-		.trimEnd();
-	const tok = TARGET_TOKEN[target];
-	return tok ? `${kept}${kept ? ' ' : ''}${tok} ` : kept ? `${kept} ` : '';
 }

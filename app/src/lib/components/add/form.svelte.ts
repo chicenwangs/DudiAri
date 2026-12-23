@@ -1,19 +1,25 @@
 // The Add form's state: what is typed and picked, saving it, and its draft. Every value comes from addDraft.
+// The phone sheet and the computer's palette and popup each give it a box: where its text, start and draft live.
+import { onMount, untrack } from 'svelte';
 import { page } from '$app/state';
-import { addDraft, choose, shiftKeep, type AddPicks, type AddPrefs, type AddStart } from '$lib/add-draft';
+import {
+	addDraft,
+	choose,
+	ownStartPicks,
+	queuedPicks,
+	shiftKeep,
+	type AddPicks,
+	type AddPrefs,
+	type AddStart,
+} from '$lib/add-draft';
 import { ApiError, post } from '$lib/client/api';
 import { calendarChanged } from '$lib/client/bus.svelte';
 import { buzz } from '$lib/client/haptics';
 import { qaPrefs, typesState } from '$lib/client/itemtypes.svelte';
-import {
-	addSheet,
-	clearDraft,
-	PLAN_DRAFT,
-	PLAN_FIELDS,
-	readDraft,
-	writeDraft,
-} from '$lib/client/mobile.svelte';
-import { enqueueAction, isOffline } from '$lib/client/offline';
+import { clearDraft, PLAN_DRAFT, PLAN_FIELDS, readDraft, writeDraft } from '$lib/client/mobile.svelte';
+import { enqueueAction, isOffline, refusedAdd, takeRefusedAdd } from '$lib/client/offline';
+import { peek } from '$lib/client/peek.svelte';
+import { isPhone } from '$lib/client/phone';
 import { showError, showToast } from '$lib/client/toast.svelte';
 import { uid } from '$lib/client/uid';
 import { undoLast } from '$lib/client/undo.svelte';
@@ -27,9 +33,46 @@ export const PICKERS = {
 	type: { label: 'Type', key: 'type', shows: 'type' },
 	remind: { label: 'Remind me', key: 'reminders', shows: 'remind' },
 	repeat: { label: 'Repeat', key: 'rrule', shows: 'repeat' },
+	/** a picker on the computer only: the phone has the box in its rows */
+	notes: { label: 'Notes', key: 'notes', shows: 'notes' },
 	page: { label: 'Page', key: 'page', shows: 'page' },
 } as const;
 export type Field = keyof typeof PICKERS;
+
+/** the one draft of this tab: phone and computer share it */
+export const DRAFT_KEYS = { text: PLAN_DRAFT, fields: PLAN_FIELDS };
+
+export interface AddBox {
+	text: string;
+	readonly from: AddStart | undefined;
+	/** null = this opening keeps no draft */
+	readonly keys: typeof DRAFT_KEYS | null;
+	/** it brings its own day, time and Show on: a stored draft's are set aside */
+	readonly ownStart?: boolean;
+	/** saved, or waiting in the queue */
+	added?: (text: string) => void;
+}
+
+/** a box of its own, for the computer */
+export function deskBox(from: () => AddStart | undefined, added?: (text: string) => void): AddBox {
+	let text = $state('');
+	return {
+		get text() {
+			return text;
+		},
+		set text(v: string) {
+			text = v;
+		},
+		get from() {
+			return from();
+		},
+		get ownStart() {
+			return !!from();
+		},
+		keys: DRAFT_KEYS,
+		added,
+	};
+}
 
 type Saved = {
 	picks?: AddPicks;
@@ -50,13 +93,19 @@ export class AddForm {
 	problem = $state('');
 	busy = $state(false);
 	#sent: Saved['sent'];
+	#aside: AddPicks = {};
+	#box: AddBox;
+
+	constructor(box: AddBox) {
+		this.#box = box;
+	}
 
 	get text() {
-		return addSheet.text;
+		return this.#box.text;
 	}
 	set text(v: string) {
-		this.keep = shiftKeep(this.keep, addSheet.text, v);
-		addSheet.text = v;
+		this.keep = shiftKeep(this.keep, this.#box.text, v);
+		this.#box.text = v;
 		this.tried = false;
 	}
 	get types() {
@@ -75,12 +124,10 @@ export class AddForm {
 	}
 	/** for the "/" menu in the title box */
 	get ctx(): QAContext {
-		return { ...this.prefs, day: addSheet.day ?? undefined };
+		return { ...this.prefs, day: this.from?.date };
 	}
 	get from(): AddStart | undefined {
-		const date = addSheet.day;
-		if (!date) return undefined;
-		return { kind: addSheet.kind ?? 'day', date };
+		return this.#box.from;
 	}
 	draft = $derived.by(() => addDraft(this.text, this.picks, this.from, this.prefs, this.keep));
 	/** something a Clear would empty, or a draft worth keeping */
@@ -100,33 +147,43 @@ export class AddForm {
 	}
 
 	restore() {
+		const keys = this.#box.keys;
+		if (keys && !this.#box.text) this.#box.text = readDraft(keys.text);
 		let saved: Saved = {};
 		try {
-			saved = addSheet.prefilled ? {} : (JSON.parse(readDraft(PLAN_FIELDS) || '{}') as Saved);
+			saved = keys ? (JSON.parse(readDraft(keys.fields) || '{}') as Saved) : {};
 		} catch {
 			/* a broken draft = only its text */
 		}
-		this.picks = saved.picks ?? {};
+		[this.picks, this.#aside] = this.#box.ownStart
+			? ownStartPicks(saved.picks ?? {})
+			: [saved.picks ?? {}, {}];
 		this.keep = saved.keep ?? [];
 		this.#sent = saved.sent;
 		this.problem = saved.problem ?? '';
 		this.picker = null;
 		this.tried = false;
 	}
+	/** false = not stored */
 	persist() {
-		const fields: Saved = { picks: this.picks, keep: this.keep, sent: this.#sent };
-		const json = this.dirty ? JSON.stringify(fields) : '';
-		if (!addSheet.prefilled) writeDraft(PLAN_FIELDS, json);
+		const keys = this.#box.keys;
+		if (!keys) return false;
+		const fields: Saved = { picks: { ...this.#aside, ...this.picks }, keep: this.keep, sent: this.#sent };
+		const json = this.dirty || Object.keys(this.#aside).length ? JSON.stringify(fields) : '';
+		const text = writeDraft(keys.text, this.text);
+		return writeDraft(keys.fields, json) && text;
 	}
 	#drop() {
-		addSheet.text = '';
+		const keys = this.#box.keys;
+		this.#box.text = '';
 		this.keep = [];
 		this.#sent = undefined;
+		this.#aside = {};
 		this.tried = false;
 		this.problem = '';
-		if (!addSheet.prefilled) {
-			clearDraft(PLAN_DRAFT);
-			clearDraft(PLAN_FIELDS);
+		if (keys) {
+			clearDraft(keys.text);
+			clearDraft(keys.fields);
 		}
 	}
 	clear() {
@@ -148,10 +205,13 @@ export class AddForm {
 		this.persist();
 		const body = { add: { key: this.#sent.key, ...fields } };
 		const added = `Added "${fields.title}"`;
-		// "Show on" chosen by hand stays for the next add while the sheet is open
+		const text = this.text;
+		// "Show on" chosen by hand stays for the next add while the form is open
 		const done = () => {
 			this.picks = this.picks.on ? { on: this.picks.on } : {};
+			this.picker = null;
 			this.#drop();
+			this.#box.added?.(text);
 		};
 		try {
 			const r = await post<{ warnings?: string[]; undo?: { id: string } }>('/api/quickadd', body);
@@ -168,8 +228,8 @@ export class AddForm {
 			// offline, or the session ended (401 redirects to sign-in): it waits in the queue (#305)
 			const later = isOffline(e) || (e instanceof ApiError && e.status === 401);
 			const draft: QueuedDraft = {
-				text: this.text,
-				picks: { ...$state.snapshot(this.picks), date: fields.date, on: fields.on },
+				text,
+				picks: queuedPicks($state.snapshot(this.picks), fields, this.from),
 				keep: $state.snapshot(this.keep),
 			};
 			if (
@@ -185,4 +245,41 @@ export class AddForm {
 			this.busy = false;
 		}
 	}
+}
+
+let told = false;
+/**
+ * A queued add the server refused opens again with everything, once no other draft is in the way.
+ * Both Adds watch; only the one of the current layout takes it. Call while a component is set up.
+ */
+export function watchRefused(
+	phone: boolean,
+	to: { inTheWay: () => boolean; show: (d: QueuedDraft) => void; changed: () => void },
+) {
+	function reopen() {
+		if (isPhone() !== phone) return;
+		const why = refusedAdd();
+		if (why === null) return void (told = false);
+		if (peek.id) return;
+		if (to.inTheWay()) {
+			if (!told) showToast(`An add was refused: ${why} It opens after this one.`, { kind: 'error' });
+			told = true;
+			return;
+		}
+		const r = takeRefusedAdd();
+		if (!r) return;
+		const d = r.draft as QueuedDraft;
+		writeDraft(PLAN_DRAFT, d.text);
+		writeDraft(PLAN_FIELDS, JSON.stringify({ picks: d.picks, keep: d.keep, problem: r.error }));
+		to.show(d);
+	}
+	const soon = () => void setTimeout(reopen);
+	onMount(() => {
+		addEventListener('lt:queue', soon);
+		return () => removeEventListener('lt:queue', soon);
+	});
+	$effect(() => {
+		to.changed();
+		untrack(soon);
+	});
 }

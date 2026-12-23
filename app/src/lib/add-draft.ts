@@ -283,3 +283,90 @@ export function addDraft(
 		},
 	};
 }
+
+// ---------- the computer: chips, the page's dashed block, drafts, the small popup ----------
+export type ChipField = 'day' | 'time' | 'on' | 'type' | 'remind' | 'repeat' | 'notes' | 'page';
+const CHIPS: [ChipField, string, keyof AddPicks][] = [
+	['day', 'Day', 'date'],
+	['time', 'Time', 'time'],
+	['on', 'Show on', 'on'],
+	['type', 'Type', 'type'],
+	['remind', 'Remind', 'reminders'],
+	['repeat', 'Repeat', 'rrule'],
+	['notes', 'Notes', 'notes'],
+	['page', 'Page', 'page'],
+];
+
+/** one chip per field: its value, filled by typing (marked), or an empty optional one (dashed) */
+export function deskChips(d: ReturnType<typeof addDraft>, picks: AddPicks, today: string) {
+	const { add, shows } = d;
+	const empty: Partial<Record<ChipField, boolean>> = {
+		type: add.type === null,
+		remind: !add.reminders.length,
+		repeat: !add.rrule,
+		notes: !add.notes,
+		page: !add.pageId,
+	};
+	const day = add.date.startsWith(today.slice(0, 4)) ? shows.day.replace(/ \d{4}$/, '') : shows.day;
+	return CHIPS.map(([field, label, key]) => ({
+		field,
+		label,
+		value: empty[field] ? '' : field === 'day' ? day : shows[field],
+		typed: picks[key] === undefined && d.used.some((u) => u.field === field),
+		empty: !!empty[field],
+	}));
+}
+
+export interface PreviewBlock {
+	/** none = the dragged box stays where it is */
+	start?: number;
+	end?: number;
+	thin: boolean;
+	clippedEnd: boolean;
+	note: string;
+	type: ItemType | null;
+}
+
+/** the dashed block on a page's own timeline of `date` */
+export function previewBlock(add: AddFields, date: string): PreviewBlock {
+	const base = { thin: false, clippedEnd: false, type: add.type };
+	if (add.date !== date) return { ...base, note: 'other day' };
+	if (add.start === undefined)
+		return add.on === 'calendar' ? { ...base, thin: true, note: 'all day' } : { ...base, note: '' };
+	const thin = add.on === 'calendar';
+	const end = thin ? add.start + 30 : (add.end ?? add.start + 60);
+	return {
+		...base,
+		thin,
+		start: add.start,
+		end: Math.min(end, DAY),
+		clippedEnd: end > DAY,
+		note: thin ? 'calendar item' : '',
+	};
+}
+
+/** a dragged range or a month day brings its own day, time and Show on: a stored draft's are set aside */
+export function ownStartPicks(picks: AddPicks): [AddPicks, AddPicks] {
+	const { date, time, on, ...rest } = picks;
+	const aside = { date, time, on };
+	return [rest, Object.fromEntries(Object.entries(aside).filter(([, v]) => v !== undefined))];
+}
+
+/** what a queued add keeps, to open again where there is no range or month day: the same fields */
+export function queuedPicks(picks: AddPicks, add: AddFields, from: AddStart | undefined): AddPicks {
+	const next: AddPicks = { ...picks, date: add.date, on: add.on };
+	if (from?.kind === 'range' && !next.time && add.start !== undefined)
+		next.time = { start: add.start, ...(add.end === undefined ? {} : { end: add.end }) };
+	return next;
+}
+
+type Spot = { left: number; right: number; top: number; bottom: number };
+/** below and right of the spot; else above / leftwards; always wholly on screen, 12 px from the edge (#663) */
+export function placePopup(spot: Spot, size: { w: number; h: number }, view: { w: number; h: number }) {
+	const fit = (first: number, flipped: number, len: number, room: number) =>
+		Math.max(12, Math.min(first + len <= room - 12 ? first : flipped, room - 12 - len));
+	return {
+		left: fit(spot.left, spot.right - size.w, size.w, view.w),
+		top: fit(spot.bottom, spot.top - size.h, size.h, view.h),
+	};
+}

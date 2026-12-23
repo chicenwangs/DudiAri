@@ -1,10 +1,10 @@
 <!-- Phone "+ Add" bottom sheet (FEATURES §10): Plan it (title + one row per field) · Quick note (Keep) · Page. -->
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { ApiError, get, post } from '$lib/client/api';
-	import { enqueue, isOffline, refusedAdd, takeRefusedAdd } from '$lib/client/offline';
+	import { enqueue, isOffline } from '$lib/client/offline';
 	import { uid } from '$lib/client/uid';
 	import {
 		addSheet,
@@ -17,10 +17,8 @@
 		PLAN_FIELDS,
 		readDraft,
 		restoreAddDrafts,
-		writeDraft,
 	} from '$lib/client/mobile.svelte';
 	import { buzz } from '$lib/client/haptics';
-	import { peek } from '$lib/client/peek.svelte';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
 	import { createFromTemplate, createPage, createStarter } from '$lib/client/newPage';
@@ -28,11 +26,27 @@
 	import { STARTERS, type StarterKind } from '$lib/starters';
 	import type { PageNode } from '$lib/types';
 	import BottomSheet from './BottomSheet.svelte';
+	import type { AddStart } from '$lib/add-draft';
 	import AddPicker from './add/AddPicker.svelte';
 	import PlanTab from './add/PlanTab.svelte';
-	import { AddForm, type QueuedDraft } from './add/form.svelte';
+	import { AddForm, DRAFT_KEYS, watchRefused } from './add/form.svelte';
 
-	const form = new AddForm();
+	const form = new AddForm({
+		get text() {
+			return addSheet.text;
+		},
+		set text(v: string) {
+			addSheet.text = v;
+		},
+		get from(): AddStart | undefined {
+			const date = addSheet.day;
+			return date ? { kind: addSheet.kind ?? 'day', date } : undefined;
+		},
+		// a pre-filled opening (a free slot) is one-off: the stored draft is left alone
+		get keys() {
+			return addSheet.prefilled ? null : DRAFT_KEYS;
+		},
+	});
 	const templates = $derived(
 		(page.data as { templates?: { id: string; title: string; icon: string | null }[] }).templates ?? [],
 	);
@@ -61,36 +75,14 @@
 		untrack(() => form.persist());
 	});
 
-	// a queued add the server refused: open it again with everything, once no other draft is in the way
-	let told = false;
-	function reopenRefused() {
-		const why = refusedAdd();
-		if (why === null) return void (told = false);
-		if (peek.id) return;
-		const inTheWay = addSheet.open ? form.dirty : !!(readDraft(PLAN_DRAFT) || readDraft(PLAN_FIELDS));
-		if (inTheWay) {
-			if (!told) showToast(`An add was refused: ${why} It opens after this one.`, { kind: 'error' });
-			told = true;
-			return;
-		}
-		const r = takeRefusedAdd();
-		if (!r) return;
-		const d = r.draft as QueuedDraft;
-		writeDraft(PLAN_DRAFT, d.text);
-		writeDraft(PLAN_FIELDS, JSON.stringify({ picks: d.picks, keep: d.keep, problem: r.error }));
-		if (!addSheet.open) return openAdd('');
-		Object.assign(addSheet, { tab: 'plan', prefilled: false, text: d.text });
-		form.restore();
-	}
-	const soon = () => void setTimeout(reopenRefused);
-	onMount(() => {
-		addEventListener('lt:queue', soon);
-		return () => removeEventListener('lt:queue', soon);
-	});
-	$effect(() => {
-		void addSheet.open;
-		void form.dirty;
-		untrack(soon);
+	watchRefused(true, {
+		inTheWay: () => (addSheet.open ? form.dirty : !!(readDraft(PLAN_DRAFT) || readDraft(PLAN_FIELDS))),
+		show: (d) => {
+			if (!addSheet.open) return openAdd('');
+			Object.assign(addSheet, { tab: 'plan', prefilled: false, text: d.text });
+			form.restore();
+		},
+		changed: () => void [addSheet.open, form.dirty],
 	});
 	// card 22 review: the Page tab places the copy with the same Put under chooser as desktop (default root)
 	let treePages = $state<PageNode[]>([]);

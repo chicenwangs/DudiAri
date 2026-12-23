@@ -11,7 +11,7 @@
 	import { DEFAULT_HOURS, type HourRange } from '$lib/hours';
 	import SlotCommand from './SlotCommand.svelte';
 	import { layoutDay, type Piece } from '$lib/planner-layout';
-	import type { QAParse } from '$lib/quickadd';
+	import { previewBlock, type AddFields } from '$lib/add-draft';
 	import { post, patch as apiPatch, onSignedOut } from '$lib/client/api';
 	import { enqueueAction, isOffline, pendingPatch } from '$lib/client/offline';
 	import { showError, showToast } from '$lib/client/toast.svelte';
@@ -129,29 +129,18 @@
 		});
 	}
 
-	// typed day/time in the drag box moves the box live (same day only)
-	let draftParse = $state<QAParse | null>(null);
+	// the dashed block follows the drag popup's fields (same day only)
+	let draftAdd = $state<AddFields | null>(null);
 	const draftView = $derived.by(() => {
 		if (!draft) return null;
-		const p = draftParse;
-		if (!draft.naming || !p || p.date !== date || p.startMinutes === null)
-			return {
-				start: draft.start,
-				end: draft.end,
-				type: p?.typeSet ? p.type : null,
-				thin: false,
-				ce: false,
-				note: p && p.date !== date ? 'other day' : '',
-			};
-		const thin = p.target === 'calendar';
-		const e = thin ? p.startMinutes + 30 : (p.endMinutes ?? p.startMinutes + 60);
+		const p = draft.naming && draftAdd ? previewBlock(draftAdd, date) : null;
 		return {
-			start: p.startMinutes,
-			end: Math.min(e, DAY_MIN),
-			type: p.typeSet ? p.type : null,
-			thin,
-			ce: e > DAY_MIN,
-			note: thin ? 'calendar item' : '',
+			start: p?.start ?? draft.start,
+			end: p?.end ?? draft.end,
+			type: p?.type ?? null,
+			thin: p?.thin ?? false,
+			ce: p?.clippedEnd ?? false,
+			note: p?.note ?? '',
 		};
 	});
 
@@ -328,7 +317,7 @@
 				}
 				return;
 			}
-			draftParse = null;
+			draftAdd = null;
 			draft = { ...draft, naming: true };
 			return;
 		}
@@ -757,7 +746,7 @@
 							{date}
 							start={draft.start}
 							end={draft.end}
-							onparsed={(p) => (draftParse = p)}
+							onfields={(add) => (draftAdd = add)}
 							ondone={() => {
 								draft = null;
 								onchanged();
