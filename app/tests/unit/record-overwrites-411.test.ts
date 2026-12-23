@@ -171,7 +171,7 @@ describe('rename on the record page', () => {
 		await pagePatch(t.page, { doc: doc('theirs'), revision: was.revision });
 		const line = saveLine(pages.get(user.id, t.page));
 		route(t);
-		line.rebase(was.revision, was.title);
+		line.rebase({ revision: was.revision, titleWas: was.title, doc: doc('mine') });
 		await line.save({ title: 'Squat' });
 		await expect(line.save({ doc: doc('mine') })).rejects.toMatchObject({ status: 409 });
 		expect(pages.get(user.id, t.page).doc).toMatchObject(doc('theirs'));
@@ -190,5 +190,35 @@ describe('rename on the record page', () => {
 		line.sync(pages.get(user.id, t.page));
 		await line.save({ title: 'Ours' });
 		expect(titles(t)).toEqual(['Ours', 'Ours']);
+	});
+
+	it('a draft of the title only: the text on screen is the current one, so typing on is saved', async () => {
+		const t = table();
+		const was = pages.get(user.id, t.page);
+		await pagePatch(t.page, { doc: doc('theirs'), revision: was.revision });
+		const line = saveLine(pages.get(user.id, t.page));
+		route(t);
+		line.rebase({ revision: was.revision, titleWas: was.title, title: 'Squat' });
+		await line.save({ title: 'Squat' });
+		await line.save({ doc: doc('theirs and mine') });
+		expect(pages.get(user.id, t.page).doc).toMatchObject(doc('theirs and mine'));
+	});
+
+	it('text whose reply was lost, then a rename, then Retry: our own write is no conflict', async () => {
+		const t = table();
+		const line = saveLine(pages.get(user.id, t.page));
+		route(t);
+		const real = fetch;
+		vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+			await real(url, init);
+			throw new TypeError('Failed to fetch');
+		});
+		await expect(line.save({ doc: doc('mine') })).rejects.toBeTruthy();
+		vi.stubGlobal('fetch', real);
+		await line.save({ title: 'Squat' });
+		await line.save({ doc: doc('mine') });
+		await line.save({ doc: doc('mine, more') });
+		expect(pages.get(user.id, t.page).doc).toMatchObject(doc('mine, more'));
+		expect(titles(t)).toEqual(['Squat', 'Squat']);
 	});
 });
