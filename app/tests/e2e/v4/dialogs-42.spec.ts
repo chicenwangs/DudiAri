@@ -1,5 +1,7 @@
 // Dialogs, sheets and menus behave the same: focus, one stack, menus, where a layer goes next (desktop).
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
+import { listCaretTests } from '../dialogs-42-shared';
+import * as k from '../keep-editor-helpers';
 import { tryLogin } from '../signin';
 
 const PW = 'good pass phrase';
@@ -361,4 +363,57 @@ test('#721 Ctrl+K and N do nothing while the tour runs', async () => {
 		expect(await focusIn(card), await active()).toBe(true);
 	}
 	await card.getByRole('button', { name: 'Skip tour' }).click();
+});
+
+listCaretTests(() => page);
+
+test('#668 Escape on the Share dialog of a note returns to its button', async () => {
+	await k.checklist(page, ['one']);
+	const share = k.editor(page).getByRole('button', { name: 'Share…' });
+	await share.focus();
+	await page.keyboard.press('Enter');
+	const dlg = page.getByRole('dialog', { name: /^Share / });
+	await expectFocusIn(dlg);
+	await page.keyboard.press('Escape');
+	await expect(dlg).toHaveCount(0);
+	await page.waitForTimeout(300);
+	await expect(share).toBeFocused();
+});
+
+async function monthSheet(date: string) {
+	const title = uniq('D42 date');
+	await api('POST', '/api/items', { title, date, time: '09:00' });
+	await page.goto(`/?m=${date.slice(0, 7)}&d=${date}`);
+	const chip = page.locator('.fc .fc-event a.lt-title').filter({ hasText: title });
+	await chip.focus();
+	await page.keyboard.press('Enter');
+	const dlg = page.getByRole('dialog', { name: 'Item' });
+	await expectFocusIn(dlg);
+	await dlg.getByRole('button', { name: /^Postpone/ }).focus();
+	await page.keyboard.press('Enter');
+	return { chip, dlg };
+}
+
+test('#715 Escape on Pick date stays inside the item sheet', async () => {
+	const { chip, dlg } = await monthSheet('2027-02-15');
+	await dlg.getByRole('button', { name: /^Pick date/ }).focus();
+	await page.keyboard.press('Enter');
+	const ask = page.getByRole('alertdialog', { name: /^Postpone "/ });
+	await expectFocusIn(ask);
+	await page.keyboard.press('Escape');
+	await expect(ask).toHaveCount(0);
+	await page.waitForTimeout(300);
+	await expectFocusIn(dlg);
+	await page.keyboard.press('Escape');
+	await expect(dlg).toHaveCount(0);
+	await page.waitForTimeout(1200);
+	await expect(chip).toBeFocused();
+});
+
+test('#680 the item sheet X closes everything inside at once', async () => {
+	const { dlg } = await monthSheet('2027-03-15');
+	await expect(page.getByRole('group', { name: 'Postpone' })).toBeVisible();
+	await dlg.getByRole('button', { name: 'Close', exact: true }).click();
+	await expect(dlg).toHaveCount(0);
+	await expect(page).toHaveURL(/\?m=2027-03&d=2027-03-15$/);
 });

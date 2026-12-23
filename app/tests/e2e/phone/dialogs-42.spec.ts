@@ -1,5 +1,7 @@
 // Dialogs, sheets and menus behave the same: phone sheets (focus, one stack, where a layer goes next).
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { listCaretTests } from '../dialogs-42-shared';
+import * as k from '../keep-editor-helpers';
 import { signIn } from './helpers';
 
 let page: Page;
@@ -174,4 +176,19 @@ test('#791 import under another page opens that page', async () => {
 	await dlg.getByRole('combobox').selectOption(under);
 	await dlg.getByRole('button', { name: 'Import 2 pages' }).tap();
 	await expect(page).toHaveURL(new RegExp(`/pages/${under}$`));
+});
+
+listCaretTests(() => page);
+
+test('#668 Done on the Share dialog of a note returns to the note menu button', async () => {
+	await k.checklist(page, ['one']);
+	const more = k.editor(page).getByRole('button', { name: 'Note menu' });
+	await more.tap();
+	await page.getByRole('button', { name: 'Share…' }).tap();
+	const dlg = page.getByRole('dialog', { name: /^Share / });
+	await expect(dlg).toBeVisible();
+	await dlg.getByRole('button', { name: 'Done' }).tap();
+	await expect(dlg).toHaveCount(0);
+	await page.waitForTimeout(300);
+	await expect(more).toBeFocused();
 });
