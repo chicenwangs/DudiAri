@@ -2,7 +2,7 @@
 
 You run this service. You do not need the source code or its history. Everything to deploy, operate, upgrade, roll back and recover it is here plus the files in `deploy/` (also attached to every GitHub Release).
 
-**State:** latest release = **v4.1.0** (released & live 2026-12-11; reliability, offline, phone polish & hardening release; **no database migration** on top of v4.0.0 — schema stays at migration 0012). v3 adds the Android app, repeating items, reminder actions and offline; migrations 0009 + 0010 (§5). v3.1.x adds no migration. v4.0.0 adds migrations **0011 + 0012**, a public ICS feed, the daily digest and an Android-only microphone permission (§5, §8). v4.1.0 moves automatic pre-migrate backups to `data/pre-migrate/` and updates `restore.sh` rollback handling (§5).
+**State:** latest release = **v4.1.1** (2026-12-23, no database migration, schema stays at 0012). Before it: **v4.1.0**. v3 adds the Android app, repeating items, reminder actions and offline; migrations 0009 + 0010 (§5). v3.1.x adds no migration. v4.0.0 adds migrations **0011 + 0012**, a public ICS feed, the daily digest and an Android-only microphone permission (§5, §8). v4.1.0 moves automatic pre-migrate backups to `data/pre-migrate/` and updates `restore.sh` rollback handling (§5).
 
 Owner: Jeremy (`chicenwangs`). Target: Ubuntu homelab, Docker Compose, public at `https://planner.jeremyjosh.org` through a Cloudflare Tunnel. Learning goal: run it the way a company ops team would.
 

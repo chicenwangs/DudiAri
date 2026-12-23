@@ -2,9 +2,9 @@
 
 A self-hosted planner, notebook and wiki in one app. It runs as a single service with one SQLite file — no separate database, queue or external service to manage.
 
-**[Download the latest release](https://github.com/chicenwangs/DudiAri/releases/latest)** · **[Docker image: `ghcr.io/chicenwangs/lifetracker`](https://github.com/chicenwangs/DudiAri/pkgs/container/lifetracker)** · **Current version: 4.1.0**
+**[Download the latest release](https://github.com/chicenwangs/DudiAri/releases/latest)** · **[Docker image: `ghcr.io/chicenwangs/lifetracker`](https://github.com/chicenwangs/DudiAri/pkgs/container/lifetracker)** · **Current version: 4.1.1**
 
-![Life Tracker](https://img.shields.io/badge/version-4.1.1-blue) ![Tests](https://img.shields.io/badge/tests-980%20unit%20%7C%20544%20desktop%20%7C%20688%20phone-green)
+![Life Tracker](https://img.shields.io/badge/version-4.1.1-blue) ![Tests](https://img.shields.io/badge/tests-1587%20unit%20%7C%20848%20desktop%20%7C%20812%20phone-green)
 
 ---
 
@@ -104,7 +104,7 @@ For a local network test, leave `ADDRESS_HEADER` empty and uncomment the `ports:
 docker compose --profile tunnel up -d
 ```
 
-Then open your `ORIGIN` URL, go to `/setup`, enter the setup token and create the first account. Remove `SETUP_TOKEN` from `.env` and restart afterwards. Check `/healthz` for `{"ok":true,"db":true,"version":"4.1.0"}`.
+Then open your `ORIGIN` URL, go to `/setup`, enter the setup token and create the first account. Remove `SETUP_TOKEN` from `.env` and restart afterwards. Check `/healthz` for `{"ok":true,"db":true,"version":"4.1.1"}`.
 
 Before any upgrade, run `sudo ./backup.sh`. To upgrade, set the new `APP_VERSION` in `.env`, then `docker compose pull app && docker compose up -d app`. Rollback is the previous version tag; if that version ran a database migration, restore the backup first.
 
