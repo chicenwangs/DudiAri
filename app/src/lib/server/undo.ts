@@ -41,6 +41,8 @@ export interface Target {
 	id: string;
 	/** optional subset of columns to compare and restore (e.g. ['title'] for a page rename) */
 	cols?: string[];
+	/** a row the action may or may not reach: left out of the entry when it did not change */
+	opt?: boolean;
 }
 type Row = Record<string, unknown>;
 interface Snap extends Target {
@@ -87,6 +89,8 @@ const delRow = (t: Table, id: string) => {
 
 /** what may hang on a created row by now (ids): undoing the create deletes the row, so any of these refuses it */
 const IN_USE: Partial<Record<Table, string[]>> = {
+	// a block added since would be left without an item
+	items: [`SELECT id FROM blocks WHERE item_id = ?`],
 	pages: [
 		`SELECT id FROM pages WHERE parent_page_id = ?`,
 		`SELECT id FROM page_shares WHERE page_id = ?`,
@@ -182,11 +186,10 @@ export function undoable<T>(
 		const before = new Map(targets.map((x) => [`${x.t}:${x.id}`, { ...x, before: get(x.t, x.id) ?? null }]));
 		const { result, created = [] } = fn();
 		for (const x of created) if (!before.has(`${x.t}:${x.id}`)) before.set(`${x.t}:${x.id}`, { ...x, before: null });
-		const rows: Snap[] = [...before.values()].map((s) => ({
-			...s,
-			after: get(s.t, s.id) ?? null,
-			...(key ? { key } : {}),
-		}));
+		const rows: Snap[] = [...before.values()]
+			.map((s): Snap & Target => ({ ...s, after: get(s.t, s.id) ?? null, ...(key ? { key } : {}) }))
+			.filter((s) => !s.opt || JSON.stringify(s.before) !== JSON.stringify(s.after));
+		for (const s of rows) delete (s as Target).opt;
 		if (opts?.skipNoop && rows.every((s) => comparable(s.t, s.before, s.cols) === comparable(s.t, s.after, s.cols)))
 			return { result };
 		const id = newId('und');
@@ -348,6 +351,11 @@ function withoutVolatile(row: Row): Row {
 /** the "can't undo safely" shape: opening a page moves `last_opened_at` (the client re-reads itself after
  *  every save), which is not an edit — any other column changing still blocks the undo. */
 function comparable(t: Table, row: Row | null, cols?: string[]): string {
+	// entries written before 4.2 have no page_id: an empty one is not a change
+	if (row && t === 'items' && row.page_id === null) {
+		row = { ...row };
+		Reflect.deleteProperty(row, 'page_id');
+	}
 	if (row && cols?.length) return JSON.stringify(Object.fromEntries(cols.map((c) => [c, row[c]])));
 	// their stamps move on saves that change nothing, and a record's on every sibling cell
 	if (row && (t === 'page_databases' || t.startsWith('database_'))) return content(row);

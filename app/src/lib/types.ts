@@ -74,6 +74,8 @@ export interface BlockDTO {
 	endAt: string;
 	status: Status;
 	itemId: string | null;
+	/** the linked item has a date of its own; false = only the block says when (set on planner reads) */
+	itemDated?: boolean;
 	itemType: ItemType | null;
 	editable: boolean;
 	/** a repeating block (timetable): the series rule; occurrences carry id `blk@date` and seriesId */

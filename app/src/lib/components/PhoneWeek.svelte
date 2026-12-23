@@ -95,7 +95,8 @@
 	}
 	async function pickDay(r: Row, date: string) {
 		const id = 'startAt' in r.x ? r.x.itemId : r.x.id;
-		if (id) return openItem(id); // the item sheet edits the day
+		// the item sheet edits the item's day; an item without one is moved by its block
+		if (id && !('startAt' in r.x && !r.x.itemDated)) return openItem(id);
 		const d = await askText('Move to which day? (YYYY-MM-DD)', { value: date, ok: 'Move' });
 		if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) return moveRow(r.x, { days: daysBetween(date, d) }, refresh);
 	}

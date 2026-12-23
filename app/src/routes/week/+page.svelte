@@ -192,21 +192,21 @@
 		void unschedule(id);
 		return true;
 	}
-	/** linked block: drop the block (item stays, shows in the list). Plain block: becomes an all-day item. */
+	/** drop the block, keep the item (it shows in the list). An item without a date takes the block's day. */
 	async function unschedule(id: string) {
 		const b = data.cal.blocks.find((x) => x.id === id);
 		if (!b) return;
 		try {
 			// block first: if it fails nothing changed; if the item create fails, undo the block change
-			const blockDel = await del<{ batch?: string; undo?: UndoRef }>(`/api/blocks/${id}`);
+			const blockDel = await del<{ batch?: string; undo?: UndoRef }>(`/api/blocks/${id}?keep=item`);
 			let itemUndo: UndoRef | undefined;
-			if (!b.itemId) {
+			if (!b.itemDated) {
 				try {
-					const r = await post<{ item: { id: string }; undo?: UndoRef }>('/api/items', {
-						title: b.label,
-						type: b.type,
-						date: utcToLocal(b.startAt, tz).date,
-					});
+					const date = utcToLocal(b.startAt, tz).date;
+					// a repeating block's item stands for the whole series: this date gets an item of its own
+					const r = b.rrule
+						? await post<{ undo?: UndoRef }>('/api/items', { title: b.label, type: b.itemType ?? b.type, date }) // prettier-ignore
+						: await patch<{ undo?: UndoRef }>(`/api/items/${b.itemId}`, { date });
 					itemUndo = r.undo;
 				} catch (e) {
 					if (blockDel.undo) await undoLast(blockDel.undo.id);

@@ -86,6 +86,8 @@ export function quickAdd(
 			created: [
 				...(item ? [{ t: 'items' as const, id: item.id }] : []),
 				...(block ? [{ t: 'blocks' as const, id: block.id }] : []),
+				// a planner-only add: the block made its own item
+				...(block && !item ? [{ t: 'items' as const, id: block.itemId as string }] : []),
 			],
 		};
 	});

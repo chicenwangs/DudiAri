@@ -1,6 +1,8 @@
 import type { PageServerLoad } from './$types';
 import { getCalendar } from '$lib/server/calendar';
 import * as itemsRepo from '$lib/server/repo/items';
+import { itemIdsOn } from '$lib/server/repo/blocks';
+import { baseItemId } from '$lib/rrule';
 import { addDays, isDate, localToUtc, monthGridRange, todayLocal } from '$lib/time';
 import { itemSpans, planDay } from '$lib/planahead';
 
@@ -36,8 +38,11 @@ export const load: PageServerLoad = ({ locals, url }) => {
 				};
 			})()
 		: getCalendar(me, day, addDays(day, 1));
+	// rule 6: an item with a block that day is on the planner already
+	const planned = itemIdsOn(me.id, day);
 	const due = inMonth
 		? month_.items
+				.filter((i) => !planned.has(baseItemId(i.id)))
 				.filter(
 					(i) =>
 						!i.theirs &&

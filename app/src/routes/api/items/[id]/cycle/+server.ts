@@ -30,7 +30,11 @@ export const POST = api(async (e) => {
 	const r = undoable(
 		u.id,
 		`Status "${cur.title}"`,
-		[{ t: 'items', id: cur.id }, ...siblings.map((sid) => ({ t: 'reminders' as const, id: sid }))],
+		[
+			...items.familyTargets(cur.id),
+			{ t: 'items', id: cur.id },
+			...siblings.map((sid) => ({ t: 'reminders' as const, id: sid })),
+		],
 		() => {
 			const result = items.cycle(u.id, id, seenDate);
 			// card 09 C9: a completion creates the done copy — journal it with the series in the same entry
