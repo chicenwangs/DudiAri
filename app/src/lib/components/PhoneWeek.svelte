@@ -3,7 +3,8 @@
 <script lang="ts">
 	import { showMore } from '$lib/client/showMore';
 	import { shown } from '$lib/client/itemtypes.svelte';
-	import { entryColors } from '$lib/client/partner';
+	import { entryColors, theirClasses } from '$lib/client/partner';
+	import PartnerBadge from './PartnerBadge.svelte';
 	import { page } from '$app/state';
 	import { addDays, clipBoundsMs, clipToDay, dayBoundsMs, hhmm, prettyDate, prettyTime } from '$lib/time';
 	import type { BlockDTO, CalendarPayload, ItemDTO } from '$lib/types';
@@ -122,8 +123,7 @@
 					{#snippet inner()}
 						<span class="tm">{r.time ? prettyTime(r.time, page.data.user?.region === 'us') : 'all day'}</span>
 						<span class="lb">{r.x.busy ? 'Busy' : r.label}</span>
-						{#if r.x.theirs}<span class="who" style:background={r.x.owner?.color}>{r.x.owner?.initial}</span
-							>{/if}
+						{#if r.x.theirs && r.x.owner}<PartnerBadge owner={r.x.owner} />{/if}
 					{/snippet}
 					{#if r.href}
 						{@const href = r.href}
@@ -132,15 +132,14 @@
 							tabindex="0"
 							onclick={() => openItem(href.slice('/item/'.length))}
 							onkeydown={(e) => e.key === 'Enter' && openItem(href.slice('/item/'.length))}
-							class="row"
-							class:theirs={r.x.theirs}
+							class={['row', 'lt-row', ...theirClasses(r.x)]}
 							style:--bg={c.bg}
 							style:--fg={c.ink}
 						>
 							{@render inner()}
 						</div>
 					{:else}
-						<div class="row" class:theirs={r.x.theirs} style:--bg={c.bg} style:--fg={c.ink}>
+						<div class={['row', 'lt-row', ...theirClasses(r.x)]} style:--bg={c.bg} style:--fg={c.ink}>
 							{@render inner()}
 						</div>
 					{/if}
@@ -227,10 +226,6 @@
 		text-decoration: none;
 		font-size: 14px;
 	}
-	.row.theirs {
-		background: repeating-linear-gradient(135deg, var(--bg) 0 6px, transparent 6px 10px);
-		color: var(--ink);
-	}
 	.tm {
 		width: 52px;
 		flex: none;
@@ -248,15 +243,6 @@
 		overflow-wrap: anywhere;
 		line-height: 1.3;
 		padding: 4px 0;
-	}
-	.who {
-		width: 20px;
-		height: 20px;
-		border-radius: 50%;
-		color: #fff;
-		font-size: max(var(--fs-min), 11px);
-		display: grid;
-		place-items: center;
 	}
 	.morebtn {
 		min-height: 48px;
