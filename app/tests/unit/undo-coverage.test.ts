@@ -137,6 +137,7 @@ const TABLE: Record<string, Scenario | string> = {
 		const i = item({ rrule: 'FREQ=DAILY' });
 		return on('POST /api/items/[id]/skip', `${i.id}@2030-01-16`);
 	}),
+	'POST /api/items/[id]/show': needed(() => on('POST /api/items/[id]/show', item().id, { on: 'planner' })),
 	'POST /api/items/move-all': existing(() => {
 		item({ date: '2020-01-01' });
 		return act('POST /api/items/move-all');
