@@ -104,8 +104,12 @@ export class ItemTimes {
 	};
 
 	#edits: Promise<unknown> = Promise.resolve();
-	/** by the id a field was drawn with: the time as last sent, and which load of the item was on screen then */
+	/** by every id a field may be drawn with: the time as last sent, and up to which load of the item it is the newer
+	 *  one (Infinity: still on its way) */
 	#sent: Record<string, { loads: number; b: ViewBlock }> = {};
+	#keep = (ids: string[], b: ViewBlock, loads: number) => {
+		for (const id of ids) this.#sent[id] = { loads, b };
+	};
 	/** a field drawn before the last save came back still holds the old times: go on from what was sent */
 	#now = (b: ViewBlock, seen: number): ViewBlock => {
 		const s = this.#sent[b.id];
@@ -127,23 +131,24 @@ export class ItemTimes {
 		const scope = await blockScope(b.id, `Edit repeating block "${b.label}"?`, 'Save');
 		if (scope === null) return;
 		const loads = this.view.loads;
-		this.#sent[drawn.id] = { loads, b: { ...b, ...p } };
+		const ids = [drawn.id, b.id];
+		this.#keep(ids, { ...b, ...p }, Infinity);
 		let saved = false;
 		// a start sent alone moves a repeat with its length: always send the end that was shown
 		await change(b, { ...p, ...(scope ? { scope } : {}) }, 'Saved', this.view.changed, {
 			onResult: (r) => {
 				const made = (r as { block?: ViewBlock }).block;
 				saved = true;
-				if (!made) return;
-				const id = made.rrule ? `${made.id}@${utcToLocal(p.startAt, tz).date}` : made.id;
-				this.#sent[drawn.id] = { loads: this.view.loads, b: { ...b, ...p, id } };
-				this.view.blockId = id;
+				const at = made?.rrule ? `${made.id}@${utcToLocal(p.startAt, tz).date}` : made?.id;
+				const id = at ?? b.id;
+				this.#keep([...ids, id], { ...b, ...p, id }, this.view.loads);
+				if (at) this.view.blockId = at;
 			},
 		});
 		if (!saved) {
 			// offline keeps the change: change() put it on `b`. Refused: the next edit starts from `b` as it was
 			if (b.startAt === p.startAt && b.endAt === p.endAt) Object.assign(drawn, p);
-			else this.#sent[drawn.id] = { loads, b };
+			this.#keep(ids, b, loads);
 		}
 		this.view.planDate = utcToLocal(p.startAt, tz).date;
 		await this.view.loadDay();
@@ -154,7 +159,9 @@ export class ItemTimes {
 		const b = this.#now(drawn, this.view.loads);
 		const p = this.view.v && editBlock(b, this.view.v.tz, set);
 		// shortcut: a repeating time is not sent, nobody has said which dates it is for
-		if (p && !b.id.includes('@')) sendLast(`/api/blocks/${encodeURIComponent(b.id)}`, p);
+		if (!p || b.id.includes('@')) return;
+		this.#keep([drawn.id, b.id], { ...b, ...p }, this.view.loads); // another field may be unsaved too
+		sendLast(`/api/blocks/${encodeURIComponent(b.id)}`, p);
 	};
 
 	setStatus = (b: ViewBlock, status: Status) => {
