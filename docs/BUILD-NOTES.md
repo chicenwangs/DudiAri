@@ -3,6 +3,12 @@
 Caveman doc. Was P1-NOTES.md (renamed in v2 P1). Wins over REQUIREMENTS + TECHNICAL where they differ. History is in git log.
 Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items, databases, hardening, no migration; v4.1.0 2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
 
+## Dialogs, sheets and menus behave the same (4.2, #668 #680 #696 #715 #721 #746 #768 #770 #791 #819 #822 #825 #826 #827 #829 #830, no migration)
+
+- One stack (`lib/client/modal.ts`): `use:modal` for dialogs and sheets, `use:menu` for popover menus, `use:keepFocus` for lists whose focused row can go. Escape and Tab belong to the top layer; focus goes back to the opener or the nearest control left.
+- While the tour runs no shortcut does anything. A sheet's X or scrim closes everything in it; Back still closes one layer.
+- Board card menu closes on outside click and Back. A link in the item sheet closes the sheet, then opens the page. The import dialog sits on `<body>`.
+
 ## v4.1.1 (2026-12-23, Undo, saving, repeating items, databases, hardening, no migration)
 
 - Verified on the joined code: 1618 unit (1 skipped) · desktop e2e 857 · phone e2e 413 + 399 landscape (14 skipped). CI reruns all of it.

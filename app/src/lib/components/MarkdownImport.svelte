@@ -162,6 +162,11 @@ Rules:
 			reading = false;
 		}
 	}
+	/** opened from the sidebar it would sit inside a sticky column, under the page editor */
+	function toBody(node: HTMLElement) {
+		document.body.append(node);
+		return { destroy: () => node.remove() };
+	}
 	async function doImport() {
 		if (!canImport) return;
 		busy = true;
@@ -307,17 +312,19 @@ Rules:
 {#if phone}
 	<BottomSheet label="Import Markdown" {onclose} initialFull>{@render panel()}</BottomSheet>
 {:else}
-	<div class="scrim" role="presentation" onclick={onclose}></div>
-	<div
-		class="dlg card"
-		role="dialog"
-		aria-modal="true"
-		aria-label="Import Markdown"
-		tabindex="-1"
-		use:backCloses={onclose}
-		use:modal={onclose}
-	>
-		{@render panel()}
+	<div use:toBody>
+		<div class="scrim" role="presentation" onclick={onclose}></div>
+		<div
+			class="dlg card"
+			role="dialog"
+			aria-modal="true"
+			aria-label="Import Markdown"
+			tabindex="-1"
+			use:backCloses={onclose}
+			use:modal={onclose}
+		>
+			{@render panel()}
+		</div>
 	</div>
 {/if}
 

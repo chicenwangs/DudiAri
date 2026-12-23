@@ -1,6 +1,6 @@
 <!-- Card 22 (D-V4-34, DESIGN §2.6, board D-P5): sidebar New page ▾ — Blank page, From template ▸, Put under. -->
 <script lang="ts">
-	import { backCloses } from '$lib/client/layers';
+	import { menu } from '$lib/client/modal';
 	import { createFromTemplate, createPage, createStarter } from '$lib/client/newPage';
 	import { STARTERS, type StarterKind } from '$lib/starters';
 	import type { PageNode } from '$lib/types';
@@ -104,13 +104,7 @@
 			style:top="{at.top}px"
 			style:left="{at.left}px"
 			bind:this={pop}
-			use:backCloses={close}
-			onkeydown={(e) => {
-				if (e.key === 'Escape') {
-					e.stopPropagation();
-					close();
-				}
-			}}
+			use:menu={close}
 		>
 			{#if !chosen}
 				<button role="menuitem" type="button" onclick={blank}>Blank page</button>
@@ -190,15 +184,7 @@
 	<MarkdownImport tree={pages} currentId="" onclose={() => (importing = false)} />
 {/if}
 
-<svelte:window
-	onclick={(e) => {
-		// composedPath: a menu row can be re-rendered by its own click before the event bubbles here (detached target)
-		const inside = e.composedPath().some((n) => (n as HTMLElement).classList?.contains('npm'));
-		if (open && !inside) close();
-	}}
-	onscroll={() => open && close()}
-	onresize={() => open && close()}
-/>
+<svelte:window onscroll={() => open && close()} onresize={() => open && close()} />
 
 <style>
 	.npm {

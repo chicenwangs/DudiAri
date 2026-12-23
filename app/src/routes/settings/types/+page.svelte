@@ -1,6 +1,7 @@
 <!-- Settings › Item types (FEATURES §3b): order, colour, name, quick-add word, use, flags, delete + move. -->
 <script lang="ts">
 	import { backCloses } from '$lib/client/layers';
+	import { menu, modal } from '$lib/client/modal';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { isPhone } from '$lib/client/phone';
 	import { del, patch, post } from '$lib/client/api';
@@ -251,7 +252,7 @@
 		{#if full}<span class="hint">Remove a type to add more</span>{/if}
 		{#if presetOpen && !full && !isPhone()}
 			<!-- inside the relative wrapper: the menu hangs under the button, never at the viewport's corner -->
-			<div class="presets card" use:backCloses={() => (presetOpen = false)}>
+			<div class="presets card" use:menu={() => (presetOpen = false)}>
 				{@render presetRows()}
 			</div>
 		{/if}
@@ -270,6 +271,7 @@
 	<div class="scrim" role="presentation" onclick={() => (deleting = null)}></div>
 	<div
 		use:backCloses={() => (deleting = null)}
+		use:modal={() => (deleting = null)}
 		class="dialog card"
 		role="dialog"
 		aria-modal="true"
@@ -288,17 +290,6 @@
 		<span class="hint">You can undo for 5 s.</span>
 	</div>
 {/if}
-<svelte:window
-	onkeydown={(e) => {
-		if (e.key !== 'Escape') return;
-		deleting = null;
-		presetOpen = false;
-	}}
-	onclick={(e) => {
-		// desktop popover only: the phone menu is a sheet with its own scrim
-		if (presetOpen && !isPhone() && !(e.target as HTMLElement).closest('.addpreset')) presetOpen = false;
-	}}
-/>
 
 <style>
 	.meter {
