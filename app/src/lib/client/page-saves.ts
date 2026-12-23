@@ -1,5 +1,6 @@
 // One save line per open page: title, text, icon and cover share one revision, so they must go out one at a time.
 import { ApiError, get, patch } from './api';
+import { keepPageDraft } from './offline';
 import type { PageDTO, UndoRef, ReminderDTO } from '$lib/types';
 
 type Fields = {
@@ -37,6 +38,12 @@ export function saveLine(page: Known) {
 		lost = [];
 	};
 
+	/** title and text typed but not stored on the server: kept on this device for after sign-in */
+	function keep({ title, doc }: Fields): boolean {
+		if (title === undefined && !doc) return true;
+		return keepPageDraft(page.id, known.revision, { ...(title === undefined ? {} : { title }), ...(doc ? { doc } : {}) }); // prettier-ignore
+	}
+
 	async function send(queue: Queue, fields: Fields, editSession?: string): Promise<Saved> {
 		const { saved } = queue;
 		// another visit's icon or cover save: same title and text, so only the revision moved for us
@@ -54,6 +61,7 @@ export function saveLine(page: Known) {
 			return r;
 		} catch (e) {
 			const status = e instanceof ApiError ? e.status : -1;
+			if (status === 401) keep(fields);
 			if (status === 0 || status >= 500) lost.push(fields);
 			// #594: a 409 after a lost reply may be our own write
 			if (status !== 409 || !lost.length) throw e;
@@ -73,6 +81,11 @@ export function saveLine(page: Known) {
 			const next = queue.tail.then(() => send(queue, fields, editSession));
 			queue.tail = next.catch(() => {});
 			return next;
+		},
+		keep,
+		/** text put back from an older revision: saving it must meet "changed elsewhere", not overwrite */
+		rebase(revision: number) {
+			known = { ...known, revision };
 		},
 		/** Undo puts fields back without a new revision: a refresh of the same revision is what we now know */
 		sync(fresh: Known) {

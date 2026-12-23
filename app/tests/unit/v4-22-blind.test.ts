@@ -455,7 +455,7 @@ describe('C9 undo', () => {
 		expect(flagOf(p.id)).toBe(1); // cleared
 	});
 
-	it('C9 from-template writes no journal row and its Undo is a plain DELETE to Trash', async () => {
+	it('C9 from-template with a database is one journal row and its Undo removes the copy', async () => {
 		const { tpl } = templateWithDb('Blind22 C9 template');
 		pages.setTemplate(me, tpl.id, true);
 		const before = undoCount();
@@ -463,11 +463,9 @@ describe('C9 undo', () => {
 		const r = await fromTemplate(me, tpl.id, { parentId: null });
 		expect(r.status).toBe(201);
 		const copy = r.json.page!;
-		expect(undoCount()).toBe(before); // no undo_actions row for the copy
+		expect(undoCount()).toBe(before + 1);
 
-		expect((await delPage(me, copy.id)).status).toBe(200);
-		expect(undoCount()).toBe(before); // the toast Undo path is journal-free too
+		expect((await undo(me, r.json.undo!.id)).status).toBe(200);
 		expect(() => pages.get(me, copy.id, false)).toThrow();
-		expect(rows<{ id: string }>('SELECT id FROM pages WHERE id = ? AND deleted_at IS NOT NULL', copy.id)).toHaveLength(1); // prettier-ignore
 	});
 });

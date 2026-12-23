@@ -4,8 +4,8 @@
 // Undo checks every row still looks exactly as the action left it ("can't undo safely" otherwise),
 // then writes the before-rows back in one transaction.
 import { handle } from './db';
-import { ApiFail } from './http';
-import { need, needDb, needRecord } from './repo/shares';
+import { ApiFail, notFound } from './http';
+import { need, needCells, needDb } from './repo/shares';
 import { newId } from './crypto';
 import * as fts from './search';
 import { reindex as reindexPage } from './repo/pages';
@@ -20,8 +20,11 @@ const TABLES = [
 	'blocks',
 	'item_types',
 	'pages',
+	'page_databases',
+	'database_properties',
 	'database_records',
 	'database_values',
+	'database_views',
 	'reminders',
 	'attachment_refs',
 	'keep_labels',
@@ -89,6 +92,17 @@ const IN_USE: Partial<Record<Table, string[]>> = {
 		`SELECT id FROM page_shares WHERE page_id = ?`,
 		`SELECT id FROM page_databases WHERE page_id = ?`,
 	],
+	page_databases: [
+		`SELECT id FROM database_records WHERE database_id = ?`,
+		`SELECT id FROM database_properties WHERE database_id = ?`,
+		`SELECT id FROM database_views WHERE database_id = ?`,
+		// a saved page shows it
+		`SELECT page_id AS id FROM page_blocks WHERE content_json LIKE '%' || ? || '%'`,
+	],
+	database_properties: [
+		`SELECT record_id || ':' || property_id AS id FROM database_values WHERE property_id = ?`,
+	],
+	database_records: [`SELECT record_id || ':' || property_id AS id FROM database_values WHERE record_id = ?`],
 	keep_notes: [`SELECT id FROM keep_note_shares WHERE note_id = ?`],
 	keep_labels: [`SELECT note_id AS id FROM keep_note_labels WHERE label_id = ?`],
 	keep_binders: [`SELECT note_id AS id FROM keep_note_binders WHERE binder_id = ?`],
@@ -111,8 +125,22 @@ export function undoable<T>(
 	label: string,
 	targets: Target[],
 	fn: () => { result: T; created?: Target[] },
+	opts: { skipNoop: true },
+): { result: T; undo?: UndoRef };
+export function undoable<T>(
+	userId: string,
+	label: string,
+	targets: Target[],
+	fn: () => { result: T; created?: Target[] },
 	opts?: { coalesceKey?: string },
-): { result: T; undo: UndoRef } {
+): { result: T; undo: UndoRef };
+export function undoable<T>(
+	userId: string,
+	label: string,
+	targets: Target[],
+	fn: () => { result: T; created?: Target[] },
+	opts?: { coalesceKey?: string; skipNoop?: boolean },
+): { result: T; undo?: UndoRef } {
 	return db().transaction(() => {
 		const now = nowUtcIso();
 		const key = opts?.coalesceKey;
@@ -159,6 +187,8 @@ export function undoable<T>(
 			after: get(s.t, s.id) ?? null,
 			...(key ? { key } : {}),
 		}));
+		if (opts?.skipNoop && rows.every((s) => comparable(s.t, s.before, s.cols) === comparable(s.t, s.after, s.cols)))
+			return { result };
 		const id = newId('und');
 		db()
 			.prepare(`INSERT INTO undo_actions (id, user_id, label, rows, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)`)
@@ -172,26 +202,41 @@ const MERGE_MS = 120_000;
 /** a row without the stamps every save moves */
 const content = (row: Row | null) => JSON.stringify(row && { ...row, revision: 0, updated_at: 0 });
 
-/** A Keep note's revision only goes up, also on undo: entries that left it at `from` are told its new stamp,
- *  because it holds what they left again. */
-function rebaseNote(userId: string, noteId: string, from: unknown, skip = ''): void {
-	const cur = get('keep_notes', noteId);
-	if (!cur) return;
+/** columns a save or a restore moves without changing what an older entry would put back */
+const STAMPS = {
+	keep_notes: ['revision', 'updated_at', 'deleted_at'],
+	pages: ['revision', 'updated_at', 'updated_by', 'last_opened_at'],
+} as const;
+
+/** A note's or page's revision only goes up, also on undo: entries that left it at `from` (row id -> revision) are
+ *  told its new stamps, because it holds what they left again. One journal pass for all of them. */
+function rebase(t: keyof typeof STAMPS, userId: string, from: Map<string, unknown>, skip = ''): void {
+	const stamps = new Map<string, Row>();
+	for (const id of from.keys()) {
+		const cur = get(t, id);
+		if (cur) stamps.set(id, Object.fromEntries(STAMPS[t].map((c) => [c, cur[c]])));
+	}
+	if (!stamps.size) return;
 	const hits = db()
 		.prepare(
-			`SELECT id, rows FROM undo_actions WHERE user_id = ? AND undone_at IS NULL AND id <> ? AND instr(rows, ?) > 0`,
+			`SELECT id, rows FROM undo_actions WHERE user_id = ? AND undone_at IS NULL AND id <> ? AND EXISTS (SELECT 1 FROM json_each(?) j WHERE instr(undo_actions.rows, j.value) > 0)`,
 		)
-		.all(userId, skip, noteId) as { id: string; rows: string }[];
+		.all(userId, skip, JSON.stringify([...stamps.keys()])) as { id: string; rows: string }[];
 	for (const a of hits) {
 		const rows = JSON.parse(a.rows) as Snap[];
-		for (const s of rows)
-			if (s.t === 'keep_notes' && s.id === noteId && s.after && s.after.revision === from)
-				s.after = {
-					...s.after,
-					revision: cur.revision,
-					updated_at: cur.updated_at,
-					deleted_at: cur.deleted_at,
+		for (const s of rows) {
+			if (s.t !== t || !stamps.has(s.id)) continue;
+			// both sides: undoing this one later looks for the entry before it by its `before`
+			for (const side of ['before', 'after'] as const) {
+				const row = s[side];
+				if (row?.revision !== from.get(s.id) || !row) continue;
+				s[side] = {
+					...row,
+					...stamps.get(s.id),
+					...(side === 'before' ? { deleted_at: row.deleted_at } : {}),
 				};
+			}
+		}
 		db().prepare(`UPDATE undo_actions SET rows = ? WHERE id = ?`).run(JSON.stringify(rows), a.id);
 	}
 }
@@ -216,17 +261,23 @@ export function noteReversed<T>(userId: string, entryId: string, noteId: string,
 			step.after?.revision === was?.revision &&
 			flat(step.before) === flat(get('keep_notes', noteId))
 		)
-			rebaseNote(userId, noteId, step.before.revision);
+			rebase('keep_notes', userId, new Map([[noteId, step.before.revision]]));
 		return result;
 	})();
 }
 
 /**
- * A save of a Keep note by its owner. Saves of one note within MERGE_MS of the first one of a step join that
+ * A save of a Keep note. `shared` = by someone with an edit share: the entry holds only what they may write, and
+ * restores only that. Saves of one note within MERGE_MS of the first one of a step join that
  * entry (first `before`, newest `after`), unless someone else changed the note in between. The entry holds the
  * note and the rows that differ. A save that changes nothing makes no entry.
  */
-export function noteSave<T>(userId: string, noteId: string, fn: () => T): { result: T; undo?: UndoRef } {
+export function noteSave<T>(
+	userId: string,
+	noteId: string,
+	fn: () => T,
+	shared = false,
+): { result: T; undo?: UndoRef } {
 	return db().transaction(() => {
 		const now = nowUtcIso();
 		const key = `note:${noteId}`;
@@ -247,9 +298,13 @@ export function noteSave<T>(userId: string, noteId: string, fn: () => T): { resu
 		const since = join ? (had[0]?.since ?? join.created_at) : now;
 		const rows = new Map((join ? had : []).map((s) => [`${s.t}:${s.id}`, s]));
 		const add = (before: (x: Target) => Row | null) => {
-			for (const x of noteRows(noteId))
+			for (const x of noteRows(noteId)) {
+				if (shared && x.t !== 'keep_notes' && x.t !== 'keep_checklist_items') continue;
+				// revision: any change by the owner since, colour or pin too, refuses the undo
+				const cols = shared && x.t === 'keep_notes' ? ['note_type', 'title', 'body', 'revision'] : undefined;
 				if (!rows.has(`${x.t}:${x.id}`))
-					rows.set(`${x.t}:${x.id}`, { ...x, key, before: before(x), after: null });
+					rows.set(`${x.t}:${x.id}`, { ...x, cols, key, before: before(x), after: null });
+			}
 		};
 		const was = get('keep_notes', noteId);
 		add((x) => get(x.t, x.id) ?? null);
@@ -259,7 +314,7 @@ export function noteSave<T>(userId: string, noteId: string, fn: () => T): { resu
 		if (all.every((s) => content(s.before) === content(s.after))) {
 			if (join) db().prepare(`UPDATE undo_actions SET undone_at = ? WHERE id = ?`).run(now, join.id);
 			const first = join ? had[0]?.before : was;
-			rebaseNote(userId, noteId, first?.revision);
+			rebase('keep_notes', userId, new Map([[noteId, first?.revision]]));
 			return { result };
 		}
 		// the note's row is always kept (its revision shows a later change); a 500-row list is not stored per save
@@ -294,6 +349,8 @@ function withoutVolatile(row: Row): Row {
  *  every save), which is not an edit — any other column changing still blocks the undo. */
 function comparable(t: Table, row: Row | null, cols?: string[]): string {
 	if (row && cols?.length) return JSON.stringify(Object.fromEntries(cols.map((c) => [c, row[c]])));
+	// their stamps move on saves that change nothing, and a record's on every sibling cell
+	if (row && (t === 'page_databases' || t.startsWith('database_'))) return content(row);
 	if (row && (t === 'pages' || t === 'reminders')) {
 		const out = { ...row };
 		// reminders: every planner write re-stamps all open ones (recalcOwner), which is not a change
@@ -312,8 +369,52 @@ function withoutIcsUid(row: Row, id: string): Row {
 	return twin ? { ...row, ics_uid: null } : row;
 }
 
+/** who may undo a row = who may change what holds it now (`ref` = the row, or what it was) */
+function mayUndo(userId: string, r: Snap, ref: Row | undefined, rows: Snap[]): void {
+	const others = ref?.owner_id !== userId;
+	const inEntry = (t: Table, id: string) => rows.some((x) => x.t === t && x.id === id);
+	switch (r.t) {
+		case 'pages': {
+			// a page this entry trashed with its database row has no access of its own: the row's check covers it
+			const withRow = !r.before?.deleted_at && !!r.after?.deleted_at && rows.some((x) => x.t === 'database_records'); // prettier-ignore
+			if (others && !withRow) need('page', userId, r.id, 'edit');
+			return;
+		}
+		case 'keep_notes':
+			if (ref && others) need('note', userId, r.id, 'edit');
+			return;
+		case 'attachment_refs': {
+			const kind = ref?.source_type === 'keep_note' ? 'note' : 'page';
+			const holder = get(kind === 'note' ? 'keep_notes' : 'pages', String(ref?.source_id));
+			if (holder && holder.owner_id !== userId) need(kind, userId, String(ref?.source_id), 'edit');
+			return;
+		}
+		case 'reminders':
+			if (!others) return;
+			if (ref?.source_type !== 'page_todo') notFound();
+			need('page', userId, String(ref?.source_id).split(':')[0] as string, 'edit');
+			return;
+		// schema and views are the owner's alone
+		case 'page_databases':
+		case 'database_properties':
+		case 'database_views':
+			needDb(userId, String(r.t === 'page_databases' ? r.id : ref?.database_id), 'owner');
+			return;
+		case 'database_records':
+			needDb(userId, String(ref?.database_id), 'edit');
+			return;
+		case 'database_values': {
+			const rec = r.id.split(':')[0] as string;
+			// a record in the entry is checked above; one deleted since its column was takes no value back
+			const column = rows.some((x) => x.t === 'database_properties');
+			if (!inEntry('database_records', rec) && !(column && !get('database_records', rec)))
+				needCells(userId, rec);
+		}
+	}
+}
+
 /** undo the newest live action of this user (or a given one). Returns its label. */
-export function undo(userId: string, id?: string): { label: string } {
+export function undo(userId: string, id?: string): { id: string; label: string } {
 	// #571 review: an entry the restore cannot replay is retired after the rollback, or it blocks Ctrl+Z forever
 	let stuck: string | undefined;
 	let found: { id: string; label: string } | undefined;
@@ -329,32 +430,12 @@ export function undo(userId: string, id?: string): { label: string } {
 			if (!a) throw new ApiFail(404, 'nothing_to_undo', 'Nothing to undo.');
 			found = a;
 			const rows = JSON.parse(a.rows) as Snap[];
+			const records = new Set(rows.filter((r) => r.t === 'database_records').map((r) => r.id));
+			const column = rows.some((r) => r.t === 'database_properties');
 			for (const r of rows) {
 				const cur = get(r.t, r.id);
-				const ref = cur ?? r.before;
 				try {
-					if (r.t === 'pages' && ref?.owner_id !== userId) {
-						need('page', userId, r.id, 'edit');
-					} else if (r.t === 'reminders' && ref?.owner_id !== userId) {
-						if (ref?.source_type === 'page_todo' && typeof ref.source_id === 'string')
-							need('page', userId, ref.source_id, 'edit');
-						else throw new ApiFail(404, 'not_found', 'Not found');
-					} else if (r.t === 'attachment_refs' && ref?.owner_id !== userId) {
-						if ((ref?.ref_type === 'page_cover' || ref?.ref_type === 'page_block') && typeof ref.ref_id === 'string')
-							need('page', userId, ref.ref_id, 'edit');
-						else throw new ApiFail(404, 'not_found', 'Not found');
-					} else if (r.t === 'database_records') {
-						if (typeof ref?.database_id === 'string') needDb(userId, ref.database_id, 'edit');
-						else throw new ApiFail(404, 'not_found', 'Not found');
-					} else if (r.t === 'database_values') {
-						const recRow = rows.find((x) => x.t === 'database_records' && x.id === ref?.record_id);
-						const dbId =
-							(recRow?.before?.database_id as string | undefined) ??
-							(recRow?.after?.database_id as string | undefined);
-						if (dbId) needDb(userId, dbId, 'edit');
-						else if (typeof ref?.record_id === 'string') needRecord(userId, ref.record_id, 'edit');
-						else throw new ApiFail(404, 'not_found', 'Not found');
-					}
+					mayUndo(userId, r, cur ?? r.before ?? undefined, rows);
 				} catch (e) {
 					stuck = a.id;
 					throw e;
@@ -370,6 +451,7 @@ export function undo(userId: string, id?: string): { label: string } {
 				}
 			}
 			const notes = rows.filter((r) => r.t === 'keep_notes' && r.before).map((r) => ({ r, cur: get(r.t, r.id) }));
+			const pagesWere = rows.filter((r) => r.t === 'pages' && r.before).map((r) => ({ r, cur: get(r.t, r.id) }));
 			// parents before children on re-insert (a step needs its item), children first on delete
 			const order = (t: Table) => TABLES.indexOf(t);
 			try {
@@ -379,18 +461,22 @@ export function undo(userId: string, id?: string): { label: string } {
 				// is_default: only one type may be the default, so the one losing it is written first
 				for (const r of [...rows].sort((x, y) => (x.t === y.t ? (x.t === 'keep_checklist_items' ? Number(x.before?.position) - Number(y.before?.position) : 0) || Number(!!x.before?.parent_id) - Number(!!y.before?.parent_id) || Number(x.before?.is_default ?? 0) - Number(y.before?.is_default ?? 0) : order(x.t) - order(y.t)))) {
 					if (!r.before) continue;
-					const values =
+					let values =
 						r.t === 'items'
 							? withoutIcsUid(r.before, r.id)
 							: r.t === 'pages'
 								? withoutVolatile(r.before)
 								: r.before;
+					// a parent purged since = top level (the foreign key would refuse it)
+					if (r.t === 'pages' && values.parent_page_id && !get('pages', String(values.parent_page_id)))
+						values = { ...values, parent_page_id: null };
 					// a note deleted for good since: the label or binder still comes back on the others
 					if (
 						(r.t === 'keep_note_labels' || r.t === 'keep_note_binders') &&
 						!get('keep_notes', String(r.before.note_id))
 					)
 						continue;
+					if (r.t === 'database_values' && !get('database_records', String(r.before.record_id))) continue;
 					if (get(r.t, r.id)) {
 						// UPDATE, never INSERT OR REPLACE: REPLACE deletes the row first and fires ON DELETE SET NULL on children
 						const key = KEYS[r.t] ?? ['id'];
@@ -403,11 +489,26 @@ export function undo(userId: string, id?: string): { label: string } {
 					}
 				}
 				// an open editor or a queued edit must see a newer note, never an old revision again
+				const moved = (all: typeof notes) =>
+					new Map(all.filter(({ r, cur }) => cur && cur.revision === r.after?.revision).map(({ r }) => [r.id, r.before?.revision])); // prettier-ignore
 				for (const { r, cur } of notes) {
 					if (!cur) continue;
 					db().prepare(`UPDATE keep_notes SET revision = ?, updated_at = ? WHERE id = ?`).run(Number(cur.revision) + 1, now, r.id);
-					if (cur.revision === r.after?.revision) rebaseNote(userId, r.id, r.before?.revision, a.id);
 				}
+				rebase('keep_notes', userId, moved(notes), a.id);
+				for (const { r } of pagesWere) {
+					// never a live page under a trashed one, or a shown one under an archived one: the tree would lose it
+					db().prepare(`UPDATE pages SET parent_page_id = NULL WHERE (id = @id OR parent_page_id = @id) AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM pages p WHERE p.id = pages.parent_page_id AND (p.deleted_at IS NOT NULL OR (p.archived_at IS NOT NULL AND pages.archived_at IS NULL)))`).run({ id: r.id });
+					// undone out of order: its parent may be under it by now
+					db().prepare(`UPDATE pages SET parent_page_id = NULL WHERE id = @id AND @id IN (WITH RECURSIVE up(id) AS (SELECT parent_page_id FROM pages WHERE id = @id UNION SELECT p.parent_page_id FROM pages p JOIN up ON p.id = up.id) SELECT id FROM up WHERE id IS NOT NULL)`).run({ id: r.id });
+				}
+				rebase('pages', userId, moved(pagesWere), a.id);
+				// a cell went back: its record's revision only goes up, so a stale table cannot save over it
+				if (!column)
+					for (const rec of new Set(rows.filter((r) => r.t === 'database_values').map((r) => r.id.split(':')[0] as string)))
+						if (!records.has(rec))
+							db().prepare(`UPDATE database_records SET revision = revision + 1, updated_at = ? WHERE id = ?`).run(now, rec);
+				titlesFollow(rows, now);
 				// #542 #575: keep FTS search index aligned after restoring or removing pages and Keep notes
 				for (const r of rows) {
 					if (r.t === 'pages') {
@@ -427,7 +528,7 @@ export function undo(userId: string, id?: string): { label: string } {
 				throw e;
 			}
 			db().prepare(`UPDATE undo_actions SET undone_at = ? WHERE id = ?`).run(now, a.id);
-			return { label: a.label };
+			return { id: a.id, label: a.label };
 		})();
 	} catch (e) {
 		// a bug or a broken entry must not block the older ones either; a busy database passes, so keep the entry
@@ -442,6 +543,27 @@ export function undo(userId: string, id?: string): { label: string } {
 		throw broken ? new ApiFail(409, 'cant_undo', `Can't undo "${broken.label}".`) : e;
 	}
 } // prettier-ignore
+
+/** a title cell went back, and its record has a page this entry does not hold (made since, or renamed from
+ *  the table): the page title follows, unless it was changed on its own since */
+function titlesFollow(rows: Snap[], now: string): void {
+	const text = (row: Row | null) => (row ? String(JSON.parse(String(row.value_json))) : '');
+	for (const r of rows) {
+		if (r.t !== 'database_values') continue;
+		const [record, prop] = r.id.split(':');
+		const page = db()
+			.prepare(
+				`SELECT p.id, p.owner_id, p.title FROM database_records r
+				 JOIN pages p ON p.id = r.page_id AND p.deleted_at IS NULL
+				 JOIN database_properties c ON c.id = ? AND c.property_type = 'title' WHERE r.id = ?`,
+			)
+			.get(prop, record) as { id: string; owner_id: string; title: string } | undefined;
+		if (!page || rows.some((x) => x.t === 'pages' && x.id === page.id)) continue;
+		if (page.title.trim() !== text(r.after).trim()) continue;
+		db().prepare(`UPDATE pages SET title = ?, updated_at = ? WHERE id = ?`).run(text(r.before), now, page.id);
+		reindexPage(page.owner_id, page.id);
+	}
+}
 
 export function purgeExpired(now: number = Date.now()): void {
 	db().prepare(`DELETE FROM undo_actions WHERE expires_at < ?`).run(nowUtcIso(now));

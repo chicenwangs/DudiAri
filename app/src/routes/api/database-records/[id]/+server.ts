@@ -3,8 +3,8 @@ import { json } from '@sveltejs/kit';
 import { z } from 'zod';
 import { api, body, me } from '$lib/server/http';
 import * as dbs from '$lib/server/repo/databases';
-import { needRecord } from '$lib/server/repo/shares';
-import { undoable } from '$lib/server/undo';
+import { needCells, needRecord } from '$lib/server/repo/shares';
+import { retireCreated, undoable } from '$lib/server/undo';
 
 const schema = z
 	.object({
@@ -18,11 +18,12 @@ export const GET = api((e) =>
 export const PATCH = api(async (e) => {
 	const u = me(e);
 	const b = await body(e, schema);
-	const owner = needRecord(u.id, e.params.id ?? '', 'edit');
+	const owner = needCells(u.id, e.params.id ?? '');
 	const id = e.params.id ?? '';
-	const values = dbs.setValues(owner, id, b.values, b.revision);
+	const cells = Object.keys(b.values);
+	const { result, undo } = undoable(u.id, 'Edit row', dbs.valueTargets(owner, id, cells), () => ({ result: dbs.setValues(owner, id, b.values, b.revision) }), { skipNoop: true }); // prettier-ignore
 	const revision = dbs.getRecord(owner, id).row.revision;
-	return json({ values, revision });
+	return json({ values: result, revision, undo });
 });
 export const DELETE = api((e) => {
 	const u = me(e);
@@ -30,6 +31,7 @@ export const DELETE = api((e) => {
 	const owner = needRecord(u.id, id, 'edit');
 	if (e.url.searchParams.get('noUndo') === '1') {
 		dbs.deleteRecord(owner, id);
+		retireCreated(u.id, 'database_records', id);
 		return json({ ok: true });
 	}
 	const { undo } = undoable(u.id, 'Delete row', dbs.deleteTargets(owner, id), () => ({

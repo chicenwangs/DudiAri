@@ -142,7 +142,7 @@ Nobody guesses these. Block the feature until closed. Rec = suggestion only.
 |---|---|---|---|
 | D-01 | Parent page share → children too? | page share, graph | explicit only |
 | D-02 | Internal link exposes target to collaborator? | links, graph | no, needs own grant |
-| D-03 | Per-record DB permissions? | DB share | no, whole DB |
+| D-03 | Per-record DB permissions? | DB share | no, whole DB (#717: a share of one record page covers that record's values only) |
 | D-04 | Public/anon page links? | share | no |
 | D-05 | Concurrent edit policy (CRDT/OT) | co-edit Keep/Pages | spike Yjs first |
 | D-06 | Offline conflict policy | offline Keep | keep both copies |

@@ -11,15 +11,16 @@
 	import BottomSheet from '$lib/components/BottomSheet.svelte';
 	import Reminders from '$lib/components/Reminders.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
-	import { onMount } from 'svelte';
-	import { Editor, type Content } from '@tiptap/core';
+	import { onMount, untrack } from 'svelte';
+	import { Editor, Extension, type Content } from '@tiptap/core';
+	import { editGuard } from './edit-guard';
 	import type { Node as PMNode } from '@tiptap/pm/model';
 	import type { EditorState } from '@tiptap/pm/state';
 	import StarterKit from '@tiptap/starter-kit';
 	import { TableKit } from '@tiptap/extension-table';
 	import { TaskItem, TaskList } from '@tiptap/extension-list';
 	import Image from '@tiptap/extension-image';
-	import { patch, get, post, apiFetch, NO_UNDO } from '$lib/client/api';
+	import { patch, get, post, apiFetch, NO_UNDO, database, dbSteps, apiRaw } from '$lib/client/api';
 	import { closeToast, showError, showToast, toast } from '$lib/client/toast.svelte';
 	import { closeHistory } from '@tiptap/pm/history';
 	import {
@@ -78,7 +79,8 @@
 	let marks = $state<Record<string, boolean>>({});
 	// card 18: the current block is a callout (its Colour control shows only then), and its tone
 	let inCallout = $state(false);
-	const canEdit = $derived(page.access !== 'view');
+	// read once: the page remounts the editor on another access, and keeps this one while it holds unsaved text
+	const canEdit = untrack(() => page.access !== 'view');
 
 	// ---------- card 29 (D-V4-45): gutter handles, block selection, drag, menu ----------
 	let wrap: HTMLDivElement | undefined = $state();
@@ -698,13 +700,13 @@
 		}
 	}
 	async function upload(f: File) {
-		const lim = await fetch('/api/attachments').then((r) => r.json());
+		const lim = await apiRaw('/api/attachments').then((r) => r.json());
 		if (f.size > lim.maxBytes) return showToast(`${f.name} is too big (max ${Math.round(lim.maxBytes / 1048576)} MB).`, { kind: 'error' });
 		const ext = (/\.([a-z0-9]+)$/i.exec(f.name)?.[1] ?? '').toLowerCase();
 		// #851: the file dialog's filter can be switched off
 		if (fileKind === 'image' && !lim.inlineTypes.includes(ext)) return showToast(`${f.name}: pictures only (PNG, JPG, GIF or WebP).`, { kind: 'error' });
 		if (!lim.types.includes(ext)) return showToast(`${f.name}: this file type isn't allowed.`, { kind: 'error' });
-		const r = await fetch(`/api/attachments?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { 'content-type': f.type || 'application/octet-stream' }, body: f });
+		const r = await apiRaw(`/api/attachments?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { 'content-type': f.type || 'application/octet-stream' }, body: f });
 		const j = await r.json();
 		if (!r.ok) throw new Error(j?.error?.message ?? 'Upload failed');
 		if (!editor) return;
@@ -778,6 +780,10 @@
 	export const discard = () => (pending = false);
 	export const retry = () => ((pending = true), flush());
 	export const dirty = () => pending || !!inflight;
+	/** the text the server may not have yet */
+	export const unsaved = () => (dirty() && editor ? (editor.getJSON() as PageDTO['doc']) : null);
+	/** put kept text back as an edit like any other */
+	export const restore = (doc: PageDTO['doc']) => void editor?.commands.setContent(doc as Content);
 	/** #545: the title's Enter / Down moves into the editor */
 	export const focus = () => editor?.commands.focus('start');
 
@@ -797,6 +803,7 @@
 				TableKit.configure({ table: { resizable: false } }),
 				TaskList,
 				TaskItem.configure({ nested: true }),
+				Extension.create({ name: 'editGuard', addProseMirrorPlugins: () => [editGuard(() => canEdit)] }),
 				BlockIds,
 				SafeLinks,
 				TodoChips.configure({ get: () => todos, tz: () => tz, open: openTodoPicker }),
@@ -816,14 +823,16 @@
 				PageMention.configure({ items: mentionItems }),
 			],
 			content: (page.doc.content.length ? page.doc : { type: 'doc', content: [{ type: 'paragraph' }] }) as Content,
-			editable: page.access !== 'view',
+			editable: canEdit,
 			editorProps: {
 				attributes: { 'aria-label': 'Page content', class: 'pm' },
 				// #839: pasted small headings become H3, not plain text
 				transformPastedHTML: (html) => html.replace(/<(\/?)h[456](?=[\s>/])/gi, '<$1h3'),
 			},
 			onCreate: () => requestAnimationFrame(syncTables),
-			onUpdate: () => {
+			onUpdate: ({ transaction }) => {
+				// the user's change, not the editor's own normalising: the text is now the newest thing
+				if (transaction.docChanged && transaction.getMeta('addToHistory') !== false) dbSteps.clear();
 				syncTables();
 				changed();
 			},
@@ -873,11 +882,21 @@
 		wrap?.addEventListener('dragleave', dragLeave);
 		// Ctrl+Z / Ctrl+Y on a page = this page's undo, even after a toolbar click took focus out of the text
 		// (the app-wide undo would otherwise undo the last planner action instead)
+		// except when a database change is newer than the text's: that is on the server journal, so the app's
+		dbSteps.clear();
+		database.changed = false;
 		const keys = (e: KeyboardEvent) => {
 			const k = e.key.toLowerCase();
 			if (!(e.ctrlKey || e.metaKey) || e.altKey || (k !== 'z' && k !== 'y') || !ed.isEditable) return;
 			const t = e.target as HTMLElement;
-			if (ed.view.dom.contains(t) || t.closest?.('input, textarea, select, [contenteditable]')) return;
+			// a field keeps its own undo; a database's tick box has none
+			if (t.closest?.('input:not([data-undo]), textarea, select')) return;
+			const inDb = !!t.closest?.('[data-db]');
+			if (!inDb && ed.view.dom.contains(t)) return;
+			// nothing typed to take back, after or inside a database: the app's undo still works
+			if (k === 'z' && !e.shiftKey && (dbSteps.size || ((inDb || database.changed) && !ed.can().undo())))
+				return;
+			if (!inDb && t.closest?.('[contenteditable]')) return;
 			if (document.querySelector('[aria-modal="true"]')) return;
 			e.preventDefault();
 			e.stopImmediatePropagation();
@@ -968,74 +987,77 @@
 </script>
 
 <!-- mousedown kept off the buttons so the text keeps focus + selection (Ctrl+Z still undoes in the page) -->
-<div
-	class="tools"
-	class:typing
-	class:fade-l={toolsLeft}
-	class:fade-r={toolsRight}
-	bind:this={toolsEl}
-	onscroll={syncToolsScroll}
-	role="toolbar"
-	tabindex="-1"
-	aria-label="Formatting and block tools"
-	onmousedown={(e) => (e.target as HTMLElement).closest('button') && e.preventDefault()}
->
-	<button
-		type="button"
-		class="t"
-		aria-pressed={marks.bold}
-		aria-label="Bold"
-		title={$finePointer ? 'Bold (Ctrl+B)' : undefined}
-		onclick={() => cmd((c) => c.toggleBold())}><b>B</b></button
+{#if canEdit}
+	<div
+		class="tools"
+		class:typing
+		class:fade-l={toolsLeft}
+		class:fade-r={toolsRight}
+		bind:this={toolsEl}
+		onscroll={syncToolsScroll}
+		role="toolbar"
+		tabindex="-1"
+		aria-label="Formatting and block tools"
+		onmousedown={(e) => (e.target as HTMLElement).closest('button') && e.preventDefault()}
 	>
-	<button
-		type="button"
-		class="t"
-		aria-pressed={marks.italic}
-		aria-label="Italic"
-		title={$finePointer ? 'Italic (Ctrl+I)' : undefined}
-		onclick={() => cmd((c) => c.toggleItalic())}><i>I</i></button
-	>
-	<button
-		type="button"
-		class="t"
-		aria-pressed={marks.underline}
-		aria-label="Underline"
-		title={$finePointer ? 'Underline (Ctrl+U)' : undefined}
-		onclick={() => cmd((c) => c.toggleUnderline())}><u>U</u></button
-	>
-	<button
-		type="button"
-		class="t"
-		aria-pressed={marks.strike}
-		title="Strikethrough"
-		aria-label="Strikethrough"
-		onclick={() => cmd((c) => c.toggleStrike())}><s>S</s></button
-	>
-	<button
-		type="button"
-		class="t"
-		aria-pressed={marks.code}
-		title="Inline code"
-		aria-label="Inline code"
-		onclick={() => cmd((c) => c.toggleCode())}>&lt;/&gt;</button
-	>
-	<button type="button" class="t" aria-pressed={marks.link} title="Link" aria-label="Link" onclick={setLink}
-		>Link</button
-	>
-	<span class="sep"></span>
-	<!-- card 29: desktop block actions live on the ⋮⋮ handle; the phone keeps its ⋯ sheet -->
-	<button type="button" class="t ph" aria-label="Block actions" onclick={() => (blockMenu = true)}>⋯</button>
-	{#if inTable}
+		<button
+			type="button"
+			class="t"
+			aria-pressed={marks.bold}
+			aria-label="Bold"
+			title={$finePointer ? 'Bold (Ctrl+B)' : undefined}
+			onclick={() => cmd((c) => c.toggleBold())}><b>B</b></button
+		>
+		<button
+			type="button"
+			class="t"
+			aria-pressed={marks.italic}
+			aria-label="Italic"
+			title={$finePointer ? 'Italic (Ctrl+I)' : undefined}
+			onclick={() => cmd((c) => c.toggleItalic())}><i>I</i></button
+		>
+		<button
+			type="button"
+			class="t"
+			aria-pressed={marks.underline}
+			aria-label="Underline"
+			title={$finePointer ? 'Underline (Ctrl+U)' : undefined}
+			onclick={() => cmd((c) => c.toggleUnderline())}><u>U</u></button
+		>
+		<button
+			type="button"
+			class="t"
+			aria-pressed={marks.strike}
+			title="Strikethrough"
+			aria-label="Strikethrough"
+			onclick={() => cmd((c) => c.toggleStrike())}><s>S</s></button
+		>
+		<button
+			type="button"
+			class="t"
+			aria-pressed={marks.code}
+			title="Inline code"
+			aria-label="Inline code"
+			onclick={() => cmd((c) => c.toggleCode())}>&lt;/&gt;</button
+		>
+		<button type="button" class="t" aria-pressed={marks.link} title="Link" aria-label="Link" onclick={setLink}
+			>Link</button
+		>
 		<span class="sep"></span>
-		<button type="button" class="t" onclick={() => cmd((c) => c.addRowAfter())}>+ Row</button>
-		<button type="button" class="t" onclick={() => cmd((c) => c.addColumnAfter())}>+ Col</button>
-		<button type="button" class="t" onclick={() => cmd((c) => c.deleteRow())}>− Row</button>
-		<button type="button" class="t" onclick={() => cmd((c) => c.deleteColumn())}>− Col</button>
-	{:else}
-		<span class="hint desk">Type / for blocks · [[ to link a page</span>
-	{/if}
-</div>
+		<!-- card 29: desktop block actions live on the ⋮⋮ handle; the phone keeps its ⋯ sheet -->
+		<button type="button" class="t ph" aria-label="Block actions" onclick={() => (blockMenu = true)}>⋯</button
+		>
+		{#if inTable}
+			<span class="sep"></span>
+			<button type="button" class="t" onclick={() => cmd((c) => c.addRowAfter())}>+ Row</button>
+			<button type="button" class="t" onclick={() => cmd((c) => c.addColumnAfter())}>+ Col</button>
+			<button type="button" class="t" onclick={() => cmd((c) => c.deleteRow())}>− Row</button>
+			<button type="button" class="t" onclick={() => cmd((c) => c.deleteColumn())}>− Col</button>
+		{:else}
+			<span class="hint desk">Type / for blocks · [[ to link a page</span>
+		{/if}
+	</div>
+{/if}
 <div class="docwrap" bind:this={wrap}>
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div

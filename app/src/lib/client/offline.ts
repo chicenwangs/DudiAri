@@ -2,7 +2,7 @@
 // and sync in order when back online. Conflict rule (owner 2026-11-17): the server wins, the latest edit wins —
 // each offline edit carries its `editedAt` timestamp and base `revision`; stale edits keep both copies (D-06).
 // Each queued op carries a stable `opId` sent in X-Idempotency-Key (#843, #577/#308) and optional `meta` for future fields.
-import { ApiError, get, patch, post } from './api';
+import { ApiError, get, getTabUser, ownKey, patch, post } from './api';
 import { offlineStore } from './native';
 import { uid } from './uid';
 import type { ChecklistItem, NoteDTO } from '$lib/types';
@@ -12,6 +12,8 @@ const ACT_KEY = 'lt_action_queue';
 
 export type Op = {
 	key: string;
+	/** who made it; none = saved by 4.1.0 */
+	user?: string;
 	opId?: string;
 	noteId: string | null;
 	revision?: number;
@@ -24,6 +26,7 @@ export type Op = {
 
 export type ActionOp = {
 	key: string;
+	user?: string;
 	opId?: string;
 	method: 'POST' | 'PATCH';
 	path: string;
@@ -37,6 +40,10 @@ const newOpId = () => `op_${uid().replaceAll('-', '').slice(0, 20)}`;
 const notify = () => {
 	if (typeof window !== 'undefined') window.dispatchEvent(new Event('lt:queue'));
 };
+type Owned = { key?: string; user?: string; editedAt?: string; opId?: string };
+const isMine = (o: Owned) => o.user === undefined || o.user === (getTabUser() ?? undefined);
+const sameEntry = (a: Owned, b: Owned) =>
+	(!!a.opId && a.opId === b.opId) || (a.key === b.key && (!a.user || !b.user || a.user === b.user));
 const normPath = (p: string): string => {
 	try {
 		return decodeURIComponent(p);
@@ -130,26 +137,27 @@ export async function hydrateOfflineQueue(): Promise<boolean> {
 		if (!raw) raw = await idbGet(k);
 		if (!raw) continue;
 		try {
-			const mirror = JSON.parse(raw) as Array<{ key?: string; editedAt?: string }>;
+			const mirror = JSON.parse(raw) as Owned[];
 			if (!Array.isArray(mirror) || !mirror.length) continue;
-			const local = localRaw ? (JSON.parse(localRaw) as Array<{ key?: string; editedAt?: string }>) : [];
+			const local = localRaw ? (JSON.parse(localRaw) as Owned[]) : [];
 			if (!Array.isArray(local) || !local.length) {
 				localStorage.setItem(k, raw);
 				restored = true;
 				continue;
 			}
-			const byKey = new Map(local.map((o) => [o.key, o]));
+			const merged = [...local];
 			let changed = false;
 			for (const m of mirror) {
 				if (!m?.key) continue;
-				const cur = byKey.get(m.key);
-				if (!cur || (m.editedAt ?? '') > (cur.editedAt ?? '')) {
-					byKey.set(m.key, m);
-					changed = true;
-				}
+				const at = merged.findIndex((o) => sameEntry(o, m));
+				const cur = merged[at];
+				if (cur && (m.editedAt ?? '') <= (cur.editedAt ?? '')) continue;
+				if (cur) merged[at] = { ...m, user: m.user ?? cur.user };
+				else merged.push(m);
+				changed = true;
 			}
 			if (changed) {
-				localStorage.setItem(k, JSON.stringify([...byKey.values()]));
+				localStorage.setItem(k, JSON.stringify(merged));
 				restored = true;
 			}
 		} catch {
@@ -167,16 +175,18 @@ const read = (): Op[] => {
 		return [];
 	}
 };
-const write = (q: Op[]) => {
+const write = (q: Op[]): boolean => {
 	const json = q.length ? JSON.stringify(q) : null;
+	let ok = true;
 	try {
 		if (json) localStorage.setItem(KEY, json);
 		else localStorage.removeItem(KEY);
 	} catch {
-		/* private mode / full */
+		ok = false; // private mode / full
 	}
 	mirrorWrite(KEY, json);
 	notify();
+	return ok;
 };
 
 const readActions = (): ActionOp[] => {
@@ -186,39 +196,44 @@ const readActions = (): ActionOp[] => {
 		return [];
 	}
 };
-const writeActions = (q: ActionOp[]) => {
+const writeActions = (q: ActionOp[]): boolean => {
 	const json = q.length ? JSON.stringify(q) : null;
+	let ok = true;
 	try {
 		if (json) localStorage.setItem(ACT_KEY, json);
 		else localStorage.removeItem(ACT_KEY);
 	} catch {
-		/* private mode / full */
+		ok = false; // private mode / full
 	}
 	mirrorWrite(ACT_KEY, json);
 	notify();
+	return ok;
 };
 
 // #739: remember the server id + revision when a queued new note syncs while its editor is still open
 const syncedNotes = new Map<string, { id: string; revision: number }>();
 export const syncedNote = (key: string) => syncedNotes.get(key);
 
-export const queued = () => read().filter((o) => !o.failed).length + readActions().length;
+const notes = () => read().filter(isMine);
+const actions = () => readActions().filter(isMine);
+
+export const queued = () => notes().filter((o) => !o.failed).length + actions().length;
 /** all queued Keep ops (both new drafts and pending edits on existing notes, #818) */
-export const queuedNotes = (): Op[] => read();
+export const queuedNotes = (): Op[] => notes();
 /** queued new notes waiting to sync (#547) */
-export const queuedNewNotes = (): Op[] => read().filter((o) => o.noteId === null);
+export const queuedNewNotes = (): Op[] => notes().filter((o) => o.noteId === null);
 /** look up a queued Keep op by its key or noteId */
 export const queuedOp = (key: string): Op | undefined =>
-	read().find((o) => o.key === key || o.noteId === key);
+	notes().find((o) => o.key === key || o.noteId === key);
 /** remove a queued note edit after a direct online save supersedes it (#547) */
 export function dropQueued(key: string): void {
 	const q = read();
-	const next = q.filter((o) => o.key !== key && o.noteId !== key);
+	const next = q.filter((o) => !isMine(o) || (o.key !== key && o.noteId !== key));
 	if (next.length !== q.length) write(next);
 }
 /** is this note's edit still waiting to sync (not failed) (#286) */
 export const noteQueued = (key: string) =>
-	read().some((o) => (o.key === key || o.noteId === key) && !o.failed);
+	notes().some((o) => (o.key === key || o.noteId === key) && !o.failed);
 export const isOffline = (e: unknown) => e instanceof ApiError && e.code === 'offline';
 /** worth retrying later: no network, session expired, or the server failed (only a clear 4xx drops/marks an op) */
 const keepForLater = (e: unknown) =>
@@ -226,46 +241,53 @@ const keepForLater = (e: unknown) =>
 	(e instanceof ApiError && (e.status === 401 || e.status === 408 || e.status === 429 || e.status >= 500));
 
 /** one entry per note: a later edit merges payload, updates editedAt + opId, and keeps first base revision (ADR-009) */
-export function enqueue(op: Op): void {
+export function enqueue(op: Op): boolean {
+	if (closed) return false;
 	const q = read();
 	const editedAt = op.editedAt ?? nowIso();
 	const opId = op.opId ?? newOpId();
-	const cur = q.find((o) => o.key === op.key);
+	const cur = q.find((o) => isMine(o) && o.key === op.key);
 	if (cur) {
+		cur.user ??= getTabUser() ?? undefined;
 		cur.payload = { ...cur.payload, ...op.payload };
 		cur.editedAt = editedAt;
 		cur.opId = newOpId();
 		cur.failed = op.failed;
-		cur.attempted = false;
+		cur.attempted = !!op.attempted;
 		if (cur.revision === undefined && op.revision !== undefined) cur.revision = op.revision;
 		if (op.meta) cur.meta = { ...cur.meta, ...op.meta };
-	} else q.push({ ...op, opId, editedAt });
-	write(q);
+	} else q.push({ ...op, user: getTabUser() ?? undefined, opId, editedAt });
+	return write(q);
 }
 
 /** queue a planner add, tick or field edit made while offline (#105) */
-export function enqueueAction(op: Omit<ActionOp, 'editedAt'> & { editedAt?: string }): void {
+export function enqueueAction(op: Omit<ActionOp, 'editedAt'> & { editedAt?: string }): boolean {
+	if (closed) return false;
 	const q = readActions();
 	const editedAt = op.editedAt ?? nowIso();
 	const opId = op.opId ?? newOpId();
 	const target = normPath(op.path);
 	const cur =
 		op.method === 'PATCH'
-			? q.find((o) => o.method === 'PATCH' && (normPath(o.path) === target || normPath(o.key) === target))
+			? q.find(
+					(o) =>
+						isMine(o) && o.method === 'PATCH' && (normPath(o.path) === target || normPath(o.key) === target),
+				)
 			: undefined;
 	if (cur) {
+		cur.user ??= getTabUser() ?? undefined;
 		cur.payload = { ...cur.payload, ...op.payload };
 		cur.editedAt = editedAt;
 		cur.opId = newOpId();
 		if (op.meta) cur.meta = { ...cur.meta, ...op.meta };
-	} else q.push({ ...op, opId, editedAt });
-	writeActions(q);
+	} else q.push({ ...op, user: getTabUser() ?? undefined, opId, editedAt });
+	return writeActions(q);
 }
 
 /** pending offline PATCH fields for an item or block path (survives reloads while offline; #758 normalizes %40 vs @) */
 export function pendingPatch(path: string): Record<string, unknown> | undefined {
 	const target = normPath(path);
-	return readActions().find((o) => o.method === 'PATCH' && normPath(o.path) === target)?.payload;
+	return actions().find((o) => o.method === 'PATCH' && normPath(o.path) === target)?.payload;
 }
 
 /** #843 fallback when server restarted after commit: does the server note already match this queued edit? */
@@ -285,14 +307,14 @@ function sameNoteContent(server: NoteDTO, payload: Record<string, unknown>): boo
 }
 
 /** replaces the entry that was sent (no `as` = removes it); one edited meanwhile (new opId) stays and goes next */
-function settle<T extends { key: string; opId?: string }>(
+function settle<T extends { key: string; user?: string; opId?: string }>(
 	q: T[],
 	sent: T,
 	as?: T,
 	rebase?: (o: T) => T,
 ): T[] {
 	return q.flatMap((o) => {
-		if (o.key !== sent.key) return [o];
+		if (o.key !== sent.key || o.user !== sent.user) return [o];
 		if (o.opId === sent.opId) return as ? [as] : [];
 		again = true;
 		return [rebase ? rebase(o) : o];
@@ -337,7 +359,7 @@ async function flushOnce(): Promise<Flushed> {
 	let copies = 0;
 	let copyFailed = 0;
 	let planner = 0;
-	for (const op of read().filter((o) => !o.failed)) {
+	for (const op of notes().filter((o) => !o.failed)) {
 		const idem = op.opId ? { 'x-idempotency-key': op.opId } : undefined;
 		const wasAttempted = !!op.attempted;
 		let saved: { id: string; revision: number } | undefined;
@@ -395,6 +417,7 @@ async function flushOnce(): Promise<Flushed> {
 					// #629: keep refused text locally (not auto-retried) so the user can open, copy/edit, or delete it on /keep
 					const failedOp: Op = {
 						key: `failed_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+						user: op.user,
 						opId: newOpId(),
 						noteId: null,
 						editedAt: op.editedAt,
@@ -413,7 +436,7 @@ async function flushOnce(): Promise<Flushed> {
 		}
 		write(settle(read(), op, undefined, saved && onTop(saved)));
 	}
-	for (const op of readActions()) {
+	for (const op of actions()) {
 		const idem = op.opId ? { 'x-idempotency-key': op.opId } : undefined;
 		try {
 			if (op.method === 'PATCH') await patch(op.path, { ...op.payload, editedAt: op.editedAt }, idem);
@@ -442,16 +465,152 @@ export function startQueueRetry(retry: () => void, everyMs = 30_000): () => void
 	};
 }
 
-export const wipe = () => {
-	write([]);
-	writeActions([]);
+/** my own delete: drop just that page's offline copies */
+export async function forgetStoredPage(id: string) {
+	if (typeof caches === 'undefined') return;
+	try {
+		const c = await caches.open('lt-data-v1');
+		for (const k of await c.keys())
+			if (new URL(k.url).pathname.split('/').slice(-3).includes(id)) await c.delete(k);
+	} catch {
+		/* storage unavailable */
+	}
+}
+
+// ---------- page text typed when the session ended: one draft per account and page ----------
+const PAGE_DRAFT = 'lt_page_draft:';
+export type PageDraft = { revision: number; title?: string; doc?: { type: 'doc'; content: unknown[] } };
+const draftKey = (id: string) => `${PAGE_DRAFT}${getTabUser() ?? ''}:${id}`;
+export function pageDraft(id: string): PageDraft | null {
+	try {
+		return JSON.parse(localStorage.getItem(draftKey(id)) ?? 'null') as PageDraft | null;
+	} catch {
+		return null;
+	}
+}
+/** `revision` = what the text is based on; a field still kept from an older one keeps that (never overwrite) */
+export function keepPageDraft(id: string, revision: number, fields: Omit<PageDraft, 'revision'>): boolean {
+	if (closed) return false;
+	const old = pageDraft(id);
+	// a newer draft is still waiting for its page: text from an older copy must not replace it
+	if (old && old.revision > revision) return false;
+	const older = old && Object.keys(old).some((k) => k !== 'revision' && !(k in fields));
+	const next = { ...old, ...fields, revision: older ? old.revision : revision };
+	try {
+		localStorage.setItem(draftKey(id), JSON.stringify(next));
+		return true;
+	} catch {
+		return false;
+	}
+}
+export function dropPageDraft(id: string): void {
+	try {
+		localStorage.removeItem(draftKey(id));
+	} catch {
+		/* private mode */
+	}
+}
+
+// ---------- sign-out ----------
+/** the account of the latest signed-in page load: tabs of another account leave when it changes */
+export const LAST_USER_KEY = 'lt_last_user';
+const DRAFT_KEYS = ['lt_add_plan_draft', 'lt_add_note_draft', 'lt_qa_draft'];
+/** that account's unsent add drafts in this tab, nobody else's */
+export function dropDrafts(user: string | undefined): void {
+	try {
+		for (const k of DRAFT_KEYS) sessionStorage.removeItem(ownKey(k, user ?? ''));
+	} catch {
+		/* private mode */
+	}
+}
+/** other tabs listen for this key and clear themselves (#701) */
+export const SIGNED_OUT_KEY = 'lt_signed_out';
+let closed = false;
+/** this tab's account signed out in another tab: store nothing more */
+export const closeQueue = (on = true) => void (closed = on);
+
+/** owner of 4.1.0 entries whose first page load was signed out: an account gets them only by saying they are its own */
+const HELD = '?';
+const saidNo = () => `lt_held_no:${getTabUser()}`;
+/** how many held entries to ask this account about */
+export function heldToAsk(): number {
+	try {
+		if (!getTabUser() || closed || localStorage.getItem(saidNo())) return 0;
+	} catch {
+		return 0;
+	}
+	return [...read(), ...readActions()].filter((o) => o.user === HELD).length;
+}
+export function declineHeld(): void {
+	try {
+		localStorage.setItem(saidNo(), '1');
+	} catch {
+		/* private mode */
+	}
+}
+export function takeHeld(): void {
+	const user = getTabUser();
+	if (!user || closed) return;
+	// after this account's own entries, and never merged into one: the newer text wins, the older is kept beside it
+	const take = <T extends { key: string; user?: string }>(q: T[]) => {
+		const own = new Set(q.filter((o) => o.user === user).map((o) => o.key));
+		const held = q
+			.filter((o) => o.user === HELD)
+			.map((o) => ({ ...o, user, key: own.has(o.key) ? `${o.key}~held` : o.key }));
+		return [...q.filter((o) => o.user !== HELD), ...held];
+	};
+	write(take(read()));
+	writeActions(take(readActions()));
+}
+
+/** 4.1.0 entries carry no account: a page load gives them to who is signed in on it, else holds them.
+ *  true = another account than last time */
+export function claimQueue(): boolean {
+	const user = getTabUser() ?? HELD;
+	const claim = <T extends { user?: string }>(q: T[]) => q.map((o) => ({ ...o, user: o.user ?? user }));
+	if (read().some((o) => !o.user)) write(claim(read()));
+	if (readActions().some((o) => !o.user)) writeActions(claim(readActions()));
+	if (user === HELD) return false; // 4.1.0 drafts keep the bare key until someone is signed in
+	try {
+		// they name nobody: the account last signed in here, else this one
+		const last = localStorage.getItem(LAST_USER_KEY) ?? user;
+		for (const k of DRAFT_KEYS) {
+			const old = sessionStorage.getItem(k);
+			if (old === null) continue;
+			if (sessionStorage.getItem(ownKey(k, last)) === null) sessionStorage.setItem(ownKey(k, last), old);
+			sessionStorage.removeItem(k);
+		}
+		// recent searches show titles: not across accounts
+		if (last !== user) localStorage.removeItem('lt-search-recent');
+		localStorage.setItem(LAST_USER_KEY, user);
+		if (last === user) return false;
+		// nor the pages the account before kept for offline
+		if (typeof caches !== 'undefined') void caches.delete('lt-data-v1').catch(() => {});
+		return true;
+	} catch {
+		/* private mode */
+		return false;
+	}
+}
+
+/** removes what `user` left on this device; other accounts' waiting work stays, hidden */
+export const wipe = (user: string | undefined = getTabUser() ?? undefined) => {
+	const others = (o: { user?: string }) => o.user !== undefined && o.user !== user;
+	const keep = read().filter(others);
+	const keepActions = readActions().filter(others);
+	write(keep);
+	writeActions(keepActions);
 	syncedNotes.clear();
 	const native = offlineStore();
-	if (native) void native.clear().catch(() => {});
+	if (native && !keep.length && !keepActions.length) void native.clear().catch(() => {});
 	try {
 		localStorage.removeItem('lt-search-recent');
-		sessionStorage.removeItem('lt_add_plan_draft');
-		sessionStorage.removeItem('lt_add_note_draft');
+		dropDrafts(user);
+		for (let i = localStorage.length - 1; i >= 0; i--) {
+			const k = localStorage.key(i);
+			if (k?.startsWith(`${PAGE_DRAFT}${user ?? ''}:`)) localStorage.removeItem(k);
+		}
+		if (user) localStorage.setItem(SIGNED_OUT_KEY, `${user} ${Date.now()}`);
 	} catch {
 		/* private mode */
 	}
@@ -463,21 +622,23 @@ export const wipe = () => {
 const OUT_KEY = 'lt_signing_out';
 export const markSignOut = () => {
 	try {
-		localStorage.setItem(OUT_KEY, '1');
+		localStorage.setItem(OUT_KEY, getTabUser() ?? '1');
 	} catch {
 		/* private mode */
 	}
 };
 export const settleSignOut = (signedIn: boolean): boolean => {
+	let mark: string | null;
 	try {
-		if (localStorage.getItem(OUT_KEY) === null) return false;
+		mark = localStorage.getItem(OUT_KEY);
+		if (mark === null) return false;
 		localStorage.removeItem(OUT_KEY);
 	} catch {
 		return false;
 	}
-	if (!signedIn) {
-		wipe();
-		return true;
-	}
-	return false;
+	const user = mark === '1' ? undefined : mark;
+	// signed in as somebody else = that sign-out went through
+	if (signedIn && (!user || user === getTabUser())) return false;
+	wipe(user);
+	return true;
 };

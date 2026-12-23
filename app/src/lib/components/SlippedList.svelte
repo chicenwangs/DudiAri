@@ -45,16 +45,22 @@
 	];
 
 	// C5: one request, one undo batch, every matching row (the server owns the set)
+	let moving = false; // one request per double tap
 	async function moveAll() {
+		if (moving) return;
+		moving = true;
 		try {
 			const r = await post<{ moved: number; undo?: UndoRef }>('/api/items/move-all');
 			await refresh();
+			if (!r.moved) return; // nothing to say, and it must not replace a message that has Undo
 			const u = r.undo;
 			showToast(`Moved ${r.moved} slipped item${r.moved === 1 ? '' : 's'} to today`, {
 				undo: u ? async () => void ((await undoLast(u.id)) && (await refresh())) : undefined,
 			});
 		} catch (e) {
 			showError(e); // C10/C13: the usual toast; nothing is queued offline (D-V4-17)
+		} finally {
+			moving = false;
 		}
 	}
 </script>

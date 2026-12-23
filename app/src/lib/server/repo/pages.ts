@@ -185,7 +185,7 @@ export function get(ownerId: string, id: string, opened = true, viewer = ownerId
 	}
 	return {
 		id: r.id,
-		parentId: r.parent_page_id,
+		parentId: r.parent_page_id && sees(r.parent_page_id) ? r.parent_page_id : null,
 		title: r.title,
 		icon: r.icon,
 		coverAttachmentId: r.cover_attachment_id,
@@ -815,10 +815,6 @@ export const createdTargets = (id: string): Target[] => [
 	...pageTargets([id]),
 	...found('attachment_refs', `SELECT id FROM attachment_refs WHERE source_id = ? AND source_type IN ('page_block', 'page_cover')`, id), // prettier-ignore
 ];
-
-/** a database of its own, or a database block in its text */
-export const hasDatabase = (id: string): boolean =>
-	!!db().prepare(`SELECT 1 FROM page_databases WHERE page_id = ? UNION ALL SELECT 1 FROM page_blocks WHERE page_id = ? AND content_json LIKE '%"type":"database"%'`).get(id, id); // prettier-ignore
 
 export const pinTargets = (userId: string): Target[] =>
 	found('page_shortcuts', `SELECT user_id || ':' || page_id AS id FROM page_shortcuts WHERE user_id = ?`, userId); // prettier-ignore

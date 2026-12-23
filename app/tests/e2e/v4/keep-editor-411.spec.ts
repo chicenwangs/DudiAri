@@ -549,7 +549,7 @@ test('closed editor Undo on a note shared with edit rights', async ({ page, brow
 	await p.context().close();
 });
 
-test('Ctrl+Z on a tick box in a note shared with me leaves my older changes alone', async ({
+test('Ctrl+Z on a tick box in a note shared with me undoes that tick, not an older change', async ({
 	page,
 	browser,
 }, info) => {
@@ -574,10 +574,9 @@ test('Ctrl+Z on a tick box in a note shared with me leaves my older changes alon
 	await box.check();
 	await k.saved(p);
 	await box.press('Control+z');
-	await box.uncheck(); // time for a wrong Undo to go out
-	await k.saved(p);
+	await expect(box).not.toBeChecked();
 	expect((await p.request.get(`/api/items/${mine.item.id}/view`)).status(), 'my older item').toBe(200);
-	expect(undos).toEqual([]);
+	expect(undos).toHaveLength(1);
 	await p.context().close();
 });
 

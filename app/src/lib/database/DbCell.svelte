@@ -1,6 +1,8 @@
 <!-- One property value, edited in place. Saves on change; a value the server rejects stays typed, with the reason
      under it (PG-DB). A stored value that no longer fits the type shows as is with ⚠ (D-19). -->
 <script lang="ts">
+	import { onMount } from 'svelte';
+	import { onSignedOut } from '$lib/client/api';
 	import { asText, uniqueOptions } from '$lib/dbvalues';
 	import type { DbProp } from '$lib/types';
 
@@ -22,6 +24,7 @@
 		onsave: (v: unknown) => Promise<string | null>;
 	} = $props();
 
+	let input: HTMLInputElement | undefined = $state();
 	let err = $state<string | null>(null);
 	let draft = $state<string | null>(null); // rejected text stays in the box
 	let lastAttempt = $state<{ v: unknown; typed?: string } | null>(null);
@@ -74,6 +77,12 @@
 		if (prop.type === 'multi_select') void pick(lastAttempt.v as string[]);
 		else void save(lastAttempt.v, lastAttempt.typed);
 	}
+	// no offline path for this box: the tab stays rather than lose what was typed
+	onMount(() => {
+		const keep = () => draft === null && (!input || input.value === shown);
+		onSignedOut.add(keep);
+		return () => void onSignedOut.delete(keep);
+	});
 	// colour is a token name; anything else (old rows from before the schema check) falls back, never raw CSS
 	const chip = (c: string) => (
 		(c = /^[a-z0-9-]{1,20}$/.test(c) ? c : 'none'),
@@ -98,6 +107,7 @@
 	{:else if prop.type === 'checkbox'}
 		<input
 			type="checkbox"
+			data-undo
 			aria-label={label}
 			checked={value === true}
 			onchange={(e) => save(e.currentTarget.checked)}
@@ -125,6 +135,7 @@
 					<label
 						><input
 							type="checkbox"
+							data-undo
 							checked={shownPicked.includes(o.id)}
 							onchange={(e) => toggleOption(o.id, e.currentTarget.checked)}
 						/>
@@ -137,7 +148,7 @@
 					>{/each}
 				{#each stalePicked as sid (sid)}
 					<label class="stale"
-						><input type="checkbox" checked={true} onchange={() => toggleOption(sid, false)} />
+						><input type="checkbox" data-undo checked={true} onchange={() => toggleOption(sid, false)} />
 						{REMOVED}</label
 					>
 				{/each}
@@ -145,6 +156,7 @@
 		</details>
 	{:else}
 		<input
+			bind:this={input}
 			type={prop.type === 'date' && !invalid ? 'date' : 'text'}
 			inputmode={prop.type === 'number' ? 'decimal' : undefined}
 			aria-label={label}

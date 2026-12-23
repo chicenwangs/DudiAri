@@ -50,7 +50,7 @@ const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"'
 /** drop raw HTML markup, keep its text (no {@html} anywhere near the importer) */
 function stripHtml(s: string): string {
 	return s
-		.replace(/<[^>]*>/g, ' ')
+		.replace(/<[^<>]*>/g, ' ') // no "<" inside: many of them would take minutes
 		.replace(/&(#\d+|#x[\da-f]+|[a-z]+);/gi, (m, e: string) => {
 			if (e[0] === '#') {
 				const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
@@ -258,7 +258,8 @@ function detailsParts(html: string): {
 	};
 }
 
-function blocks(tokens: Token[]): Node[] {
+/** `toggles` = how many toggles this is in; deeper than 20 the text stays, without a toggle of its own */
+function blocks(tokens: Token[], toggles = 0): Node[] {
 	const out: Node[] = [];
 	for (let i = 0; i < tokens.length; i++) {
 		const t = tokens[i];
@@ -302,7 +303,7 @@ function blocks(tokens: Token[]): Node[] {
 				out.push(tableNode(t as Tokens.Table));
 				break;
 			case 'html': {
-				const parts = detailsParts((t as Tokens.HTML).text);
+				const parts = toggles < 20 ? detailsParts((t as Tokens.HTML).text) : null;
 				if (parts) {
 					const body: Token[] = [...(lexer(parts.inner) as Token[])];
 					let tail = parts.tail;
@@ -326,11 +327,13 @@ function blocks(tokens: Token[]): Node[] {
 						attrs: { open: parts.open },
 						content: [
 							parts.summary.length ? { type: 'paragraph', content: parts.summary } : { type: 'paragraph' },
-							...blocks(body),
+							...blocks(body, toggles + 1),
 						],
 					});
 					// content after </details> in the same HTML token (marked keeps the block together until a blank line)
-					if (tail.trim()) out.push(...blocks(lexer(tail) as Token[]));
+					// a blank line after each close: the next ones become tokens of their own, not one deeper read each
+					if (tail.trim())
+						out.push(...blocks(lexer(tail.replace(/<\/details\s*>/gi, '$&\n\n')) as Token[], toggles));
 				} else {
 					const text = stripHtml((t as Tokens.HTML).text);
 					if (text) out.push(para(text));

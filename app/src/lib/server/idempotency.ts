@@ -3,6 +3,7 @@
 // Keep 409 also has a client-side verify-before-copy fallback in offline.ts in case the server restarted.
 const TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_ENTRIES = 10_000;
+const MAX_CHARS = 32_000_000; // all kept replies together: a page save answers with the whole page
 const KEY_RE = /^[A-Za-z0-9._:-]{1,80}$/;
 
 type Entry = {
@@ -13,11 +14,16 @@ type Entry = {
 };
 
 const cache = new Map<string, Entry>();
+let chars = 0;
+function drop(id: string) {
+	chars -= cache.get(id)?.body.length ?? 0;
+	cache.delete(id);
+}
 const inflight = new Map<string, Promise<Entry | null>>();
 
 function prune(now: number) {
 	for (const [k, v] of cache) {
-		if (now - v.at > TTL_MS || cache.size > MAX_ENTRIES) cache.delete(k);
+		if (now - v.at > TTL_MS || cache.size > MAX_ENTRIES || chars > MAX_CHARS) drop(k);
 		else break; // insertion order: oldest first
 	}
 }
@@ -42,7 +48,7 @@ export async function withIdempotency(
 	const hit = cache.get(id);
 	if (hit) {
 		if (now - hit.at <= TTL_MS) return toResponse(hit);
-		cache.delete(id);
+		drop(id);
 	}
 	const pending = inflight.get(id);
 	if (pending) {
@@ -63,7 +69,9 @@ export async function withIdempotency(
 				body,
 				at: Date.now(),
 			};
+			drop(id);
 			cache.set(id, entry);
+			chars += body.length;
 			prune(entry.at);
 			resolvePending(entry);
 		} else {

@@ -337,7 +337,7 @@ describe('C6 moving a card writes the grouped select value through PATCH {values
 });
 
 // ---- C8 ----------------------------------------------------------------------------------------------------
-describe('C8 undo values: the old value goes back; no Ctrl+Z journal row', () => {
+describe('C8 undo values: the old value goes back', () => {
 	it('C8 a move then its write-back restores the column and counts', async () => {
 		const { dbId } = makeDb();
 		const status = addSelect(dbId);
@@ -355,10 +355,10 @@ describe('C8 undo values: the old value goes back; no Ctrl+Z journal row', () =>
 		expect(titles(groupRows(dbs.get(me, dbId).rows, status.id, status.config.options ?? []))).toEqual([
 			0, 2, 0, 0,
 		]);
-		// D-V4-35: database_values is not in the undo journal, so Ctrl+Z cannot restore it
-		expect(journal()).toBe(start);
+		// every database change is one undo step
+		expect(journal()).toBe(start + 1);
 
-		// the toast Undo path: write the previous value back
+		// writing the previous value back is a change of its own
 		const undo = await reply(
 			await recordPatch(event(me, { id: a.id }, 'PATCH', { values: { [status.id]: 'opt_backlog' } })),
 		);
@@ -367,7 +367,7 @@ describe('C8 undo values: the old value goes back; no Ctrl+Z journal row', () =>
 		expect(titles(cols)).toEqual([1, 1, 0, 0]);
 		expect(cols[0]?.rows[0]?.id).toBe(a.id);
 		expect(cols[1]?.rows[0]?.id).toBe(b.id);
-		expect(journal()).toBe(start);
+		expect(journal()).toBe(start + 2);
 	});
 
 	it('C8 undoing a move from the last column writes null back to the option', async () => {

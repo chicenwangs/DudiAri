@@ -11,6 +11,7 @@
 	import MobileBar from '$lib/components/MobileBar.svelte';
 	import PullRefresh from '$lib/components/PullRefresh.svelte';
 	import MobileAdd from '$lib/components/MobileAdd.svelte';
+	import { addSheet } from '$lib/client/mobile.svelte';
 	import ItemPeek from '$lib/components/ItemPeek.svelte';
 	import { browser } from '$app/environment';
 	import { initHours } from '$lib/client/hours.svelte';
@@ -23,8 +24,16 @@
 	import { invalidateAll } from '$lib/client/refresh';
 	import { leavingPage } from '$lib/client/layers';
 	import Tour from '$lib/components/Tour.svelte';
-	import { patch } from '$lib/client/api';
+	import { patch, setTabUser, getTabUser, leaveForOtherAccount } from '$lib/client/api';
 	import {
+		claimQueue,
+		closeQueue,
+		declineHeld,
+		dropDrafts,
+		LAST_USER_KEY,
+		heldToAsk,
+		takeHeld,
+		SIGNED_OUT_KEY,
 		flushQueue,
 		hydrateOfflineQueue,
 		markSignOut,
@@ -33,12 +42,19 @@
 		startQueueRetry,
 	} from '$lib/client/offline';
 	import { showToast } from '$lib/client/toast.svelte';
+	import { askConfirm, dialog } from '$lib/client/dialog.svelte';
 	import { dropPush, resyncPush } from '$lib/client/push';
 	import { shareInbox, signOutNative } from '$lib/client/native';
-	import { hasShare } from '$lib/client/share';
+	import { dropShares, hasShare } from '$lib/client/share';
 	let { data, children } = $props();
 	// svelte-ignore state_referenced_locally
 	if (browser) initHours(data.hours);
+	// before any child reads the queue; once per page load, so the tab never turns into another account's
+	// svelte-ignore state_referenced_locally
+	if (browser) setTabUser(data.user?.id ?? null);
+	$effect.pre(() => {
+		if (data.user && !getTabUser()) setTabUser(data.user.id);
+	});
 	// browser only (effects never run in SSR): module state on the server would be shared between users
 	$effect.pre(() => initTypes(data.types, data.user?.hiddenTypes ?? []));
 	onMount(() => (data.user ? watchInbox() : undefined));
@@ -91,8 +107,31 @@
 				? `Waiting to sync (${waiting})`
 				: '',
 	);
+	/** work saved before the update by nobody we know: ask once per account, never showing it */
+	let askedHeld = false; // closed without an answer = asked again at the next page load, not in this visit
+	async function askHeld() {
+		if (askedHeld || !data.user || !navigator.onLine || serverDown || tourOn || dialog.current) return;
+		if (/^\/(login|setup|signup)/.test(location.pathname)) return;
+		// not over another dialog, and not while typing: Enter would answer
+		if (document.querySelector('[aria-modal="true"]')) return;
+		if (document.activeElement?.matches('input, textarea, [contenteditable="true"]')) return;
+		const n = heldToAsk();
+		if (!n) return;
+		const [what, them] = n === 1 ? ['change', 'it'] : ['changes', 'them'];
+		askedHeld = true;
+		const yes = await askConfirm(
+			`${n} ${what} made on this device before the update ${n === 1 ? 'is' : 'are'} waiting. Did you make ${them}?`,
+			{ ok: `Yes, send ${them}`, cancel: 'No', focusCancel: true, onCancel: declineHeld },
+		);
+		if (yes) {
+			takeHeld();
+			void back();
+		}
+	}
+	afterNavigate(() => void setTimeout(askHeld));
 	async function back() {
 		online = true;
+		void askHeld();
 		waiting = queued();
 		if (!data.user || !waiting) return;
 		const r = await flushQueue();
@@ -120,6 +159,37 @@
 		navigator.serviceWorker?.register('/sw.js', { scope: '/' }).catch(() => {});
 		if (data.user && navigator.serviceWorker) void resyncPush().catch(() => {});
 		const wiped = settleSignOut(!!data.user);
+		if (claimQueue())
+			void dropShares().then((n) => {
+				if (n) showToast('Text shared to the app before you signed in was removed. Share it again.');
+			});
+		// this tab's account is not the one signed in any more: store what is typed, take its text off the screen
+		const leave = () => {
+			if (leaveForOtherAccount()) location.replace('/');
+			else showToast("Signed out, and this device can't store your text. Copy it, then sign in again.", { kind: 'error' }); // prettier-ignore
+		};
+		const otherAccount = (now: string | null) => !!now && !!getTabUser() && now !== getTabUser();
+		const elsewhere = (e: StorageEvent) => {
+			if (e.key === LAST_USER_KEY && otherAccount(e.newValue)) return leave();
+			// signed out in another tab: clear this one and leave
+			const gone = e.key === SIGNED_OUT_KEY ? e.newValue?.split(' ')[0] : undefined;
+			const user = getTabUser();
+			if (!gone || (user && user !== gone)) return;
+			Object.assign(addSheet, { open: false, text: '' }); // closed first: an open sheet writes its draft back
+			dropDrafts(gone);
+			if (!user) return;
+			closeQueue();
+			location.replace('/login');
+		};
+		addEventListener('storage', elsewhere);
+		// a form posts as whoever the cookie says: none leaves a tab of another account
+		const otherTab = (e: SubmitEvent) => {
+			if (!otherAccount(localStorage.getItem(LAST_USER_KEY))) return;
+			e.preventDefault();
+			e.stopImmediatePropagation();
+			leave();
+		};
+		addEventListener('submit', otherTab, true);
 		online = navigator.onLine;
 		waiting = queued();
 		const probeServer = async () => {
@@ -141,6 +211,7 @@
 		// #671: restore any queued ops from durable storage if WebView lost localStorage on force-stop
 		if (!wiped) {
 			void hydrateOfflineQueue().then(() => {
+				claimQueue(); // what the durable copy brought back
 				waiting = queued();
 				if (online && !serverDown) void back();
 			});
@@ -220,6 +291,8 @@
 			clearInterval(probeTimer);
 			navigator.serviceWorker?.removeEventListener('message', onSwMsg);
 			visualViewport?.removeEventListener('resize', keep);
+			removeEventListener('storage', elsewhere);
+			removeEventListener('submit', otherTab, true);
 			removeEventListener('offline', off);
 			removeEventListener('online', on);
 			removeEventListener('lt:queue', syncCount);
@@ -249,6 +322,7 @@
 		tourOn = false;
 		await patch('/api/me/prefs', { tourState: state }).catch(() => {});
 		await invalidateAll();
+		void askHeld();
 	}
 </script>
 

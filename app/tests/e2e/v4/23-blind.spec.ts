@@ -570,7 +570,7 @@ test('C7 desktop: dragging a card onto another column performs the same write an
 });
 
 // ---- C8 ----------------------------------------------------------------------------------------------------
-test('C8 desktop: Undo restores a move and removes a + New card; Ctrl+Z is not the undo', async () => {
+test('C8 desktop: Undo and Ctrl+Z restore a move; Undo removes a + New card', async () => {
 	const { dbId, pageId, status } = await makeBoard(PREFIX + 'C8');
 	const nameId = (
 		await api<{ database: DbDto }>(page, 'GET', `/api/databases/${dbId}`)
@@ -578,13 +578,11 @@ test('C8 desktop: Undo restores a move and removes a + New card; Ctrl+Z is not t
 	const a = await addRecord(dbId, { [nameId]: 'Blind23 C8 A', [status.id]: 'opt_backlog' });
 	await openBoard(page, pageId);
 
-	// a move shows Undo; Undo writes the old value back
+	// a move shows Undo; it is one step of the server journal
 	await moveViaMenu('Blind23 C8 A', 'Backlog', 'Done');
 	await expect(card('Done', 'Blind23 C8 A')).toBeVisible();
 	await expect(page.locator('.toast')).toContainText('Moved to Done');
-	const undoMove = page.waitForResponse(
-		(r) => r.request().method() === 'PATCH' && new URL(r.url()).pathname === `/api/database-records/${a.id}`,
-	);
+	const undoMove = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/undo');
 	await page.locator('.toast').getByRole('button', { name: 'Undo' }).click();
 	expect((await undoMove).status()).toBe(200);
 	await expect(card('Backlog', 'Blind23 C8 A')).toBeVisible();
@@ -609,14 +607,13 @@ test('C8 desktop: Undo restores a move and removes a + New card; Ctrl+Z is not t
 		total,
 	);
 
-	// D-V4-35: Ctrl+Z is not part of the board undo
+	// Ctrl+Z takes a move back too
 	await moveViaMenu('Blind23 C8 A', 'Backlog', 'Done');
 	await expect(card('Done', 'Blind23 C8 A')).toBeVisible();
 	await page.keyboard.press('Control+z');
-	await page.waitForTimeout(500);
-	await expect(card('Done', 'Blind23 C8 A')).toBeVisible();
+	await expect(card('Backlog', 'Blind23 C8 A')).toBeVisible();
 	const after = await api<{ row: RowDto }>(page, 'GET', `/api/database-records/${a.id}`);
-	expect(after.json.row.values[status.id]).toBe('opt_done');
+	expect(after.json.row.values[status.id]).toBe('opt_backlog');
 });
 
 // ---- C9 ----------------------------------------------------------------------------------------------------

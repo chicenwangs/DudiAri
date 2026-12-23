@@ -8,10 +8,11 @@
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { askConfirm } from '$lib/client/dialog.svelte';
 	import { invalidateAll, refreshing } from '$lib/client/refresh';
-	import { del, get, patch, post, apiFetch, ApiError, NO_UNDO } from '$lib/client/api';
+	import { del, get, patch, post, apiFetch, ApiError, NO_UNDO, onSignedOut, apiRaw } from '$lib/client/api';
+	import { dropPageDraft, pageDraft } from '$lib/client/offline';
 	import { takeFocusTitle, takeStarterHint } from '$lib/client/newPage';
 	import { showError, showToast } from '$lib/client/toast.svelte';
-	import { undoLast } from '$lib/client/undo.svelte';
+	import { openEditors, undoLast } from '$lib/client/undo.svelte';
 	import { saveLine, type SaveLine } from '$lib/client/page-saves';
 	import PageEditor from '$lib/editor/PageEditor.svelte';
 	import DbCell from '$lib/database/DbCell.svelte';
@@ -24,6 +25,7 @@
 	import { isApp } from '$lib/client/native';
 	import { DEFAULT_TZ } from '$lib/time';
 	import { uid } from '$lib/client/uid';
+	import { forgetStoredPage } from '$lib/client/offline';
 	import type { PageDTO, PageNode, BacklinkDTO, UndoRef } from '$lib/types';
 
 	let { data } = $props();
@@ -90,6 +92,15 @@
 			removeEventListener('offline', set);
 		};
 	});
+	// an undo waits for a field save still queued behind another (and a title not sent yet)
+	onMount(() => {
+		const editor = {
+			save: async () => void (await Promise.all([...Object.values(recChains), flushTitle()])),
+			reload: async () => {}, // every Undo refreshes the route itself
+		};
+		openEditors.add(editor);
+		return () => void openEditors.delete(editor);
+	});
 	// new page opened: take its title; a reload of the same page keeps what is being typed
 	let tt: ReturnType<typeof setTimeout> | null = null;
 	let titleDirty = false;
@@ -135,6 +146,58 @@
 		}
 	});
 
+	// the session ended: title and text stay on this device and come back on the next visit
+	onMount(() => {
+		const keep = () => {
+			if (!canEdit) return true;
+			const doc = editor?.unsaved();
+			return line.keep({ ...(titleDirty ? { title: cutTitle(title) } : {}), ...(doc ? { doc } : {}) });
+		};
+		onSignedOut.add(keep);
+		return () => void onSignedOut.delete(keep);
+	});
+	let offered: PageEditor | undefined;
+	/** the page whose draft is newer than the copy on screen: it is not dropped before it could be shown */
+	let waitingFor = '';
+	const dropShown = (id: string) => void (id !== waitingFor && dropPageDraft(id));
+	$effect(() => {
+		const into = editor;
+		if (!into || into === offered) return;
+		offered = into;
+		untrack(() => {
+			const d = pageDraft(pg.id);
+			waitingFor = d && d.revision > pg.revision ? pg.id : '';
+			// newer than this (offline) copy: putting it back here would save over text that is not on screen
+			if (!d || !canEdit || waitingFor) return;
+			const has = (d.title ?? pg.title) === pg.title && (!d.doc || JSON.stringify(d.doc) === JSON.stringify(pg.doc)); // prettier-ignore
+			if (has) return dropPageDraft(pg.id);
+			// same revision: it goes back as an unsaved edit. Another one: saving meets "changed elsewhere"
+			line.rebase(d.revision);
+			if (d.title !== undefined && d.title !== pg.title) {
+				title = d.title;
+				onTitle();
+			}
+			if (d.doc) into.restore(d.doc as PageDTO['doc']);
+		});
+	});
+	$effect(() => {
+		if (saveState !== 'saved') return;
+		const id = pg.id;
+		// after the save has let go of the text: until then the editor still calls itself dirty
+		setTimeout(() => pg.id === id && !titleDirty && !editor?.dirty() && dropShown(id));
+	});
+
+	// the editor reads the access once, so another access remounts it, but never over text that is not saved yet
+	let editorKey = $state(untrack(() => `${pg.id}:${pg.access}`));
+	function follow() {
+		const key = `${pg.id}:${pg.access}`;
+		if (key !== editorKey && !(editorKey.startsWith(`${pg.id}:`) && editor?.dirty())) editorKey = key;
+	}
+	$effect.pre(() => {
+		void pg;
+		untrack(follow);
+	});
+
 	const rec = $derived(data.record);
 	// #620: capture the row at edit time and keep queue + revision per record so in-app navigation
 	// between two /pages/[id] record pages never writes a queued edit into the newly opened row.
@@ -154,6 +217,7 @@
 		v: unknown,
 	): Promise<string | null> {
 		const id = row.recordId;
+		await flushTitle(); // a title on its way moves the row's revision
 		const rev = Math.max(recRevs[id] ?? 0, row.row.revision ?? 0) || undefined;
 		try {
 			const out = await patch<{ values: Record<string, unknown>; revision?: number }>(
@@ -234,7 +298,7 @@
 	}
 	/** #588: warn before discarding unsaved/failed page edits on client-side navigation */
 	beforeNavigate((nav) => {
-		if (leaving || nav.willUnload || pg.access === 'view') return;
+		if (leaving || nav.willUnload) return;
 		const hasUnsaved = saveState === 'failed' || saveState === 'conflict' || titleDirty || editor?.dirty();
 		if (!hasUnsaved) return;
 		nav.cancel();
@@ -290,6 +354,7 @@
 		tt = null;
 		titleDirty = false;
 		editor?.discard();
+		dropShown(pg.id);
 	}
 	const askWithout = (action: string) =>
 		askConfirm(`Unsaved changes couldn't be saved. ${action} without them?`, {
@@ -305,7 +370,7 @@
 		exporting = true;
 		menu = false;
 		try {
-			const res = await fetch(`/api/pages/${pg.id}/export${hasChildren ? '?tree=1' : ''}`, {
+			const res = await apiRaw(`/api/pages/${pg.id}/export${hasChildren ? '?tree=1' : ''}`, {
 				credentials: 'same-origin',
 			});
 			if (!res.ok) {
@@ -420,7 +485,7 @@
 		coverBusyOn.add(pageId);
 		try {
 			// the cap can change on a deploy: never read it from the HTTP cache
-			const limRes = await fetch('/api/attachments', { cache: 'no-store', credentials: 'same-origin' });
+			const limRes = await apiRaw('/api/attachments', { cache: 'no-store', credentials: 'same-origin' });
 			if (!limRes.ok) throw new Error('Could not read the upload limits');
 			const lim = (await limRes.json()) as { maxBytes: number; inlineTypes: string[] };
 			const ext = (/\.([a-z0-9]+)$/i.exec(f.name)?.[1] ?? '').toLowerCase();
@@ -432,7 +497,7 @@
 				return showToast(`Files can be up to ${Math.round(lim.maxBytes / 1048576)} MB.`, {
 					kind: 'error',
 				});
-			const r = await fetch(`/api/attachments?name=${encodeURIComponent(f.name)}`, {
+			const r = await apiRaw(`/api/attachments?name=${encodeURIComponent(f.name)}`, {
 				method: 'POST',
 				headers: { 'content-type': f.type || 'application/octet-stream' },
 				body: f,
@@ -535,6 +600,8 @@
 				undo: async () => {
 					try {
 						await apiFetch('DELETE', `/api/pages/${copy}`, undefined, NO_UNDO);
+						await forgetStoredPage(copy);
+						if (location.pathname === `/pages/${copy}`) await goto('/pages');
 						await invalidateAll();
 					} catch (e) {
 						showError(e);
@@ -583,8 +650,9 @@
 		try {
 			const r = await del<{ undo: UndoRef }>(`/api/pages/${id}`);
 			if (pg.id === id) dropUnsaved();
-			await invalidateAll();
-			await goto('/pages');
+			// its stored copy goes, and no refresh here: the deleted page answering 404 would drop every stored page
+			await forgetStoredPage(id);
+			await goto('/pages', { invalidateAll: true });
 			showToast('Moved to Trash', {
 				// the journal entry, not the Trash restore: pins and to-do reminders come back too
 				undo: async () => {
@@ -672,7 +740,8 @@
 					onclick={() => void retryAll()}>Save failed · Retry</button
 				>{:else if saveState === 'conflict'}Changed elsewhere: copy your text, then <a
 					href="/pages/{pg.id}"
-					data-sveltekit-reload>reload</a
+					data-sveltekit-reload
+					onclick={() => dropShown(pg.id)}>reload</a
 				>{/if}
 		</span>
 		{#if mine && !pg.archived}
@@ -991,9 +1060,11 @@
 			</div>
 		{/if}
 		{#if rec}
-			<div class="rec">
-				<p class="rowin">Row in {rec.dbTitle || 'database'}</p>
-				<a href="/pages/{rec.dbPageId}">← Back to {rec.dbTitle || 'database'}</a>
+			<div class="rec" data-db={rec.databaseId ?? ''}>
+				{#if rec.dbPageId}
+					<p class="rowin">Row in {rec.dbTitle || 'database'}</p>
+					<a href="/pages/{rec.dbPageId}">← Back to {rec.dbTitle || 'database'}</a>
+				{/if}
 				<h2 class="detl">Details</h2>
 				<!-- keyed by record: a reused cell would carry one record's pending picks and errors to the next -->
 				{#key rec.recordId}
@@ -1015,14 +1086,18 @@
 				{/key}
 			</div>
 		{/if}
-		{#key pg.id}
+		{#key editorKey}
 			<PageEditor
 				bind:this={editor}
 				page={pg}
 				{line}
 				todoReminders={data.todoReminders}
 				tz={data.user?.timezone ?? DEFAULT_TZ}
-				onstate={(s) => (bodyState = s)}
+				onstate={(s) => {
+					bodyState = s;
+					// after the save has left the editor's queue
+					if (s === 'saved') setTimeout(follow);
+				}}
 				onsaved={() => void refresh()}
 			/>
 		{/key}

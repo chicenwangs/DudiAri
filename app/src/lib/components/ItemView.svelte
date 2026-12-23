@@ -72,7 +72,7 @@
 		type RescheduleKind,
 	} from '$lib/client/reschedule';
 	import { undoLast } from '$lib/client/undo.svelte';
-	import { get, patch, post, ApiError } from '$lib/client/api';
+	import { get, patch, post, ApiError, apiRaw, onSignedOut } from '$lib/client/api';
 	import { enqueueAction, isOffline } from '$lib/client/offline';
 	import { backCloses } from '$lib/client/layers';
 	import { calendarBus } from '$lib/client/bus.svelte';
@@ -396,6 +396,7 @@
 	}
 
 	// ---------- title: edit in place ----------
+	let titleSending = '';
 	let editingTitle = $state(false);
 	let titleDraft = $state('');
 	let titleEl: HTMLTextAreaElement | undefined = $state();
@@ -408,13 +409,16 @@
 		titleEl?.select();
 		grow(titleEl);
 	}
+	let titleSave: Promise<void> = Promise.resolve();
 	async function endTitle(commit: boolean) {
 		if (!editingTitle || !it) return;
 		editingTitle = false;
 		const t = titleDraft.replace(/\s+/g, ' ').trim();
 		if (commit && t && t !== it.title) {
 			v = v && { ...v, item: { ...v.item, title: t } }; // optimistic
-			await save({ title: t });
+			titleSending = t;
+			await (titleSave = save({ title: t }));
+			titleSending = '';
 		}
 	}
 
@@ -437,24 +441,31 @@
 			notesScope = scope;
 		}
 		notesDraft = notes;
+		notesDirty = false;
 		editingNotes = true;
 		await tick();
 		notesEl?.focus();
 		grow(notesEl);
 	}
 	function onNotesInput() {
+		notesDirty = true;
 		grow(notesEl);
 		saveState = 'saving';
 		if (saveTimer) clearTimeout(saveTimer);
 		saveTimer = setTimeout(flushNotes, 700);
 	}
-	async function flushNotes(): Promise<boolean> {
+	let notesDirty = false; // typed and not yet saved or queued
+	let sending: Promise<boolean> = Promise.resolve(true);
+	const flushNotes = () => (sending = sendNotes());
+	async function sendNotes(): Promise<boolean> {
 		if (saveTimer) clearTimeout(saveTimer);
 		saveTimer = null;
 		if (!it || notesDraft === (it.notes ?? '')) {
 			saveState = saveState === 'saving' ? 'saved' : saveState;
 			return true;
 		}
+		const typed = notesDraft;
+		const stored = () => void (notesDraft === typed && (notesDirty = false));
 		const val = notesDraft.trim() === '' ? null : notesDraft;
 		const body = notesScope ? { notes: val, scope: notesScope } : { notes: val };
 		try {
@@ -463,6 +474,7 @@
 			if (detached) await load();
 			if (v) v = { ...v, item: { ...v.item, notes: val } };
 			saveState = 'saved';
+			stored();
 			await nav;
 			onchanged?.();
 			return true;
@@ -474,6 +486,7 @@
 				loadSeq++; // as in save()
 				if (v) v = { ...v, item: { ...v.item, notes: val } };
 				saveState = 'saved';
+				stored();
 				showToast('Saved · Waiting to sync');
 				return true;
 			}
@@ -486,7 +499,27 @@
 	onDestroy(() => {
 		gone = true;
 		if (saveTimer) void flushNotes();
+		void endTitle(true); // closed with Back while still typing: the field had no blur yet
+		// those last saves can still meet a 401
+		void Promise.allSettled([sending, titleSave]).then(() => onSignedOut.delete(keepTyped));
 	});
+	// the page is about to leave (session ended, another account): typed text joins the offline queue
+	function keepTyped(): boolean {
+		if (!it) return true;
+		const path = `/api/items/${it.id}`;
+		const queue = (payload: Record<string, unknown>) => enqueueAction({ key: path, method: 'PATCH', path, payload }); // prettier-ignore
+		let ok = true;
+		const typedTitle = titleDraft.replace(/\s+/g, ' ').trim();
+		const title = editingTitle ? (typedTitle !== it.title ? typedTitle : '') : titleSending;
+		// a repeating item's title needs a scope nobody has picked: the tab stays
+		if (title) ok = !(it.rrule && !it.repeatFromCompletion) && queue({ title });
+		if (editingNotes && notesDirty && notesDraft !== (it.notes ?? '')) {
+			const val = notesDraft.trim() === '' ? null : notesDraft;
+			ok = queue(notesScope ? { notes: val, scope: notesScope } : { notes: val }) && ok;
+		}
+		return ok;
+	}
+	onMount(() => void onSignedOut.add(keepTyped));
 	// sign-out: the layout waits (max 2 s) for this save before it drops the session (#288)
 	$effect(() => {
 		const h = (e: Event) => {
@@ -498,7 +531,7 @@
 	function onUnload() {
 		if (!saveTimer || !it) return;
 		// keepalive: the request outlives the page
-		void fetch(`/api/items/${it.id}`, {
+		void apiRaw(`/api/items/${it.id}`, {
 			method: 'PATCH',
 			keepalive: true,
 			headers: { 'content-type': 'application/json' },
@@ -506,7 +539,7 @@
 				notes: notesDraft.trim() === '' ? null : notesDraft,
 				...(notesScope ? { scope: notesScope } : {}),
 			}),
-		});
+		}).catch(() => {});
 	}
 	async function endNotes() {
 		// failed save: stay in the editor so the draft isn't lost

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { api, body, me } from '$lib/server/http';
 import * as dbs from '$lib/server/repo/databases';
 import { needDb } from '$lib/server/repo/shares';
+import { undoable } from '$lib/server/undo';
 
 export const GET = api((e) => {
 	const q = e.url.searchParams;
@@ -18,6 +19,7 @@ export const GET = api((e) => {
 export const PATCH = api(async (e) => {
 	const u = me(e);
 	const p = await body(e, z.object({ title: z.string().max(300) }).strict());
-	dbs.rename(u.id, e.params.id ?? '', p.title);
-	return json({ ok: true });
+	const id = e.params.id ?? '';
+	const { undo } = undoable(u.id, 'Rename database', [{ t: 'page_databases', id, cols: ['title'] }], () => ({ result: dbs.rename(u.id, id, p.title) }), { skipNoop: true }); // prettier-ignore
+	return json({ ok: true, undo });
 });

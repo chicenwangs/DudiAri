@@ -33,10 +33,23 @@ export function shareSeed(rawTitle: string, rawText: string, rawUrl = '') {
 
 /** already opened in this run of the page; after a reload an unsaved share is offered again */
 const taken = new Set<string>();
+let dropping: Promise<unknown> | undefined;
 const waiting = async () => {
+	await dropping;
 	const r = await shareInbox()?.pending().catch(() => undefined); // prettier-ignore
 	return r?.shares.filter((s) => !taken.has(s.id)) ?? [];
 };
+/** another account signed in: what was shared before is not known to be its own. Answers how many went */
+export function dropShares(): Promise<number> {
+	const run = async () => {
+		const all = (await shareInbox()?.pending().catch(() => undefined))?.shares ?? []; // prettier-ignore
+		for (const s of all) await shareInbox()?.done({ id: s.id }).catch(() => {}); // prettier-ignore
+		return all.length;
+	};
+	const p = run();
+	dropping = p;
+	return p;
+}
 export const hasShare = async () => (await waiting()).length > 0;
 export async function takeShare() {
 	const s = (await waiting())[0];

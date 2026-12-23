@@ -244,6 +244,8 @@ export function update(ownerId: string, id: string, p: NoteInput): NoteDTO {
 		// unpin on archive/trash: Trash is never in the pinned area (K-PIN), archive keeps it out of the way too
 		if (p.archived || p.trashed) set.pinned = 0;
 		const cols = Object.keys(set);
+		// a save stripped to nothing (someone else's owner-only fields) leaves revision and date alone
+		if (!cols.length && !p.items && !p.labels && !p.binders && !p.images) return get(ownerId, id);
 		db()
 			.prepare(`UPDATE keep_notes SET ${[...cols.map((c) => `${c} = @${c}`), 'updated_at = @now', 'revision = revision + 1'].join(', ')} WHERE id = @id`)
 			.run({ ...set, now, id }); // prettier-ignore

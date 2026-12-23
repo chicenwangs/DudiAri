@@ -39,8 +39,14 @@ const PUBLIC = [/^\/login\/?$/, /^\/signup\/?$/, /^\/setup\/?$/, /^\/healthz\/?$
 const isPublic = (p: string) => PUBLIC.some((r) => r.test(p));
 
 export const handle: Handle = async ({ event, resolve }) => {
-	const e = env();
 	const path = event.url.pathname;
+	// SvelteKit does not catch anything thrown here for an address it cannot decode, so answer at once
+	try {
+		path.split('%25').map(decodeURI);
+	} catch {
+		return new Response('Bad request', { status: 400 });
+	}
+	const e = env();
 	const api = path.startsWith('/api/');
 
 	// 1 proxy: behind tunnel, header must exist (fail closed). /healthz exempt: the container's own
@@ -74,6 +80,11 @@ export const handle: Handle = async ({ event, resolve }) => {
 	const s = path === '/healthz' ? null : loadSession(event.cookies);
 	event.locals.user = s?.user ?? null;
 	event.locals.session = s?.session ?? null;
+
+	// a tab still showing another account must not read or write through this session
+	const as = event.request.headers.get('x-lt-user');
+	if (api && as && event.locals.user && as !== event.locals.user.id)
+		return jsonOr(true, 401, 'unauthorized', 'Log in first');
 
 	// 4 guard
 	if (!event.locals.user && !isPublic(path)) {
