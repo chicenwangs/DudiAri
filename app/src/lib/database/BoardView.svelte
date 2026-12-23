@@ -633,4 +633,13 @@
 			padding-right: 52px;
 		}
 	}
+	/* a long choice name ends in "…" in its tab */
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.chipbtn {
+			flex: none;
+			max-width: 75vw;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+	}
 </style>

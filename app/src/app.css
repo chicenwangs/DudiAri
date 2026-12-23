@@ -535,6 +535,9 @@ main .card:only-child,
 		height: auto;
 		min-height: 48px;
 		min-width: 48px;
+		max-width: 100%;
+		white-space: normal; /* a long label takes a second line, it never leaves the screen */
+		text-align: center;
 	}
 	select,
 	textarea,
@@ -551,6 +554,42 @@ main .card:only-child,
 		display: flex;
 		align-items: center;
 		gap: 10px;
+	}
+}
+/* long words and big text: anything may wrap anywhere and no field grows past its box, so nothing pushes
+   its neighbours off the screen */
+@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+	/* the editor sets its own, weaker, break-word */
+	body,
+	body .ProseMirror {
+		overflow-wrap: anywhere;
+	}
+	:where(select, textarea, input:not([type='checkbox'], [type='radio'])) {
+		min-width: 0;
+		max-width: 100%;
+	}
+	:where(fieldset) {
+		min-width: 0;
+	}
+	/* the status square keeps its size next to a long text */
+	.lt-sq {
+		flex: none;
+	}
+}
+/* the narrowest phones: a table has no room for columns, each row becomes a list */
+@media (max-width: 359px) {
+	table.plain thead {
+		display: none;
+	}
+	table.plain :is(tbody, tr, td) {
+		display: block;
+	}
+	table.plain td {
+		border: 0;
+		padding: 4px 0;
+	}
+	table.plain tr {
+		border-bottom: 1px solid var(--rule);
 	}
 }
 /* rowGestures (#96): what a row swipe will do, under the sliding row; a lifted row floats */

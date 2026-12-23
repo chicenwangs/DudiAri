@@ -533,4 +533,23 @@
 		gap: 8px;
 		justify-content: flex-end;
 	}
+	/* 320 px: five 48 dp cells need the whole width */
+	@media (max-width: 359px) {
+		.col-colour,
+		.col-slug,
+		.col-month,
+		.col-del {
+			width: 19%;
+		}
+		.col-name {
+			width: 24%;
+		}
+		section.card.panel {
+			padding-left: 6px;
+			padding-right: 6px;
+		}
+		.slug {
+			white-space: normal;
+		}
+	}
 </style>

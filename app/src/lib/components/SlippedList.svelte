@@ -219,6 +219,7 @@
 			flex-wrap: wrap;
 		}
 		.title {
+			flex-basis: 8em; /* the date drops to its own line before the title is one letter wide */
 			white-space: normal;
 			overflow: visible;
 			overflow-wrap: anywhere;

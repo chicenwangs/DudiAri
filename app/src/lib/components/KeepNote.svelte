@@ -1820,4 +1820,11 @@
 			margin-top: auto;
 		}
 	}
+	/* labels and binders: 48 dp (#285) */
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.chip,
+		.newl {
+			min-height: 48px;
+		}
+	}
 </style>

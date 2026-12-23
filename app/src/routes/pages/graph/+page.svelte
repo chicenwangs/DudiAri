@@ -279,4 +279,9 @@
 			display: none;
 		}
 	}
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.scope {
+			max-width: 100%;
+		}
+	}
 </style>

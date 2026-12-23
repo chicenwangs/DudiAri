@@ -249,6 +249,7 @@
 	.tm {
 		font-size: 13px;
 		min-width: 52px;
+		flex: none;
 	}
 	.tt {
 		font-weight: 600;
@@ -282,9 +283,23 @@
 	}
 	.grid {
 		display: grid;
-		grid-template-columns: repeat(7, 1fr);
+		grid-template-columns: repeat(7, minmax(0, 1fr));
 		gap: 2px;
 		margin: 10px 0;
+	}
+	/* 320 px: seven days need the side margins */
+	@media (max-width: 359px) {
+		.pm {
+			margin-left: 4px;
+			margin-right: 4px;
+		}
+		.mc {
+			padding-left: 4px;
+			padding-right: 4px;
+		}
+		.grid {
+			gap: 0;
+		}
 	}
 	.wd {
 		text-align: center;

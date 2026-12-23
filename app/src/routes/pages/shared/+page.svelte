@@ -76,4 +76,15 @@
 		background: var(--pill-card);
 		color: var(--pill-ink);
 	}
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		input {
+			min-height: 48px;
+		}
+		.row a {
+			flex-basis: 10em;
+			min-height: 48px;
+			display: flex;
+			align-items: center;
+		}
+	}
 </style>

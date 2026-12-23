@@ -1742,4 +1742,11 @@
 			display: none;
 		}
 	}
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		button.th {
+			max-width: 14em;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+	}
 </style>

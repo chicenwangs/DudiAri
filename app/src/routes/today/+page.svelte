@@ -451,12 +451,14 @@
 	}
 	/* week strip (#94): tap a day, swipe for the next week */
 	.strip {
-		display: grid;
-		grid-template-columns: repeat(7, 1fr);
+		display: flex;
+		flex-wrap: wrap; /* one row while the seven days fit, two when big text no longer does */
+		overflow-wrap: normal;
 		gap: 4px;
 		touch-action: pan-y;
 	}
 	.strip button {
+		flex: 1 0 42px;
 		display: flex;
 		flex-direction: column;
 		align-items: center;
@@ -499,6 +501,16 @@
 		display: flex;
 		flex-direction: column;
 		gap: inherit;
+	}
+	/* 320 px: seven days need the side margins */
+	@media (max-width: 359px) {
+		.today {
+			padding-left: 4px;
+			padding-right: 4px;
+		}
+		.strip {
+			gap: 0;
+		}
 	}
 	.sub {
 		font-size: 13px;
@@ -589,7 +601,7 @@
 		font-weight: 700;
 	}
 	.tm {
-		width: 56px;
+		min-width: 56px;
 		flex: none;
 		font-size: 12px;
 		text-align: right;

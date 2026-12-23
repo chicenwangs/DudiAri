@@ -310,4 +310,13 @@
 		flex-direction: column;
 		margin-right: auto;
 	}
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.person {
+			flex-wrap: wrap;
+		}
+		.who {
+			flex: 1 1 8em;
+			min-width: 0;
+		}
+	}
 </style>

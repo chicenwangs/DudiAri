@@ -54,4 +54,13 @@
 	.row > span:first-child {
 		flex: 1;
 	}
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.row {
+			flex-wrap: wrap;
+		}
+		.row > span:first-child {
+			flex: 1 1 10em;
+			min-width: 0;
+		}
+	}
 </style>
