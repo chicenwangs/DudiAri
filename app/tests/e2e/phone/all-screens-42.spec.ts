@@ -154,7 +154,7 @@ async function fits(path: string, open?: (p: Page) => Promise<unknown>, p: Page 
 	const bad: string[] = [];
 	for (const m of MODES) {
 		await p.setViewportSize(m);
-		await p.goto(path);
+		expect((await p.goto(path))?.status(), path).toBe(200); // a "Not found" page always fits
 		await p.waitForLoadState('networkidle');
 		if (open) await open(p);
 		// a sheet fetches its item first: text that comes later would miss bigText
@@ -266,7 +266,17 @@ test('Trash (#771)', () => fits('/trash'));
 test('More (was #116)', () => fits('/more'));
 test('account sheet', () => fits('/today', (p) => p.getByRole('button', { name: 'Account menu' }).click()));
 test('search', () => fits('/today', (p) => p.getByRole('button', { name: 'Search', exact: true }).click()));
-for (const s of ['', '/account', '/preferences', '/notifications', '/sessions', '/types', '/import', '/help'])
+for (const s of [
+	'',
+	'/account',
+	'/preferences',
+	'/notifications',
+	'/sessions',
+	'/types',
+	'/calendar-feed',
+	'/help',
+])
 	test(`settings${s}`, () => fits(`/settings${s}`));
 test('settings/sharing (#824)', () => fits('/settings/sharing'));
 test('settings/users', () => fits('/settings/users', undefined, admin));
+test('settings/import', () => fits('/settings/import', undefined, admin));
