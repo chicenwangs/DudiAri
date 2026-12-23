@@ -108,7 +108,7 @@ test('C4/C6/C11 a tap adds Class once with no undo toast; /class fills the Add s
 	await bottomBar(page).getByRole('button', { name: 'Add' }).click();
 	const addSheet = page.getByRole('dialog', { name: 'Add' });
 	await page.keyboard.type('revision /class');
-	await expect(addSheet.locator('#qa-slots, .slots').first()).toContainText('Class');
+	await expect(addSheet.getByRole('button', { name: /^Type\b/ })).toContainText('Class');
 	await page.goBack(); // the "/" menu is its own layer (#282)
 	await page.goBack();
 	await expect(addSheet).toHaveCount(0);

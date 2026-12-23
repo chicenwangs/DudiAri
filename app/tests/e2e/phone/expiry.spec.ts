@@ -17,7 +17,7 @@ test('session expiry mid quick add: text kept, sent after sign-in', async ({ bro
 	const field = sheet.getByRole('combobox', { name: 'What and when' });
 	await field.fill(`expiry305 ${info.project.name} 3pm /calendar`, { timeout: 10_000 });
 	await ctx.clearCookies(); // the session ended on the server
-	await sheet.getByRole('button', { name: 'Add', exact: true }).click({ timeout: 10_000 });
+	await sheet.getByRole('button', { name: /^Add to / }).click({ timeout: 10_000 });
 	await expect(page).toHaveURL(/\/login/);
 	await expect(page.getByRole('status').filter({ hasText: 'kept and sent after you sign in' })).toBeVisible();
 	expect(await page.evaluate(() => localStorage.getItem('lt_action_queue'))).toContain('expiry305');

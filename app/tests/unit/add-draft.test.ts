@@ -1,6 +1,19 @@
 // 4.2 Add: typed text + picks + where you started -> what is saved, what is missing, what each field shows.
 import { describe, expect, it } from 'vitest';
-import { addDraft, type AddPicks, type AddPrefs, type AddStart } from '../../src/lib/add-draft';
+import {
+	addDraft,
+	addOffset,
+	choose,
+	dayChoices,
+	endDay,
+	withEndDay,
+	withEndTime,
+	shiftKeep,
+	toggleReminder,
+	type AddPicks,
+	type AddPrefs,
+	type AddStart,
+} from '../../src/lib/add-draft';
 import { defaultTypes } from '../../src/lib/itemtypes';
 
 // Fri 2026-11-06, 15:00
@@ -209,5 +222,69 @@ describe('missing, limits, reminders, button', () => {
 	});
 	it('12 hour clock for region us', () => {
 		expect(d('x 6pm', {}, undefined, { region: 'us' }).shows.time).toBe('6pm – 7pm');
+	});
+});
+
+describe('rules the screens use', () => {
+	it('All day picked = Calendar; choosing Planner or Both after it asks for a time again', () => {
+		const r = d('x', { on: 'planner', time: 'allDay' });
+		expect(r.add.on).toBe('calendar');
+		expect(r.missing).toEqual([]);
+		expect(choose({ time: 'allDay' }, { on: 'planner' })).toEqual({ on: 'planner' });
+		expect(choose({ time: 'allDay' }, { on: 'calendar' })).toEqual({ time: 'allDay', on: 'calendar' });
+		expect(choose({ on: 'both', time: { start: 60 } }, { time: 'allDay' })).toEqual({ time: 'allDay' });
+		expect(choose({ on: 'both' }, { time: { start: 60 } })).toEqual({ on: 'both', time: { start: 60 } });
+	});
+	it('a reminder chip toggles, whatever its spelling; number + unit is added once', () => {
+		expect(toggleReminder([{ offset: '1h' }], '1h')).toEqual([]);
+		expect(toggleReminder([{ offset: '1h' }], '60min')).toEqual([]);
+		expect(toggleReminder([{ offset: '1d' }], '0min')).toEqual([{ offset: '1d' }, { offset: '0min' }]);
+		expect(addOffset([{ offset: '1h' }], '60', 'min')).toEqual([{ offset: '1h' }]);
+		expect(addOffset([], '2', 'w')).toEqual([{ offset: '2w' }]);
+		for (const bad of ['5', '', '1.5', '-1']) expect(addOffset([], bad, 'w')).toBeNull();
+	});
+	it('kept words follow the text as it is edited', () => {
+		const old = 'Watch Friday now';
+		expect(shiftKeep([6], old, 'Watch Friday now!')).toEqual([6]);
+		expect(shiftKeep([6], old, 'Re-watch Friday now')).toEqual([9]);
+		expect(shiftKeep([6], old, 'Watch now')).toEqual([]);
+		expect(shiftKeep([6], old, 'WatchFriday now')).toEqual([]);
+		expect(shiftKeep([0], 'fri', '')).toEqual([]);
+	});
+	it('gives back the kept words and the errors to say while typing', () => {
+		const r = addDraft('Watch Friday, ok', {}, undefined, prefs, [6]);
+		expect(r.kept).toEqual([{ from: 6, to: 13 }]);
+		expect(r.used).toEqual([]);
+		expect(d('a'.repeat(201)).live).toEqual(['Title can be at most 200 characters (201 now).']);
+		const half = d('x /remind');
+		expect(half.errors.length).toBe(1);
+		expect(half.live).toEqual([]);
+	});
+	it('the next seven days', () => {
+		const days = dayChoices('2026-11-06');
+		expect(days).toHaveLength(7);
+		expect(days.slice(0, 3)).toEqual([
+			{ date: '2026-11-06', label: 'Today' },
+			{ date: '2026-11-07', label: 'Tomorrow' },
+			{ date: '2026-11-08', label: 'Sun 8 Nov' },
+		]);
+	});
+});
+
+describe('a block over more than one day', () => {
+	it('end day and end time change one without the other', () => {
+		expect(endDay('2026-11-06', 1500)).toBe('2026-11-07');
+		expect(endDay('2026-11-06', 660)).toBe('2026-11-06');
+		expect(withEndDay('2026-11-06', 1500, '2026-11-09')).toBe(3 * 1440 + 60);
+		expect(withEndDay('2026-11-06', 1500, '2026-11-01')).toBe(60);
+		expect(withEndTime(3 * 1440 + 60, 720)).toBe(3 * 1440 + 720);
+		expect(withEndTime(660, 720)).toBe(720);
+		expect(withEndTime(undefined, 720)).toBe(720);
+	});
+	it('over 24 hours the Time field says which day it ends', () => {
+		expect(d('x', { time: { start: 600, end: 600 + 2 * 1440 } }).shows.time).toBe(
+			'10:00 – 10:00 (ends Sun 8 Nov)',
+		);
+		expect(d('x', { time: { start: 1380, end: 60 } }).shows.time).toBe('23:00 – 01:00');
 	});
 });

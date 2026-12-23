@@ -206,6 +206,21 @@ test('add sheet, Plan it', () =>
 		await bottomBar(p).locator('button.add').click();
 		await p.getByRole('tab', { name: 'Plan it' }).click();
 	}));
+/** the Add sheet with a long title and long notes, then one of its pickers */
+const addWith = (rowName?: string) => async (p: Page) => {
+	await p.evaluate(() => sessionStorage.clear()); // the draft of the size before would be restored
+	await bottomBar(p).locator('button.add').click();
+	const sheet = p.getByRole('dialog', { name: 'Add', exact: true });
+	await sheet
+		.getByRole('combobox', { name: 'What and when' })
+		.fill(`${long('Add', 60)} fri 7pm /both /remind 1d`);
+	await sheet.getByRole('button', { name: /^Repeat, notes, page/ }).click();
+	await sheet.getByLabel('Notes').fill(long('Notes'));
+	if (rowName) await sheet.getByRole('button', { name: new RegExp(`^${rowName}\\b`) }).click();
+};
+test('add sheet, every row filled', () => fits('/today', addWith()));
+for (const name of ['Day', 'Time', 'Show on', 'Type', 'Remind', 'Repeat', 'Page'])
+	test(`add sheet, ${name} picker`, () => fits('/today', addWith(name)));
 test('delete toast (#699)', () =>
 	fits(
 		'/today',

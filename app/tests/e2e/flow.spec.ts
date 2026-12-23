@@ -970,7 +970,7 @@ test('v2 P2 phone: opens on Today, Now card, + Add, Keep quick note, no sideways
 	// MOB-003: + Add -> Plan it makes a block
 	await ph.getByRole('button', { name: 'Add', exact: true }).click();
 	await ph.keyboard.type('stretch 23:00 to 23:30');
-	await ph.getByRole('button', { name: 'Add', exact: true }).last().click();
+	await ph.getByRole('button', { name: /^Add to / }).click();
 	await expect(ph.locator('.toast')).toContainText('Added "stretch"');
 	await ph.getByRole('dialog', { name: 'Add' }).getByRole('button', { name: 'Close' }).click();
 	await expect(ph.getByRole('dialog', { name: 'Add' })).toBeHidden();

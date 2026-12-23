@@ -14,6 +14,7 @@ import {
 	queuedOp,
 	settleSignOut,
 	startQueueRetry,
+	takeRefusedAdd,
 	syncedNote,
 	wipe,
 } from '../../src/lib/client/offline';
@@ -614,5 +615,31 @@ describe('entry changed while it was being sent', () => {
 		expect(calls[1]!.body).toMatchObject({ title: 'x', done: true });
 		expect(String(calls[1]!.body.editedAt) > '2026-01-02').toBe(true);
 		expect(queued()).toBe(0);
+	});
+});
+
+describe('a queued Add the server refuses (4.2)', () => {
+	const op = {
+		key: 'qa_1',
+		method: 'POST' as const,
+		path: '/api/quickadd',
+		payload: { add: { key: 'k1', title: 'x' } },
+		meta: { draft: { text: 'x 3pm', picks: { notes: 'n' }, keep: [] } },
+	};
+	it('is kept with everything typed, not sent again, not counted as waiting, and given back once', async () => {
+		enqueueAction(op);
+		expect(takeRefusedAdd()).toBeNull();
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response('{"error":{"message":"unknown type"}}', { status: 400 })),
+		);
+		expect((await flushQueue()).planner).toBe(0);
+		expect(queued()).toBe(0);
+		const fetched = vi.fn(async () => new Response('{}', { status: 200 }));
+		vi.stubGlobal('fetch', fetched);
+		await flushQueue();
+		expect(fetched).not.toHaveBeenCalled();
+		expect(takeRefusedAdd()).toEqual({ draft: op.meta.draft, error: 'unknown type' });
+		expect(takeRefusedAdd()).toBeNull();
 	});
 });
