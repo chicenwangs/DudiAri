@@ -50,7 +50,9 @@ export function remember(el: HTMLElement): Memo {
 /** the control itself, else the trigger of the closed layer it sat in, else its re-render, else a neighbour */
 function standIn(m: Memo | null, gone?: Node): HTMLElement | null {
 	if (!m) return null;
-	const ok = (el: HTMLElement) => usable(el) && !gone?.contains(el);
+	// nothing behind an open dialog
+	const top = stack[stack.length - 1];
+	const ok = (el: HTMLElement) => usable(el) && !gone?.contains(el) && (!top || top.contains(el));
 	if (ok(m.el)) return m.el;
 	if (m.from && (!m.from.node.isConnected || m.from.node === gone)) {
 		const trigger = standIn(m.from.opener, gone);
@@ -71,7 +73,7 @@ function standIn(m: Memo | null, gone?: Node): HTMLElement | null {
 let watcher: MutationObserver | null = null;
 /** focus the remembered control, and keep it there through a late re-render (calendar chips redraw after close) */
 export function giveBack(m: Memo | null, gone?: Node) {
-	let el = standIn(m, gone);
+	let el = standIn(m, gone) ?? stack[stack.length - 1] ?? null;
 	if (!el && byKey) {
 		el = document.querySelector('main');
 		el?.setAttribute('tabindex', '-1');
@@ -146,7 +148,10 @@ export function modal(node: HTMLElement, options: (() => void) | Options) {
 	let held: HTMLElement | null = null;
 	let at = 0;
 	const onFocus = (e: FocusEvent) => {
-		held = e.target as HTMLElement;
+		const t = e.target as HTMLElement;
+		const inner = t.closest('[aria-modal="true"]');
+		if (inner && inner !== node && node.contains(inner)) return; // a dialog inside looks after its own
+		held = t;
 		at = Math.max(0, controls(node).indexOf(held));
 	};
 	const watch = new MutationObserver(() => {
@@ -156,7 +161,8 @@ export function modal(node: HTMLElement, options: (() => void) | Options) {
 		held = null;
 		const f = controls(node);
 		const next = f[Math.min(at, f.length - 1)];
-		(next && !raisesKeyboard(next) ? next : node).focus({ preventScroll: true });
+		// never a text field: keys still being typed would land in other text
+		(next && !next.matches(TEXT) ? next : node).focus({ preventScroll: true });
 	});
 
 	stack.push(node);

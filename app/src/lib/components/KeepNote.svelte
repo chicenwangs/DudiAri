@@ -601,6 +601,15 @@
 	function removeItem(i: number) {
 		const [a, b] = subtree(i);
 		const above = items[a - 1]?.id;
+		// the caret moves before the row goes: end of the row above, else start of the one below
+		const fields = [...(noteEl?.querySelectorAll<HTMLInputElement>('.items input.it') ?? [])];
+		const row = (el: HTMLElement) => Number(el.closest('li')?.dataset.i);
+		const prev = fields.findLast((el) => row(el) < a);
+		const field = prev ?? fields.find((el) => row(el) >= b);
+		field?.focus();
+		const caret = prev ? prev.value.length : 0;
+		field?.setSelectionRange(caret, caret);
+		if (!field) noteEl?.querySelector<HTMLElement>('.items + button')?.focus();
 		const removed = items.splice(a, b - a);
 		changed();
 		// #616: offer Undo when deleting a non-empty checklist item

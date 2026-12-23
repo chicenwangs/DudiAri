@@ -74,7 +74,7 @@
 	import { undoLast } from '$lib/client/undo.svelte';
 	import { get, patch, post, ApiError, apiRaw, onSignedOut } from '$lib/client/api';
 	import { enqueueAction, isOffline } from '$lib/client/offline';
-	import { backCloses } from '$lib/client/layers';
+	import { backCloses, closeInside } from '$lib/client/layers';
 	import { calendarBus } from '$lib/client/bus.svelte';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { removeItem } from '$lib/client/remove';
@@ -659,7 +659,8 @@
 					type="button"
 					aria-label="Close"
 					title={$finePointer ? 'Close (Esc)' : undefined}
-					onclick={() => onclose?.()}
+					onclick={(e) =>
+						closeInside(e.currentTarget.closest('[role="dialog"]') as HTMLElement, () => onclose?.())}
 				>
 					<svg
 						width="18"
