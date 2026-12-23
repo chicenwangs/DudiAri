@@ -441,7 +441,7 @@
 			scroll-snap-align: start;
 		}
 		.recent a {
-			width: clamp(132px, 8.25em, 70vw); /* grows with big text, so words stay whole */
+			width: clamp(148px, 9.5em, 86vw); /* grows with big text, so words stay whole */
 			min-height: 88px;
 			box-sizing: border-box;
 			display: flex;

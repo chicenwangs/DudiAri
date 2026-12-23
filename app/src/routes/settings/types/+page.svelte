@@ -525,8 +525,8 @@
 		gap: 8px;
 		justify-content: flex-end;
 	}
-	/* under 412 px there is no room for five columns: each type wraps as its own list row */
-	@media (max-width: 411px) {
+	/* phones: five columns do not fit with big text, so each type wraps as its own list row */
+	@media (max-width: 479px) {
 		table,
 		tbody,
 		.extra,
