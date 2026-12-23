@@ -6,6 +6,7 @@ import { bigText, offenders, settled } from './screen-fit';
 
 const MODES = [
 	{ label: '320 x2', width: 320, height: 640, big: true },
+	{ label: '360 x2', width: 360, height: 740, big: true }, // the size most small phones have
 	{ label: '412', width: 412, height: 915, big: false },
 	{ label: '915x412', width: 915, height: 412, big: false },
 ];
@@ -118,6 +119,7 @@ async function seed(tag: string, theirName: string) {
 	const top = await newPage(me, long(`Pg${tag}`));
 	d.page = top.id;
 	await post(me, `/api/pages/${top.id}`, { revision: top.revision, doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: long(`Par${tag}`) }] }] } }, 'PATCH'); // prettier-ignore
+	await newPage(me, 'Reading list and meeting notes'); // ordinary words must not break in the middle
 	d.sub = (await newPage(me, long(`Sub${tag}`), top.id)).id;
 	await post(me, `/api/shares/page/${top.id}`, { username: theirName, permission: 'view' });
 	await post(me, `/api/pages/${(await newPage(me, long(`Ar${tag}`))).id}/archive`);

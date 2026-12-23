@@ -67,7 +67,7 @@ export const offenders = (page: Page, only = '', min = 48) =>
 					if (!/auto|scroll/.test(cs.overflowX) || a.scrollWidth <= a.clientWidth + 1) continue;
 					if (
 						a.scrollHeight > a.clientHeight + 8 ||
-						a.matches('[role="dialog"], .body, main, .panel, section')
+						a.matches('[role="dialog"], .body, main, .panel, section, .tree')
 					)
 						return null;
 					return a;
