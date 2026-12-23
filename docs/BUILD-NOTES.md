@@ -5,7 +5,7 @@ Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items
 
 ## v4.1.1 (2026-12-23, Undo, saving, repeating items, databases, hardening, no migration)
 
-- Verified on the joined code: 1587 unit (1 skipped) · desktop e2e 848 · phone e2e 413 + 399 landscape (14 skipped). CI reruns all of it.
+- Verified on the joined code: 1599 unit (1 skipped) · desktop e2e 849 · phone e2e 413 + 399 landscape (14 skipped). CI reruns all of it.
 
 - **Hardening (#701, #704, #844).**
 - **Hardening (#202, #748, #750, #772, #835).**
