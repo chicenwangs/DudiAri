@@ -4,7 +4,7 @@
 const TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_ENTRIES = 10_000;
 const MAX_CHARS = 32_000_000; // all kept replies together: a page save answers with the whole page
-const KEY_RE = /^[A-Za-z0-9._:-]{1,80}$/;
+export const KEY_RE = /^[A-Za-z0-9._:-]{1,80}$/;
 
 type Entry = {
 	status: number;

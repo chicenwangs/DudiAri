@@ -13,6 +13,7 @@
 		WD_SHORT,
 	} from '$lib/rrule';
 	import { backCloses } from '$lib/client/layers';
+	import { page } from '$app/state';
 	import type { ItemViewState } from '$lib/client/item-view.svelte';
 
 	let { iv }: { iv: ItemViewState } = $props();
@@ -22,7 +23,9 @@
 
 {#if iv.it && !iv.it.parentId && s.subject}
 	{@const it = s.subject}
-	{@const presets = it.date ? presetsForDate(it.date) : [{ value: '', label: 'Does not repeat' }]}
+	{@const presets = it.date
+		? presetsForDate(it.date, page.data.user?.region === 'us')
+		: [{ value: '', label: 'Does not repeat' }]}
 	{@const curRRule = it.rrule ?? ''}
 	{@const isCustom = !!curRRule && !presets.some((p) => p.value === curRRule)}
 	{@const curRule = parseRRule(curRRule)}

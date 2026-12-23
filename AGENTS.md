@@ -41,9 +41,9 @@ npm run dev                # http://localhost:5173, reads app/.env
 | Pages | `app/src/routes/**/+page.svelte` (+ `+page.server.ts` data), `+layout.svelte` (shell, mobile nav, tour) |
 | API | `app/src/routes/api/**/+server.ts` → repo functions |
 | Server | `app/src/lib/server/` — `auth`, `env`, `db`, `http`, `search`, `reminders`, `push`, `attachments`, `quickadd-server`, `repo/*` |
-| Shared logic | `app/src/lib/` — `time.ts`, `quickadd.ts` (pure, client + server), `planner-layout.ts`, `planahead.ts`, `colors.ts` |
+| Shared logic | `app/src/lib/` — `time.ts`, `quickadd.ts` + `quickadd/` (parser, pure, client + server), `add-draft.ts` (4.2 Add), `planner-layout.ts`, `planahead.ts`, `colors.ts` |
 | Client state | `app/src/lib/client/` — `api`, `toast`, `bus`, `peek`, `layers`, `offline`, `prefs`, `mobile.svelte.ts` |
-| Components | `app/src/lib/components/` (AppHeader, DayPlanner, QuickAdd/CommandInput/QASlots, Month/WeekCalendar, Keep*, Page*, MobileAdd, BottomSheet…) |
+| Components | `app/src/lib/components/` (AppHeader, DayPlanner, QuickAdd/SlotCommand + `add/` (the one Add form)/CommandInput, Month/WeekCalendar, Keep*, Page*, MobileAdd, BottomSheet…) |
 | Tests | `app/tests/unit/*.test.ts` (vitest), `app/tests/e2e/*.spec.ts` (desktop), `app/tests/e2e/phone/` (phone projects) |
 | Android | `mobile/` — `capacitor.config.json` (`server.url` = site), `android/app/src/main/java/.../` plugins: Updater, Session, ThemeBars, Haptics, Widgets, Reminders, SyncWorker, Native |
 | Ops bundle | `deploy/` (compose, backup.sh, restore.sh, .env.example) |

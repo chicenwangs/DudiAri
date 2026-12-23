@@ -41,7 +41,7 @@ test('Add sheet: field and Add stay above the keyboard', async () => {
 	await page.setViewportSize({ width: 412, height: KB });
 	await page.waitForTimeout(300);
 	await onScreen(sheet.getByRole('combobox', { name: 'What and when' }));
-	await onScreen(sheet.getByRole('button', { name: 'Add', exact: true }));
+	await onScreen(sheet.getByRole('button', { name: /^Add to / }));
 	await page.goBack();
 });
 

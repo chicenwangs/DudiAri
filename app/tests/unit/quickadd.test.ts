@@ -5,7 +5,6 @@ import {
 	optionsFor,
 	clip,
 	parseQuickAdd,
-	withTarget,
 	type QAContext,
 } from '../../src/lib/quickadd';
 
@@ -524,12 +523,6 @@ describe('dragged slot (planner / week drag box)', () => {
 		expect(p('gym fri', { slot: day }).date).not.toBe('2026-11-12');
 		expect(ghostHint('', p('', { slot: day }), 'day')).toBe('title   optional: time  /type  /both');
 	});
-	it('withTarget swaps the destination token', () => {
-		expect(withTarget('gym /hobby', 'calendar')).toBe('gym /hobby /calendar ');
-		expect(withTarget('gym /calendar /hobby', 'both')).toBe('gym /hobby /both ');
-		expect(withTarget('gym /cal', 'planner')).toBe('gym ');
-		expect(withTarget('', 'calendar')).toBe('/calendar ');
-	});
 });
 
 describe('/remind (P6)', () => {
@@ -538,8 +531,8 @@ describe('/remind (P6)', () => {
 		expect(p('gym tmr 6pm /remind 1d 2h').reminders).toEqual(['1d', '2h']);
 		expect(p('gym tmr 6pm /remind15min').reminders).toEqual(['15min']);
 		expect(p('gym tmr 6pm /remind 1d 2h').title).toBe('gym');
-		expect(p('gym tmr 6pm /remind 5h').problems.join()).toMatch(/needs a time/);
-		expect(p('gym tmr 6pm /remind3h').problems.join()).toMatch(/1w, 3d, 2d, 1d, 2h or 15min/);
+		expect(p('gym tmr 6pm /remind 5w').problems.join()).toMatch(/needs a time/);
+		expect(p('gym tmr 6pm /remind5w').problems.join()).toMatch(/up to 4 weeks/);
 		expect(p('gym tmr 6pm').reminders).toEqual([]);
 	});
 });

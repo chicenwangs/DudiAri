@@ -1,226 +1,162 @@
 <!--
-  Command box for a range dragged on a timeline (planner or week), or a month day (`day`: no time,
-  defaults to the calendar).
-  Same grammar as the N palette. The dragged day/time is used unless you type one.
-  Default goes to the planner only; Calendar / Both are one click (or /calendar, /both).
+  The small Add popup of a range dragged on a timeline (planner or week) or of a month day (`day`).
+  A popover in the top layer, so no card or scroller can cut it off, and always wholly on screen (#663).
+  It opens below the dashed block (no `at`) or beside the pointer.
 -->
 <script lang="ts">
-	import { onMount } from 'svelte';
-	import { page } from '$app/state';
-	import CommandInput from './CommandInput.svelte';
-	import QASlots from './QASlots.svelte';
-	import { qaPrefs } from '$lib/client/itemtypes.svelte';
-	import { parseQuickAdd, withTarget, type QAParse, type QATarget } from '$lib/quickadd';
-	import { nowLocalMinutes, prettyDate, todayLocal } from '$lib/time';
-	import { del, post, onSignedOut } from '$lib/client/api';
-	import { showToast } from '$lib/client/toast.svelte';
-	import { calendarChanged } from '$lib/client/bus.svelte';
+	import { onDestroy, onMount } from 'svelte';
+	import { placePopup, type AddFields, type AddStart } from '$lib/add-draft';
+	import { onSignedOut } from '$lib/client/api';
+	import { backCloses } from '$lib/client/layers';
+	import { prettyDate } from '$lib/time';
+	import AddDesk from './add/AddDesk.svelte';
+	import { AddForm, deskBox } from './add/form.svelte';
 
 	let {
 		date,
 		start = 0,
 		end = 0,
 		day = false,
-		autofocus = true,
-		onparsed,
+		at,
+		onfields,
 		ondone,
 		oncancel,
-		onleave,
 	}: {
 		date: string;
 		start?: number;
 		end?: number;
 		day?: boolean;
-		autofocus?: boolean;
-		onparsed?: (p: QAParse) => void;
+		/** where the pointer let go; none = the popup hangs under its parent (the dashed block) */
+		at?: { x: number; y: number };
+		/** the fields as they are now, for the page's own dashed block */
+		onfields?: (add: AddFields) => void;
 		ondone: () => void;
 		oncancel: () => void;
-		/** blur with an empty box: may be a stale blur (the pointer went down on the grid to open the next
-		 *  slot), so the host closes on its own terms. Default = oncancel. */
-		onleave?: () => void;
 	} = $props();
 
-	let text = $state('');
-	let busy = $state(false);
-	let problem = $state('');
-	let cmd: CommandInput | undefined = $state();
+	/** closed before its add was answered: it must not close the box opened since */
+	let gone = false;
+	let desk: AddDesk | undefined = $state();
+	const form = new AddForm(
+		deskBox(
+			(): AddStart => (day ? { kind: 'month', date } : { kind: 'range', date, start, end }),
+			() => gone || ondone(),
+		),
+	);
+	form.restore();
+	$effect(() => {
+		onfields?.(form.draft.add);
+	});
 
-	// no offline path for this box: the tab stays rather than lose what was typed
+	const d = $derived(form.draft);
+	const when = $derived(
+		d.add.start === undefined
+			? d.shows.time.toLowerCase()
+			: d.add.on === 'calendar'
+				? `${d.shows.time} · calendar item`
+				: d.shows.time,
+	);
+
+	// a session that ends must not take what is typed here off the screen
 	onMount(() => {
-		const keep = () => !text.trim();
+		const keep = () => form.busy || !form.text.trim();
 		onSignedOut.add(keep);
 		return () => void onSignedOut.delete(keep);
 	});
-	const tz = $derived(page.data.user?.timezone ?? 'Asia/Kuala_Lumpur');
-	const ctx = $derived({
-		today: todayLocal(tz),
-		nowMinutes: nowLocalMinutes(tz),
-		slot: day ? { date, start: 0, end: 0, day: true } : { date, start, end },
-		...qaPrefs(page.data.user),
-	});
-	const parsed = $derived(parseQuickAdd(text, ctx));
-	$effect(() => {
-		onparsed?.(parsed);
-	});
 
-	const TARGETS: { t: QATarget; label: string }[] = [
-		{ t: 'planner', label: 'Planner' },
-		{ t: 'calendar', label: 'Calendar' },
-		{ t: 'both', label: 'Both' },
-	];
-	const moved = $derived(parsed.date !== date ? prettyDate(parsed.date).replace(/ \d{4}$/, '') : '');
-
-	function setTarget(t: QATarget) {
-		text = withTarget(text, t);
-		problem = '';
-		cmd?.focus();
+	// a blur with an empty box closes it (#624); not one into its own chips and pickers
+	let timer: ReturnType<typeof setTimeout>;
+	function out(e: FocusEvent) {
+		const box = e.currentTarget as HTMLElement;
+		const left = e.target as Node;
+		if (box.contains(e.relatedTarget as Node)) return;
+		clearTimeout(timer);
+		timer = setTimeout(() => {
+			if (box.contains(document.activeElement)) return;
+			// the focused control was taken away (Clear, Done): that is not leaving
+			if (!left.isConnected) return box.focus();
+			if (!form.text.trim() && !form.busy) oncancel();
+		}, 250);
 	}
+	onDestroy(() => {
+		gone = true;
+		clearTimeout(timer);
+		dispatchEvent(new Event('lt:queue')); // a refused add may have waited for this box
+	});
 
-	async function submit() {
-		if (busy) return;
-		if (!text.trim()) return oncancel();
-		if (!parsed.ok) {
-			problem = (parsed.problems[0] ?? 'Could not add that.').replace(/`/g, '');
-			return;
-		}
-		busy = true;
-		try {
-			const r = await post<{
-				item: { id: string; title: string } | null;
-				block: { id: string; label: string } | null;
-				warnings?: string[];
-			}>('/api/quickadd', {
-				text: text.trim(),
-				slot: day ? { date, start: 0, end: 0, day: true } : { date, start, end },
-			});
-			const path = r.item ? `/api/items/${r.item.id}` : `/api/blocks/${r.block?.id ?? ''}`;
-			const name = r.item?.title ?? r.block?.label ?? parsed.title;
-			const where =
-				parsed.target === 'planner'
-					? 'planner'
-					: parsed.target === 'calendar'
-						? 'calendar'
-						: 'calendar + planner';
-			// #636 review: a warning (title shortened, reminder time passed) is said here too
-			const extra = r.warnings?.length ? ` · ${r.warnings.join(' · ')}` : '';
-			showToast(`Added "${name}" to ${where}${extra}`, {
-				undo: async () => {
-					await del(path);
-					calendarChanged();
-				},
-			});
-			calendarChanged();
-			ondone();
-		} catch (e) {
-			problem = e instanceof Error ? e.message : 'Could not add that. Try again.';
-		} finally {
-			busy = false;
-		}
+	/** the spot is taken once, so the popup keeps its place; it moves only to stay on screen */
+	function place(node: HTMLElement) {
+		node.showPopover();
+		node.querySelector('input')?.focus();
+		const r = (node.parentElement ?? node).getBoundingClientRect();
+		const spot = at
+			? { left: at.x + 12, right: at.x - 12, top: at.y - 12, bottom: at.y + 12 }
+			: { left: r.left, right: r.right, top: r.top - 4, bottom: r.bottom + 4 };
+		const size = () => ({ w: node.offsetWidth, h: node.offsetHeight });
+		const view = () => ({ w: innerWidth, h: innerHeight });
+		const home = placePopup(spot, size(), view());
+		const stay = () => {
+			const { w, h } = size();
+			node.style.left = `${Math.max(12, Math.min(home.left, innerWidth - 12 - w))}px`;
+			node.style.top = `${Math.max(12, Math.min(home.top, innerHeight - 12 - h))}px`;
+		};
+		stay();
+		const seen = new ResizeObserver(stay);
+		seen.observe(node);
+		addEventListener('resize', stay);
+		return {
+			destroy() {
+				seen.disconnect();
+				removeEventListener('resize', stay);
+			},
+		};
 	}
 </script>
 
-<div class="sc lt-slotcmd">
-	<CommandInput
-		bind:this={cmd}
-		bind:value={text}
-		{ctx}
-		slotted={day ? 'day' : true}
-		label="New entry. Type a title, options like /hobby or /calendar"
-		{autofocus}
-		onenter={submit}
-		onescape={oncancel}
-		oninput={() => (problem = '')}
-		onblur={() => !text.trim() && !busy && (onleave ?? oncancel)()}
-	/>
-	<QASlots {parsed} slot />
-	<div class="row">
-		<div class="seg" role="group" aria-label="Goes to">
-			{#each TARGETS as o (o.t)}
-				<button
-					type="button"
-					class:on={parsed.target === o.t}
-					aria-pressed={parsed.target === o.t}
-					onmousedown={(e) => e.preventDefault()}
-					onpointerdown={(e) => e.stopPropagation()}
-					onclick={() => setTarget(o.t)}>{o.label}</button
-				>
-			{/each}
-		</div>
-		<span class="hint">
-			{#if moved}→ {moved}{:else if parsed.target === 'planner'}planner only{:else if parsed.target === 'calendar'}calendar
-				item, no block{:else}item + block{/if}
-		</span>
+<div
+	class="slotpop card"
+	popover="manual"
+	role="dialog"
+	tabindex="-1"
+	aria-label="New entry"
+	use:place
+	use:backCloses={oncancel}
+	onfocusout={out}
+	onkeydown={(e) => e.key === 'Escape' && desk?.escape()}
+	onpointerdown={(e) => e.stopPropagation()}
+>
+	<div class="head">{prettyDate(d.add.date).split(' ').slice(0, 3).join(' ')} · {when}</div>
+	<div class="lt-slotcmd">
+		<AddDesk bind:this={desk} {form} {oncancel} slotted={day ? 'day' : true} />
 	</div>
-	{#if problem}<div class="err" role="alert">{problem}</div>{/if}
 </div>
 
 <style>
-	/* same look as the N palette (owner 2026-11-16): big input, live slots, then where it goes */
-	.sc {
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
-		color: var(--ink);
+	.slotpop {
+		position: fixed;
+		inset: auto;
+		margin: 0;
+		box-sizing: border-box;
+		width: min(460px, calc(100vw - 24px));
+		max-height: calc(100vh - 24px);
+		overflow-y: auto;
+		padding: 10px;
 		background: var(--raised);
+		color: var(--ink);
 		border: 1.5px solid var(--card-edge);
 		border-radius: 12px;
 		box-shadow: -6px 6px 0 var(--accent);
-		padding-bottom: 8px;
-		min-width: min(420px, 86vw);
+		font-size: 14px;
+		text-align: left;
+		/* it sits inside the planner's grid */
+		cursor: auto;
+		user-select: text;
+		touch-action: auto;
 	}
-	.sc :global(.slots) {
-		padding: 8px 10px;
-	}
-	.sc > .row,
-	.sc > .err {
-		margin: 0 10px;
-	}
-	/* sits on a backing so it stays readable when it hangs below a short box */
-	.row {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		flex-wrap: wrap;
-		align-self: flex-start;
-		background: var(--raised);
-		border: 1px solid var(--border);
-		border-radius: 8px;
-		padding: 3px 8px 3px 3px;
-		box-shadow: 0 4px 12px var(--shadow);
-	}
-	.seg {
-		display: inline-flex;
-		border-radius: 7px;
-		overflow: hidden;
-		background: var(--card);
-		border: 1.5px solid var(--border);
-	}
-	.seg button {
-		border: 0;
-		background: none;
-		color: var(--ink);
-		font-size: max(var(--fs-min), 11px);
-		padding: 2px 8px;
-		cursor: pointer;
-	}
-	.seg button + button {
-		border-left: 1px solid var(--border);
-	}
-	.seg button.on {
-		font-weight: 600;
-		background: var(--seg-on);
-		color: var(--seg-on-ink);
-	}
-	.hint {
-		font-size: max(var(--fs-min), 11px);
-		color: var(--quiet);
-	}
-	.err {
-		align-self: flex-start;
+	.head {
 		font-size: 12px;
-		padding: 4px 8px;
-		border-radius: 6px;
-		background: var(--exam-bg);
-		color: var(--exam-ink);
+		font-weight: 600;
+		color: var(--quiet);
+		margin-bottom: 8px;
 	}
 </style>

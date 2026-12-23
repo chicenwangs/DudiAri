@@ -6,6 +6,7 @@ import { handle } from './db';
 import { env } from './env';
 import { newId } from './crypto';
 import { advanceRepeating, sourceInfo, type Source } from './reminders';
+import { offsetMs, type Unit } from '$lib/remind';
 import { digestDue, digestKey, digestText, purgeDigest } from './digest';
 import * as usersRepo from './repo/users';
 import * as meta from './repo/meta';
@@ -173,11 +174,8 @@ export async function tick(now = Date.now()): Promise<number> {
 			continue;
 		}
 		// re-check: a relative reminder follows its source; if it moved later, wait for the new time
-		if (r.rule_kind === 'relative' && info.ref && r.rel_value && r.rel_unit) {
-			const ms =
-				{ minute: 60_000, hour: 3_600_000, day: 86_400_000, week: 604_800_000 }[r.rel_unit as 'minute'] *
-				r.rel_value;
-			const due = isoPlus(info.ref, -ms);
+		if (r.rule_kind === 'relative' && info.ref && r.rel_value !== null && r.rel_unit) {
+			const due = isoPlus(info.ref, -offsetMs(r.rel_value, r.rel_unit as Unit));
 			if (Date.parse(due) > now) {
 				db().prepare(`UPDATE reminders SET status = 'scheduled', due_at = ? WHERE id = ?`).run(due, r.id);
 				continue;

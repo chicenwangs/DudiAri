@@ -1,260 +1,107 @@
 <!--
-  FR-Q1..Q3 (rev 2026-11-06c): N opens a centred chat-style palette over a blurred page.
-  Any order: title  day  time  [/type]  [/calendar | /both].
-  Default = planner block only. /calendar = big event only. /both = item + linked block.
-  Once a time is typed, a second window shows that day's timeline with the new entry as a dashed draft
-  that moves as you type (crossing midnight = first day only).
-  Slots preview live; problems only on Enter. Server re-parses (truth).
+  N opens the Add palette over a blurred page: the same title and chips as everywhere (AddDesk). Once there is a
+  time, the real day stands beside it with the other blocks and the dashed new one, which can be dragged.
 -->
 <script lang="ts">
-	import { backCloses } from '$lib/client/layers';
-	import { tick } from 'svelte';
-	import { page } from '$app/state';
-	import { qaPrefs, typeName } from '$lib/client/itemtypes.svelte';
-	import { finePointer } from '$lib/client/phone';
-	import { OFFSET_LABEL, type Offset } from '$lib/remind';
+	import { onMount, tick } from 'svelte';
 	import { cubicOut } from 'svelte/easing';
 	import { fade } from 'svelte/transition';
-	import CommandInput from './CommandInput.svelte';
-	import QASlots from './QASlots.svelte';
-	import TimelinePreview from './TimelinePreview.svelte';
-	import { parseQuickAdd, type QATarget } from '$lib/quickadd';
-	import { addDays, nowLocalMinutes, prettyDate, prettyTime, todayLocal } from '$lib/time';
-	import { ApiError, del, get, onSignedOut, post } from '$lib/client/api';
-	import { clearDraft, readDraft, writeDraft } from '$lib/client/mobile.svelte';
-	import { onMount } from 'svelte';
-	import { enqueueAction, isOffline } from '$lib/client/offline';
-	import { calendarBus, calendarChanged } from '$lib/client/bus.svelte';
-	import type { BlockDTO, ItemType } from '$lib/types';
-
-	let { tz }: { tz: string } = $props();
-
-	type Log =
-		| { kind: 'me'; text: string }
-		| { kind: 'info'; text: string }
-		| {
-				kind: 'added';
-				undoPath: string;
-				title: string;
-				summary: string;
-				undone: boolean;
-		  };
+	import { onSignedOut } from '$lib/client/api';
+	import { backCloses } from '$lib/client/layers';
+	import { clearDraft, PLAN_DRAFT, PLAN_FIELDS, readDraft, writeDraft } from '$lib/client/mobile.svelte';
+	import { finePointer } from '$lib/client/phone';
+	import AddDesk from './add/AddDesk.svelte';
+	import DayTrack from './add/DayTrack.svelte';
+	import { AddForm, deskBox, watchRefused, type QueuedDraft } from './add/form.svelte';
 
 	let open = $state(false);
-	let text = $state('');
-	let busy = $state(false);
-	let problems = $state<string[]>([]);
-	let log = $state<Log[]>([]);
-	let history: string[] = [];
-
-	let cmd: CommandInput | undefined = $state();
 	let opener: HTMLButtonElement | undefined = $state();
-	let logEl: HTMLDivElement | undefined = $state();
-
-	const ctx = $derived({
-		today: todayLocal(tz),
-		nowMinutes: nowLocalMinutes(tz),
-		...qaPrefs(page.data.user),
-	});
-	const parsed = $derived(parseQuickAdd(text, ctx));
-
-	// ---------- live timeline ----------
-	const preview = $derived.by(() => {
-		const p = parsed;
-		if (p.startMinutes === null) return null;
-		const thin = p.target === 'calendar';
-		const end = thin ? p.startMinutes + 30 : (p.endMinutes ?? p.startMinutes + 60);
-		return {
-			date: p.date,
-			draft: {
-				start: p.startMinutes,
-				end: Math.min(end, 1440),
-				title: p.title,
-				type: p.typeSet ? p.type : null,
-				thin,
-				clippedEnd: end > 1440,
-				note: thin ? 'calendar item' : end > 1440 ? 'ends next day' : '',
-			},
-		};
-	});
-	let dayBlocks = $state<Record<string, BlockDTO[]>>({});
-	let loadingDay = $state<string | null>(null);
-	async function loadDay(d: string, force = false) {
-		if (!force && dayBlocks[d]) return;
-		loadingDay = d;
-		try {
-			const r = await get<{ blocks: BlockDTO[] }>(`/api/calendar?from=${d}&to=${addDays(d, 1)}`);
-			dayBlocks = { ...dayBlocks, [d]: r.blocks };
-		} catch {
-			// not cached: the next keystroke on this day retries
-		} finally {
-			if (loadingDay === d) loadingDay = null;
-		}
-	}
-	// debounce: fetch the day once typing settles on it
-	$effect(() => {
-		const d = open ? preview?.date : undefined;
-		if (!d) return;
-		const t = setTimeout(() => loadDay(d), 120);
-		return () => clearTimeout(t);
-	});
-	// any calendar write elsewhere -> cached days are stale
-	$effect(() => {
-		void calendarBus.version;
-		dayBlocks = {};
-	});
-
-	const WHERE: Record<QATarget, string> = {
-		planner: 'planner',
-		calendar: 'calendar',
-		both: 'calendar + planner',
-	};
-	const shortDate = (d: string) => prettyDate(d).replace(/ \d{4}$/, '');
-
-	const h12 = $derived(page.data.user?.region === 'us');
-	function timeLabel(p = parsed): string {
-		if (!p.time) return p.target === 'calendar' ? 'All day' : 'add a time';
-		const s = prettyTime(p.time, h12);
-		return p.endTime ? `${s} – ${prettyTime(p.endTime, h12)}${p.endNextDay ? ' (+1 day)' : ''}` : s;
-	}
-	/** split "use `/x` here" into text + code parts (no {@html}) */
-	function segs(s: string): { code: boolean; t: string }[] {
-		return s.split('`').map((t, i) => ({ code: i % 2 === 1, t }));
-	}
+	let desk: AddDesk | undefined = $state();
+	let history: string[] = [];
+	let stored = true;
+	const box = deskBox(
+		() => undefined,
+		(text) => {
+			history.push(text);
+			desk?.focus();
+		},
+	);
+	const form = new AddForm(box);
+	const add = $derived(form.draft.add);
+	const beside = $derived(add.start !== undefined || form.picker === 'time');
+	const length = $derived(
+		add.start !== undefined && add.end !== undefined ? add.end - add.start : (form.prefs.blockMin ?? 60),
+	);
 
 	// typed and not sent when the session ends: there again after sign-in (a send in flight queues itself)
-	const DRAFT = 'lt_qa_draft';
 	onMount(() => {
-		const keep = () => {
-			if (!open || !text.trim()) return true;
-			const stored = writeDraft(DRAFT, text);
-			if (busy) clearDraft(DRAFT);
-			return stored;
-		};
+		const keep = () => !open || form.busy || !form.dirty || form.persist();
 		onSignedOut.add(keep);
 		return () => void onSignedOut.delete(keep);
 	});
 
+	/** the stored draft is the truth: a popup may have changed it since */
+	function load() {
+		// the palette of 4.1 kept only its text, under its own key: taken over once
+		const old = readDraft('lt_qa_draft');
+		if (old && !readDraft(PLAN_DRAFT) && !readDraft(PLAN_FIELDS)) {
+			if (writeDraft(PLAN_DRAFT, old)) clearDraft('lt_qa_draft');
+		}
+		// storage that refused the last write keeps the text in memory instead
+		if (stored) box.text = '';
+		form.restore();
+	}
+
 	let prevOverflow = '';
 	export async function show() {
 		if (open) return;
+		load();
 		open = true;
-		problems = [];
-		text ||= readDraft(DRAFT);
-		clearDraft(DRAFT);
 		prevOverflow = document.body.style.overflow;
 		document.body.style.overflow = 'hidden';
 		await tick();
-		cmd?.focus();
+		desk?.focus();
 	}
 	function hide() {
 		if (!open) return;
+		stored = form.persist();
 		open = false;
-		problems = [];
 		document.body.style.overflow = prevOverflow;
 		opener?.focus();
 	}
-	async function scrollLog() {
-		await tick();
-		logEl?.scrollTo({ top: logEl.scrollHeight });
-	}
 
-	async function submit() {
-		if (busy) return;
-		const p = parseQuickAdd(text, ctx);
-		if (!p.ok) {
-			problems = p.problems;
-			return;
-		}
-		busy = true;
-		const sent = text.trim();
-		try {
-			const r = await post<{
-				item: { id: string; title: string; date: string; type: ItemType | null } | null;
-				block: { id: string; label: string; type: ItemType | null } | null;
-				target: QATarget;
-				notes: string[];
-				warnings: string[];
-			}>('/api/quickadd', { text: sent });
-			history.push(sent);
-			log.push({ kind: 'me', text: sent });
-			const extra = [...r.notes, ...r.warnings];
-			// undo: deleting the item also removes its linked block
-			const undoPath = r.item ? `/api/items/${r.item.id}` : `/api/blocks/${r.block?.id ?? ''}`;
-			log.push({
-				kind: 'added',
-				undoPath,
-				title: r.item?.title ?? r.block?.label ?? p.title,
-				summary:
-					`${WHERE[r.target]} · ${shortDate(p.date)} · ${timeLabel(p)} · ${typeName(r.item?.type ?? r.block?.type ?? null) ?? 'No type'}` +
-					(p.reminders.length
-						? ` · reminder ${p.reminders.map((o) => OFFSET_LABEL[o as Offset] ?? o).join(', ')}`
-						: '') +
-					(extra.length ? ` (${extra.join(', ')})` : ''),
-				undone: false,
-			});
-			if (text.trim() === sent) text = ''; // kept if they typed on while it was sending
-			problems = [];
-			calendarChanged();
-			scrollLog();
-		} catch (e) {
-			const later = isOffline(e) || (e instanceof ApiError && e.status === 401);
-			// kept on this device, sent when back online (#277) or after signing in; not if it cannot be stored
-			if (
-				later &&
-				enqueueAction({
-					key: `qa_${Date.now()}_${Math.random().toString(36).slice(2)}`,
-					method: 'POST',
-					path: '/api/quickadd',
-					payload: { text: sent },
-				})
-			) {
-				history.push(sent);
-				log.push({ kind: 'me', text: sent });
-				log.push({ kind: 'info', text: `Added "${p.title}" · Waiting to sync` });
-				if (text.trim() === sent) text = '';
-				problems = [];
-				scrollLog();
-			} else problems = [e instanceof Error ? e.message : 'Could not add that. Try again.'];
-		} finally {
-			busy = false;
-		}
-	}
-
-	async function undo(entry: Extract<Log, { kind: 'added' }>) {
-		try {
-			await del(entry.undoPath);
-			entry.undone = true;
-			log.push({ kind: 'info', text: `Removed ${entry.title}.` });
-			calendarChanged();
-			scrollLog();
-		} catch (e) {
-			problems = [e instanceof Error ? e.message : 'Could not undo.'];
-		}
-	}
+	watchRefused(false, {
+		// another draft, or a box the user is in
+		inTheWay: () =>
+			open
+				? form.dirty
+				: !!(readDraft(PLAN_DRAFT) || readDraft(PLAN_FIELDS)) ||
+					!!document.querySelector('[aria-modal="true"], .lt-slotcmd'),
+		show: (d: QueuedDraft) => {
+			box.text = d.text;
+			if (open) form.restore();
+			else void show();
+		},
+		changed: () => void [open, form.dirty],
+	});
 
 	function extraKey(e: KeyboardEvent): boolean {
-		if (e.key === 'ArrowUp' && !text && history.length) {
-			e.preventDefault();
-			text = history[history.length - 1] ?? '';
-			return true;
-		}
-		return false;
-	}
-	function onEscape() {
-		if (text) {
-			text = '';
-			problems = [];
-		} else hide();
+		if (e.key !== 'ArrowUp' || form.text || !history.length) return false;
+		e.preventDefault();
+		form.text = history[history.length - 1] ?? '';
+		return true;
 	}
 
 	function onWindowKey(e: KeyboardEvent) {
+		// the title and chips keep their keys; this one comes from the palette's own blank space
+		if (open) return void (e.key === 'Escape' && desk?.escape());
 		if (!$finePointer) return; // no keyboard on a touch screen: N is just a letter
-		if (open || (e.key !== 'n' && e.key !== 'N')) return;
+		if (e.key !== 'n' && e.key !== 'N') return;
 		if (e.ctrlKey || e.metaKey || e.altKey) return;
 		const t = e.target as HTMLElement | null;
 		if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
-		if (document.querySelector('[aria-modal="true"]')) return; // a note/dialog is open: N is just a letter there
+		// a note, a dialog or an add popup is open: N is just a letter there
+		if (document.querySelector('[aria-modal="true"], .lt-slotcmd')) return;
 		e.preventDefault();
 		show();
 	}
@@ -281,12 +128,7 @@
 		transition:fade={{ duration: 160 }}
 		onmousedown={(e) => e.target === e.currentTarget && hide()}
 	>
-		<div
-			class="stage"
-			class:with-tl={!!preview}
-			role="presentation"
-			onmousedown={(e) => e.target === e.currentTarget && hide()}
-		>
+		<div class="stage" role="presentation" onmousedown={(e) => e.target === e.currentTarget && hide()}>
 			<div
 				class="pal"
 				use:backCloses={hide}
@@ -296,50 +138,15 @@
 				in:pop
 				out:pop={{ duration: 120 }}
 			>
-				<div class="log" bind:this={logEl} aria-live="polite">
-					<div class="bot">
-						Type what you want to add, in any order. It goes on the planner; add <code>/calendar</code> for a
-						big event or
-						<code>/both</code> for both. Type <code>/</code> for options.
-					</div>
-					{#each log as l, i (i)}
-						{#if l.kind === 'me'}
-							<div class="me">{l.text}</div>
-						{:else if l.kind === 'info'}
-							<div class="bot">{l.text}</div>
-						{:else}
-							<div class="bot" class:undone={l.undone}>
-								<span aria-hidden="true">✓</span> Added <b>{l.title}</b> to {l.summary}
-								{#if !l.undone}<button type="button" class="undo" onclick={() => undo(l)}>Undo</button>{/if}
-							</div>
-						{/if}
-					{/each}
-				</div>
-
-				<div class="iwrap">
-					<CommandInput
-						bind:this={cmd}
-						bind:value={text}
-						{ctx}
-						describedby="qa-slots qa-err"
-						onenter={submit}
-						onescape={onEscape}
+				<div class="body">
+					<AddDesk
+						bind:this={desk}
+						{form}
+						oncancel={hide}
 						onkey={extraKey}
-						oninput={() => (problems = [])}
+						hint="Or drag the dashed block on the day."
 					/>
 				</div>
-
-				<QASlots {parsed} id="qa-slots" />
-
-				{#if problems.length}
-					<div class="err" id="qa-err" role="alert">
-						{#each problems as pr (pr)}
-							<div>
-								{#each segs(pr) as s, i (i)}{#if s.code}<code>{s.t}</code>{:else}{s.t}{/if}{/each}
-							</div>
-						{/each}
-					</div>
-				{/if}
 
 				{#if $finePointer}
 					<div class="ft">
@@ -349,14 +156,20 @@
 				{/if}
 			</div>
 
-			{#if preview}
-				<div class="tl" transition:pop={{ duration: 160 }}>
-					<TimelinePreview
-						date={preview.date}
-						{tz}
-						blocks={dayBlocks[preview.date] ?? []}
-						loading={loadingDay === preview.date && !dayBlocks[preview.date]}
-						draft={preview.draft}
+			{#if beside}
+				<div class="tlp" transition:pop={{ duration: 160 }}>
+					<DayTrack
+						date={add.date}
+						start={add.start}
+						end={add.end}
+						planned={add.on !== 'calendar'}
+						{length}
+						title={add.title}
+						type={add.type}
+						tz={form.prefs.tz}
+						h12={form.prefs.region === 'us'}
+						follow
+						onpick={(time) => form.pick({ time })}
 					/>
 				</div>
 			{/if}
@@ -391,13 +204,6 @@
 		padding: 0 5px;
 		color: var(--quiet);
 	}
-	code {
-		font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-		font-size: 12px;
-		background: var(--rule);
-		border-radius: 4px;
-		padding: 0 4px;
-	}
 	.scrim {
 		position: fixed;
 		inset: 0;
@@ -406,13 +212,13 @@
 		--qa-blur: blur(8px);
 		backdrop-filter: var(--qa-blur);
 		display: flex;
-		align-items: center;
+		align-items: flex-start;
 		justify-content: center;
 		padding: 24px 16px;
 		overflow-y: auto;
 		z-index: 100;
 	}
-	/* palette stays dead centre; the timeline hangs off its right side (wide screens) or sits below it */
+	/* palette in the middle; the day beside it, below only where two do not fit */
 	.stage {
 		position: relative;
 		display: flex;
@@ -423,16 +229,42 @@
 		max-width: 100%;
 		margin: auto;
 	}
-	.tl {
+	.tlp {
+		--hit: 24px;
+		--track-h: min(420px, 60vh);
 		width: 340px;
 		max-width: 100%;
+		background: var(--raised);
+		color: var(--ink);
+		border: 1.5px solid var(--card-edge);
+		border-radius: 14px;
+		box-shadow: var(--shadow-card);
+		overflow: hidden;
+	}
+	.tlp :global(.scroll) {
+		border: 0;
+		border-radius: 0;
+	}
+	@media (min-width: 1000px) and (max-width: 1359px) {
+		.stage {
+			flex-direction: row;
+			align-items: flex-start;
+			justify-content: center;
+			width: 976px;
+		}
+		.pal {
+			flex: 0 1 640px;
+			min-width: 0;
+		}
+		.tlp {
+			flex: 0 0 320px;
+		}
 	}
 	@media (min-width: 1360px) {
-		.tl {
+		.tlp {
 			position: absolute;
 			left: calc(100% + 20px);
-			top: 50%;
-			translate: 0 -50%;
+			top: 0;
 		}
 	}
 	.pal {
@@ -443,62 +275,8 @@
 		border: 1.5px solid var(--card-edge);
 		box-shadow: -8px 8px 0 var(--accent);
 	}
-	.log {
-		max-height: 200px;
-		overflow-y: auto;
-		padding: 12px 16px;
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-		font-size: 13px;
-	}
-	.bot {
-		align-self: flex-start;
-		color: var(--quiet);
-	}
-	.bot b {
-		color: var(--ink);
-		font-weight: 600;
-	}
-	.bot.undone {
-		text-decoration: line-through;
-	}
-	.me {
-		align-self: flex-end;
-		border-radius: 10px;
-		padding: 5px 10px;
-		font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-		font-size: 13px;
-		background: var(--primary);
-		color: var(--primary-ink);
-	}
-	.undo {
-		margin-left: 6px;
-		font-size: 12px;
-		padding: 1px 8px;
-		border-radius: 6px;
-		background: var(--card);
-		color: var(--ink);
-		cursor: pointer;
-		border: 1.5px solid var(--border);
-		box-shadow: var(--shadow-btn);
-	}
-	.iwrap {
-		border-top: 1px solid var(--rule);
-	}
-	.err {
-		margin: 0 16px 10px;
-		padding: 8px 10px;
-		border-radius: 8px;
-		background: var(--exam-bg);
-		color: var(--exam-ink);
-		font-size: 13px;
-		line-height: 1.5;
-	}
-	.err code {
-		background: transparent;
-		border: 1px solid currentColor;
-		color: inherit;
+	.body {
+		padding: 14px 16px;
 	}
 	.ft {
 		display: flex;
@@ -531,8 +309,5 @@
 	.pal {
 		animation: lt-pop 200ms var(--ease) both;
 		transform-origin: top center;
-	}
-	.log > * {
-		animation: lt-rise 200ms var(--ease) both;
 	}
 </style>

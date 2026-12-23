@@ -183,7 +183,7 @@
 					<p class="ahead" role="status">Today is wrapped up, so this is tomorrow. Plan away.</p>
 				{/if}
 				<DueTodayChips
-					items={data.due}
+					items={shown(data.due)}
 					label={data.day === data.today ? 'Due today' : `Due ${prettyDate(data.day)}`}
 				/>
 			{/snippet}

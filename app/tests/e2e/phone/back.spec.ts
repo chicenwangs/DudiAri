@@ -1,6 +1,6 @@
 // Back closes the top layer first (#91): search, menus, Keep note, page menu. Closing in the UI leaves no dead Back.
 import { expect, test, type Page } from '@playwright/test';
-import { signIn } from './helpers';
+import { bottomBar, signIn } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
 let page: Page;
@@ -102,4 +102,62 @@ test('Back closes the Custom repeat panel, not the item (#294)', async () => {
 	await page.goBack();
 	await expect(panel).toBeHidden();
 	expect(path()).toBe(`/item/${r.item.id}`);
+});
+
+// A layer may refuse to close (an invalid reminder): it takes its history entry back, so none is lost or doubled.
+test('Back on an invalid reminder stays; corrected, one Back per layer and no dead entry', async () => {
+	const layer = () => page.evaluate(() => history.state?.['sveltekit:states']?.layer as number | undefined);
+	const length = () => page.evaluate(() => history.length);
+	const sheet = page.getByRole('dialog', { name: 'Add', exact: true });
+	const picker = page.getByRole('dialog', { name: 'Remind me', exact: true });
+	const openPicker = async () => {
+		await sheet.getByRole('button', { name: /^Remind\b/ }).click();
+		await expect(picker).toBeVisible();
+		await page.waitForTimeout(300);
+	};
+	const invalid = async () => {
+		await picker.getByLabel('Number').fill('9');
+		await picker.getByLabel('Unit').selectOption('week'); // over 4 weeks
+		await page.goBack();
+		await expect(picker.getByRole('alert')).toBeVisible();
+		await page.waitForTimeout(300); // the entry is taken again
+		await expect(picker).toBeVisible();
+	};
+	await page.goto('/week');
+	await page.goto('/today?d=2030-01-15');
+	await page.waitForLoadState('networkidle');
+	const base = await length();
+	await bottomBar(page).locator('button.add').click();
+	await expect(sheet).toBeVisible();
+	await page.waitForTimeout(300);
+	const sheetLayer = await layer();
+	await openPicker();
+	const pickerLayer = await layer();
+	expect(pickerLayer).not.toBe(sheetLayer);
+
+	await invalid();
+	await invalid(); // and again
+	expect(await layer()).toBe(pickerLayer);
+	expect(await length()).toBe(base + 2);
+	await picker.getByLabel('Number').fill('2');
+	await page.goBack();
+	await expect(picker).toBeHidden();
+	await expect(sheet).toBeVisible();
+	await expect.poll(layer).toBe(sheetLayer);
+
+	// the same, then closed with Done: the taken-back entry is given up like any other
+	await openPicker();
+	await invalid();
+	await picker.getByLabel('Number').fill('3');
+	await picker.getByRole('button', { name: 'Done' }).click();
+	await expect(picker).toBeHidden();
+	await expect.poll(layer).toBe(sheetLayer);
+	expect(await length()).toBe(base + 2);
+
+	await page.goBack();
+	await expect(sheet).toBeHidden();
+	await expect.poll(layer).toBeUndefined();
+	expect(path()).toBe('/today');
+	await page.goBack();
+	expect(path()).toBe('/week');
 });

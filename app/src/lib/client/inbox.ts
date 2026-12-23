@@ -39,9 +39,12 @@ async function act(id: string, action: ReminderAction) {
 	}
 }
 
+// two checks at once would mark two reminders seen and show only the later one
+let checking = false;
 async function check() {
 	// #198: one toast slot, so one reminder at a time, and never over an Undo / error still showing
-	if (document.visibilityState !== 'visible' || toast.current) return;
+	if (document.visibilityState !== 'visible' || toast.current || checking) return;
+	checking = true;
 	try {
 		const r = await get<{ reminders: Hit[] }>('/api/reminders/inbox');
 		for (const h of r.reminders) {
@@ -58,6 +61,8 @@ async function check() {
 		}
 	} catch {
 		/* offline or signed out: try again next time */
+	} finally {
+		checking = false;
 	}
 }
 /** start polling (every minute + when the tab comes back); returns a stop function */

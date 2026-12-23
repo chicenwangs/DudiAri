@@ -1,19 +1,21 @@
-<!-- Phone "+ Add" bottom sheet (FEATURES §10): Plan it (same quick-add grammar + live slots) · Quick note (Keep). -->
+<!-- Phone "+ Add" bottom sheet (FEATURES §10): Plan it (title + one row per field) · Quick note (Keep) · Page. -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { ApiError, get, post } from '$lib/client/api';
-	import { enqueue, enqueueAction, isOffline } from '$lib/client/offline';
+	import { enqueue, isOffline } from '$lib/client/offline';
 	import { uid } from '$lib/client/uid';
-	import { calendarChanged } from '$lib/client/bus.svelte';
-	import { qaPrefs } from '$lib/client/itemtypes.svelte';
 	import {
 		addSheet,
 		clearDraft,
 		closeAdd,
 		NOTE_DRAFT,
+		openAdd,
 		persistAddDrafts,
 		PLAN_DRAFT,
+		PLAN_FIELDS,
+		readDraft,
 		restoreAddDrafts,
 	} from '$lib/client/mobile.svelte';
 	import { buzz } from '$lib/client/haptics';
@@ -21,43 +23,66 @@
 	import { undoLast } from '$lib/client/undo.svelte';
 	import { createFromTemplate, createPage, createStarter } from '$lib/client/newPage';
 	import { raiseShield } from '$lib/client/tapShield';
-	import { parseQuickAdd } from '$lib/quickadd';
 	import { STARTERS, type StarterKind } from '$lib/starters';
-	import { nowLocalMinutes, prettyDate, prettyTime, todayLocal } from '$lib/time';
 	import type { PageNode } from '$lib/types';
 	import BottomSheet from './BottomSheet.svelte';
-	import CommandInput from './CommandInput.svelte';
-	import QASlots from './QASlots.svelte';
+	import type { AddStart } from '$lib/add-draft';
+	import AddPicker from './add/AddPicker.svelte';
+	import PlanTab from './add/PlanTab.svelte';
+	import { AddForm, DRAFT_KEYS, watchRefused } from './add/form.svelte';
 
-	const tz = $derived(page.data.user?.timezone ?? 'Asia/Kuala_Lumpur');
-	const ctx = $derived({
-		today: todayLocal(tz),
-		day: addSheet.day ?? undefined,
-		nowMinutes: nowLocalMinutes(tz),
-		...qaPrefs(page.data.user),
+	const form = new AddForm({
+		get text() {
+			return addSheet.text;
+		},
+		set text(v: string) {
+			addSheet.text = v;
+		},
+		get from(): AddStart | undefined {
+			const date = addSheet.day;
+			return date ? { kind: addSheet.kind ?? 'day', date } : undefined;
+		},
+		// a pre-filled opening (a free slot) is one-off: the stored draft is left alone
+		get keys() {
+			return addSheet.prefilled ? null : DRAFT_KEYS;
+		},
 	});
-	const parsed = $derived(parseQuickAdd(addSheet.text, ctx));
 	const templates = $derived(
 		(page.data as { templates?: { id: string; title: string; icon: string | null }[] }).templates ?? [],
 	);
 	let busy = $state(false);
 	let starterBusy = $state(false);
-	let problem = $state('');
 	let note = $state('');
 	let syncedOpen = false;
 	$effect(() => {
 		if (!addSheet.open) {
 			syncedOpen = false;
+			form.picker = null;
 			return;
 		}
 		const planText = addSheet.text;
 		const noteText = note;
+		void JSON.stringify([form.picks, form.keep]); // a pick alone is worth keeping too
 		if (!syncedOpen) {
 			syncedOpen = true;
-			note = restoreAddDrafts(noteText);
+			untrack(() => {
+				note = restoreAddDrafts(noteText);
+				form.restore();
+			});
 			return;
 		}
 		persistAddDrafts(planText, noteText);
+		untrack(() => form.persist());
+	});
+
+	watchRefused(true, {
+		inTheWay: () => (addSheet.open ? form.dirty : !!(readDraft(PLAN_DRAFT) || readDraft(PLAN_FIELDS))),
+		show: (d) => {
+			if (!addSheet.open) return openAdd('');
+			Object.assign(addSheet, { tab: 'plan', prefilled: false, text: d.text });
+			form.restore();
+		},
+		changed: () => void [addSheet.open, form.dirty],
 	});
 	// card 22 review: the Page tab places the copy with the same Put under chooser as desktop (default root)
 	let treePages = $state<PageNode[]>([]);
@@ -67,7 +92,7 @@
 	const close = () => {
 		raiseShield(); // #378: a rapid tap after Save would otherwise reach the row under the sheet
 		closeAdd();
-		problem = '';
+		form.problem = '';
 		picked = '';
 	};
 	async function loadPages() {
@@ -94,58 +119,6 @@
 		walk(null, 0);
 		return out;
 	});
-	async function plan() {
-		if (busy) return;
-		if (!parsed.ok) return void (problem = (parsed.problems[0] ?? '').replace(/`/g, ''));
-		busy = true;
-		try {
-			const r = await post<{ warnings?: string[]; undo?: { id: string } }>('/api/quickadd', {
-				text: addSheet.text,
-				day: addSheet.day ?? undefined,
-			});
-			buzz('success');
-			const when = [
-				parsed.date ? prettyDate(parsed.date) : '',
-				parsed.time && prettyTime(parsed.time, page.data.user?.region === 'us'),
-			]
-				.filter(Boolean)
-				.join(' · ');
-			const undoId = r.undo?.id;
-			showToast(
-				`Added "${parsed.title}"` +
-					(when ? ` · ${when}` : '') +
-					(r.warnings?.length ? ` · ${r.warnings.join(' · ')}` : ''),
-				{
-					ms: r.warnings?.length ? 8000 : undefined,
-					undo: undoId ? () => void undoLast(undoId) : undefined,
-				},
-			);
-			addSheet.text = ''; // batch add: sheet stays open
-			if (!addSheet.prefilled) clearDraft(PLAN_DRAFT);
-			problem = '';
-			calendarChanged();
-		} catch (e) {
-			if (
-				waitsForSignIn(e) &&
-				enqueueAction({
-					key: `qa_${Date.now()}_${Math.random().toString(36).slice(2)}`,
-					method: 'POST',
-					path: '/api/quickadd',
-					payload: { text: addSheet.text, day: addSheet.day ?? undefined },
-				})
-			) {
-				buzz('success');
-				showToast(`Added "${parsed.title}" · Waiting to sync`);
-				addSheet.text = '';
-				if (!addSheet.prefilled) clearDraft(PLAN_DRAFT);
-				problem = '';
-				return;
-			}
-			showError(e);
-		} finally {
-			busy = false;
-		}
-	}
 	// offline, or the session ended (401 redirects to sign-in): keep the text in the queue, it is sent after sign-in (#305)
 	const waitsForSignIn = (e: unknown) => isOffline(e) || (e instanceof ApiError && e.status === 401);
 	async function saveNote() {
@@ -236,32 +209,7 @@
 				>
 			</div>
 			{#if addSheet.tab === 'plan'}
-				<CommandInput
-					bind:value={addSheet.text}
-					{ctx}
-					autofocus
-					label="What and when"
-					onenter={plan}
-					onescape={close}
-					oninput={() => (problem = '')}
-				/>
-				<QASlots {parsed} />
-				{#if problem}<p class="alert" role="alert">{problem}</p>{/if}
-				<div class="row">
-					<button class="btn wide" type="button" onclick={close}>Close</button>
-					{#if addSheet.text.trim()}<button
-							class="btn ghost"
-							type="button"
-							onclick={() => {
-								addSheet.text = '';
-								if (!addSheet.prefilled) clearDraft(PLAN_DRAFT);
-								problem = '';
-							}}>Clear</button
-						>{/if}
-					<button class="btn primary" type="button" disabled={busy || !addSheet.text.trim()} onclick={plan}
-						>Add</button
-					>
-				</div>
+				<PlanTab {form} onclose={close} />
 			{:else if addSheet.tab === 'page'}
 				{#if templates.length}
 					<label class="put">
@@ -314,6 +262,7 @@
 			{/if}
 		</div>
 	</BottomSheet>
+	{#if form.picker}<AddPicker {form} field={form.picker} />{/if}
 {/if}
 
 <style>
@@ -420,9 +369,5 @@
 		border: 1.5px solid var(--border);
 		border-radius: 10px;
 		background: var(--card);
-	}
-	.add :global(.slots) {
-		padding: 0;
-		border: 0;
 	}
 </style>

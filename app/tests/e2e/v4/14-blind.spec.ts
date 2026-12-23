@@ -382,16 +382,16 @@ test('C6 the new Class is usable at once: chip on Home and Week, item absent fro
 	await expect(page.getByText(title)).toHaveCount(0);
 	expect(await page.locator('main').innerText()).not.toMatch(/\d+ hidden|hidden on month/i);
 
-	// quick add: /class fills the Type chip of QASlots with the new type's name
+	// quick add: /class fills the Type chip with the new type's name
 	await page.goto('/week');
 	await page.locator('body').click({ position: { x: 5, y: 880 } });
 	await page.keyboard.press('n');
 	await expect(page.getByRole('dialog', { name: 'Quick add' })).toBeVisible();
 	await page.keyboard.type(`${PREFIX}C6 quick /class`);
-	const typeSlot = page.locator('#qa-slots .s').first();
+	const typeSlot = page.getByRole('dialog', { name: 'Quick add' }).locator('[data-chip="type"]');
 	await expect(typeSlot).toContainText('Type');
 	await expect(typeSlot).toContainText('Class');
-	await expect(typeSlot).not.toHaveClass(/(^|\s)d(\s|$)/); // lit, not dashed
+	await expect(typeSlot).not.toHaveClass(/empty/); // filled, not dashed
 });
 
 // ---- C7 ---------------------------------------------------------------------------------------------------

@@ -24,7 +24,13 @@ import {
 	wipe,
 	takeHeld,
 } from '../../src/lib/client/offline';
-import { clearDraft, NOTE_DRAFT, readDraft, writeDraft } from '../../src/lib/client/mobile.svelte';
+import {
+	clearDraft,
+	NOTE_DRAFT,
+	PLAN_FIELDS,
+	readDraft,
+	writeDraft,
+} from '../../src/lib/client/mobile.svelte';
 import { saveLine } from '../../src/lib/client/page-saves';
 
 const storage = (m: Map<string, string>) => ({
@@ -156,6 +162,7 @@ describe('sign-out', () => {
 		note('anna goes');
 		keepPageDraft('pg_1', 1, { title: 'anna page' });
 		writeDraft(NOTE_DRAFT, 'anna draft');
+		writeDraft(PLAN_FIELDS, 'anna picks');
 		markSignOut();
 		setTabUser(null);
 		expect(settleSignOut(false)).toBe(true);
@@ -163,6 +170,7 @@ describe('sign-out', () => {
 		expect(local.get('lt_keep_queue')).not.toContain('anna goes');
 		expect([...local.keys()].some((k) => k.startsWith('lt_page_draft:anna'))).toBe(false);
 		expect([...session.values()]).not.toContain('anna draft');
+		expect([...session.values()]).not.toContain('anna picks');
 		expect(local.get('lt_signed_out')).toContain('anna');
 	});
 
