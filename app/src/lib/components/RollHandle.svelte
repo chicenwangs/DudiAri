@@ -93,8 +93,8 @@
 	aria-valuemax={24}
 	aria-valuenow={edge === 'top' ? hoursState.start : hoursState.end}
 	aria-label={edge === 'top'
-		? `Timeline starts at ${pad2(hoursState.start)}:00. Drag or arrow keys to roll early hours${rolled ? ', Enter shows them' : ''}`
-		: `Timeline ends at ${pad2(hoursState.end)}:00. Drag or arrow keys to roll late hours${rolled ? ', Enter shows them' : ''}`}
+		? `Timeline starts at ${hourText(hoursState.start)}. Drag or arrow keys to roll early hours${rolled ? ', Enter shows them' : ''}`
+		: `Timeline ends at ${hourText(hoursState.end)}. Drag or arrow keys to roll late hours${rolled ? ', Enter shows them' : ''}`}
 	title={rolled ? `${range} rolled up · click to show, drag to adjust` : 'Drag to roll hours away'}
 	tabindex="0"
 	onpointerdown={down}

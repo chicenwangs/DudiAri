@@ -385,7 +385,8 @@
 		// an untouched field keeps its instant: a second 01:30 must not become the first one
 		const was = (iso: string, time: string) => utcToLocal(iso, tz).time === time;
 		const startAt = was(b.startAt, menuStart) ? b.startAt : localToUtc(d0, menuStart, tz);
-		let endAt = was(b.endAt, menuEnd) ? b.endAt : localToUtc(d0, menuEnd, tz);
+		// the end keeps its day only while the start stays: a new start can turn an overnight block into a short one
+		let endAt = startAt === b.startAt && was(b.endAt, menuEnd) ? b.endAt : localToUtc(d0, menuEnd, tz);
 		if (endAt <= startAt) endAt = localToUtc(addDays(d0, 1), menuEnd, tz);
 		const p: Record<string, string | null> = {};
 		if (l !== b.label) p.label = l;
