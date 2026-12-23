@@ -216,8 +216,8 @@
 		<h1>Import from Notion</h1>
 		{#if !data.report}
 			<p class="muted">
-				No seed found on the server. Put the output of <code>scripts/transform_notion.py</code> (the folder
-				with
+				No seed found on the server. Put the output of <code>scripts/<wbr />transform_notion.py</code> (the
+				folder with
 				<code>_report.json</code>) in the seed folder (<code>SEED_DIR</code>, default <code>data/seed</code>)
 				and reload.
 			</p>

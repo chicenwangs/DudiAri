@@ -3,6 +3,10 @@
 Caveman doc. Was P1-NOTES.md (renamed in v2 P1). Wins over REQUIREMENTS + TECHNICAL where they differ. History is in git log.
 Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items, databases, hardening, no migration; v4.1.0 2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
 
+## v4.2 (in progress)
+
+- **Small screens and big text (#692, #699, #700, #708, #720, #731, #771, #779, #780, #781, #788, #820, #821, #823, #824, #837, #842, #848, #849, #850, #856, #858, #859):** `tests/e2e/phone/all-screens-42.spec.ts` opens every screen at 320 px with 200 % text and with 200-letter words, in both phone layouts: nothing sticks out, every control is on screen and 48 dp, no ordinary word breaks in the middle. A new screen goes in that list. On phone `body` breaks long words anywhere; buttons, hints, headings and labels only when a word is longer than the line. Five-column tables become lists on phone.
+
 ## Dialogs, sheets and menus behave the same (4.2, #668 #680 #696 #715 #721 #746 #768 #770 #791 #819 #822 #825 #826 #827 #829 #830, no migration)
 
 - One stack (`lib/client/modal.ts`): `use:modal` for dialogs and sheets, `use:menu` for popover menus, `use:keepFocus` for lists whose focused row can go. Escape and Tab belong to the top layer; focus goes back to the opener or the nearest control left.
