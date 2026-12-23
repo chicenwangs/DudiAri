@@ -218,6 +218,9 @@
 		.t {
 			flex-wrap: wrap;
 		}
+		.toggle {
+			flex: 1 0 auto; /* "Slipped" stays whole, "Move all" drops to the next line */
+		}
 		.title {
 			flex-basis: 8em; /* the date drops to its own line before the title is one letter wide */
 			white-space: normal;

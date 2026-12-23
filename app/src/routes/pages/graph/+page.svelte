@@ -243,6 +243,9 @@
 		.touch {
 			display: inline;
 		}
+		.list .hint {
+			overflow-wrap: anywhere; /* holds a parent page's title */
+		}
 		.list a {
 			display: flex;
 			align-items: center;
@@ -282,6 +285,12 @@
 	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
 		.scope {
 			max-width: 100%;
+		}
+	}
+	/* the narrowest phones, big text: "Knowledge" must fit on one line */
+	@media (max-width: 359px) {
+		.gv .top h1 {
+			font-size: 22px; /* wins over the pages layout */
 		}
 	}
 </style>

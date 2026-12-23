@@ -1587,6 +1587,12 @@
 		.delbox .hint {
 			display: none;
 		}
+		.acts {
+			flex-wrap: wrap;
+		}
+		.acts .btn {
+			white-space: nowrap; /* a long crumb would break "Open full" in two */
+		}
 		.title-btn {
 			min-height: 48px;
 			max-width: 100%;
@@ -1674,6 +1680,12 @@
 		.ra {
 			min-height: 48px;
 			font-size: 16px;
+		}
+	}
+	/* the narrowest phones: a date goes under its label */
+	@media (max-width: 359px) {
+		dl {
+			grid-template-columns: minmax(0, 1fr);
 		}
 	}
 </style>

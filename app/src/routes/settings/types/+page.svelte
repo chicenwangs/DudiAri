@@ -533,23 +533,51 @@
 		gap: 8px;
 		justify-content: flex-end;
 	}
-	/* 320 px: five 48 dp cells need the whole width */
+	/* the narrowest phones: no room for five columns, each type wraps as its own list row */
 	@media (max-width: 359px) {
-		.col-colour,
-		.col-slug,
-		.col-month,
-		.col-del {
-			width: 19%;
+		table,
+		tbody,
+		.extra,
+		.extra > td {
+			display: block;
 		}
-		.col-name {
-			width: 24%;
+		thead,
+		.ord,
+		td.used,
+		td.counts,
+		td.shares {
+			display: none;
 		}
-		section.card.panel {
-			padding-left: 6px;
-			padding-right: 6px;
+		tr:not(.extra) {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: 0 8px;
+			border-top: 1px solid var(--rule);
+		}
+		tr:not(.extra) > td {
+			display: block;
+			border: 0;
+		}
+		.color {
+			width: 64px;
+		}
+		td:has(> input:not([type])),
+		.slug {
+			flex: 1 1 8em;
 		}
 		.slug {
-			white-space: normal;
+			display: flex !important;
+			align-items: center;
+		}
+		/* the header is hidden: the switch says what it is */
+		td:has(input[role='switch'])::after {
+			content: 'Month calendar';
+		}
+		td:has(input[role='switch']) {
+			display: flex !important;
+			align-items: center;
+			flex: 1 1 auto;
 		}
 	}
 </style>

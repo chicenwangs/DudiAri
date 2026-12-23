@@ -571,24 +571,34 @@ main .card:only-child,
 	:where(fieldset) {
 		min-width: 0;
 	}
+	/* the app's own words, dates and usernames stay whole: these keep their longest word as their minimum width,
+	   so a long neighbour cannot squeeze them; only a word longer than the line breaks */
+	.btn,
+	.mini,
+	.hint,
+	h1,
+	th,
+	dt {
+		overflow-wrap: break-word;
+	}
 	/* the status square keeps its size next to a long text */
 	.lt-sq {
 		flex: none;
 	}
 }
-/* the narrowest phones: a table has no room for columns, each row becomes a list */
-@media (max-width: 359px) {
-	table.plain thead {
+/* phone: five columns do not fit, each row becomes a list */
+@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+	table.plain:has(th:nth-child(5)) thead {
 		display: none;
 	}
-	table.plain :is(tbody, tr, td) {
+	table.plain:has(th:nth-child(5)) :is(tbody, tr, td) {
 		display: block;
 	}
-	table.plain td {
+	table.plain:has(th:nth-child(5)) td {
 		border: 0;
 		padding: 4px 0;
 	}
-	table.plain tr {
+	table.plain:has(th:nth-child(5)) tr {
 		border-bottom: 1px solid var(--rule);
 	}
 }

@@ -1195,6 +1195,9 @@
 		.rec dl {
 			grid-template-columns: fit-content(45%) minmax(0, 1fr);
 		}
+		.rec dt {
+			overflow-wrap: anywhere; /* a property name is the user's text */
+		}
 		.rec > a {
 			display: inline-flex;
 			align-items: center;

@@ -77,4 +77,14 @@
 		display: flex;
 		flex-direction: column;
 	}
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		/* big text: the date and Restore drop under the title */
+		.r {
+			flex-wrap: wrap;
+		}
+		.r > div {
+			flex: 1 1 10em;
+			min-width: 0;
+		}
+	}
 </style>

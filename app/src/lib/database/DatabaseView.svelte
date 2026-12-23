@@ -1749,6 +1749,9 @@
 		td.ttl::before {
 			display: none;
 		}
+		td.act {
+			width: auto; /* the table's 1% column width would squeeze "Open" in a card */
+		}
 	}
 	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
 		button.th {

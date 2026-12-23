@@ -175,6 +175,10 @@
 			flex: 1 1 10em;
 			min-height: 48px;
 		}
+		.row .hint {
+			flex: 1 1 10em; /* room for the date before Restore; "Was in" holds a page title */
+			overflow-wrap: anywhere;
+		}
 		.row a {
 			min-height: 48px;
 			display: flex;

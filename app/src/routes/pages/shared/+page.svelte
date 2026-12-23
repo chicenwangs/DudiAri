@@ -77,6 +77,9 @@
 		color: var(--pill-ink);
 	}
 	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.row .hint {
+			overflow-wrap: anywhere; /* holds a user's name */
+		}
 		input {
 			min-height: 48px;
 		}

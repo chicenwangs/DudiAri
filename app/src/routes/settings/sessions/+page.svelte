@@ -48,3 +48,18 @@
 		</tbody>
 	</table>
 </div>
+
+<style>
+	/* phone: the rows are lists (app.css), so each date says what it is */
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		td:nth-child(2)::before {
+			content: 'Signed in ';
+		}
+		td:nth-child(3)::before {
+			content: 'Last seen ';
+		}
+		td:nth-child(4)::before {
+			content: 'Remember: ';
+		}
+	}
+</style>
