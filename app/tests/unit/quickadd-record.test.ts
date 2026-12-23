@@ -1,7 +1,7 @@
 // Records what the parser answers for a large list of inputs, taken before positions / `keep` and the file split.
 // The record must not change: only `used`, `allDay` and `fullTitle` (new fields) are left out of it.
 import { describe, expect, it } from 'vitest';
-import { ghostHint, parseQuickAdd, withTarget, type QAContext } from '../../src/lib/quickadd';
+import { ghostHint, parseQuickAdd, type QAContext } from '../../src/lib/quickadd';
 import taken from './quickadd-corpus.json';
 
 const base: QAContext = { today: '2026-11-06', nowMinutes: 15 * 60 };
@@ -69,9 +69,7 @@ describe('parser record', () => {
 			}
 		for (const text of inputs) {
 			const p = parseQuickAdd(text, base);
-			lines.push(
-				`ui ${JSON.stringify([text, ghostHint(text, p), withTarget(text, 'both'), withTarget(text, 'planner')])}`,
-			);
+			lines.push(`ui ${JSON.stringify([text, ghostHint(text, p)])}`);
 		}
 		await expect(lines.join('\n') + '\n').toMatchFileSnapshot('./__snapshots__/quickadd-record.txt');
 	});

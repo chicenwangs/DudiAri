@@ -5,7 +5,6 @@ import {
 	optionsFor,
 	clip,
 	parseQuickAdd,
-	withTarget,
 	type QAContext,
 } from '../../src/lib/quickadd';
 
@@ -523,12 +522,6 @@ describe('dragged slot (planner / week drag box)', () => {
 		expect(p('gym /planner', { slot: day }).ok).toBe(false);
 		expect(p('gym fri', { slot: day }).date).not.toBe('2026-11-12');
 		expect(ghostHint('', p('', { slot: day }), 'day')).toBe('title   optional: time  /type  /both');
-	});
-	it('withTarget swaps the destination token', () => {
-		expect(withTarget('gym /hobby', 'calendar')).toBe('gym /hobby /calendar ');
-		expect(withTarget('gym /calendar /hobby', 'both')).toBe('gym /hobby /both ');
-		expect(withTarget('gym /cal', 'planner')).toBe('gym ');
-		expect(withTarget('', 'calendar')).toBe('/calendar ');
 	});
 });
 

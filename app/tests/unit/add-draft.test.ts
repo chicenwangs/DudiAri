@@ -4,6 +4,11 @@ import {
 	addDraft,
 	addOffset,
 	choose,
+	deskChips,
+	ownStartPicks,
+	placePopup,
+	previewBlock,
+	queuedPicks,
 	dayChoices,
 	endDay,
 	withEndDay,
@@ -286,5 +291,102 @@ describe('a block over more than one day', () => {
 			'10:00 – 10:00 (ends Sun 8 Nov)',
 		);
 		expect(d('x', { time: { start: 1380, end: 60 } }).shows.time).toBe('23:00 – 01:00');
+	});
+});
+
+describe('computer: the chips under the title', () => {
+	const chips = (text: string, picks: AddPicks = {}, start?: AddStart) =>
+		Object.fromEntries(deskChips(d(text, picks, start), picks, prefs.today).map((c) => [c.field, c]));
+
+	it('has the eight fields in order, labelled, with no People', () => {
+		expect(deskChips(d(''), {}, prefs.today).map((c) => c.label)).toEqual(
+			['Day', 'Time', 'Show on', 'Type', 'Remind', 'Repeat', 'Notes', 'Page'], // prettier-ignore
+		);
+	});
+	it('shows values without this year, and leaves empty optional ones blank and dashed', () => {
+		const c = chips('');
+		expect(c.day?.value).toBe('Fri 6 Nov');
+		expect(chips('', { date: '2027-01-02' }).day?.value).toBe('Sat 2 Jan 2027');
+		expect(c.time?.value).toBe('Pick a time');
+		expect(c.on?.value).toBe('Planner');
+		for (const f of ['type', 'remind', 'repeat', 'notes', 'page'])
+			expect([f, c[f]?.empty, c[f]?.value]).toEqual([f, true, '']);
+		for (const f of ['day', 'time', 'on']) expect(c[f]?.empty).toBe(false);
+	});
+	it('marks what was filled by typing, until it is picked by hand', () => {
+		const c = chips('dinner tmr 6pm /both');
+		expect([c.day?.typed, c.time?.typed, c.on?.typed, c.type?.typed]).toEqual([true, true, true, false]);
+		const p = chips('dinner tmr 6pm /both', { date: '2026-11-09' });
+		expect([p.day?.typed, p.time?.typed]).toEqual([false, true]);
+		expect(chips('dinner', {}, { kind: 'range', date: '2026-11-09', start: 600, end: 660 }).time?.typed).toBe(
+			false,
+		);
+	});
+});
+
+describe('computer: the dashed block on the page timeline follows the fields', () => {
+	const range: AddStart = { kind: 'range', date: '2026-11-09', start: 600, end: 660 };
+	const block = (text: string, picks: AddPicks = {}) => previewBlock(d(text, picks, range).add, '2026-11-09');
+
+	it('is the dragged range, then what is typed', () => {
+		expect(block('')).toEqual({ start: 600, end: 660, thin: false, clippedEnd: false, note: '', type: null });
+		expect(block('x 5pm to 6:30pm')).toMatchObject({ start: 1020, end: 1110 });
+	});
+	it('a calendar item is thin; over midnight is clipped', () => {
+		expect(block('x /calendar')).toMatchObject({ start: 600, end: 630, thin: true, note: 'calendar item' });
+		expect(block('x 11pm to 2am')).toMatchObject({ start: 1380, end: 1440, clippedEnd: true });
+	});
+	it('another day or all day keeps the dragged box and says so', () => {
+		expect(block('x tmr')).toEqual({ thin: false, clippedEnd: false, note: 'other day', type: null });
+		expect(block('x', { time: 'allDay' })).toEqual({
+			thin: true,
+			clippedEnd: false,
+			note: 'all day',
+			type: null,
+		});
+	});
+});
+
+describe('computer: drafts and queued adds keep every field', () => {
+	it('a popup has its own start: a stored day, time and Show on are set aside, not lost', () => {
+		const picks: AddPicks = { date: '2026-11-09', time: 'allDay', on: 'calendar', notes: 'n', rrule: null };
+		expect(ownStartPicks(picks)).toEqual([
+			{ notes: 'n', rrule: null },
+			{ date: '2026-11-09', time: 'allDay', on: 'calendar' },
+		]);
+	});
+	it('a queued add from a dragged range carries its times, so it opens again with them', () => {
+		const range: AddStart = { kind: 'range', date: '2026-11-09', start: 600, end: 660 };
+		const { add } = d('x', {}, range);
+		const picks = queuedPicks({}, add, range);
+		expect(picks).toEqual({ date: '2026-11-09', on: 'planner', time: { start: 600, end: 660 } });
+		expect(d('x', picks).add).toEqual(add); // the palette has no range of its own
+		const month: AddStart = { kind: 'month', date: '2026-11-20' };
+		expect(queuedPicks({}, d('x', {}, month).add, month)).toEqual({ date: '2026-11-20', on: 'calendar' });
+		expect(queuedPicks({ time: 'allDay' }, d('x', { time: 'allDay' }, range).add, range).time).toBe('allDay');
+	});
+});
+
+describe('computer: the small popup never runs off the screen (#663)', () => {
+	const view = { w: 1024, h: 700 };
+	const size = { w: 460, h: 260 };
+	const at = (x: number, y: number) => ({ left: x + 12, right: x - 12, top: y - 12, bottom: y + 12 });
+	const inside = (p: { left: number; top: number }) => {
+		expect(p.left).toBeGreaterThanOrEqual(12);
+		expect(p.top).toBeGreaterThanOrEqual(12);
+		expect(p.left + size.w).toBeLessThanOrEqual(view.w - 12);
+		expect(p.top + size.h).toBeLessThanOrEqual(view.h - 12);
+	};
+	it('sits below and right of where it was opened', () => {
+		expect(placePopup(at(100, 100), size, view)).toEqual({ left: 112, top: 112 });
+	});
+	it('flips to the left in the last column and above in the last hour', () => {
+		expect(placePopup(at(1000, 100), size, view).left).toBe(528);
+		expect(placePopup(at(100, 680), size, view).top).toBe(408);
+		inside(placePopup(at(1020, 695), size, view));
+	});
+	it('stays on screen when neither side has room', () => {
+		inside(placePopup({ left: 700, right: 720, top: 200, bottom: 600 }, size, view));
+		expect(placePopup(at(5, 5), { w: 460, h: 900 }, view).top).toBe(12);
 	});
 });
