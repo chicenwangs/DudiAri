@@ -39,7 +39,11 @@
 				<input
 					id="iv-date"
 					type="date"
-					use:commit={{ value: it.date ?? '', save: (v) => iv.save({ date: v || null }) }}
+					use:commit={{
+						value: it.date ?? '',
+						save: (v) => iv.save({ date: v || null }),
+						last: (v) => iv.last({ date: v || null }),
+					}}
 				/>
 			</label>
 			<label class="prop">
@@ -48,7 +52,11 @@
 					type="time"
 					step="900"
 					disabled={!it.date}
-					use:commit={{ value: it.time ?? '', save: (v) => iv.save({ time: v || null }) }}
+					use:commit={{
+						value: it.time ?? '',
+						save: (v) => iv.save({ time: v || null }),
+						last: (v) => iv.last({ time: v || null }),
+					}}
 				/>
 			</label>
 		{/if}

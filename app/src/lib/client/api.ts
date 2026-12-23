@@ -58,6 +58,15 @@ export async function apiRaw(path: string, init: RequestInit = {}): Promise<Resp
 	return fetch(path, { ...init, headers });
 }
 
+/** the page is going away: this change outlives it */
+export const sendLast = (path: string, body: unknown) =>
+	void apiRaw(path, {
+		method: 'PATCH',
+		keepalive: true,
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify(body),
+	}).catch(() => {});
+
 /** changes on their way: Undo waits for them, they are newer than what it would take back */
 export const sending = new Set<Promise<unknown>>();
 /** database changes since the page text last changed: entry ids, or the request while it is on its way */

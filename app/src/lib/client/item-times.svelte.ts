@@ -1,7 +1,7 @@
 // The open item's planner times and "Show on" (4.2 item sheet): each change is one request with its Undo.
 import { tick } from 'svelte';
 import { askConfirm } from '$lib/client/dialog.svelte';
-import { ApiError, post } from '$lib/client/api';
+import { ApiError, post, sendLast } from '$lib/client/api';
 import { blockScope, removeBlock } from '$lib/client/remove';
 import { change } from '$lib/client/rowOps';
 import { showError, showToast } from '$lib/client/toast.svelte';
@@ -14,6 +14,7 @@ import type { ItemViewState } from './item-view.svelte';
 
 export const SHOW_NAME: Record<ShowOn, string> = { calendar: 'Calendar', planner: 'Planner', both: 'Both' };
 type Times = { startAt: string; endAt?: string };
+type Fields = Partial<ReturnType<typeof blockFields>>;
 type Told = { reminders: { changed: number; dropped: number }; undo?: UndoRef };
 
 const count = (n: number, what: string) => (n ? ` · ${n} reminder${n === 1 ? '' : 's'} ${what}` : '');
@@ -86,36 +87,74 @@ export class ItemTimes {
 
 	add = async (times: Times) => {
 		const on = this.form?.on;
-		if (on) return void (await this.show(on, times));
 		const it = this.view.it;
-		if (!it) return;
+		if (!it || this.busy) return;
+		this.busy = true;
 		try {
+			if (on) return void (await this.show(on, times));
 			const r = await post<{ undo?: UndoRef }>('/api/blocks', { itemId: baseItemId(it.id), ...times });
 			this.form = null;
 			await this.view.changed();
 			this.#withUndo('Time added', r.undo);
 		} catch (e) {
 			showError(e);
+		} finally {
+			this.busy = false;
 		}
 	};
 
-	/** day, start, end, "Ends on" of one time. A date of a repeating one asks which dates */
-	edit = async (b: ViewBlock, set: Partial<ReturnType<typeof blockFields>>) => {
+	#edits: Promise<unknown> = Promise.resolve();
+	/** by the id a field was drawn with: the time as last sent, and which load of the item was on screen then */
+	#sent: Record<string, { loads: number; b: ViewBlock }> = {};
+	/** a field drawn before the last save came back still holds the old times: go on from what was sent */
+	#now = (b: ViewBlock, seen: number): ViewBlock => {
+		const s = this.#sent[b.id];
+		return s && s.loads >= seen ? s.b : b;
+	};
+
+	/** day, start, end, "Ends on" of one time, one after the other. A date of a repeating one asks which dates */
+	edit = (b: ViewBlock, set: Fields) => {
+		const seen = this.view.loads;
 		const tz = this.view.v?.tz as string;
+		const run = () => this.#edit(b, set, seen, tz);
+		return (this.#edits = this.#edits.then(run, run));
+	};
+	#edit = async (drawn: ViewBlock, set: Fields, seen: number, tz: string) => {
+		const b = this.#now(drawn, seen);
 		const p = editBlock(b, tz, set);
 		if (!p) return void showToast('A time needs its day, start and end');
 		if (p.startAt === b.startAt && p.endAt === b.endAt) return;
 		const scope = await blockScope(b.id, `Edit repeating block "${b.label}"?`, 'Save');
 		if (scope === null) return;
+		const loads = this.view.loads;
+		this.#sent[drawn.id] = { loads, b: { ...b, ...p } };
+		let saved = false;
 		// a start sent alone moves a repeat with its length: always send the end that was shown
 		await change(b, { ...p, ...(scope ? { scope } : {}) }, 'Saved', this.view.changed, {
 			onResult: (r) => {
 				const made = (r as { block?: ViewBlock }).block;
-				if (made) this.view.blockId = made.rrule ? `${made.id}@${utcToLocal(p.startAt, tz).date}` : made.id;
+				saved = true;
+				if (!made) return;
+				const id = made.rrule ? `${made.id}@${utcToLocal(p.startAt, tz).date}` : made.id;
+				this.#sent[drawn.id] = { loads: this.view.loads, b: { ...b, ...p, id } };
+				this.view.blockId = id;
 			},
 		});
+		if (!saved) {
+			// offline keeps the change: change() put it on `b`. Refused: the next edit starts from `b` as it was
+			if (b.startAt === p.startAt && b.endAt === p.endAt) Object.assign(drawn, p);
+			else this.#sent[drawn.id] = { loads, b };
+		}
 		this.view.planDate = utcToLocal(p.startAt, tz).date;
 		await this.view.loadDay();
+	};
+
+	/** the page is going away with a field still being typed */
+	last = (drawn: ViewBlock, set: Fields) => {
+		const b = this.#now(drawn, this.view.loads);
+		const p = this.view.v && editBlock(b, this.view.v.tz, set);
+		// shortcut: a repeating time is not sent, nobody has said which dates it is for
+		if (p && !b.id.includes('@')) sendLast(`/api/blocks/${encodeURIComponent(b.id)}`, p);
 	};
 
 	setStatus = (b: ViewBlock, status: Status) => {

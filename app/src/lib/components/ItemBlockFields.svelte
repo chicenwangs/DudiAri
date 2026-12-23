@@ -12,19 +12,38 @@
 {#if f}
 	<label class="prop">
 		<span>Day</span>
-		<input type="date" use:commit={{ value: f.day, save: (day) => iv.times.edit(b, { day }) }} />
+		<input
+			type="date"
+			use:commit={{
+				value: f.day,
+				save: (day) => iv.times.edit(b, { day }),
+				last: (day) => iv.times.last(b, { day }),
+			}}
+		/>
 	</label>
 	<label class="prop">
 		<span>Start</span>
 		<input
 			type="time"
 			step="900"
-			use:commit={{ value: f.start, save: (start) => iv.times.edit(b, { start }) }}
+			use:commit={{
+				value: f.start,
+				save: (start) => iv.times.edit(b, { start }),
+				last: (start) => iv.times.last(b, { start }),
+			}}
 		/>
 	</label>
 	<label class="prop">
 		<span>End</span>
-		<input type="time" step="900" use:commit={{ value: f.end, save: (end) => iv.times.edit(b, { end }) }} />
+		<input
+			type="time"
+			step="900"
+			use:commit={{
+				value: f.end,
+				save: (end) => iv.times.edit(b, { end }),
+				last: (end) => iv.times.last(b, { end }),
+			}}
+		/>
 	</label>
 	{#if f.endDay !== f.day}
 		<label class="prop">
@@ -32,7 +51,11 @@
 			<input
 				type="date"
 				min={f.day}
-				use:commit={{ value: f.endDay, save: (endDay) => iv.times.edit(b, { endDay }) }}
+				use:commit={{
+					value: f.endDay,
+					save: (endDay) => iv.times.edit(b, { endDay }),
+					last: (endDay) => iv.times.last(b, { endDay }),
+				}}
 			/>
 		</label>
 	{/if}

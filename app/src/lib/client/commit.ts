@@ -2,25 +2,37 @@
 // afterwards it shows what is saved, so a refused, cancelled or emptied value goes back.
 import { tick } from 'svelte';
 
-type Field = { value: string; save: (value: string) => unknown };
+type Field = {
+	value: string;
+	save: (value: string) => unknown;
+	/** the page is going away with this value still being typed */
+	last: (value: string) => void;
+};
 
 export function commit(node: HTMLInputElement, field: Field) {
 	let f = field;
 	let shown = f.value;
 	let typing = false;
 	let busy = false;
+	let again = false;
 	const put = () => (node.value = shown = f.value);
 	put();
 	const run = async () => {
 		typing = false;
-		if (busy || node.value === shown) return;
+		if (busy) return void (again = true);
+		if (node.value === shown) return;
 		busy = true;
+		const sent = node.value;
 		try {
-			await f.save(node.value);
+			await f.save(sent);
 			await tick();
 		} finally {
 			busy = false;
-			put();
+			// changed while it was saving: that value is the newer one
+			if (node.value === sent) put();
+			else shown = f.value;
+			if (again) void run();
+			again = false;
 		}
 	};
 	const key = (e: KeyboardEvent) => {
@@ -31,9 +43,11 @@ export function commit(node: HTMLInputElement, field: Field) {
 	};
 	const change = () => void (typing || run());
 	const blur = () => void run();
+	const leave = () => node.value !== shown && f.last(node.value);
 	node.addEventListener('keydown', key);
 	node.addEventListener('change', change);
 	node.addEventListener('blur', blur);
+	addEventListener('beforeunload', leave);
 	return {
 		update(next: Field) {
 			f = next;
@@ -43,6 +57,7 @@ export function commit(node: HTMLInputElement, field: Field) {
 			node.removeEventListener('keydown', key);
 			node.removeEventListener('change', change);
 			node.removeEventListener('blur', blur);
+			removeEventListener('beforeunload', leave);
 		},
 	};
 }

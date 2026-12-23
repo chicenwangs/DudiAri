@@ -64,7 +64,11 @@
 					type="date"
 					min={it.date ?? undefined}
 					disabled={!it.date}
-					use:commit={{ value: it.endDate ?? '', save: (d) => iv.save({ endDate: d || null }) }}
+					use:commit={{
+						value: it.endDate ?? '',
+						save: (d) => iv.save({ endDate: d || null }),
+						last: (d) => iv.last({ endDate: d || null }),
+					}}
 				/>
 			</label>
 		</div>

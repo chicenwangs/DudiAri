@@ -9,7 +9,7 @@ import { addDays, examCountdown, utcToLocal } from '$lib/time';
 import { nextStatus, type BlockDTO, type Status, type UndoRef } from '$lib/types';
 import { cycleRow } from '$lib/client/rowOps';
 import { undoLast } from '$lib/client/undo.svelte';
-import { get, patch, post, ApiError, apiRaw, onSignedOut } from '$lib/client/api';
+import { get, patch, post, ApiError, onSignedOut, sendLast } from '$lib/client/api';
 import { enqueueAction, isOffline } from '$lib/client/offline';
 import { calendarBus } from '$lib/client/bus.svelte';
 import { showError, showToast } from '$lib/client/toast.svelte';
@@ -395,23 +395,19 @@ export class ItemViewState {
 		}
 		return ok;
 	};
+	/** the page is going away with a field still being typed */
+	last = (p: Record<string, unknown>) => {
+		const it = this.it;
+		// shortcut: a repeating item's typed value is not sent, nobody has said which dates it is for
+		if (it && !(it.rrule && !it.repeatFromCompletion)) sendLast(`/api/items/${it.id}`, p);
+	};
 	onUnload = () => {
 		const it = this.it;
 		if (!it) return;
-		// keepalive: the request outlives the page
-		const send = (body: Record<string, unknown>) =>
-			void apiRaw(`/api/items/${it.id}`, {
-				method: 'PATCH',
-				keepalive: true,
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify(body),
-			}).catch(() => {});
 		const title = this.titleDraft.replace(/\s+/g, ' ').trim();
-		// shortcut: a repeating item's typed title is not sent, nobody has said which dates it is for
-		if (this.editingTitle && title && title !== it.title && !(it.rrule && !it.repeatFromCompletion))
-			send({ title });
+		if (this.editingTitle && title && title !== it.title) this.last({ title });
 		if (this.#saveTimer)
-			send({
+			sendLast(`/api/items/${it.id}`, {
 				notes: this.notesDraft.trim() === '' ? null : this.notesDraft,
 				...(this.#notesScope ? { scope: this.#notesScope } : {}),
 			});
