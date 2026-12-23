@@ -1,7 +1,7 @@
 <!-- FR-H15. Nav shows only built pages. -->
 <script lang="ts">
 	import { backCloses } from '$lib/client/layers';
-	import { modal } from '$lib/client/modal';
+	import { menu as menuLayer, modal } from '$lib/client/modal';
 	import { SECTIONS } from '$lib/settings-sections';
 	import { page } from '$app/state';
 	import { afterNavigate, goto } from '$app/navigation';
@@ -221,12 +221,7 @@
 				>{user.displayName.slice(0, 1).toUpperCase()}</button
 			>
 			{#if menu}
-				<!-- svelte-ignore a11y_no_static_element_interactions -->
-				<div
-					use:backCloses={() => (menu = false)}
-					class="menu"
-					onkeydown={(e) => e.key === 'Escape' && (menu = false)}
-				>
+				<div use:menuLayer={() => (menu = false)} class="menu">
 					<div class="who">
 						<b>{user.displayName}</b><span class="muted">@{user.username}</span>
 					</div>
@@ -264,10 +259,8 @@
 	</div>
 {/if}
 <svelte:window
-	onclick={(e) => menu && !(e.target as HTMLElement).closest('.acct') && (menu = false)}
 	onkeydown={(e) => {
-		if (e.key === 'Escape' && menu) menu = false;
-		else if (e.key === '?' && $finePointer && !typingIn(e.target) && !e.ctrlKey && !e.metaKey) help = !help;
+		if (e.key === '?' && $finePointer && !typingIn(e.target) && !e.ctrlKey && !e.metaKey) help = !help;
 	}}
 />
 

@@ -5,6 +5,7 @@
 	import { onMount, tick } from 'svelte';
 	import { isPhone } from '$lib/client/phone';
 	import { backCloses } from '$lib/client/layers';
+	import { modal } from '$lib/client/modal';
 
 	let { onend }: { onend: (state: 'done' | 'skipped') => void } = $props();
 	type Step = { title: string; text: string; at?: string[] };
@@ -99,9 +100,9 @@
 	tabindex="-1"
 	bind:this={card}
 	use:backCloses={() => onend('skipped')}
+	use:modal={{ close: () => onend('skipped'), exclusive: true }}
 	style:top="{pos.top}px"
 	style:left="{pos.left}px"
-	onkeydown={(e) => e.key === 'Escape' && onend('skipped')}
 >
 	<span class="hint">{at + 1} of {order.length}</span>
 	<h2 id="tour-h">{step.title}</h2>
