@@ -3,7 +3,7 @@ import { retireCreated } from '$lib/server/undo';
 import { json } from '@sveltejs/kit';
 import { api, ApiFail, body, me } from '$lib/server/http';
 import * as pages from '$lib/server/repo/pages';
-import { syncTitleFromPage, titleTargets } from '$lib/server/repo/databases';
+import { checkTitleSeen, syncTitleFromPage, titleTargets } from '$lib/server/repo/databases';
 import { need } from '$lib/server/repo/shares';
 import { undoable } from '$lib/server/undo';
 import type { PageDTO, UndoRef } from '$lib/types';
@@ -22,6 +22,11 @@ export const PATCH = api(async (e) => {
 	// every writer says what it was based on, or it could overwrite a newer page
 	if (p.revision === undefined)
 		throw new ApiFail(400, 'revision_required', 'This page is out of date. Reload it, then try again.');
+	if (p.title !== undefined && p.titleWas !== undefined && checkTitleSeen(id, p.titleWas, p.title)) {
+		// the title matched, so a rename alone is not held to what happened to the text
+		if (p.doc === undefined && p.icon === undefined && p.coverAttachmentId === undefined)
+			p.revision = pages.get(owner, id, false).revision;
+	}
 	let page: PageDTO;
 	let undo: UndoRef | undefined;
 	let todoCancelled: string[] | undefined;
