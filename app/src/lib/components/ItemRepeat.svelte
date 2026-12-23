@@ -1,4 +1,5 @@
-<!-- Item view: Repeat. Three places of the view: the rows, the summary line and the Custom… box. -->
+<!-- Item view: Repeat. The rows, the summary line and the Custom… box. `subject` is the item's date, or the
+     planner time when that is what repeats. -->
 <script lang="ts">
 	import {
 		describeFromCompletion,
@@ -13,18 +14,18 @@
 	import { backCloses } from '$lib/client/layers';
 	import type { ItemViewState } from '$lib/client/item-view.svelte';
 
-	let { iv, part }: { iv: ItemViewState; part: 'rows' | 'summary' | 'custom' } = $props();
+	let { iv }: { iv: ItemViewState } = $props();
 	// svelte-ignore state_referenced_locally
 	const s = iv.schedule;
 </script>
 
-{#if iv.it}
-	{@const it = iv.it}
-	{#if part === 'rows'}
-		{@const presets = it.date ? presetsForDate(it.date) : [{ value: '', label: 'Does not repeat' }]}
-		{@const curRRule = it.rrule ?? ''}
-		{@const isCustom = !!curRRule && !presets.some((p) => p.value === curRRule)}
-		{@const curRule = parseRRule(curRRule)}
+{#if iv.it && !iv.it.parentId && s.subject}
+	{@const it = s.subject}
+	{@const presets = it.date ? presetsForDate(it.date) : [{ value: '', label: 'Does not repeat' }]}
+	{@const curRRule = it.rrule ?? ''}
+	{@const isCustom = !!curRRule && !presets.some((p) => p.value === curRRule)}
+	{@const curRule = parseRRule(curRRule)}
+	<div class="props" data-part="repeat">
 		<label class="prop">
 			<span>Repeat</span>
 			<select
@@ -86,7 +87,7 @@
 				</label>
 			{/if}
 		{/if}
-		{#if qualifiesFromCompletion(curRRule)}
+		{#if !it.block && qualifiesFromCompletion(curRRule)}
 			<!-- card 09 C1/C2 (O-9, D-V4-10, D-V4-27): shown for a daily/monthly rule with no BYDAY/UNTIL/COUNT -->
 			<div class="prop rfc" role="radiogroup" aria-label="Next one counts from">
 				<span aria-hidden="true">Next one counts from</span>
@@ -112,59 +113,59 @@
 				</label>
 			</div>
 		{/if}
-	{:else if part === 'summary'}
-		{#if it.rrule && it.repeatFromCompletion}
-			<p class="rfc-sum">{describeFromCompletion(it.rrule)}</p>
+		{#if iv.it.rrule && iv.it.repeatFromCompletion}
+			<p class="rfc-sum">{describeFromCompletion(iv.it.rrule)}</p>
 		{/if}
-	{:else if s.customRepeat && it.date}
-		{@const nth = nthWeekdayOfDate(it.date)}
-		<div
-			class="card box cust-rep"
-			role="region"
-			aria-label="Custom repeat"
-			use:backCloses={() => (s.customRepeat = false)}
-		>
-			<div class="crow">
-				<span>Repeat every</span>
-				<input type="number" min="1" max="99" aria-label="Repeat interval" bind:value={s.cInterval} />
-				<select aria-label="Repeat frequency" bind:value={s.cFreq}>
-					<option value="DAILY">{s.cInterval === 1 ? 'day' : 'days'}</option>
-					<option value="WEEKLY">{s.cInterval === 1 ? 'week' : 'weeks'}</option>
-					<option value="MONTHLY">{s.cInterval === 1 ? 'month' : 'months'}</option>
-					<option value="YEARLY">{s.cInterval === 1 ? 'year' : 'years'}</option>
-				</select>
-			</div>
-			{#if s.cFreq === 'WEEKLY'}
-				<div class="crow wds" role="group" aria-label="Repeat on weekdays">
-					{#each WD_CODES as w (w)}
-						<button
-							type="button"
-							class="bchip"
-							class:on={s.cDays.includes(w)}
-							aria-pressed={s.cDays.includes(w)}
-							onclick={() => s.toggleWd(w)}>{WD_SHORT[w]}</button
-						>
-					{/each}
-				</div>
-			{:else if s.cFreq === 'MONTHLY'}
+		{#if s.customRepeat && it.date}
+			{@const nth = nthWeekdayOfDate(it.date)}
+			<div
+				class="card box cust-rep"
+				role="region"
+				aria-label="Custom repeat"
+				use:backCloses={() => (s.customRepeat = false)}
+			>
 				<div class="crow">
-					<select aria-label="Monthly repeat mode" bind:value={s.cMonthKind}>
-						<option value="day">Monthly on day {Number(it.date.slice(8, 10))}</option>
-						<option value="nth">Monthly on the {nth.label}</option>
+					<span>Repeat every</span>
+					<input type="number" min="1" max="99" aria-label="Repeat interval" bind:value={s.cInterval} />
+					<select aria-label="Repeat frequency" bind:value={s.cFreq}>
+						<option value="DAILY">{s.cInterval === 1 ? 'day' : 'days'}</option>
+						<option value="WEEKLY">{s.cInterval === 1 ? 'week' : 'weeks'}</option>
+						<option value="MONTHLY">{s.cInterval === 1 ? 'month' : 'months'}</option>
+						<option value="YEARLY">{s.cInterval === 1 ? 'year' : 'years'}</option>
 					</select>
 				</div>
-			{/if}
-			<p class="cnote">When it ends is set under “Repeat ends”.</p>
-			<div class="crow">
-				<button class="btn sm primary" type="button" onclick={s.applyCustomRepeat}>Apply repeat</button>
-				<button class="btn sm" type="button" onclick={() => (s.customRepeat = false)}>Cancel</button>
+				{#if s.cFreq === 'WEEKLY'}
+					<div class="crow wds" role="group" aria-label="Repeat on weekdays">
+						{#each WD_CODES as w (w)}
+							<button
+								type="button"
+								class="bchip"
+								class:on={s.cDays.includes(w)}
+								aria-pressed={s.cDays.includes(w)}
+								onclick={() => s.toggleWd(w)}>{WD_SHORT[w]}</button
+							>
+						{/each}
+					</div>
+				{:else if s.cFreq === 'MONTHLY'}
+					<div class="crow">
+						<select aria-label="Monthly repeat mode" bind:value={s.cMonthKind}>
+							<option value="day">Monthly on day {Number(it.date.slice(8, 10))}</option>
+							<option value="nth">Monthly on the {nth.label}</option>
+						</select>
+					</div>
+				{/if}
+				<p class="cnote">When it ends is set under “Repeat ends”.</p>
+				<div class="crow">
+					<button class="btn sm primary" type="button" onclick={s.applyCustomRepeat}>Apply repeat</button>
+					<button class="btn sm" type="button" onclick={() => (s.customRepeat = false)}>Cancel</button>
+				</div>
 			</div>
-		</div>
-	{/if}
+		{/if}
+	</div>
 {/if}
 
 <style>
-	/* the rows' own look (.prop) is ItemView's: the parts share one row of fields */
+	/* the rows' own look (.prop) is ItemView's: all parts share it */
 	.opt {
 		display: flex;
 		align-items: center;

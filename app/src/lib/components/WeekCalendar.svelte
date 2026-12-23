@@ -58,7 +58,7 @@
 		/** empty-slot drag: local day + minutes (end may pass 1440) + where the pointer let go */
 		oncreateblock: (date: string, start: number, end: number, at: { x: number; y: number }) => void;
 		ondropitem: (id: string, date: string, minutes: number | null) => void;
-		onopen: (id: string) => void;
+		onopen: (id: string, blockId?: string) => void;
 		/** hover ⊗, same as Home */
 		ondelete: (kind: 'item' | 'block', id: string, label: string) => void;
 		/** a block was dragged outside the grid; true = handled (dropped on Not scheduled) */
@@ -346,7 +346,7 @@
 				info.jsEvent.preventDefault();
 				if (p.item?.theirs || p.block?.theirs) return; // shared, read-only
 				if (p.item) onopen(p.item.id);
-				else if (p.block?.itemId) onopen(p.block.itemId);
+				else if (p.block?.itemId) onopen(p.block.itemId, p.block.id);
 			},
 			eventDragStart: (info) => {
 				dragStarted();

@@ -333,7 +333,7 @@
 {@render children()}
 {#if data.user && peek.id}
 	{#key peek.id}
-		<ItemPeek id={peek.id} origin={peek.origin ?? undefined} onclose={closePeek} />
+		<ItemPeek id={peek.id} block={peek.block} origin={peek.origin ?? undefined} onclose={closePeek} />
 	{/key}
 {/if}
 {#if data.user}

@@ -70,6 +70,8 @@
 			return { date: d, rows };
 		});
 	});
+	const open = (href: string, x: Row['x']) =>
+		openItem(href.slice('/item/'.length), 'startAt' in x ? x.id : null);
 	const mine = (r: Row) => r.x.editable && !r.x.theirs && !r.x.busy;
 	const refresh = () => invalidateAll();
 	const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
@@ -99,7 +101,7 @@
 	async function pickDay(r: Row, date: string) {
 		const id = 'startAt' in r.x ? r.x.itemId : r.x.id;
 		// the item sheet edits the item's day; an item without one is moved by its block
-		if (id && !('startAt' in r.x && !r.x.itemDated)) return openItem(id);
+		if (id && !('startAt' in r.x && !r.x.itemDated)) return openItem(id, 'startAt' in r.x ? r.x.id : null);
 		const d = await askText('Move to which day? (YYYY-MM-DD)', { value: date, ok: 'Move' });
 		if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) return moveRow(r.x, { days: daysBetween(date, d) }, refresh);
 	}
@@ -131,8 +133,8 @@
 						<div
 							role="link"
 							tabindex="0"
-							onclick={() => openItem(href.slice('/item/'.length))}
-							onkeydown={(e) => e.key === 'Enter' && openItem(href.slice('/item/'.length))}
+							onclick={() => open(href, r.x)}
+							onkeydown={(e) => e.key === 'Enter' && open(href, r.x)}
 							class={['row', 'lt-row', ...theirClasses(r.x)]}
 							style:--bg={c.bg}
 							style:--fg={c.ink}

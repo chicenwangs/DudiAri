@@ -15,6 +15,8 @@ import { calendarBus } from '$lib/client/bus.svelte';
 import { showError, showToast } from '$lib/client/toast.svelte';
 import { isPhone } from '$lib/client/phone';
 import { ItemSchedule } from './item-schedule.svelte';
+import { ItemTimes } from './item-times.svelte';
+import { shownBlock } from '$lib/item-sheet';
 import { grow, setCameFrom, takeCameFrom, type ItemViewProps, type View } from './item-view-parts';
 
 export { grow, type View };
@@ -30,6 +32,11 @@ export class ItemViewState {
 	failed = $state(false);
 	missing = $state(false); // #627: the row was deleted elsewhere
 	planDate = $state('');
+	/** the time the sheet speaks about: the tapped one, then the one last edited */
+	blockId = $state<string | null>(null);
+	readonly block = $derived.by(() => (this.v ? shownBlock(this.v.blocks, this.v.tz, this.v.today, this.blockId) : null)); // prettier-ignore
+	/** counts loads, so parts with data of their own (reminders) reload with the item */
+	loads = $state(0);
 	dayBlocks = $state<BlockDTO[]>([]);
 	// #158: editing one date of a repeating item detaches it into its own row; keep showing that row
 	detached = $state<string | null>(null);
@@ -45,6 +52,7 @@ export class ItemViewState {
 	phone = $state(false); // phone wording (#108); set after mount so SSR and hydration agree
 	postponedDetach = false;
 	readonly schedule: ItemSchedule;
+	readonly times: ItemTimes;
 
 	// sequence numbers: a slow older response never overwrites a newer one
 	#loadSeq = 0;
@@ -56,6 +64,9 @@ export class ItemViewState {
 		this.v = props.initial;
 		this.fromCompletion = !!props.initial?.item.repeatFromCompletion;
 		this.schedule = new ItemSchedule(this);
+		this.times = new ItemTimes(this);
+		this.blockId = props.block ?? null;
+		this.times.rowOpen = !!props.block;
 
 		// #278: Undo (Ctrl+Z or a toast) and other writes bump the bus: refetch what this sheet shows
 		let busSeen = calendarBus.version;
@@ -69,7 +80,8 @@ export class ItemViewState {
 		onMount(async () => {
 			this.phone = isPhone();
 			if (!this.v) await this.load();
-			this.planDate = this.v ? this.#startDay(this.v) : '';
+			const day = this.block && this.v ? utcToLocal(this.block.startAt, this.v.tz).date : '';
+			this.planDate = this.v ? (this.blockId ? day : this.#startDay(this.v)) : '';
 			await this.loadDay();
 		});
 		// a save still waiting on its 700 ms timer must not be dropped when the view closes or the page unloads
@@ -123,6 +135,7 @@ export class ItemViewState {
 			this.fromCompletion = !!r.item.repeatFromCompletion;
 			this.failed = false;
 			this.missing = false;
+			this.loads++;
 		} catch (e) {
 			if (n !== this.#loadSeq) return;
 			const back = takeCameFrom(this.viewId);
@@ -169,7 +182,8 @@ export class ItemViewState {
 		await nav;
 		await Promise.all([this.load(), this.loadDay()]);
 		await nav; // #375: a fallback after Undo moves the address; the host refresh must see the new URL, not the deleted row's
-		this.props.onchanged?.();
+		// #667: the item page of a deleted item must not be reloaded into a 404
+		if (this.props.peek || !this.missing) this.props.onchanged?.();
 	};
 
 	/** planner opens on: next upcoming block of this item, else today (block time before it's due), else its date */

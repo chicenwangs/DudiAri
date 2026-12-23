@@ -4,8 +4,13 @@ import { goto, pushState } from '$app/navigation';
 import { calendarChanged } from './bus.svelte';
 import { isPhone } from './phone';
 
-export const peek = $state<{ id: string | null; origin: { x: number; y: number } | null }>({
+export const peek = $state<{
+	id: string | null;
+	block: string | null;
+	origin: { x: number; y: number } | null;
+}>({
 	id: null,
+	block: null,
 	origin: null,
 });
 
@@ -63,7 +68,8 @@ if (typeof window !== 'undefined') {
 	});
 }
 
-export function openItem(id: string) {
+/** `block` = the planner block that was tapped: the sheet shows that time */
+export function openItem(id: string, block: string | null = null) {
 	if (closing) return;
 	peek.origin = lastPointer;
 	if (peek.id && pushed) {
@@ -73,6 +79,7 @@ export function openItem(id: string) {
 		pushState(`/item/${id}`, { peekId: id });
 		pushed = true;
 	}
+	peek.block = block;
 	peek.id = id;
 }
 

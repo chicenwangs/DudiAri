@@ -383,7 +383,8 @@
 									class="t"
 									type="button"
 									disabled={!!x.theirs || (!!e.block && !e.block.itemId)}
-									onclick={() => (e.item ? openItem(e.item.id) : e.block?.itemId && openItem(e.block.itemId))}
+									onclick={() =>
+										e.item ? openItem(e.item.id) : e.block?.itemId && openItem(e.block.itemId, e.block.id)}
 									>{e.label}</button
 								>
 								{#if rowOf(e)}<button

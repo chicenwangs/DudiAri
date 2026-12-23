@@ -6,7 +6,8 @@
 	let { iv }: { iv: ItemViewState } = $props();
 </script>
 
-<div class="doc">
+<div class="doc" data-part="notes">
+	<span class="cap">Notes</span>
 	{#if iv.editingNotes}
 		<label class="sr-only" for="iv-notes">Notes (Markdown)</label>
 		<textarea
@@ -44,19 +45,27 @@
 <style>
 	.doc {
 		position: relative;
-		min-height: 52vh;
 		font-size: 15px;
 		line-height: 1.6;
 	}
+	.cap {
+		display: block;
+		font-size: 13px;
+		color: var(--quiet);
+		margin-bottom: 4px;
+	}
 	.rendered {
 		cursor: text;
-		min-height: 52vh;
-		padding: 4px 0 40px;
+		min-height: 80px;
+		padding: 8px 12px;
+		border: 1px solid var(--border);
+		border-radius: 10px;
+		overflow-wrap: anywhere;
 	}
 	.editbtn {
 		position: absolute;
-		top: -4px;
-		right: 0;
+		top: 24px;
+		right: 4px;
 		opacity: 0;
 	}
 	.doc:hover .editbtn,
@@ -65,9 +74,10 @@
 	}
 	.notes-in {
 		width: 100%;
-		min-height: 52vh;
-		border: 0;
-		outline: none;
+		min-height: 120px;
+		border: 1px solid var(--border);
+		border-radius: 10px;
+		outline-color: var(--ink);
 		resize: none;
 		background: transparent;
 		color: var(--ink);
@@ -75,7 +85,7 @@
 		font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
 		font-size: 14px;
 		line-height: 1.6;
-		padding: 4px 0;
+		padding: 8px 12px;
 		overflow: hidden;
 	}
 	.savestate {
@@ -90,11 +100,14 @@
 		all: unset;
 		display: flex;
 		align-items: flex-start;
+		box-sizing: border-box;
 		width: 100%;
-		min-height: 52vh;
+		min-height: 80px;
 		color: var(--quiet);
 		cursor: text;
-		padding: 4px 0;
+		padding: 8px 12px;
+		border: 1px solid var(--border);
+		border-radius: 10px;
 	}
 	.empty:focus-visible {
 		outline: 2px solid var(--ink);
