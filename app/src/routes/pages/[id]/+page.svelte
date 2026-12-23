@@ -50,7 +50,7 @@
 	});
 	$effect(() => {
 		const fresh = pg;
-		untrack(() => line.sync(fresh));
+		untrack(() => line.sync(fresh, titleDirty));
 	});
 	/** C2: open by default at 1-5 rows, closed above 5 (a page change resets it) */
 	// svelte-ignore state_referenced_locally
@@ -171,7 +171,7 @@
 			const has = (d.title ?? pg.title) === pg.title && (!d.doc || JSON.stringify(d.doc) === JSON.stringify(pg.doc)); // prettier-ignore
 			if (has) return dropPageDraft(pg.id);
 			// same revision: it goes back as an unsaved edit. Another one: saving meets "changed elsewhere"
-			line.rebase(d.revision);
+			line.rebase(d.revision, d.titleWas);
 			if (d.title !== undefined && d.title !== pg.title) {
 				title = d.title;
 				onTitle();

@@ -382,6 +382,7 @@ export function setValues(
 	recordId: string,
 	values: Record<string, unknown>,
 	expectedRevision?: number,
+	titleWas?: string | null,
 ): Record<string, unknown> {
 	return txImmediate(() => {
 		const r = recordOf(ownerId, recordId);
@@ -410,7 +411,14 @@ export function setValues(
 					return JSON.stringify(cur) === JSON.stringify(v);
 				});
 			if (same) return Object.fromEntries(checked.map(([p, v]) => [p.id, v]));
-			throw new ApiFail(409, 'conflict', 'Changed elsewhere');
+			// a rename alone is held to the name its writer saw, not to what happened to the other cells
+			const [only, ...rest] = checked;
+			const renameOnly =
+				titleWas !== undefined &&
+				!rest.length &&
+				only?.[0].type === 'title' &&
+				(stored.get(only[0].id) ?? null) === titleWas;
+			if (!renameOnly) throw new ApiFail(409, 'conflict', 'Changed elsewhere');
 		}
 		const t = now();
 		const out: Record<string, unknown> = {};
@@ -472,6 +480,16 @@ export function deleteRecord(ownerId: string, recordId: string): void {
 			pages.trash(ownerId, r.page_id);
 		db().prepare(`DELETE FROM database_records WHERE id = ?`).run(recordId);
 	});
+}
+
+/** a record page rename is held to the title its writer saw: the table writes it too, without a new page
+ *  revision. false = not a record page, the page's revision is its only check */
+export function checkTitleSeen(pageId: string, was: string, next: string): boolean {
+	const p = db().prepare(`SELECT p.title FROM pages p JOIN database_records r ON r.page_id = p.id WHERE p.id = ?`).get(pageId) as { title: string } | undefined; // prettier-ignore
+	if (!p) return false;
+	if (p.title !== was && p.title !== next)
+		throw new ApiFail(409, 'conflict', 'This title changed somewhere else. Copy your text, then reload.');
+	return true;
 }
 
 /** record page title edited on the page itself -> the title value follows */

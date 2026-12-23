@@ -41,7 +41,7 @@ export function saveLine(page: Known) {
 	/** title and text typed but not stored on the server: kept on this device for after sign-in */
 	function keep({ title, doc }: Fields): boolean {
 		if (title === undefined && !doc) return true;
-		return keepPageDraft(page.id, known.revision, { ...(title === undefined ? {} : { title }), ...(doc ? { doc } : {}) }); // prettier-ignore
+		return keepPageDraft(page.id, known.revision, { ...(title === undefined ? {} : { title, titleWas: known.title }), ...(doc ? { doc } : {}) }); // prettier-ignore
 	}
 
 	async function send(queue: Queue, fields: Fields, editSession?: string): Promise<Saved> {
@@ -54,10 +54,22 @@ export function saveLine(page: Known) {
 			same(saved.doc, known.doc)
 		)
 			take(saved);
+		const seen = known;
 		try {
-			const body = { ...fields, revision: known.revision, ...(editSession ? { editSession } : {}) };
+			const body = {
+				...fields,
+				...(fields.title === undefined ? {} : { titleWas: seen.title }),
+				revision: seen.revision,
+				...(editSession ? { editSession } : {}),
+			};
 			const r = await patch<Saved>(url, body);
 			take((queue.saved = r.page));
+			// a rename can pass over text written elsewhere: that text is not on this screen, so the next
+			// text save still has to meet "changed elsewhere"
+			if (fields.doc === undefined && r.page.revision > seen.revision + 1 && !same(r.page.doc, seen.doc))
+				known = { ...seen, title: r.page.title };
+			// a title renamed elsewhere is not in the title box yet: a rename from here still has to meet it
+			if (fields.title === undefined) known = { ...known, title: seen.title };
 			return r;
 		} catch (e) {
 			const status = e instanceof ApiError ? e.status : -1;
@@ -84,12 +96,16 @@ export function saveLine(page: Known) {
 		},
 		keep,
 		/** text put back from an older revision: saving it must meet "changed elsewhere", not overwrite */
-		rebase(revision: number) {
-			known = { ...known, revision };
+		rebase(revision: number, title = known.title) {
+			// the text of that revision is unknown here: `doc` must match nothing, so no save takes over newer text
+			known = { ...known, revision, title, ...(revision === known.revision ? {} : { doc: null as never }) };
 		},
-		/** Undo puts fields back without a new revision: a refresh of the same revision is what we now know */
-		sync(fresh: Known) {
-			if (fresh.id === page.id && fresh.revision === known.revision) known = fresh;
+		/** Undo puts fields back without a new revision: a refresh of the same revision is what we now know.
+		 *  The title box follows every refresh unless it is being typed in, so what it saw does too */
+		sync(fresh: Known, typing = false) {
+			if (fresh.id !== page.id) return;
+			const title = typing ? known.title : fresh.title;
+			known = fresh.revision === known.revision ? { ...fresh, title } : { ...known, title };
 		},
 		/** resolves when nothing of this page is running or queued */
 		async idle() {

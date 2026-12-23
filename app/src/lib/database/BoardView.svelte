@@ -5,7 +5,8 @@
 <script lang="ts">
 	import { menu as menuLayer } from '$lib/client/modal';
 	import { onMount } from 'svelte';
-	import { del, patch, post, isNoReply, NO_REPLY } from '$lib/client/api';
+	import { SvelteMap } from 'svelte/reactivity';
+	import { del, post, ApiError, isNoReply, NO_REPLY } from '$lib/client/api';
 	import { isPhone } from '$lib/client/phone';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
@@ -19,6 +20,7 @@
 		cardProps,
 		canWrite,
 		filtered,
+		onsave,
 		onreload,
 		onopen,
 		ondelete,
@@ -29,6 +31,8 @@
 		canWrite: boolean;
 		/** the view has a filter or a sort: a write can change the set, so re-read it after one */
 		filtered: boolean;
+		/** the parent's queued cell write (it sends the revision this card was loaded with) */
+		onsave: (r: DbRow, p: DbProp, v: unknown) => Promise<{ undo?: UndoRef }>;
 		/** the parent's load(): re-reads the database through the view (and its 500-row window) */
 		onreload: () => Promise<unknown>;
 		onopen: (r: DbRow) => void;
@@ -73,30 +77,34 @@
 	/** the record's page exists or this viewer may make one; a view-only share cannot create it (D-V4-35) */
 	const canOpen = (r: DbRow) => canWrite || !!r.pageId;
 
+	/** moves on their way: a second quick move starts from where the first one goes */
+	const moving = new SvelteMap<string, string | null>();
 	async function move(r: DbRow, value: string | null) {
-		const raw = (r.values[groupBy] as string | undefined) ?? null;
+		const raw = moving.has(r.id) ? moving.get(r.id) : ((r.values[groupBy] as string | undefined) ?? null);
 		menu = null;
 		moveOpen = false;
 		sheet = null;
 		picked = null;
-		if (raw === value) return;
+		if (raw === value || !groupProp) return;
 		const to =
 			value === null
 				? 'No value'
 				: (groupProp?.config.options?.find((o) => o.id === value)?.label ?? 'No value');
+		moving.set(r.id, value);
 		try {
-			const out = await patch<{ values: Record<string, unknown>; revision?: number; undo?: UndoRef }>(
-				`/api/database-records/${r.id}`,
-				{ values: { [groupBy]: value } },
-			);
-			r.values[groupBy] = out.values[groupBy] ?? null;
-			r.revision = out.revision ?? r.revision;
-			r.invalid = r.invalid?.filter((id) => id !== groupBy);
-			const u = out.undo;
+			const u = (await onsave(r, groupProp, value)).undo;
 			showToast(`Moved to ${to}`, { undo: u && (async () => void (await undoLast(u.id))) });
 			if (filtered) await onreload();
 		} catch (e) {
-			showError(e);
+			if (e instanceof ApiError && e.status === 409)
+				showToast('Changed elsewhere', {
+					kind: 'error',
+					ms: 8000,
+					actions: [{ label: 'Reload', run: () => location.reload() }],
+				});
+			else showError(e);
+		} finally {
+			if (moving.get(r.id) === value) moving.delete(r.id);
 		}
 	}
 	async function add(col: BoardColumn<DbRow>) {

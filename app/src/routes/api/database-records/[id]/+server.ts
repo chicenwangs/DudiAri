@@ -10,6 +10,8 @@ const schema = z
 	.object({
 		values: z.record(z.string().max(40), z.unknown()),
 		revision: z.number().int().optional(),
+		/** the title this writer saw: lets a rename through when only other cells changed since */
+		titleWas: z.string().nullable().optional(),
 	})
 	.strict();
 export const GET = api((e) =>
@@ -21,7 +23,7 @@ export const PATCH = api(async (e) => {
 	const owner = needCells(u.id, e.params.id ?? '');
 	const id = e.params.id ?? '';
 	const cells = Object.keys(b.values);
-	const { result, undo } = undoable(u.id, 'Edit row', dbs.valueTargets(owner, id, cells), () => ({ result: dbs.setValues(owner, id, b.values, b.revision) }), { skipNoop: true }); // prettier-ignore
+	const { result, undo } = undoable(u.id, 'Edit row', dbs.valueTargets(owner, id, cells), () => ({ result: dbs.setValues(owner, id, b.values, b.revision, b.titleWas) }), { skipNoop: true }); // prettier-ignore
 	const revision = dbs.getRecord(owner, id).row.revision;
 	return json({ values: result, revision, undo });
 });

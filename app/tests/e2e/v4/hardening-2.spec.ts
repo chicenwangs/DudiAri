@@ -482,6 +482,21 @@ test('an item title typed, then the sheet closed as the session ends, is sent af
 	await expect.poll(async () => (await itemNow(id)).title).toBe(t);
 });
 
+test('Back while an item title is typed saves it once, and its Undo works', async () => {
+	const t = `back ${stamp}`;
+	const id = await newItem(`before ${t}`);
+	await page.goto(`/today?item=${id}`, { waitUntil: 'networkidle' });
+	let saves = 0;
+	page.on('request', (r) => r.method() === 'PATCH' && r.url().endsWith(id) && saves++);
+	await page.locator('button.title-btn').click();
+	await page.getByLabel('Title', { exact: true }).fill(t);
+	await page.evaluate(() => history.back());
+	await expect.poll(async () => (await itemNow(id)).title).toBe(t);
+	await page.locator('.toast').getByRole('button', { name: 'Undo' }).click();
+	await expect.poll(async () => (await itemNow(id)).title).toBe(`before ${t}`);
+	expect(saves).toBe(1);
+});
+
 test('the tab stays on text it cannot keep: a repeating item title', async () => {
 	const t = `series ${stamp}`;
 	const id = await newItem(`weekly ${t}`, { date: '2031-07-01', rrule: 'FREQ=WEEKLY;COUNT=3' });
