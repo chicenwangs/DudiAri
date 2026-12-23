@@ -14,6 +14,7 @@ import { KEY_RE } from './idempotency';
 import { zDate, zId, zType } from './validate';
 import { TITLE_MAX } from '$lib/add-draft';
 import { parseRRule } from '$lib/rrule';
+import { OFFSET_HELP, parseOffset } from '$lib/remind';
 
 export function quickContext(me: App.SafeUser, now: number = Date.now()): QAContext {
 	return {
@@ -141,6 +142,8 @@ export function add(me: App.SafeUser, a: z.infer<typeof addSchema>, now: number 
 	if (!a.title) bad('Title needed');
 	if (a.title.length > TITLE_MAX) bad(`Title can be at most ${TITLE_MAX} characters.`);
 	const { date, start, on } = a;
+	for (const r of a.reminders)
+		if (r.offset && !parseOffset(r.offset)) bad(`"${r.offset}" isn't a reminder time. ${OFFSET_HELP}`);
 	let block: { startAt: string; endAt: string } | null = null;
 	if (on !== 'calendar') {
 		if (start === undefined) bad('Pick a start time: the planner needs one.');

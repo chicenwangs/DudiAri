@@ -2,7 +2,7 @@
 // PURE. The screens only draw what this returns; POST /api/quickadd { add } saves `add` as it is.
 import { clock, diffDays, localToUtc, prettyDate, prettyInstant } from './time';
 import { parseQuickAdd, type QAContext, type QASpan, type QATarget } from './quickadd';
-import { OFFSET_LABEL, itemRef, offsetMs, parseOffset, type Offset } from './remind';
+import { canonicalOffset, itemRef, offsetLabel, offsetMs, parseOffset } from './remind';
 import { describeRRule } from './rrule';
 import type { ItemType } from './types';
 
@@ -131,12 +131,12 @@ export function addDraft(
 	}
 	const rrule = picks.rrule !== undefined ? picks.rrule : (read.rrule ?? null);
 	const type = picks.type !== undefined ? picks.type : typed.type;
+	// the default is for calendar items only: a planner-only add never got one
+	const fallback = on !== 'planner' && prefs.defaultReminder ? [prefs.defaultReminder] : [];
 	const chosen: AddReminder[] =
-		picks.reminders ??
-		(typed.reminders.length ? typed.reminders : prefs.defaultReminder ? [prefs.defaultReminder] : []).map(
-			(offset) => ({ offset }),
-		);
-	const reminders = [...new Map(chosen.map((r) => [JSON.stringify(r), r])).values()];
+		picks.reminders ?? (typed.reminders.length ? typed.reminders : fallback).map((offset) => ({ offset }));
+	const spelled = chosen.map((r) => ('at' in r ? r : { offset: canonicalOffset(r.offset) ?? r.offset }));
+	const reminders = [...new Map(spelled.map((r) => [JSON.stringify(r), r])).values()];
 	const title = typed.fullTitle;
 	const notes = picks.notes?.trim() ? picks.notes : '';
 
@@ -166,7 +166,7 @@ export function addDraft(
 	const now = Date.parse(localToUtc(prefs.today, prefs.nowMinutes, prefs.tz));
 	const remind = reminders.map((r) => {
 		const off = 'offset' in r ? parseOffset(r.offset) : null;
-		const label = 'at' in r ? prettyInstant(r.at, prefs.tz, h12) : OFFSET_LABEL[r.offset as Offset];
+		const label = 'at' in r ? prettyInstant(r.at, prefs.tz, h12) : offsetLabel(r.offset);
 		const due =
 			'at' in r ? Date.parse(r.at) : off && !rrule ? Date.parse(ref) - offsetMs(off.value, off.unit) : null;
 		if (due !== null && due <= now && !missing.includes('start'))

@@ -1,8 +1,8 @@
 // Quick add: /type, /planner /calendar /both, /remind. Each matcher returns the last token it took, or null.
-import { parseOffset } from '../remind';
+import { OFFSET_HELP, canonicalOffset } from '../remind';
 import type { QATarget } from './types';
 import { TARGET_WORDS, own } from './words';
-import type { Scan } from './scan';
+import { range, type Scan } from './scan';
 
 export function matchOption(s: Scan, i: number): number | null {
 	const { tokens, low, problems, reminders, TYPE_WORDS } = s;
@@ -23,16 +23,20 @@ export function matchOption(s: Scan, i: number): number | null {
 			const glued = k.slice(6);
 			const found: string[] = [];
 			if (glued) {
-				if (parseOffset(glued)) found.push(glued);
-				else problems.push(`\`${raw}\`: reminder times are 1w, 3d, 2d, 1d, 2h or 15min.`);
+				const o = canonicalOffset(glued);
+				if (o) found.push(o);
+				else problems.push(`\`${raw}\`: not a reminder time. ${OFFSET_HELP}`);
 			}
-			for (let j = i + 1; j < tokens.length && parseOffset(low[j] ?? ''); j++) {
-				found.push(low[j] as string);
-				s.use('remind', j);
+			for (let j = i + 1; j < tokens.length; j++) {
+				const len = low[j] === 'at' && low[j + 1] === 'start' ? 2 : 1;
+				const o = canonicalOffset(len === 2 ? 'at start' : (low[j] ?? ''));
+				if (!o) break;
+				found.push(o);
+				s.use('remind', ...range(j, len));
+				j += len - 1;
 				i = j;
 			}
-			if (!found.length && !glued)
-				problems.push('`/remind` needs a time after it: 1w, 3d, 2d, 1d, 2h or 15min.');
+			if (!found.length && !glued) problems.push(`\`/remind\` needs a time after it. ${OFFSET_HELP}`);
 			for (const o of found) if (!reminders.includes(o)) reminders.push(o);
 			return i;
 		}

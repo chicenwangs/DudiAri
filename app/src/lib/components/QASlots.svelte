@@ -3,7 +3,7 @@
 <script lang="ts">
 	import { typeName } from '$lib/client/itemtypes.svelte';
 	import { colorsFor } from '$lib/colors';
-	import { OFFSET_LABEL } from '$lib/remind';
+	import { offsetLabel } from '$lib/remind';
 	import { describeRRule } from '$lib/rrule';
 	import { page } from '$app/state';
 	import { prettyDate, prettyTime } from '$lib/time';
@@ -24,7 +24,6 @@
 		const s = prettyTime(p.time, h12);
 		return p.endTime ? `${s} – ${prettyTime(p.endTime, h12)}${p.endNextDay ? ' (+1 day)' : ''}` : s;
 	});
-	const remind = (o: string) => (OFFSET_LABEL as Record<string, string>)[o] ?? o;
 </script>
 
 <div class="slots" {id}>
@@ -55,7 +54,7 @@
 	<div class="s" class:d={!parsed.reminders.length}>
 		<span class="k">Remind</span>
 		<span class="v"
-			>{parsed.reminders.length ? parsed.reminders.map(remind).join(', ') : 'none · /remind'}</span
+			>{parsed.reminders.length ? parsed.reminders.map(offsetLabel).join(', ') : 'none · /remind'}</span
 		>
 	</div>
 	{#if parsed.rrule}

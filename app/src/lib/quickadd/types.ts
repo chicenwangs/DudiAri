@@ -49,7 +49,7 @@ export interface QAParse {
 	fromSlot: boolean;
 	notes: string[]; // informational, e.g. "rounded to 15 min"
 	warnings: string[]; // shown with the result, never block
-	/** /remind offsets (1w 3d 2d 1d 2h 15min), set on what gets created */
+	/** /remind offsets in their canonical spelling (15min, 1h, 0min), set on what gets created */
 	reminders: string[];
 	/** RFC 5545 repeat rule when "every …" is typed (#72) */
 	rrule?: string | null;

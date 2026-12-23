@@ -12,7 +12,7 @@
 	import { page } from '$app/state';
 	import { qaPrefs, typeName } from '$lib/client/itemtypes.svelte';
 	import { finePointer } from '$lib/client/phone';
-	import { OFFSET_LABEL, type Offset } from '$lib/remind';
+	import { offsetLabel } from '$lib/remind';
 	import { cubicOut } from 'svelte/easing';
 	import { fade } from 'svelte/transition';
 	import CommandInput from './CommandInput.svelte';
@@ -187,9 +187,7 @@
 				title: r.item?.title ?? r.block?.label ?? p.title,
 				summary:
 					`${WHERE[r.target]} · ${shortDate(p.date)} · ${timeLabel(p)} · ${typeName(r.item?.type ?? r.block?.type ?? null) ?? 'No type'}` +
-					(p.reminders.length
-						? ` · reminder ${p.reminders.map((o) => OFFSET_LABEL[o as Offset] ?? o).join(', ')}`
-						: '') +
+					(p.reminders.length ? ` · reminder ${p.reminders.map(offsetLabel).join(', ')}` : '') +
 					(extra.length ? ` (${extra.join(', ')})` : ''),
 				undone: false,
 			});

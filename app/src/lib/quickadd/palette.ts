@@ -18,7 +18,7 @@ export function slashOptions(ctx: Pick<QAContext, 'types' | 'qaTarget'> = {}): Q
 		{ group: 'Goes to', token: '/planner', label: 'Planner', hint: cal ? 'time block' : 'default · time block', target: 'planner' },
 		{ group: 'Goes to', token: '/calendar', label: 'Calendar', hint: cal ? 'default · item' : 'big event only', target: 'calendar' },
 		{ group: 'Goes to', token: '/both', label: 'Both', hint: 'calendar + block', target: 'both' },
-		{ group: 'Remind', token: '/remind', label: 'Reminder', hint: 'then 1w 3d 2d 1d 2h 15min' },
+		{ group: 'Remind', token: '/remind', label: 'Reminder', hint: 'then 15min 1h 2d 1w or at start' },
 	]; // prettier-ignore
 }
 
