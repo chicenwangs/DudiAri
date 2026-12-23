@@ -317,13 +317,21 @@
 		.crumb {
 			visibility: hidden;
 		}
+		.acts {
+			flex-wrap: wrap;
+		}
+		.acts .btn {
+			white-space: nowrap; /* a long crumb would break "Open full" in two */
+		}
 		.props {
 			flex-direction: column;
+			flex-wrap: nowrap; /* a wrapping column is as wide as its widest child */
 			gap: 0;
 		}
 		.props :global(.prop) {
 			height: auto;
 			min-height: 48px;
+			flex-wrap: wrap; /* big text: the control drops under its label */
 			justify-content: space-between;
 			border: 0;
 			border-bottom: 1px solid var(--rule);

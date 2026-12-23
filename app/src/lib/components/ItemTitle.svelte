@@ -164,6 +164,11 @@
 	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
 		.title-btn {
 			min-height: 48px;
+			max-width: 100%;
+		}
+		/* the status square's 48 dp reaches 13 px past its box: room, or the sheet cuts it (#731) */
+		.kick {
+			padding-left: 16px;
 		}
 	}
 </style>

@@ -223,6 +223,14 @@
 		min-height: 32px;
 	}
 	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		/* custom repeat (#692) */
+		.crow input {
+			min-height: 48px;
+		}
+		.wds .bchip {
+			min-width: 48px;
+			min-height: 48px;
+		}
 		.opt {
 			min-height: 48px;
 			gap: 12px;

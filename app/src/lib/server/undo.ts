@@ -524,7 +524,9 @@ export function undo(userId: string, id?: string): { id: string; label: string }
 					stuck = a.id;
 					throw new ApiFail(409, 'cant_undo', `Can't undo safely: "${a.label}" was changed since. Look in Trash.`);
 				}
-				statusesFollow(userId, rows);
+				// newest first puts everything back exactly, also a 4.1 row whose ticks never agreed
+				const newer = db().prepare(`SELECT 1 FROM undo_actions n JOIN undo_actions a ON a.id = ? WHERE n.user_id = a.user_id AND n.undone_at IS NULL AND (n.created_at, n.rowid) > (a.created_at, a.rowid)`).get(a.id);
+				if (newer) statusesFollow(userId, rows);
 				// #542 #575: keep FTS search index aligned after restoring or removing pages and Keep notes
 				for (const r of rows) {
 					if (r.t === 'pages') {

@@ -218,6 +218,17 @@
 		margin: 0;
 	}
 	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.step {
+			padding-left: 16px; /* room for the square's 48 dp (#731) */
+		}
+		.step a {
+			min-height: 48px;
+			display: flex;
+			align-items: center;
+		}
+		dl {
+			grid-template-columns: fit-content(40%) minmax(0, 1fr);
+		}
 		/* Trash: account sheet */
 		.delbox .hint {
 			display: none;
@@ -229,6 +240,12 @@
 		.ra {
 			min-height: 48px;
 			font-size: 16px;
+		}
+	}
+	/* the narrowest phones: a date goes under its label */
+	@media (max-width: 359px) {
+		dl {
+			grid-template-columns: minmax(0, 1fr);
 		}
 	}
 </style>
