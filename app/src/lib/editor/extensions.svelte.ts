@@ -680,6 +680,7 @@ export const BlockIds = Extension.create({
 export const TodoChips = Extension.create<{
 	get: () => Record<string, ReminderDTO[]>;
 	tz: () => string;
+	h12: () => boolean;
 	open: (nodeId: string, rect: DOMRect) => void;
 }>({
 	name: 'todoChips',
@@ -727,14 +728,14 @@ function todoChip(
 	dueAt: string,
 	done: boolean,
 	nodeId: string,
-	opts: { tz: () => string; open: (nodeId: string, rect: DOMRect) => void },
+	opts: { tz: () => string; h12: () => boolean; open: (nodeId: string, rect: DOMRect) => void },
 ): HTMLElement {
 	const b = document.createElement('button');
 	b.type = 'button';
 	b.className = done ? 'todo-chip done' : 'todo-chip';
 	b.contentEditable = 'false';
 	b.draggable = false;
-	b.textContent = chipLabel(dueAt, opts.tz());
+	b.textContent = chipLabel(dueAt, opts.tz(), opts.h12());
 	b.setAttribute('aria-label', `Reminder ${b.textContent.replace('🔔 ', '')}`);
 	b.onmousedown = (e) => {
 		e.preventDefault(); // don't move the text caret

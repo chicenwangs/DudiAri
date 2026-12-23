@@ -5,7 +5,7 @@
 	import { invalidateAll } from '$lib/client/refresh';
 	import { showToast } from '$lib/client/toast.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
-	import { prettyDate } from '$lib/time';
+	import { prettyDate, prettyDay } from '$lib/time';
 	let { data, form } = $props();
 	$effect(() => {
 		const undo = form?.undo;
@@ -38,7 +38,11 @@
 							: ''}</span
 					>
 				</div>
-				<span class="hint">deleted {b.deletedAt?.slice(0, 10)}</span>
+				<span class="hint"
+					>deleted {b.deletedAt
+						? prettyDay(b.deletedAt, data.user?.timezone ?? 'Asia/Kuala_Lumpur')
+						: ''}</span
+				>
 				<form method="post" action="?/restore" use:enhance={formEnhance()}>
 					<input type="hidden" name="batch" value={b.batch} />
 					<button class="btn sm" type="submit">Restore</button>

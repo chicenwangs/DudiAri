@@ -5,6 +5,7 @@ Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items
 
 ## v4.2 (in progress)
 
+- **Dates and times follow your settings (#548, #728, #759, #767):** every date and time the app prints comes from `lib/time.ts` (`prettyDate`, `prettyDay`, `prettyInstant`, `prettyTime`, `clock`), in the account's time zone and Region (`my` 24 h, `us` 12 h), never the browser's. On a clock-change day `clipToDay` gives wall-clock minutes, so a block sits on its own hour line; a drag moves the wall time and keeps the real length. Database cards show the column name with its value. "29 feb" finds the next real leap day. Native date and time boxes still follow the browser.
 - **Your partner's items on the phone (#774, #836, #841):** Today, the Now card, Week and Month use the same rule as desktop: `theirClasses()` (`.lt-theirs`) and `PartnerBadge.svelte` (`.lt-who`, read out as "Ana's"). `.lt-row` on phone tints the stripes away from the text colour, so text keeps 4.5:1 in every type colour. A partner's or Busy row opens nothing and has no actions. The partner switch is on phone Week and Month too, only when someone shares with you.
 
 ## Every planner block belongs to an item (4.2, migration 0013)

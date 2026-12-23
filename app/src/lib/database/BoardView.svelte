@@ -11,7 +11,7 @@
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
 	import ActionSheet from '$lib/components/ActionSheet.svelte';
-	import { asText, groupRows, uniqueOptions, type BoardColumn } from '$lib/dbvalues';
+	import { asText, cardText, groupRows, uniqueOptions, type BoardColumn } from '$lib/dbvalues';
 	import type { DatabaseDTO, DbProp, DbRow, UndoRef } from '$lib/types';
 
 	let {
@@ -316,8 +316,10 @@
 						{#if chips.some((p) => asText(p.type, r.values[p.id] ?? null, p.config))}
 							<div class="chips">
 								{#each chips as p (p.id)}
-									{@const text = asText(p.type, r.values[p.id] ?? null, p.config)}
-									{#if text}<span class="chip">{text}</span>{/if}
+									{@const text = cardText(p.type, r.values[p.id] ?? null, p.config)}
+									{#if text}<span class="pv"
+											><span class="pn">{p.name}</span> <span class="chip">{text}</span></span
+										>{/if}
 								{/each}
 							</div>
 						{/if}
@@ -387,6 +389,10 @@
 {/if}
 
 <style>
+	.pn {
+		color: var(--muted);
+		font-size: 11px;
+	}
 	.board {
 		margin-bottom: 4px;
 	}

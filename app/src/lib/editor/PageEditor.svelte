@@ -45,6 +45,7 @@
 		type SlashItem,
 	} from './extensions.svelte';
 	import { TURN_KINDS, extendSelection, selectRange, toggleBlock, type TurnKind } from './block-select';
+	import { page as appPage } from '$app/state';
 	import { todoSourceId } from '$lib/block-ids';
 	import { HEADING_LEVELS, ownImageSrc } from '$lib/page-rules';
 	import type { SaveLine } from '$lib/client/page-saves';
@@ -806,7 +807,7 @@
 				Extension.create({ name: 'editGuard', addProseMirrorPlugins: () => [editGuard(() => canEdit)] }),
 				BlockIds,
 				SafeLinks,
-				TodoChips.configure({ get: () => todos, tz: () => tz, open: openTodoPicker }),
+				TodoChips.configure({ get: () => todos, tz: () => tz, h12: () => appPage.data.user?.region === 'us', open: openTodoPicker }),
 				PageImage.configure({ inline: false }),
 				PageLink.configure({ titles: page.links }),
 				DatabaseBlock.configure({

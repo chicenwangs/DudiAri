@@ -402,7 +402,8 @@ export function parseQuickAdd(text: string, ctx: QAContext): QAParse {
 		const y0 = Number(today.slice(0, 4));
 		let s = ymd(y0, m, d);
 		if (s && s < today) s = ymd(y0 + 1, m, d);
-		if (!s && m === 2 && d === 29) s = ymd(y0 + 1, 2, 29) ?? ymd(y0 + 2, 2, 29) ?? ymd(y0 + 3, 2, 29);
+		// leap years can be 8 apart (2096 -> 2104)
+		if (m === 2 && d === 29) for (let k = 1; !s && k <= 8; k++) s = ymd(y0 + k, 2, 29);
 		return s;
 	};
 	const pushDate = (h: DateHit) => dates.push(h);
