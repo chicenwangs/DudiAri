@@ -74,6 +74,9 @@ describe('an ordinary file keeps its text', () => {
 		expect(toggles(got)).toBe(500);
 		expect(JSON.stringify(got).match(/a\.example\/\d+"/g)?.length).toBeGreaterThanOrEqual(500);
 	});
+	it('a Word tag is a tag', () => {
+		expect(nodes('<div>in <st1:City>Rome</st1:City> now</div>')).toEqual([text('in Rome now')]);
+	});
 	it('an address in raw HTML is not a tag', () => {
 		expect(nodes('<div>see <https://a.example/x></div>')).toEqual([text('see <https://a.example/x>')]);
 	});

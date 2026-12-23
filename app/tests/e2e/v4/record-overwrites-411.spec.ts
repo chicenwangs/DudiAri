@@ -235,3 +235,39 @@ test('keep checklist: delete a parent after outdenting its child, the note keeps
 	await expect(editor.locator('.state')).toHaveText('Saved');
 	await expect.poll(stored).toEqual(['child', '> other edited']);
 });
+
+test('title and text typed while signed out never save over text written meanwhile', async ({
+	page,
+	browser,
+}, info) => {
+	const f = await mk(page);
+	const doc = (t: string) => ({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: t }] }] }); // prettier-ignore
+	const read = async (p: Page) =>
+		(await api<{ page: { revision: number; title: string; doc: unknown } }>(p, 'GET', `/api/pages/${f.recPage}`)).page; // prettier-ignore
+	const write = async (p: Page, t: string) =>
+		api(p, 'PATCH', `/api/pages/${f.recPage}`, { doc: doc(t), revision: (await read(p)).revision });
+	await write(page, 'base');
+	await open(page, `/pages/${f.recPage}`);
+	const ctx = await browser.newContext({ baseURL: info.project.use.baseURL });
+	const other = await ctx.newPage();
+	await signIn(other);
+	page.on('dialog', (d) => void d.accept());
+	const draft = () => page.evaluate(() => Object.entries(localStorage).find(([k]) => k.startsWith('lt_page_draft:'))?.[1] ?? ''); // prettier-ignore
+
+	await page.context().clearCookies();
+	await titleBox(page).fill('My title');
+	await page.locator('.ProseMirror').click();
+	await page.keyboard.press('End');
+	await page.keyboard.type(' MINE');
+	await expect(page).toHaveURL(/\/login/);
+	await expect.poll(draft).toContain('My title');
+	expect(await draft()).toContain('MINE');
+	await write(other, 'THEIRS important');
+
+	await signIn(page);
+	await open(page, `/pages/${f.recPage}`);
+	await expect(page.locator('.ProseMirror')).toContainText('MINE');
+	await expect(bar(page)).toContainText('Changed elsewhere');
+	expect(JSON.stringify((await read(other)).doc)).toContain('THEIRS important');
+	await ctx.close();
+});
