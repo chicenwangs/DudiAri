@@ -1,0 +1,237 @@
+// 4.1.1 record overwrites: a board move and a record rename never overwrite what changed elsewhere.
+import { expect, test, type Page } from '@playwright/test';
+import { tryLogin } from '../signin';
+
+const PW = 'good pass phrase';
+const PASSWORDS = [PW, 'reset pass phrase 1'];
+
+async function signIn(page: Page) {
+	await page.goto('/');
+	if (page.url().endsWith('/setup')) {
+		await page.fill('#tk', 'e2e-setup-token-long-enough');
+		await page.fill('#p', PW);
+		await page.fill('#cp', PW);
+		await page.click('button[type=submit]');
+	} else if (page.url().includes('/login')) {
+		for (const pw of PASSWORDS) if (await tryLogin(page, pw)) break;
+	}
+	await expect(page).not.toHaveURL(/\/(setup|login)/);
+	const skip = page.getByRole('button', { name: 'Skip tour' });
+	await skip.waitFor({ state: 'visible', timeout: 1000 }).catch(() => {});
+	if (await skip.isVisible().catch(() => false)) await skip.click();
+}
+
+const api = <T>(page: Page, m: string, p: string, b?: unknown) =>
+	page.evaluate(
+		async ([m, p, b]) => {
+			const r = await fetch(p as string, {
+				method: m as string,
+				headers: b ? { 'content-type': 'application/json' } : undefined,
+				body: b ? JSON.stringify(b) : undefined,
+			});
+			if (!r.ok) throw new Error(`${m} ${p} ${r.status} ${await r.text()}`);
+			return r.json();
+		},
+		[m, p, b] as const,
+	) as Promise<T>;
+
+/** a database with one record "Bench" (Status = To do), a board view and the record's page */
+async function mk(page: Page) {
+	const { database } = await api<{ database: { id: string; pageId: string } }>(page, 'POST', '/api/databases', { title: `RO ${Date.now()}` }); // prettier-ignore
+	const base = `/api/databases/${database.id}`;
+	const name = (await api<{ database: { props: { id: string }[] } }>(page, 'GET', base)).database.props[0]!
+		.id;
+	const prop = async (b: unknown) =>
+		(await api<{ prop: { id: string } }>(page, 'POST', `${base}/properties`, b)).prop.id;
+	const options = ['To do', 'Doing', 'Done'].map((label, i) => ({ id: `o${i}`, label, color: 'work' }));
+	const status = await prop({ name: 'Status', type: 'select', config: { options } });
+	const note = await prop({ name: 'Note', type: 'text', config: {} });
+	const rec = (await api<{ row: { id: string } }>(page, 'POST', `${base}/records`, { values: { [name]: 'Bench', [status]: 'o0' } })).row.id; // prettier-ignore
+	const recPage = (await api<{ pageId: string }>(page, 'POST', `/api/database-records/${rec}/page`)).pageId;
+	const board = async () => {
+		const { view } = await api<{ view: { id: string } }>(page, 'POST', `${base}/views`, { name: 'Board', type: 'board' }); // prettier-ignore
+		await api(page, 'PATCH', `/api/database-views/${view.id}`, { config: { groupBy: status } });
+	};
+	return { dbPage: database.pageId, name, status, note, rec, recPage, board };
+}
+type F = Awaited<ReturnType<typeof mk>>;
+const values = async (page: Page, f: F) =>
+	(await api<{ row: { values: Record<string, unknown> } }>(page, 'GET', `/api/database-records/${f.rec}`)).row
+		.values;
+const setCell = (page: Page, f: F, v: Record<string, unknown>) =>
+	api(page, 'PATCH', `/api/database-records/${f.rec}`, { values: v });
+const pageTitle = async (page: Page, f: F) =>
+	(await api<{ page: { title: string } }>(page, 'GET', `/api/pages/${f.recPage}`)).page.title;
+const renamePage = async (page: Page, f: F, title: string) => {
+	const { page: pg } = await api<{ page: { revision: number } }>(page, 'GET', `/api/pages/${f.recPage}`);
+	await api(page, 'PATCH', `/api/pages/${f.recPage}`, { title, revision: pg.revision });
+};
+
+const column = (page: Page, label: string) => page.locator(`.col[data-column="${label}"]`);
+async function openBoard(page: Page, f: F) {
+	await f.board();
+	await page.goto(`/pages/${f.dbPage}`);
+	await page.getByRole('tab', { name: 'Board' }).click();
+	await expect(column(page, 'To do').locator('article.card')).toHaveCount(1);
+}
+async function moveTo(page: Page, label: string) {
+	await page.getByRole('button', { name: 'Card actions for Bench' }).click();
+	await page.getByRole('menuitem', { name: 'Move to ▸' }).click();
+	await page.getByRole('menuitem', { name: `Move to ${label}` }).click();
+}
+const titleBox = (page: Page) => page.getByLabel('Page title');
+const bar = (page: Page) => page.locator('.pagev .state');
+const nameCell = (page: Page) => page.getByRole('textbox', { name: /^Name of / });
+async function typeIn(page: Page, box: ReturnType<typeof titleBox>, text: string) {
+	await box.fill(text);
+	await box.press('Tab');
+}
+async function open(page: Page, path: string) {
+	await page.goto(path);
+	await page.waitForLoadState('networkidle');
+}
+
+test.beforeEach(async ({ page }) => signIn(page));
+
+test('a board move of a card changed elsewhere is refused and the card goes back', async ({ page }) => {
+	const f = await mk(page);
+	await openBoard(page, f);
+	const other = await page.context().newPage();
+	await other.goto('/');
+	await setCell(other, f, { [f.status]: 'o2' });
+	await moveTo(page, 'Doing');
+	const toast = page.locator('.toast');
+	await expect(toast).toContainText('Changed elsewhere');
+	await expect(column(page, 'To do').locator('article.card')).toHaveCount(1);
+	expect((await values(page, f))[f.status]).toBe('o2');
+	await toast.getByRole('button', { name: 'Reload' }).click();
+	await expect(page.getByRole('tab', { name: 'Board' })).toBeVisible();
+});
+
+test('two quick moves of one card are both saved, and Undo takes the last one back', async ({ page }) => {
+	const f = await mk(page);
+	await openBoard(page, f);
+	await page.route(`**/api/database-records/${f.rec}`, async (route) => {
+		await new Promise((r) => setTimeout(r, 800));
+		await route.continue();
+	});
+	await moveTo(page, 'Doing');
+	await moveTo(page, 'Done');
+	await expect.poll(async () => (await values(page, f))[f.status]).toBe('o2');
+	await expect(column(page, 'Done').locator('article.card')).toHaveCount(1);
+	await expect(page.getByText('Changed elsewhere')).toHaveCount(0);
+	await page.locator('.toast').getByRole('button', { name: 'Undo' }).click();
+	await expect.poll(async () => (await values(page, f))[f.status]).toBe('o1');
+});
+
+test('a record page rename after the table renamed it is refused and the typed text stays', async ({
+	page,
+}) => {
+	const f = await mk(page);
+	await open(page, `/pages/${f.recPage}`);
+	const other = await page.context().newPage();
+	await other.goto('/');
+	await setCell(other, f, { [f.name]: 'Theirs' });
+	await titleBox(page).fill('Mine');
+	await expect(bar(page)).toContainText('Changed elsewhere');
+	await expect(titleBox(page)).toHaveValue('Mine');
+	expect([(await values(page, f))[f.name], await pageTitle(page, f)]).toEqual(['Theirs', 'Theirs']);
+});
+
+test('a record page rename after other cells and text changed is saved, twice, and after a lost reply', async ({
+	page,
+}) => {
+	const f = await mk(page);
+	await open(page, `/pages/${f.recPage}`);
+	const other = await page.context().newPage();
+	await other.goto('/');
+	await setCell(other, f, { [f.note]: 'elsewhere' });
+	const { page: pg } = await api<{ page: { revision: number } }>(other, 'GET', `/api/pages/${f.recPage}`);
+	await api(other, 'PATCH', `/api/pages/${f.recPage}`, { doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'theirs' }] }] }, revision: pg.revision }); // prettier-ignore
+	await titleBox(page).fill('Squat');
+	await expect.poll(() => pageTitle(other, f)).toBe('Squat');
+	await expect(bar(page)).toContainText('Saved');
+	let lose = true;
+	await page.route(`**/api/pages/${f.recPage}`, async (route) => {
+		if (!lose || route.request().method() !== 'PATCH') return route.continue();
+		lose = false;
+		await route.fetch();
+		await route.abort();
+	});
+	await titleBox(page).fill('Row');
+	await page.getByRole('button', { name: 'Save failed · Retry' }).click();
+	await expect(bar(page)).toContainText('Saved');
+	expect([(await values(other, f))[f.name], await pageTitle(other, f)]).toEqual(['Row', 'Row']);
+	// Ctrl+Z on a page belongs to the text editor: the rename is taken back from the journal
+	await api(other, 'POST', '/api/undo', {});
+	const back = await pageTitle(other, f);
+	expect(back).not.toBe('Row');
+	expect((await values(other, f))[f.name]).toBe(back);
+	await open(page, `/pages/${f.recPage}`);
+	await titleBox(page).fill('Again');
+	await expect.poll(() => pageTitle(other, f)).toBe('Again');
+});
+
+test('a table rename after another cell changed is saved; after a page rename it is refused', async ({
+	page,
+}) => {
+	const f = await mk(page);
+	await open(page, `/pages/${f.dbPage}`);
+	const other = await page.context().newPage();
+	await other.goto('/');
+	await setCell(other, f, { [f.note]: 'elsewhere' });
+	await typeIn(page, nameCell(page), 'Squat');
+	await expect.poll(() => pageTitle(other, f)).toBe('Squat');
+	await typeIn(page, nameCell(page), 'Row');
+	await expect.poll(() => pageTitle(other, f)).toBe('Row');
+	await expect(page.getByText('Changed elsewhere')).toHaveCount(0);
+	await renamePage(other, f, 'Theirs');
+	await typeIn(page, nameCell(page), 'Mine');
+	await expect(page.getByText('Changed elsewhere')).toBeVisible();
+	await expect(nameCell(page)).toHaveValue('Mine');
+	expect([(await values(other, f))[f.name], await pageTitle(other, f)]).toEqual(['Theirs', 'Theirs']);
+});
+
+test('a table rename whose reply is lost ends in saved on Retry', async ({ page }) => {
+	const f = await mk(page);
+	await open(page, `/pages/${f.dbPage}`);
+	let lose = true;
+	await page.route(`**/api/database-records/${f.rec}`, async (route) => {
+		if (!lose) return route.continue();
+		lose = false;
+		await route.fetch();
+		await route.abort();
+	});
+	await typeIn(page, nameCell(page), 'Squat');
+	await page.getByRole('button', { name: 'Retry' }).click();
+	await expect(page.getByRole('button', { name: 'Retry' })).toHaveCount(0);
+	await expect(page.getByText('Changed elsewhere')).toHaveCount(0);
+	expect([(await values(page, f))[f.name], await pageTitle(page, f)]).toEqual(['Squat', 'Squat']);
+});
+
+test('keep checklist: delete a parent after outdenting its child, the note keeps saving', async ({
+	page,
+}) => {
+	const title = `RO keep ${Date.now()}`;
+	const { note } = await api<{ note: { id: string } }>(page, 'POST', '/api/keep/notes', {
+		type: 'checklist',
+		title,
+		items: ['parent', 'child', 'other'].map((text) => ({ text, checked: false, parentId: null })),
+	});
+	await page.goto(`/keep?note=${note.id}`);
+	const editor = page.locator('div.note[role="dialog"]');
+	const rows = editor.locator('.items input.it');
+	const stored = async () =>
+		(await api<{ note: { items: { text: string; parentId: string | null }[] } }>(page, 'GET', `/api/keep/notes/${note.id}`)).note.items.map((i) => `${i.parentId ? '> ' : ''}${i.text}`); // prettier-ignore
+	await rows.nth(1).press('Tab');
+	await rows.nth(2).press('Tab');
+	await expect.poll(stored).toEqual(['parent', '> child', '> other']);
+	await rows.nth(1).press('Shift+Tab');
+	await expect.poll(stored).toEqual(['parent', 'child', '> other']);
+	await rows.nth(0).focus();
+	await editor.getByRole('button', { name: 'Delete parent', exact: true }).click();
+	await expect.poll(stored).toEqual(['child', '> other']);
+	await rows.nth(1).fill('other edited');
+	await expect(editor.locator('.state')).toHaveText('Saved');
+	await expect.poll(stored).toEqual(['child', '> other edited']);
+});
