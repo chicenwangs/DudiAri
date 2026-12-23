@@ -1,6 +1,6 @@
 // Centre peek. Open state lives here (not in page.state: invalidateAll() resets page.state).
 // pushState gives the peek its own URL + history entry, so Back closes it and reload = full page.
-import { pushState } from '$app/navigation';
+import { goto, pushState } from '$app/navigation';
 import { calendarChanged } from './bus.svelte';
 import { isPhone } from './phone';
 
@@ -32,6 +32,22 @@ if (typeof window !== 'undefined') {
 			if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || (!isPhone() && !peek.id)) return;
 			e.preventDefault(); // SvelteKit's router skips prevented clicks
 			openItem(id);
+		},
+		{ capture: true },
+	);
+	// a link inside the sheet leaving for another screen: the sheet closes first, or the page opens under it
+	window.addEventListener(
+		'click',
+		(e) => {
+			const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+			if (!peek.id || !pushed || !a || a.target || a.hasAttribute('download')) return;
+			if (a.hasAttribute('data-sveltekit-reload') || e.defaultPrevented) return;
+			if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+			const url = new URL(a.href);
+			if (url.origin !== location.origin || url.pathname.startsWith('/item/')) return;
+			e.preventDefault();
+			window.addEventListener('popstate', () => void goto(url.pathname + url.search + url.hash), { once: true }); // prettier-ignore
+			closePeek();
 		},
 		{ capture: true },
 	);

@@ -7,6 +7,12 @@ Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items
 
 - **Dates and times follow your settings (#548, #728, #759, #767):** every date and time the app prints comes from `lib/time.ts` (`prettyDate`, `prettyDay`, `prettyInstant`, `prettyTime`, `clock`), in the account's time zone and Region (`my` 24 h, `us` 12 h), never the browser's. On a clock-change day `clipToDay` gives wall-clock minutes, so a block sits on its own hour line; a drag moves the wall time and keeps the real length. Database cards show the column name with its value. "29 feb" finds the next real leap day. Native date and time boxes still follow the browser.
 
+## Dialogs, sheets and menus behave the same (4.2, #668 #680 #696 #715 #721 #746 #768 #770 #791 #819 #822 #825 #826 #827 #829 #830, no migration)
+
+- One stack (`lib/client/modal.ts`): `use:modal` for dialogs and sheets, `use:menu` for popover menus, `use:keepFocus` for lists whose focused row can go. Escape and Tab belong to the top layer; focus goes back to the opener or the nearest control left.
+- While the tour runs no shortcut does anything. A sheet's X or scrim closes everything in it; Back still closes one layer.
+- Board card menu closes on outside click and Back. A link in the item sheet closes the sheet, then opens the page. The import dialog sits on `<body>`.
+
 ## v4.1.1 (2026-12-23, Undo, saving, repeating items, databases, hardening, no migration)
 
 - Verified on the joined code: 1618 unit (1 skipped) · desktop e2e 857 · phone e2e 413 + 399 landscape (14 skipped). CI reruns all of it.

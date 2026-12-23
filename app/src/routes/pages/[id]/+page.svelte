@@ -3,8 +3,8 @@
 	import { clampTitle, cutTitle } from '$lib/page-rules';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { backCloses, leave } from '$lib/client/layers';
-	import { modal } from '$lib/client/modal';
+	import { leave } from '$lib/client/layers';
+	import { menu as menuLayer } from '$lib/client/modal';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { askConfirm } from '$lib/client/dialog.svelte';
 	import { invalidateAll, refreshing } from '$lib/client/refresh';
@@ -69,7 +69,6 @@
 	let duping = $state(false);
 	let templating = $state(false);
 	let iconBtn: HTMLButtonElement | undefined = $state();
-	let menuBtn: HTMLButtonElement | undefined = $state();
 	// card 31 (D-V4-47): the cover banner, its hidden picker and busy state
 	let coverBtn: HTMLButtonElement | undefined = $state();
 	let coverArea: HTMLDivElement | undefined = $state();
@@ -531,7 +530,6 @@
 	function closeLocal() {
 		localOpen = false;
 		menu = false;
-		menuBtn?.focus();
 	}
 
 	async function pin() {
@@ -770,7 +768,6 @@
 				aria-haspopup="menu"
 				aria-expanded={menu}
 				aria-label="Page menu"
-				bind:this={menuBtn}
 				onclick={() => (menu = !menu)}>⋯</button
 			>
 			{#snippet pageActions(mobile: boolean)}
@@ -884,15 +881,7 @@
 						</div>
 					</BottomSheet>
 				{:else}
-					<div
-						use:backCloses={() => (menu = false)}
-						use:modal={() => {
-							menu = false;
-							menuBtn?.focus();
-						}}
-						class="menu card"
-						role="menu"
-					>
+					<div use:menuLayer={() => (menu = false)} class="menu card" role="menu">
 						{@render pageActions(false)}
 					</div>
 				{/if}
@@ -1139,7 +1128,6 @@
 	</div>
 </article>
 <svelte:window
-	onclick={(e) => menu && !(e.target as HTMLElement).closest('.menu-wrap') && (menu = false)}
 	onbeforeunload={(e) =>
 		(editor?.dirty() || titleDirty || saveState === 'failed' || saveState === 'conflict') &&
 		e.preventDefault()}

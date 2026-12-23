@@ -84,7 +84,7 @@
 	import { undoLast } from '$lib/client/undo.svelte';
 	import { get, patch, post, ApiError, apiRaw, onSignedOut } from '$lib/client/api';
 	import { enqueueAction, isOffline } from '$lib/client/offline';
-	import { backCloses } from '$lib/client/layers';
+	import { backCloses, closeInside } from '$lib/client/layers';
 	import { calendarBus } from '$lib/client/bus.svelte';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { removeItem } from '$lib/client/remove';
@@ -647,9 +647,6 @@
 	};
 	const stepsDone = $derived(v ? v.steps.filter((s) => s.status === 'done').length : 0);
 
-	function onKey(e: KeyboardEvent) {
-		if (e.key === 'Escape' && peek && !editingTitle && !editingNotes) onclose?.();
-	}
 	function dragItem(e: DragEvent) {
 		if (!it || !e.dataTransfer) return;
 		e.dataTransfer.setData('application/x-lt-item', it.id);
@@ -657,7 +654,7 @@
 	}
 </script>
 
-<svelte:window onkeydown={onKey} onbeforeunload={onUnload} />
+<svelte:window onbeforeunload={onUnload} />
 
 <div class="iv" class:peek>
 	<header class="top">
@@ -676,7 +673,8 @@
 					type="button"
 					aria-label="Close"
 					title={$finePointer ? 'Close (Esc)' : undefined}
-					onclick={() => onclose?.()}
+					onclick={(e) =>
+						closeInside(e.currentTarget.closest('[role="dialog"]') as HTMLElement, () => onclose?.())}
 				>
 					<svg
 						width="18"

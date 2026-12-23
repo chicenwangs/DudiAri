@@ -137,7 +137,6 @@
 		}
 	}
 	function onKey(e: KeyboardEvent) {
-		if (e.key === 'Escape') return void (open = false);
 		if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) return;
 		e.preventDefault();
 		if (e.key === 'ArrowDown') sel = Math.min(results.length - 1, sel + 1);

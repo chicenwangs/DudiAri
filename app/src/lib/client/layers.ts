@@ -4,7 +4,7 @@
 import { goto, pushState, replaceState } from '$app/navigation';
 import { invalidateAll, refreshing } from './refresh';
 
-type Layer = { id: number; close: () => void; gone: boolean };
+type Layer = { id: number; node: Node; close: () => void; gone: boolean };
 const stack: Layer[] = [];
 let skip = 0; // popstates from our own history.back() after a layer closed in the UI
 const waiting: (() => void)[] = []; // layers opened while such a back() still runs: an entry pushed now would be lost
@@ -77,9 +77,9 @@ let ids = 0;
 let pending: { id: number; dropped: boolean } | null = null; // a closed layer about to go back
 
 /** Svelte action for a layer's root element: `use:backCloses={() => (open = false)}`. */
-export function backCloses(_node: HTMLElement, close: () => void) {
+export function backCloses(node: HTMLElement, close: () => void) {
 	const id = ++ids;
-	const layer: Layer = { id, close: () => close(), gone: false };
+	const layer: Layer = { id, node, close: () => close(), gone: false };
 	let dead = false;
 	// a layer swapped for a new one in the same tick (e.g. a new slot popup, or a menu row opening a sheet) reuses
 	// its entry. A microtask: Svelte may mount the new layer before it destroys the old one in the same flush.
@@ -128,8 +128,8 @@ export function backCloses(_node: HTMLElement, close: () => void) {
  * Back pops that entry and calls `close`; no second entry is added, and closing in the UI steps history
  * through the caller's own close. Register before/above the layers it may host, like `backCloses`.
  */
-export function backClosesEntry(_node: HTMLElement, close: () => void) {
-	const layer: Layer = { id: ++ids, close: () => close(), gone: false };
+export function backClosesEntry(node: HTMLElement, close: () => void) {
+	const layer: Layer = { id: ++ids, node, close: () => close(), gone: false };
 	stack.push(layer);
 	return {
 		update(next: () => void) {
@@ -141,4 +141,19 @@ export function backClosesEntry(_node: HTMLElement, close: () => void) {
 			if (i >= 0) stack.splice(i, 1);
 		},
 	};
+}
+
+/** A sheet's own X or scrim: close it with everything open inside it, then call `then` (Back stays one layer). */
+export function closeInside(node: HTMLElement, then: () => void) {
+	const above = stack.filter((l) => l.node !== node && node.contains(l.node));
+	for (const l of above) {
+		stack.splice(stack.indexOf(l), 1);
+		l.gone = true;
+		l.close();
+	}
+	if (!above.length) return then();
+	skip++;
+	// next task, as above: the step onto the sheet's own entry has to be done first
+	addEventListener('popstate', () => setTimeout(then), { once: true });
+	history.go(-above.length);
 }

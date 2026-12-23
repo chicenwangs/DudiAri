@@ -12,6 +12,7 @@
 	import { queuedNotes, type Op } from '$lib/client/offline';
 	import { shareSeed, takeShare } from '$lib/client/share';
 	import { showError, showToast } from '$lib/client/toast.svelte';
+	import { keepFocus } from '$lib/client/modal';
 	import { undoLast } from '$lib/client/undo.svelte';
 	import KeepNote from '$lib/components/KeepNote.svelte';
 	import type { ChecklistItem, NoteDTO, UndoRef } from '$lib/types';
@@ -434,7 +435,7 @@
 		<a href="/keep?scope=trash" class:on={data.scope === 'trash'}>Trash</a>
 	</nav>
 
-	<section class="main">
+	<section class="main" use:keepFocus={'article.note'}>
 		<!-- top of the notes, not a grid child: an unplaced child lands below the notes (#224) -->
 		<GestureHint
 			id="keep"
