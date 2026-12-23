@@ -430,6 +430,29 @@ describe('done means every time is done, whichever way the blocks change', () =>
 		expect(statuses(j.id)).toEqual(['doing', 'done', 'todo']);
 	});
 
+	it.each([
+		['done', 'todo'],
+		['todo', 'done'],
+	])('Undo puts a 4.1 row back exactly: item %s, block %s', async (item, block) => {
+		const i = mkItem({ date: D });
+		const b = link(i.id, 3);
+		const nothing = () => {};
+		const old = () => {
+			handle().sqlite.prepare('UPDATE items SET status = ? WHERE id = ?').run(item, i.id);
+			handle().sqlite.prepare('UPDATE blocks SET status = ? WHERE id = ?').run(block, b.id);
+		};
+		for (const act of [
+			() => call(user, 'DELETE /api/items/[id]', { params: { id: i.id } }),
+			() => delBlock(b.id, '?keep=item'),
+			() => post({ itemId: i.id, startAt: at(6) }),
+			() => cycleBlock(b.id),
+			() => cycleItem(i.id),
+		]) {
+			old();
+			await undone(act, nothing);
+		}
+	});
+
 	it('Undo of a block delete is refused once its item is in Trash; Restore brings back both', async () => {
 		const i = mkItem();
 		const a = link(i.id, 3);
