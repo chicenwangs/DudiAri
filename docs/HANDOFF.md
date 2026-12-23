@@ -7,7 +7,7 @@ Caveman doc. Read `AGENTS.md` first (one page), then this. Repo `github.com/chic
 - **Latest release = v4.1.1** (2026-12-23; Undo, saving, repeating items, databases and hardening; no database migration). `app/package.json` = 4.1.1. **A published release deploys itself to production, majors included** (`docs/DEPLOYMENT.md`).
 - Earlier: v4.0.0 (2026-12-02, migrations 0011 + 0012) + owner review fixes (2026-12-01). See `docs/BUILD-NOTES.md`.
 - Live = `https://planner.jeremyjosh.org` (homelab Docker Compose + Cloudflare Tunnel). The server installs each new release by itself within about 5 minutes. Never touch live data.
-- Tests at v4.1.1: **1599 unit (1 skipped) · desktop e2e 849 · phone e2e 413 + 399 landscape (14 skipped)**.
+- Tests at v4.1.1: **1613 unit (1 skipped) · desktop e2e 856 · phone e2e 413 + 399 landscape (14 skipped)**.
 - Next = milestone **4.2**, see `gh issue list --state open`. v2.1 backlog (`docs/v2/CHAT-HANDOFF.md`) and `docs/REVIEW.md` Open items are parked. One branch + PR per group of issues off `main`.
 
 Release history and per-phase test counts: `docs/v2/PHASES.md` (v4.0.0 row = one-release planner + Pages overhaul, migrations 0011/0012). Release notes: `docs/v2/RELEASE-NOTES.md`. What the app does now, newest first: `docs/BUILD-NOTES.md`.
@@ -20,7 +20,7 @@ npm run dev                # 5173, uses app/.env (real data — do not test on i
 npm run check              # svelte-check
 npm run lint               # prettier --check + eslint
 npm run test:unit          # vitest
-npm run test:e2e           # 849 desktop tests, own temp DB on 4173 (E2E_PORT to change)
+npm run test:e2e           # 856 desktop tests, own temp DB on 4173 (E2E_PORT to change)
 npm run test:e2e:phone     # phone + phone-landscape, 413 + 399 tests
 ```
 
