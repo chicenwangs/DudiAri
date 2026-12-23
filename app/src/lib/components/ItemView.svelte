@@ -414,7 +414,7 @@
 		if (!editingTitle || !it) return;
 		editingTitle = false;
 		const t = titleDraft.replace(/\s+/g, ' ').trim();
-		if (commit && t && t !== it.title) {
+		if (commit && t && t !== it.title && t !== titleSending) {
 			v = v && { ...v, item: { ...v.item, title: t } }; // optimistic
 			titleSending = t;
 			await (titleSave = save({ title: t }));
@@ -499,7 +499,7 @@
 	onDestroy(() => {
 		gone = true;
 		if (saveTimer) void flushNotes();
-		void endTitle(true); // closed with Back while still typing: the field had no blur yet
+		void endTitle(true); // closed with Back while still typing; the blur that follows sends nothing more
 		// those last saves can still meet a 401
 		void Promise.allSettled([sending, titleSave]).then(() => onSignedOut.delete(keepTyped));
 	});
