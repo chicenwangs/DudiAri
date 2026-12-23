@@ -175,21 +175,59 @@ for (const [d, offset] of [
 	});
 }
 
-test('#728 renaming the second 01:30 block leaves its time alone', async ({ page }) => {
-	await prefs(page, { timezone: 'America/New_York', visibleHours: '0-24' });
-	const startAt = '2031-11-02T06:30:00Z'; // 01:30 EST, the second one
-	const { block } = await api(page, 'POST', '/api/blocks', {
-		label: 'twice 42',
-		startAt,
-		endAt: '2031-11-02T07:00:00Z',
+test.describe('a browser far from the account zone', () => {
+	// in a US browser the old code found the second 01:30 by luck
+	test.use({ timezoneId: KL });
+	test('#728 renaming the second 01:30 block leaves its time alone', async ({ page }) => {
+		await prefs(page, { timezone: 'America/New_York', visibleHours: '0-24' });
+		const startAt = '2031-11-02T06:30:00Z'; // 01:30 EST, the second one
+		const { block } = await api(page, 'POST', '/api/blocks', {
+			label: 'twice 42',
+			startAt,
+			endAt: '2031-11-02T07:00:00Z',
+		});
+		await page.goto('/?d=2031-11-02');
+		await page.locator('.blk', { hasText: 'twice 42' }).focus();
+		await page.keyboard.press('Enter');
+		await page.getByRole('textbox', { name: 'Block label' }).fill('renamed 42');
+		await page.getByRole('textbox', { name: 'Block label' }).press('Enter');
+		await expect(page.locator('.blk', { hasText: 'renamed 42' })).toBeVisible();
+		const cal = await api(page, 'GET', '/api/calendar?from=2031-11-02&to=2031-11-03');
+		expect(cal.blocks.find((b: { id: string }) => b.id === block.id).startAt).toBe(startAt);
+		await api(page, 'DELETE', `/api/blocks/${block.id}`);
 	});
-	await page.goto('/?d=2031-11-02');
-	await page.locator('.blk', { hasText: 'twice 42' }).focus();
-	await page.keyboard.press('Enter');
-	await page.getByRole('textbox', { name: 'Block label' }).fill('renamed 42');
-	await page.getByRole('textbox', { name: 'Block label' }).press('Enter');
-	await expect(page.locator('.blk', { hasText: 'renamed 42' })).toBeVisible();
-	const cal = await api(page, 'GET', '/api/calendar?from=2031-11-02&to=2031-11-03');
-	expect(cal.blocks.find((b: { id: string }) => b.id === block.id).startAt).toBe(startAt);
-	await api(page, 'DELETE', `/api/blocks/${block.id}`);
+});
+
+test('the block menu of an overnight block: a new start keeps the shown end', async ({ page }) => {
+	for (const [start, startAt, endAt] of [
+		['06:00', '2031-06-03T22:00:00Z', '2031-06-03T23:00:00Z'], // same day: 06:00-07:00
+		['23:00', '2031-06-04T15:00:00Z', '2031-06-04T23:00:00Z'], // still over midnight
+	] as const) {
+		const { block } = await api(page, 'POST', '/api/blocks', {
+			label: 'night 42',
+			startAt: '2031-06-04T14:00:00Z', // Wed 22:00-07:00 in KL
+			endAt: '2031-06-04T23:00:00Z',
+		});
+		await page.goto('/?d=2031-06-04');
+		await page.locator('.blk', { hasText: 'night 42' }).focus();
+		await page.keyboard.press('Enter');
+		await page.getByLabel('Start', { exact: true }).fill(start);
+		await page.getByRole('textbox', { name: 'Block label' }).press('Enter');
+		const saved = async () => {
+			const cal = await api(page, 'GET', '/api/calendar?from=2031-06-03&to=2031-06-06');
+			const b = cal.blocks.find((x: { id: string }) => x.id === block.id);
+			return [b.startAt, b.endAt];
+		};
+		await expect.poll(saved).toEqual([startAt, endAt]);
+		await api(page, 'DELETE', `/api/blocks/${block.id}`);
+	}
+});
+
+test('planner Trash shows the account day', async ({ page }) => {
+	const { item } = await api(page, 'POST', '/api/items', { title: 'binned 42' });
+	await api(page, 'DELETE', `/api/items/${item.id}`);
+	await page.goto('/trash');
+	await expect(page.locator('.r', { hasText: 'binned 42' })).toContainText(
+		`deleted ${day(new Date().toISOString())}`,
+	);
 });
