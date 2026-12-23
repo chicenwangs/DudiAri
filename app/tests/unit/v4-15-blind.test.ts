@@ -501,11 +501,11 @@ describe('C4 schema, snapshot and journal', () => {
 		expect(snap.prevId).toBe(prev.id);
 
 		const j = journal();
-		const last = j.entries[j.entries.length - 1]!;
+		const last = j.entries[12]!;
 		expect(j.entries.filter((e) => e.idx === 12)).toHaveLength(1);
 		expect(last.idx).toBe(12);
 		expect(last.tag).toBe('0012_v4_pages');
-		expect(last.when).toBeGreaterThan(j.entries[j.entries.length - 2]!.when);
+		expect(last.when).toBeGreaterThan(j.entries[11]!.when);
 		expect(existsSync(join(REAL, '0012_v4_pages.sql'))).toBe(true);
 	});
 });
@@ -554,7 +554,7 @@ describe('C7 v3.1.2 seed upgrade', () => {
 		const before = dbSnapshot(h);
 		expect(before.reminders).toMatchObject({ count: 7 });
 
-		migrateDb(h);
+		migrateDb(h, migrationsUpTo(12)); // what 0012 itself changes
 
 		const after = dbSnapshot(h);
 		const changed = Object.keys(before).filter((t) => {
@@ -576,7 +576,7 @@ describe('C7 v3.1.2 seed upgrade', () => {
 		expect(h.sqlite.pragma('foreign_key_check')).toEqual([]);
 
 		const once = dbSnapshot(h);
-		migrateDb(h);
+		migrateDb(h, migrationsUpTo(12));
 		expect(dbSnapshot(h)).toEqual(once);
 	});
 });
@@ -642,7 +642,7 @@ describe('C10 untouched', () => {
 		const h = at0011(seedV312);
 		const before = schemaObjects(h);
 
-		migrateDb(h);
+		migrateDb(h, migrationsUpTo(12)); // what 0012 itself changes
 
 		const after = schemaObjects(h);
 		const changed = Object.keys(before)

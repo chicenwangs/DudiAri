@@ -164,7 +164,7 @@ describe('importSeed', () => {
 			s
 				.prepare(`SELECT count(*) c FROM items i JOIN calendars c ON c.id=i.calendar_id WHERE c.owner_id=?`)
 				.get(ownerId),
-		).toEqual({ c: 2 });
+		).toEqual({ c: 3 }); // 2 items + the one made for the loose block
 		expect(s.prepare(`SELECT owner_id FROM places`).get()).toEqual({ owner_id: ownerId });
 		expect(s.prepare(`SELECT halal, open_when FROM places`).get()).toEqual({
 			halal: 1,
@@ -184,7 +184,7 @@ describe('importSeed', () => {
 		const r2 = importSeed(d, 'jeremy');
 		expect(r2.inserted.items).toBe(0);
 		expect(items.getOwn(ownerId, 'itm_000000000001')?.title).toBe('DS Quiz (edited)');
-		expect(handle().sqlite.prepare(`SELECT count(*) c FROM items`).get()).toEqual({ c: 2 });
+		expect(handle().sqlite.prepare(`SELECT count(*) c FROM items`).get()).toEqual({ c: 3 }); // 2 items + the one made for the loose block
 	});
 
 	it('bad row -> fails loud with file + index, nothing written', () => {

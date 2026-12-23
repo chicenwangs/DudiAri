@@ -101,7 +101,11 @@ describe('soft delete', () => {
 		items.softDelete(me, p.id);
 		items.restore(me, batch);
 		purgeTrash(Date.now() + 31 * 86_400_000);
-		expect(blocks.getOwn(me, b.id)).toMatchObject({ itemId: null, label: 'Block' });
+		// 4.2: the surviving block gets a new item, which must not carry the secret title either
+		const after = blocks.getOwn(me, b.id);
+		expect(after).toMatchObject({ label: 'Block' });
+		expect(after?.itemId).not.toBe(p.id);
+		expect(items.getOwn(me, after?.itemId as string)).toMatchObject({ title: 'Block', private: false });
 	});
 });
 

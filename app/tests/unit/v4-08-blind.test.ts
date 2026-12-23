@@ -363,7 +363,15 @@ it('C5 old rows keep the old behaviour and every old table keeps its rows and id
 	expect(before.keep_notes!.count).toBe(1);
 	expect(before.reminders!.count).toBe(1);
 
-	migrateDb(h);
+	// through 0012: what this file is about (0013 adds an item for the block that has none)
+	const to12 = mkdtempSync(join(tmpdir(), 'lt-v4-08-to12-'));
+	mkdirSync(join(to12, 'meta'));
+	const journal = readJournal();
+	const entries = journal.entries.slice(0, 13);
+	for (const e of entries) copyFileSync(join(DRIZZLE, `${e.tag}.sql`), join(to12, `${e.tag}.sql`));
+	writeFileSync(join(to12, 'meta', '_journal.json'), JSON.stringify({ ...journal, entries }));
+	migrateDb(h, to12);
+	rmSync(to12, { recursive: true, force: true });
 	expect(count(h.sqlite, 'items')).toBe(3);
 	expect(hasColumn(h.sqlite, 'items', 'repeat_from_completion')).toBe(true);
 	expect(rowsViolating(h.sqlite, 'items WHERE repeat_from_completion <> 0 OR ics_uid IS NOT NULL')).toBe(0);
