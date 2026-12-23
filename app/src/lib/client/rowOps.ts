@@ -59,7 +59,7 @@ export async function change(
 		if (isOffline(e)) {
 			Object.assign(x, body);
 			enqueueAction({ key: path(x), method: 'PATCH', path: path(x), payload: body });
-			showToast(`${text} · Waiting to sync`);
+			showToast(text === 'Saved' ? 'Waiting to sync' : `${text} · Waiting to sync`);
 			return;
 		}
 		showError(e);

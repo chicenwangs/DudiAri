@@ -2,6 +2,9 @@
 // pushState gives the peek its own URL + history entry, so Back closes it and reload = full page.
 import { goto, pushState } from '$app/navigation';
 import { calendarChanged } from './bus.svelte';
+// importing it here also puts layers' popstate listener before the one below: Back must take the sheet's own
+// layer before a question asked on close (a repeating title still being typed) opens one of its own
+import { layerCount } from './layers';
 import { isPhone } from './phone';
 
 export const peek = $state<{
@@ -45,7 +48,8 @@ if (typeof window !== 'undefined') {
 		'click',
 		(e) => {
 			const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
-			if (!peek.id || !pushed || !a || a.target || a.hasAttribute('download')) return;
+			// with something open inside the sheet the layers close everything and follow the link (layers.ts)
+			if (!peek.id || !pushed || !a || a.target || a.hasAttribute('download') || layerCount() > 1) return;
 			if (a.hasAttribute('data-sveltekit-reload') || e.defaultPrevented) return;
 			if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
 			const url = new URL(a.href);
@@ -92,6 +96,18 @@ export function closePeek() {
 		peek.id = null;
 		calendarChanged();
 	}
+}
+
+/** Ctrl+K to another screen: the sheet closes first, or the page opens under it. Returns what to run. */
+export function leavingSheet(go: () => void): () => void {
+	if (!peek.id || !pushed) return go;
+	// counted now, while whatever asked (the palette) still has its own entry
+	const steps = layerCount();
+	return () => {
+		closing = true;
+		addEventListener('popstate', () => setTimeout(go), { once: true });
+		history.go(-steps);
+	};
 }
 
 /** Card 09 SHOULD 3: Back already popped the peek's own entry — drop the sheet, do not step history again. */

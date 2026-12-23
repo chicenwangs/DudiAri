@@ -32,6 +32,7 @@
 	import { without } from '$lib/client/obj';
 	import { openAdd } from '$lib/client/mobile.svelte';
 	import StatusSquare from '$lib/components/StatusSquare.svelte';
+	import TodayWords from '$lib/components/TodayWords.svelte';
 	import { addDays, clock, isDate, nowLocalMinutes, prettyDate, utcToLocal } from '$lib/time';
 	import { get } from '$lib/client/api';
 	import { baseItemId } from '$lib/rrule';
@@ -97,7 +98,20 @@
 	); // prettier-ignore
 
 	// ---------- Now card ----------
-	const current = $derived(isToday ? entries.find((e) => e.start <= nowMin && nowMin < e.end) : undefined);
+	const rowData = (e: Entry) => (e.block ?? e.item) as ItemDTO;
+	// the Now card says who is busy: one row a person, mine and each partner's
+	const running = $derived.by(() => {
+		if (!isToday) return [];
+		const all = entries.filter((e) => e.start <= nowMin && nowMin < e.end);
+		const who = (e: Entry) => (rowData(e).theirs ? (rowData(e).owner?.name ?? '') : '');
+		return all.filter((e, i) => all.findIndex((o) => who(o) === who(e)) === i);
+	});
+	const current = $derived(running[0]);
+	/** "Free until" counts only my own */
+	const ownRunning = $derived(running.some((e) => !rowData(e).theirs));
+	const mineNext = $derived(
+		isToday ? entries.find((e) => e.start > nowMin && !rowData(e).theirs) : undefined,
+	);
 	const next = $derived(isToday ? entries.find((e) => e.start > nowMin) : undefined);
 	const fmt = (m: number) => clock(((m % 1440) + 1440) % 1440, h12);
 	const left = (m: number) =>
@@ -315,20 +329,20 @@
 	>
 		{#if isToday}
 			<section class="now card" aria-label="Now">
-				{#if current}
-					{@const x = current.block ?? (current.item as ItemDTO)}
+				<span class="k">Now</span>
+				{#each running as r (r.key)}
+					{@const x = r.block ?? (r.item as ItemDTO)}
 					{@const c = entryColors(x)}
-					<span class="k">Now</span>
 					<div class={['cur', 'lt-row', ...theirClasses(x)]} style:--bg={c.bg} style:--fg={c.ink}>
 						<b
 							>{#if x.theirs && x.owner}<PartnerBadge owner={x.owner} />
-							{/if}{current.label}</b
+							{/if}{r.label}</b
 						>
-						<span>{fmt(current.start)} – {fmt(current.end)} · {left(current.end - nowMin)} left</span>
+						<span>{fmt(r.start)} – {fmt(r.end)} · {left(r.end - nowMin)} left</span>
 					</div>
-				{:else}
-					<span class="k">Now</span>
-					<b>{next ? `Free until ${fmt(next.start)}` : 'Free for the rest of the day'}</b>
+				{/each}
+				{#if !ownRunning}
+					<b>{mineNext ? `Free until ${fmt(mineNext.start)}` : 'Free for the rest of the day'}</b>
 				{/if}
 				{#if next && current}
 					{@const who = (next.block ?? next.item)?.owner}
@@ -379,14 +393,14 @@
 										oncycle={() => e.item && cycle('items', e.key, st, e.item.title, e.item.date)}
 									/>
 								{/if}
-								<button
-									class="t"
-									type="button"
+								<TodayWords
+									label={e.label}
+									block={x.theirs ? undefined : e.block}
+									minutes={e.end - e.start}
 									disabled={!!x.theirs || (!!e.block && !e.block.itemId)}
-									onclick={() =>
+									onopen={() =>
 										e.item ? openItem(e.item.id) : e.block?.itemId && openItem(e.block.itemId, e.block.id)}
-									>{e.label}</button
-								>
+								/>
 								{#if rowOf(e)}<button
 										class="more"
 										type="button"
@@ -549,20 +563,6 @@
 		margin-right: 8px;
 		vertical-align: text-bottom;
 	}
-	.t {
-		min-height: 48px;
-		flex: 1;
-		min-width: 0;
-		overflow-wrap: anywhere;
-		text-align: left;
-		background: none;
-		border: 0;
-		color: inherit;
-		font: inherit;
-		font-size: 14px;
-		cursor: pointer;
-		padding: 0;
-	}
 	.more {
 		flex: none;
 		width: 48px;
@@ -572,9 +572,6 @@
 		color: inherit;
 		font-size: 20px;
 		cursor: pointer;
-	}
-	.t:disabled {
-		cursor: default;
 	}
 	.tl {
 		position: relative;

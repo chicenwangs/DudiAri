@@ -4,6 +4,7 @@
 	import {
 		describeFromCompletion,
 		describeRRule,
+		formatRRule,
 		nthWeekdayOfDate,
 		parseRRule,
 		presetsForDate,
@@ -37,7 +38,11 @@
 					if (val === '__custom__') s.openCustomRepeat();
 					else {
 						s.customRepeat = false;
-						void s.saveRule(() => val || null);
+						// another pattern keeps where the series ends
+						const picked = parseRRule(val);
+						void s.saveRule((p) =>
+							picked ? formatRRule({ ...picked, until: p?.until, count: p?.count }) : null,
+						);
 					}
 				}}
 			>

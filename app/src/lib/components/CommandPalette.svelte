@@ -4,7 +4,7 @@
 	import { modal } from '$lib/client/modal';
 	import { goto } from '$app/navigation';
 	import { get, post } from '$lib/client/api';
-	import { openItem } from '$lib/client/peek.svelte';
+	import { leavingSheet, openItem } from '$lib/client/peek.svelte';
 	import { showError } from '$lib/client/toast.svelte';
 	import { tick } from 'svelte';
 	import { prettyDate } from '$lib/time';
@@ -129,9 +129,12 @@
 		if (!r) return;
 		open = false;
 		if (phone && r.go) remember(r);
-		if (r.go ? r.go.to : r.label !== 'Quick add') leave(); // a goto: its entry replaces the palette's Back entry
+		const away = r.go ? !!r.go.to : r.label !== 'Quick add';
+		// another screen: an open item sheet goes first. Counted before `open = false` takes the palette's layer
+		const run = away ? leavingSheet(() => void r.run()) : r.run;
+		if (away) leave(); // a goto: its entry replaces the palette's Back entry
 		try {
-			await r.run();
+			await run();
 		} catch (e) {
 			showError(e);
 		}

@@ -4,6 +4,7 @@
 	import '@fontsource/lilita-one';
 	import '../app.css';
 	import '../duck.css';
+	import '../block-notes.css';
 	import { closePeek, openItem, peek } from '$lib/client/peek.svelte';
 	import AppHeader from '$lib/components/AppHeader.svelte';
 	import UndoToast from '$lib/components/UndoToast.svelte';

@@ -346,7 +346,7 @@ Owner review fixes (2026-12-01, branch `v4/owner-fixes`, no migration):
 - Visible hours saved on the user (`users.visible_hours`); cookie = first paint only.
 - 8 badge colours (`USER_COLORS`).
 - **Undo journal** (`undo_actions`, 12 h): every item/block/quick-add/copy/type-delete write stores whole rows before + after. Ctrl/Cmd+Z outside text fields = undo newest; centre note "Undid: …". Refuses if any row changed since ("Can't undo safely"). Delete toasts' Undo uses the same entry. Not journaled: trash restore, settings, sharing.
-- **Alt-drag = copy** on Month chips, Week items/blocks, planner blocks (D-09: items + blocks; never status, steps, secret flag, shares). Alt keyup swallowed during a drag.
+- **Alt-drag = copy** on Month chips, Week items/blocks, planner blocks (D-09: items + blocks; "Keep secret" is copied; never status, steps, shares). Alt keyup swallowed during a drag.
 - No-drag paths: **Schedule…** on due chips + Week "Not scheduled" rows; block menu has Start / End fields; `?` = shortcut sheet.
 - 24×24 hit area on status squares and delete buttons; delete always visible on touch. Chip tooltips name the type.
 - **Attachments** (store only, nothing uses it until Keep): `POST /api/attachments?name=` raw body, `GET /api/attachments/:id`. D-12: 25 MB, allowlist png jpg gif webp pdf zip docx xlsx pptx doc xls ppt txt md csv, magic bytes checked, temp in `uploads/.tmp`, EXDEV fallback, unreferenced files deleted after 7 days. Owner-only reads until P7. JSON routes refuse bodies > 1 MB; image sets `BODY_SIZE_LIMIT=26M`.

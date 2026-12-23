@@ -115,7 +115,8 @@ export class ItemViewState {
 	};
 	/** #278: the address follows the row on screen, so a reload or a copied link shows the same item */
 	showAt = (itemId: string) => {
-		if (!itemId) return; // #626: the sheet closed while a load was in flight; the prop is null now
+		// #626 #763: the view closed while a load or a save was in flight: the address is no longer its own
+		if (!itemId || this.#gone) return;
 		const url = `/item/${encodeURIComponent(itemId)}`;
 		try {
 			// the page route must move through the router: with a raw replaceState invalidateAll re-runs the old URL's load (#362)
@@ -223,8 +224,13 @@ export class ItemViewState {
 			body = { ...p, scope };
 		}
 		try {
-			const r = await patch<{ item: { id: string }; undo?: UndoRef }>(`/api/items/${encodeURIComponent(this.#row.id)}`, body); // prettier-ignore
+			const r = await patch<{ item: View['item']; undo?: UndoRef }>(`/api/items/${encodeURIComponent(this.#row.id)}`, body); // prettier-ignore
 			this.follow(this.#row.id, r);
+			// shown from the answer: a change made offline before the reload arrives keeps it on screen
+			if (this.v) {
+				const notes = 'notes' in p ? (p.notes as string | null) : this.v.item.notes;
+				this.v = { ...this.v, item: { ...this.v.item, ...r.item, notes } };
+			}
 			const u = r.undo; // #293: touch has no Ctrl+Z
 			// toast before the refetch: a message raised meanwhile (e.g. a refused end date) must not be overwritten
 			showToast('Saved', {
@@ -242,7 +248,7 @@ export class ItemViewState {
 					path: `/api/items/${now.id}`,
 					payload: { ...body }, // #208: with the repeat scope the user picked
 				});
-				showToast('Saved · Waiting to sync');
+				showToast('Waiting to sync');
 				return;
 			}
 			showError(e);
@@ -298,7 +304,7 @@ export class ItemViewState {
 	editingNotes = $state(false);
 	notesDraft = $state('');
 	notesEl: HTMLTextAreaElement | undefined = $state();
-	saveState = $state<'idle' | 'saving' | 'saved'>('idle');
+	saveState = $state<'idle' | 'saving' | 'saved' | 'waiting'>('idle');
 	#saveTimer: ReturnType<typeof setTimeout> | null = null;
 	// #243: notes on a repeating item ask the same scope as every other field, once per edit
 	#notesScope: RepeatScope | null = null;
@@ -362,9 +368,9 @@ export class ItemViewState {
 				enqueueAction({ key: path, method: 'PATCH', path, payload: body });
 				this.#loadSeq++; // as in save()
 				if (this.v) this.v = { ...this.v, item: { ...this.v.item, notes: val } };
-				this.saveState = 'saved';
+				this.saveState = 'waiting';
 				stored();
-				showToast('Saved · Waiting to sync');
+				showToast('Waiting to sync');
 				return true;
 			}
 			this.saveState = 'idle';
@@ -391,17 +397,24 @@ export class ItemViewState {
 	};
 	onUnload = () => {
 		const it = this.it;
-		if (!this.#saveTimer || !it) return;
+		if (!it) return;
 		// keepalive: the request outlives the page
-		void apiRaw(`/api/items/${it.id}`, {
-			method: 'PATCH',
-			keepalive: true,
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({
+		const send = (body: Record<string, unknown>) =>
+			void apiRaw(`/api/items/${it.id}`, {
+				method: 'PATCH',
+				keepalive: true,
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify(body),
+			}).catch(() => {});
+		const title = this.titleDraft.replace(/\s+/g, ' ').trim();
+		// shortcut: a repeating item's typed title is not sent, nobody has said which dates it is for
+		if (this.editingTitle && title && title !== it.title && !(it.rrule && !it.repeatFromCompletion))
+			send({ title });
+		if (this.#saveTimer)
+			send({
 				notes: this.notesDraft.trim() === '' ? null : this.notesDraft,
 				...(this.#notesScope ? { scope: this.#notesScope } : {}),
-			}),
-		}).catch(() => {});
+			});
 	};
 	endNotes = async () => {
 		// failed save: stay in the editor so the draft isn't lost

@@ -25,9 +25,13 @@
 			}}
 			placeholder={iv.phone ? 'Add notes' : 'Write anything. Use - for a list, # for a heading.'}></textarea>
 		<div class="savestate" aria-live="polite">
-			{iv.saveState === 'saving' ? 'Saving…' : iv.saveState === 'saved' ? 'Saved' : ''} · {iv.phone
-				? 'Tap outside to finish'
-				: 'Esc or click away to finish'}
+			{iv.saveState === 'saving'
+				? 'Saving…'
+				: iv.saveState === 'saved'
+					? 'Saved'
+					: iv.saveState === 'waiting'
+						? 'Waiting to sync'
+						: ''} · {iv.phone ? 'Tap outside to finish' : 'Esc or click away to finish'}
 		</div>
 	{:else if iv.notes}
 		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->

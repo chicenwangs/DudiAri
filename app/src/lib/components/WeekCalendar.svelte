@@ -15,6 +15,7 @@
 	import { hoursState } from '$lib/client/hours.svelte';
 	import { DEFAULT_HOURS, pad2, type HourRange } from '$lib/hours';
 	import { layoutDay } from '$lib/planner-layout';
+	import { blockWords } from '$lib/client/block-words';
 	import {
 		addDays,
 		diffDays,
@@ -322,20 +323,12 @@
 					const b = p.block;
 					if (b.theirs && b.owner) wrap.append(badge(b.owner));
 					else wrap.append(square(b.id, b.status, p.ink ?? 'var(--ink)', b.label, () => oncycleblock(b.id)));
-					const col = document.createElement('div');
-					col.className = 'lt-col';
 					const s = utcToLocal(b.startAt, tz);
 					const e = utcToLocal(b.endAt, tz);
-					col.innerHTML = '';
-					const l = document.createElement('span');
-					l.className = 'lt-title';
-					l.textContent = b.rrule ? `↻ ${b.label}` : b.label; // a repeating (timetable) block
-					const tm = document.createElement('span');
-					tm.className = 'lt-time';
-					tm.textContent = `${prettyTime(s.time, us)} – ${prettyTime(e.time, us)}`;
-					l.title = `${b.busy ? 'Busy' : (typeName(b.itemType ?? b.type) ?? 'Custom type')} · ${b.label}`;
-					col.append(l, tm);
-					wrap.append(col);
+					const name = b.busy ? 'Busy' : (typeName(b.itemType ?? b.type) ?? 'Custom type');
+					wrap.append(
+						...blockWords(b, `${prettyTime(s.time, us)} – ${prettyTime(e.time, us)}`, `${name} · ${b.label}`),
+					);
 					if (b.editable)
 						wrap.append(xButton(b.label, entryColors(b).bg, () => ondelete('block', b.id, b.label)));
 				}
@@ -699,6 +692,28 @@
 		display: flex;
 		flex-direction: column;
 		min-width: 0;
+	}
+	/* with notes the title keeps to one row, so that lines fit */
+	.wk :global(.bnhead .lt-title) {
+		display: block;
+		min-height: 0;
+		white-space: nowrap;
+	}
+	/* a short block: room for the delete × beside the chip */
+	.wk :global(.lt-inner > .pagechip) {
+		margin: -4px 18px -4px 0;
+	}
+	.wk :global(.lt-inner > .pagechip .pt) {
+		display: none;
+	}
+	.wk :global(.lt-blk .lt-inner) {
+		container-type: inline-size;
+	}
+	/* a short block in a narrow day column: the title needs the room */
+	@container (max-width: 130px) {
+		.wk :global(.lt-inner > .pagechip) {
+			display: none;
+		}
 	}
 	.wk :global(.lt-sq) {
 		flex: none;

@@ -4,6 +4,7 @@
 	import { dragStarted, dragStopped, duplicate } from '$lib/client/altdrag';
 	import { onMount, type Snippet } from 'svelte';
 	import StatusSquare from './StatusSquare.svelte';
+	import BlockBody from './BlockBody.svelte';
 	import DraftBlock from './DraftBlock.svelte';
 	import RollHandle from './RollHandle.svelte';
 	import { page } from '$app/state';
@@ -532,13 +533,13 @@
 							<div class="h top" onpointerdown={(e) => onBlockDown(e, p, 'top')}></div>
 						{/if}
 						<StatusSquare status={p.b.status} size={20} ink={c.ink} oncycle={() => oncycle(p.b.id)} />
-						<div class="txt">
-							<span class="lbl"
-								>{#if p.b.rrule}<span class="rep" title="Repeats" aria-label="Repeats">↻ </span>{/if}{p.b
-									.label}</span
-							>
-							{#if (p.vb - p.vt) * PX_MIN >= 34}<span class="tm">{fmt(p)}</span>{/if}
-						</div>
+						<BlockBody
+							b={p.b}
+							time={fmt(p)}
+							minutes={p.vb - p.vt}
+							height={Math.max(18, (p.vb - p.vt) * PX_MIN)}
+							beside={p.cols > 1}
+						/>
 						{#if !p.clippedEnd && !p.cutBot && p.b.editable}
 							<!-- svelte-ignore a11y_no_static_element_interactions -->
 							<div class="h bot" onpointerdown={(e) => onBlockDown(e, p, 'bottom')}></div>
@@ -768,26 +769,8 @@
 	.bx:hover svg path {
 		stroke: var(--card);
 	}
-	.blk.done .lbl {
+	.blk.done :global(.lbl) {
 		text-decoration: line-through;
-	}
-	.txt {
-		flex: 1;
-		min-width: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 1px;
-	}
-	.lbl {
-		font-size: 13px;
-		font-weight: 600;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.tm {
-		font-size: max(var(--fs-min), 11px);
-		white-space: nowrap;
 	}
 	.h {
 		position: absolute;

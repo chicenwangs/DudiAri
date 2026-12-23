@@ -65,7 +65,11 @@
 				value={it.type ?? ''}
 				style:background-color={it.type ? iv.c.bg : null}
 				style:color={it.type ? iv.c.ink : null}
-				onchange={(e) => iv.save({ type: (e.currentTarget.value || null) as ItemType | null })}
+				onchange={async (e) => {
+					const el = e.currentTarget;
+					await iv.save({ type: (el.value || null) as ItemType | null });
+					el.value = iv.it?.type ?? ''; // cancelled or refused: back to what is saved
+				}}
 			>
 				<option value="">No type</option>
 				{#each typesState.list as t (t.key)}<option value={t.key}>{t.name}</option>{/each}

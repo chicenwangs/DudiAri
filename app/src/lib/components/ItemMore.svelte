@@ -47,13 +47,15 @@
 	// #608: history stamps are UTC; show the owner-local day, not the UTC one
 	const fmtZ = (z: string | null) =>
 		z ? prettyDate(utcToLocal(z, iv.v?.tz ?? 'Asia/Kuala_Lumpur').date) : '—';
+	// open on a desktop, shut on a phone; after that it is the user's: a saved change must not fold it
+	let open = $derived(!iv.phone);
 	const stepsDone = $derived(iv.v ? iv.v.steps.filter((x) => x.status === 'done').length : 0);
 </script>
 
 {#if iv.v && iv.it}
 	{@const v = iv.v}
 	{@const it = iv.it}
-	<details class="more" data-part="more" open={!iv.phone}>
+	<details class="more" data-part="more" bind:open>
 		<summary>More</summary>
 		<div class="props">
 			<label class="prop">
@@ -88,7 +90,11 @@
 				<input
 					type="checkbox"
 					checked={it.private}
-					onchange={(e) => iv.save({ private: e.currentTarget.checked })}
+					onchange={async (e) => {
+						const el = e.currentTarget;
+						await iv.save({ private: el.checked });
+						el.checked = !!iv.it?.private;
+					}}
 				/>
 				<span>Keep secret</span>
 				<span class="hint">Shows as Busy to anyone you share with</span>
