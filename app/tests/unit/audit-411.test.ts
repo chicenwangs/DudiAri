@@ -67,6 +67,19 @@ describe('an ordinary file keeps its text', () => {
 		const all = JSON.stringify(nodes('<details>\n\none\n\n<div>two</div>three</details>four'));
 		for (const word of ['one', 'two', 'three', 'four']) expect(all).toContain(word);
 	});
+	it('hundreds of toggles with a line between them stay toggles, and keep their links', () => {
+		const one = (n: number) =>
+			`<details><summary>Q${n}</summary>a</details>\nsee <https://a.example/${n}> ${'x'.repeat(60)}\n`;
+		const got = nodes(Array.from({ length: 500 }, (_, n) => one(n)).join(''));
+		expect(toggles(got)).toBe(500);
+		expect(JSON.stringify(got).match(/a\.example\/\d+"/g)?.length).toBeGreaterThanOrEqual(500);
+	});
+	it('a Word tag is a tag', () => {
+		expect(nodes('<div>in <st1:City>Rome</st1:City> now</div>')).toEqual([text('in Rome now')]);
+	});
+	it('an address in raw HTML is not a tag', () => {
+		expect(nodes('<div>see <https://a.example/x></div>')).toEqual([text('see <https://a.example/x>')]);
+	});
 	it('code with a closing tag in a line after a toggle stays one line', () => {
 		expect(nodes(`${T}close with \`</details>\` here`)).toHaveLength(2);
 	});

@@ -479,7 +479,12 @@ export async function forgetStoredPage(id: string) {
 
 // ---------- page text typed when the session ended: one draft per account and page ----------
 const PAGE_DRAFT = 'lt_page_draft:';
-export type PageDraft = { revision: number; title?: string; doc?: { type: 'doc'; content: unknown[] } };
+export type PageDraft = {
+	revision: number;
+	title?: string;
+	titleWas?: string;
+	doc?: { type: 'doc'; content: unknown[] };
+};
 const draftKey = (id: string) => `${PAGE_DRAFT}${getTabUser() ?? ''}:${id}`;
 export function pageDraft(id: string): PageDraft | null {
 	try {
