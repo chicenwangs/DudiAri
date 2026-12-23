@@ -351,3 +351,44 @@ test('Add time tapped twice on a slow connection makes one time', async ({ page 
 	expect((await view(page, id)).blocks).toHaveLength(2);
 	await drop(page, id);
 });
+
+test('three quick edits across a split: the third keeps the second', async ({ page }) => {
+	await signIn(page);
+	const id = await mk(page, { title: `Third ${stamp()}` });
+	await api(page, 'POST', '/api/blocks', { itemId: id, startAt: '2031-11-03T01:00:00Z', endAt: '2031-11-03T02:00:00Z', rrule: 'FREQ=DAILY;COUNT=3' }); // prettier-ignore
+	await page.goto(`/item/${id}`);
+	await slowSaves(page, 2500); // all three before the first is back
+	await typeIn(page, 'Start', '08:00');
+	await field(page, 'Start').blur();
+	const ask = page.getByRole('alertdialog', { name: /repeating block/ });
+	await ask.getByText('This item', { exact: true }).click();
+	await ask.getByRole('button', { name: 'Save' }).click();
+	await typeIn(page, 'End', '11:00');
+	await field(page, 'End').blur();
+	await typeIn(page, 'Start', '07:00');
+	await field(page, 'Start').blur();
+	const one = async () => {
+		const b = (await view(page, id)).blocks.find((x: any) => !x.rrule);
+		return b && `${b.startAt} ${b.endAt}`;
+	};
+	await expect.poll(one, { timeout: 10_000 }).toBe('2031-11-02T23:00:00Z 2031-11-03T03:00:00Z');
+	await drop(page, id);
+});
+
+test('leaving the page with one time saving and another typed sends both', async ({ page }) => {
+	await signIn(page);
+	const id = await mk(page, { title: `Leave ${stamp()}` });
+	await api(page, 'POST', '/api/blocks', { itemId: id, startAt: '2031-11-03T01:00:00Z', endAt: '2031-11-03T02:00:00Z' }); // prettier-ignore
+	await page.goto(`/item/${id}`);
+	await slowSaves(page, 1000);
+	const bodies: any[] = [];
+	page.on('request', (r) => r.method() === 'PATCH' && bodies.push(r.postDataJSON()));
+	await typeIn(page, 'End', '11:00');
+	await field(page, 'End').blur();
+	await typeIn(page, 'Start', '08:00');
+	await page.evaluate(() => void dispatchEvent(new Event('beforeunload')));
+	await expect.poll(() => bodies.length).toBeGreaterThan(1);
+	expect(bodies.at(-1)).toEqual({ startAt: '2031-11-03T00:00:00Z', endAt: '2031-11-03T03:00:00Z' });
+	await expect.poll(() => block(page, id)).toBe('2031-11-03T00:00:00Z 2031-11-03T03:00:00Z');
+	await drop(page, id);
+});
