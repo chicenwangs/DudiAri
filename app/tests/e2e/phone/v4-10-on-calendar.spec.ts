@@ -60,11 +60,9 @@ test('C2/C9 phone Settings › Types: Month calendar switch, 48 dp, Order and Us
 		.click();
 	await expect(page).toHaveURL(/\/settings\/types$/);
 
-	// C9: the four columns stay; Order and Used are gone; the table fits its card at 412 px
-	await expect(page.getByRole('columnheader', { name: 'Colour' })).toBeVisible();
-	await expect(page.getByRole('columnheader', { name: 'Name', exact: true })).toBeVisible();
-	await expect(page.getByRole('columnheader', { name: 'Quick add' })).toBeVisible();
-	await expect(page.getByRole('columnheader', { name: 'Month calendar' })).toBeVisible();
+	// C9: colour, name, quick add and the switch stay, one list row per type; Order and Used are gone
+	await expect(page.getByRole('combobox', { name: 'Colour of Work' })).toBeVisible();
+	await expect(page.getByRole('textbox', { name: 'Quick-add word for Work' })).toBeVisible();
 	await expect(page.getByRole('columnheader', { name: 'Order' })).toBeHidden();
 	await expect(page.getByRole('columnheader', { name: 'Used', exact: true })).toBeHidden();
 	// the two older flag columns move under the name (stacked row), so their headers go but the switches stay
