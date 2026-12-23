@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { z } from 'zod';
-import { api, body, check, me } from '$lib/server/http';
+import { api, bad, body, check, me } from '$lib/server/http';
 import { withIdempotency } from '$lib/server/idempotency';
 import { add, addSchema, quickAdd } from '$lib/server/quickadd-server';
 import { isDate } from '$lib/time';
@@ -29,6 +29,9 @@ export const POST = api(async (e) => {
 			json(add(u, fields), { status: 201 }),
 		);
 	}
+	// the schema's own message is not a sentence a person can read
+	const long = (raw as { text?: unknown } | null)?.text;
+	if (typeof long === 'string' && long.length > 500) bad('Text can be at most 500 characters.');
 	const { text, slot, day } = check(
 		raw,
 		z

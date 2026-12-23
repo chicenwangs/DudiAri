@@ -1,9 +1,10 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import { describeRRule, presetsForDate } from '$lib/rrule';
 
 	let { date, value, onpick }: { date: string; value: string; onpick: (rrule: string | null) => void } =
 		$props();
-	const presets = $derived(presetsForDate(date));
+	const presets = $derived(presetsForDate(date, page.data.user?.region === 'us'));
 	/** a typed rule that is none of the presets */
 	const all = $derived(
 		presets.some((p) => p.value === value) ? presets : [...presets, { value, label: describeRRule(value) }],

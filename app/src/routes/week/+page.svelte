@@ -6,7 +6,9 @@
 	import GestureHint from '$lib/components/GestureHint.svelte';
 	import CalSwitch from '$lib/components/CalSwitch.svelte';
 	import { peerSwipe } from '$lib/client/peerSwipe';
-	import { backCloses } from '$lib/client/layers';
+	import { menu as menuLayer } from '$lib/client/modal';
+	import { cycleRow } from '$lib/client/rowOps';
+	import { without } from '$lib/client/obj';
 	import { shown } from '$lib/client/itemtypes.svelte';
 	import TypeBar from '$lib/components/TypeBar.svelte';
 	import ScheduleButton from '$lib/components/ScheduleButton.svelte';
@@ -22,7 +24,7 @@
 	import { del } from '$lib/client/api';
 	import { blockScope, removeBlock, removeItem } from '$lib/client/remove';
 	import { undoLast } from '$lib/client/undo.svelte';
-	import type { UndoRef } from '$lib/types';
+	import { nextStatus, type Status, type UndoRef } from '$lib/types';
 	import { patch, post } from '$lib/client/api';
 	import { enqueueAction, isOffline, pendingPatch } from '$lib/client/offline';
 	import { showError, showToast } from '$lib/client/toast.svelte';
@@ -89,7 +91,7 @@
 	const weekBlocks = $derived.by(() => {
 		void qTick;
 		return data.cal.blocks.map((b) => {
-			const p = pendingPatch(`/api/blocks/${b.id}`);
+			const p = pendingPatch(`/api/blocks/${encodeURIComponent(b.id)}`);
 			if (!p) return b;
 			return {
 				...b,
@@ -99,6 +101,28 @@
 			};
 		});
 	});
+	// ticks: shown at once, and from the queue while they wait to sync
+	let over = $state<Record<string, Status>>({});
+	const ticked = <T extends { id: string; status: Status }>(kind: 'items' | 'blocks', rows: T[]): T[] => {
+		void qTick;
+		return rows.map((r) => {
+			const s = over[r.id] ?? pendingPatch(`/api/${kind}/${encodeURIComponent(r.id)}`)?.status;
+			return s ? { ...r, status: s as Status } : r;
+		});
+	};
+	const weekItems = $derived(ticked('items', data.cal.items));
+	const tickedBlocks = $derived(ticked('blocks', weekBlocks));
+	async function cycle(kind: 'items' | 'blocks', id: string) {
+		// card 09 MUST 2: an item tick carries the series date it saw, so a replay cannot complete twice
+		const item = kind === 'items' ? weekItems.find((x) => x.id === id) : undefined;
+		const block = kind === 'blocks' ? tickedBlocks.find((x) => x.id === id) : undefined;
+		const cur = item ?? block;
+		if (!cur) return;
+		over[id] = nextStatus(cur.status);
+		const name = item?.title ?? block?.label ?? '';
+		await cycleRow(kind, id, cur.status, name, refresh, undefined, item?.date);
+		over = without(over, id); // a queued one shows from the queue
+	}
 	const weekCalData = $derived({ ...data.cal, blocks: weekBlocks });
 	// "16 Nov – 22 Nov" (phone week bar + swipe peek)
 	const noYear = (d: string) => prettyDate(d).split(' ').slice(1, 3).join(' ');
@@ -318,7 +342,7 @@
 					onclick={() => (menu = !menu)}>⋯</button
 				>
 				{#if menu}
-					<div use:backCloses={() => (menu = false)} class="menu card" role="menu">
+					<div use:menuLayer={() => (menu = false)} class="menu card" role="menu">
 						<!-- owner review: pick a date range; hours crop to the first and last entry -->
 						<a
 							role="menuitem"
@@ -335,15 +359,11 @@
 				bind:this={weekCal}
 				from={data.from}
 				{tz}
-				items={shown(data.cal.items)}
-				blocks={shown(weekBlocks)}
+				items={shown(weekItems)}
+				blocks={shown(tickedBlocks)}
 				dragSource={side}
-				oncycleitem={(id) => {
-					// card 09 MUST 2: the tick carries the series date it saw, so a replay cannot complete twice
-					const seen = data.cal.items.find((i) => i.id === id)?.date;
-					wrap(() => post(`/api/items/${id}/cycle`, seen ? { seenDate: seen } : undefined)).catch(() => {});
-				}}
-				oncycleblock={(id) => wrap(() => post(`/api/blocks/${id}/cycle`)).catch(() => {})}
+				oncycleitem={(id) => cycle('items', id)}
+				oncycleblock={(id) => cycle('blocks', id)}
 				onmoveitem={moveItem}
 				onmoveblock={moveBlock}
 				oncreateblock={createBlock}
@@ -447,8 +467,6 @@
 		/>
 	{/key}
 {/if}
-
-<svelte:window onclick={(e) => menu && !(e.target as HTMLElement).closest('.menu-wrap') && (menu = false)} />
 
 <style>
 	.types {

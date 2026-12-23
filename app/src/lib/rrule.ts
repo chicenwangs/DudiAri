@@ -151,7 +151,8 @@ export function nthWeekdayOfDate(date: string): {
 	return { nth, isLast, wd, token, label: `${ord} ${WD_LONG[wd]}` };
 }
 
-export function presetsForDate(date: string): { value: string; label: string }[] {
+/** `us` = Region US, which reads month first */
+export function presetsForDate(date: string, us = false): { value: string; label: string }[] {
 	const [, m, d] = dateParts(date);
 	const wd = WD_CODES[weekdayOf(date) - 1] as WdCode;
 	const nth = nthWeekdayOfDate(date);
@@ -161,7 +162,7 @@ export function presetsForDate(date: string): { value: string; label: string }[]
 		{ value: `FREQ=WEEKLY;BYDAY=${wd}`, label: `Weekly on ${WD_LONG[wd]}` },
 		{ value: `FREQ=MONTHLY;BYMONTHDAY=${d}`, label: `Monthly on day ${d}` },
 		{ value: `FREQ=MONTHLY;BYDAY=${nth.token}`, label: `Monthly on the ${nth.label}` },
-		{ value: 'FREQ=YEARLY', label: `Yearly on ${MONTHS[m - 1]} ${d}` },
+		{ value: 'FREQ=YEARLY', label: `Yearly on ${us ? `${MONTHS[m - 1]} ${d}` : `${d} ${MONTHS[m - 1]}`}` },
 		{ value: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', label: 'Every weekday (Mon–Fri)' },
 	];
 }
