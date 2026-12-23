@@ -69,7 +69,7 @@
 <style>
 	.slots {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(max(96px, 6em), 1fr));
 		gap: 6px;
 		padding: 10px 16px;
 		border-top: 1px solid var(--rule);

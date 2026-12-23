@@ -556,8 +556,8 @@
 			grid-template-columns: repeat(7, minmax(0, 1fr));
 		}
 	}
-	/* 320 px: seven days need the page's side margins */
-	@media (max-width: 359px) {
+	/* small phones: seven days need the page's side margins */
+	@media (max-width: 399px) {
 		.cal {
 			margin: 0 -8px 4px;
 		}

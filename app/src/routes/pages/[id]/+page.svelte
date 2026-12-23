@@ -1706,7 +1706,7 @@
 			line-height: 48px;
 		}
 	}
-	@media (max-width: 359px) {
+	@media (max-width: 399px) {
 		.body:has(:global(section[data-db])) {
 			padding-left: 8px;
 			padding-right: 8px;

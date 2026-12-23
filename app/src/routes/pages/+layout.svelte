@@ -379,7 +379,7 @@
 		.foot a {
 			min-height: 48px;
 			flex-direction: column;
-			align-items: flex-start;
+			align-items: stretch; /* the title gets the row's width, so it can end in "…" */
 			justify-content: center;
 		}
 		.foot .tip {
@@ -436,7 +436,7 @@
 			scroll-snap-align: start;
 		}
 		.recent a {
-			width: 132px;
+			width: clamp(132px, 8.25em, 70vw); /* grows with big text, so words stay whole */
 			min-height: 88px;
 			box-sizing: border-box;
 			display: flex;

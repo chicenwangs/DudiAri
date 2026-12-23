@@ -478,6 +478,7 @@
 			min-height: 48px;
 			padding: 0 2px;
 			font-size: 12px;
+			overflow-wrap: anywhere; /* big text stays inside the button, off the switch next to it */
 		}
 		th,
 		td {
@@ -524,8 +525,8 @@
 		gap: 8px;
 		justify-content: flex-end;
 	}
-	/* the narrowest phones: no room for five columns, each type wraps as its own list row */
-	@media (max-width: 359px) {
+	/* under 412 px there is no room for five columns: each type wraps as its own list row */
+	@media (max-width: 411px) {
 		table,
 		tbody,
 		.extra,
