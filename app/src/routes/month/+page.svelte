@@ -96,7 +96,9 @@
 	// closures over a plain value: ActionSheet closes (acting = null) before run() fires (#324)
 	const actionsFor = (a: ItemDTO | BlockDTO) => [
 		{ label: a.status === 'done' ? 'Not done' : 'Done', run: () => toggleDone(a, refresh) },
-		...(itemIdOf(a) ? [{ label: 'Move…', run: () => openItem(itemIdOf(a) as string) }] : []),
+		...(itemIdOf(a) && !('startAt' in a && !a.itemDated)
+			? [{ label: 'Move…', run: () => openItem(itemIdOf(a) as string) }]
+			: []),
 		{ label: 'Delete', danger: true, run: () => deleteRow(a, refresh) },
 	];
 	const heads = $derived(cells.slice(0, 7).map((c) => new Date(c.date + 'T12:00:00Z').toLocaleDateString('en', { weekday: 'narrow', timeZone: 'UTC' }))); // prettier-ignore

@@ -597,8 +597,11 @@ export function actWithUndo(
 	// Done settles the source's other reminders too; a postpone changes only this row, so another one firing
 	// meanwhile must not refuse its Undo
 	const targets: Target[] = (action === 'done' ? had : [id]).map((rid) => ({ t: 'reminders', id: rid }));
-	if (action === 'done' && r.source_type === 'planner_item') targets.push({ t: 'items', id: r.source_id });
-	if (action === 'done' && r.source_type === 'planner_block') targets.push({ t: 'blocks', id: r.source_id });
+	// a tick reaches the item's blocks, and a block's tick its item
+	if (action === 'done' && r.source_type === 'planner_item')
+		targets.push(...itemsRepo.familyTargets(r.source_id), { t: 'items', id: r.source_id });
+	if (action === 'done' && r.source_type === 'planner_block')
+		targets.push(...itemsRepo.familyTargets(blockItemId(r.source_id)), { t: 'blocks', id: r.source_id });
 	const title = sourceInfo(ownerId, r.source_type, r.source_id)?.title ?? 'item';
 	const label =
 		action !== 'done'
@@ -621,6 +624,10 @@ export function actWithUndo(
 	});
 	return { reminder: made.result, undo: made.undo };
 }
+
+const blockItemId = (id: string) =>
+	(db().prepare(`SELECT item_id FROM blocks WHERE id = ?`).get(id) as { item_id: string | null } | undefined)
+		?.item_id ?? null;
 
 function apply(
 	ownerId: string,
@@ -682,8 +689,11 @@ function apply(
 		} else {
 			markSent();
 			// a repeating block's series status is every date's: Done from a reminder leaves it alone
-			if (r.source_type === 'planner_block')
-				db().prepare(`UPDATE blocks SET status = 'done', updated_at = ? WHERE id = ? AND rrule IS NULL AND calendar_id IN (SELECT id FROM calendars WHERE owner_id = ?)`).run(t, r.source_id, ownerId); // prettier-ignore
+			if (r.source_type === 'planner_block') {
+				const ticked = db().prepare(`UPDATE blocks SET status = 'done', updated_at = ? WHERE id = ? AND rrule IS NULL AND calendar_id IN (SELECT id FROM calendars WHERE owner_id = ?)`).run(t, r.source_id, ownerId).changes; // prettier-ignore
+				const itemId = ticked ? blockItemId(r.source_id) : null;
+				if (itemId) itemsRepo.statusFromBlocks(ownerId, itemId);
+			}
 		}
 		return { reminder: null, items: [] };
 	}

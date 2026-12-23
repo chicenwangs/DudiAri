@@ -9,6 +9,14 @@ Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items
 - **Dates and times follow your settings (#548, #728, #759, #767):** every date and time the app prints comes from `lib/time.ts` (`prettyDate`, `prettyDay`, `prettyInstant`, `prettyTime`, `clock`), in the account's time zone and Region (`my` 24 h, `us` 12 h), never the browser's. On a clock-change day `clipToDay` gives wall-clock minutes, so a block sits on its own hour line; a drag moves the wall time and keeps the real length. Database cards show the column name with its value. "29 feb" finds the next real leap day. Native date and time boxes still follow the browser.
 - **Your partner's items on the phone (#774, #836, #841):** Today, the Now card, Week and Month use the same rule as desktop: `theirClasses()` (`.lt-theirs`) and `PartnerBadge.svelte` (`.lt-who`, read out as "Ana's"). `.lt-row` on phone tints the stripes away from the text colour, so text keeps 4.5:1 in every type colour. A partner's or Busy row opens nothing and has no actions. The partner switch is on phone Week and Month too, only when someone shares with you.
 
+## Every planner block belongs to an item (4.2, migration 0013)
+
+- 0013 gives each block without an item one of its own (same title, type, status and dates of creation; no date on the item; a trashed block's item sits in the same Trash batch) and adds `items.page_id` (unused yet). No existing value changes; a checked `pre-migrate` backup is written first. `app/scripts/compare-db.mjs <old.db> <new.db>` lists any difference.
+- The item's title and type are the truth: blocks that carried the old one follow; a block with its own text keeps it. Renaming or retyping such a block changes the item.
+- One tick: a block's tick sets the item (done when all are, doing when one is started). Ticking the item ticks its open blocks; with one block, that block takes any status. Repeating blocks and items tick date by date. Reminder "Done" follows the same rules.
+- Deleting the last block of an item without a date deletes the item (same Trash batch, one Undo); a step stays. Dragging a block to "Not scheduled" keeps the item. Restoring a block brings its item back.
+- "Due today" leaves out an item with a block that day; "Unscheduled" leaves out an item with a block.
+
 ## Dialogs, sheets and menus behave the same (4.2, #668 #680 #696 #715 #721 #746 #768 #770 #791 #819 #822 #825 #826 #827 #829 #830, no migration)
 
 - One stack (`lib/client/modal.ts`): `use:modal` for dialogs and sheets, `use:menu` for popover menus, `use:keepFocus` for lists whose focused row can go. Escape and Tab belong to the top layer; focus goes back to the opener or the nearest control left.

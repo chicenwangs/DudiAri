@@ -35,9 +35,7 @@ export type BlockRow = typeof blocks.$inferSelect;
 const live = isNull(blocks.deletedAt);
 const MAX_MIN = 7 * 24 * 60;
 
-const { myCalendarIds } = itemsRepo;
-
-export function toDTO(b: BlockRow, itemType: ItemType | null = null): BlockDTO {
+export function toDTO(b: BlockRow, itemType: ItemType | null = null, itemDated?: boolean): BlockDTO {
 	return {
 		id: b.id,
 		label: b.label,
@@ -47,6 +45,7 @@ export function toDTO(b: BlockRow, itemType: ItemType | null = null): BlockDTO {
 		status: b.status,
 		itemId: b.itemId,
 		itemType,
+		itemDated,
 		editable: true,
 		rrule: b.rrule,
 		seriesId: b.rrule ? splitOccId(b.id).id : null,
@@ -96,6 +95,7 @@ function rowsInRange(calendarId: string, fromZ: string, toZ: string) {
 		itemTitle: items.title,
 		itemId: items.id,
 		itemParent: items.parentId,
+		itemDate: items.date,
 		parentPrivate: parent.private,
 	};
 	const join = and(eq(items.id, blocks.itemId), isNull(items.deletedAt));
@@ -129,7 +129,18 @@ function rowsInRange(calendarId: string, fromZ: string, toZ: string) {
 
 /** blocks overlapping [fromZ, toZ) with linked item type */
 export function inRange(calendarId: string, fromZ: string, toZ: string): BlockDTO[] {
-	return rowsInRange(calendarId, fromZ, toZ).map((r) => toDTO(r.b, r.itemType));
+	return rowsInRange(calendarId, fromZ, toZ).map((r) => toDTO(r.b, r.itemType, !!r.itemDate));
+}
+
+/** items with a planner block on that owner-local day */
+export function itemIdsOn(meId: string, day: string): Set<string> {
+	const out = new Set<string>();
+	for (const cal of itemsRepo.myCalendarIds(meId)) {
+		const tz = tzOf(cal);
+		for (const r of rowsInRange(cal, localToUtc(day, 0, tz), localToUtc(addDays(day, 1), 0, tz)))
+			if (r.b.itemId) out.add(r.b.itemId);
+	}
+	return out;
 }
 
 /** for sharing filters: blocks in range + their linked item's type and private flag (null = unlinked/deleted) */
@@ -152,7 +163,7 @@ export function inRangeForShare(calendarId: string, fromZ: string, toZ: string) 
 /** `id` may be an occurrence (`blk@date`): the series row comes back */
 export function getOwn(meId: string, rawId: string): BlockRow | undefined {
 	const { id } = splitOccId(rawId);
-	const cals = myCalendarIds(meId);
+	const cals = itemsRepo.myCalendarIds(meId);
 	if (!cals.length) return undefined;
 	return db()
 		.select()
@@ -218,6 +229,8 @@ export const blockCreateSchema = z
 export function create(
 	meId: string,
 	input: Omit<z.infer<typeof blockCreateSchema>, 'rrule'> & { rrule?: string | null },
+	/** the later part of a split series, not a new time */
+	split = false,
 ): BlockRow {
 	itemTypesRepo.mustHave(meId, input.type);
 	let label = input.label;
@@ -233,23 +246,31 @@ export function create(
 	itemsRepo.checkCap(blocks, cal.id);
 	const now = nowUtcIso();
 	const id = newId('blk');
-	db()
-		.insert(blocks)
-		.values({
-			id,
-			calendarId: cal.id,
-			itemId: input.itemId,
-			label: label as string,
-			type: input.type,
-			startAt: input.startAt,
-			endAt,
-			rrule: input.rrule ?? null,
-			status: 'todo',
-			createdAt: now,
-			updatedAt: now,
-			updatedBy: meId,
-		})
-		.run();
+	handle().sqlite.transaction(() => {
+		const itemId =
+			input.itemId ??
+			itemsRepo.create(meId, itemsRepo.itemCreateSchema.parse({ title: label, type: input.type })).id;
+		db()
+			.insert(blocks)
+			.values({
+				id,
+				calendarId: cal.id,
+				itemId,
+				label: label as string,
+				type: input.type,
+				startAt: input.startAt,
+				endAt,
+				rrule: input.rrule ?? null,
+				status: 'todo',
+				createdAt: now,
+				updatedAt: now,
+				updatedBy: meId,
+			})
+			.run();
+		// one more time to do: a done item is open again
+		if (input.itemId && !split && itemsRepo.mustOwn(meId, itemId).status === 'done')
+			itemsRepo.statusFromBlocks(meId, itemId);
+	})();
 	return mustOwn(meId, id);
 }
 
@@ -302,20 +323,40 @@ function mustOccur(cur: BlockRow, occDate: string, tz: string): BlockRow {
 	return occurrenceRow(cur, occDate, tz);
 }
 
+/** unlinking from a private item: its title (copied into the label) must not become shareable text */
+const unlinkedLabel = (meId: string, cur: BlockRow, itemId: string | null | undefined) =>
+	itemId === null && cur.itemId && itemsRepo.getOwn(meId, cur.itemId)?.private ? 'Block' : undefined;
+
+/** type comes from the item: changing it on a block changes the item and the blocks that shared its type */
+function setType(meId: string, cur: BlockRow, type: string | null | undefined): void {
+	if (type === undefined || type === cur.type || !cur.itemId) return;
+	const it = itemsRepo.getOwn(meId, cur.itemId);
+	if (!it || it.type === type) return;
+	db().update(items).set({ type, updatedBy: meId }).where(eq(items.id, it.id)).run();
+	itemsRepo.followType(it.id, it.type, type);
+}
+
 /** a block for one occurrence (or a new series from it), the patch applied; a move keeps the length */
 function single(meId: string, cur: BlockRow, occ: BlockRow, set: BlockPatch, rrule: string | null = null): BlockRow {
 	const startAt = set.startAt ?? occ.startAt;
 	const endAt = set.endAt ?? (set.startAt ? isoPlus(startAt, durationMin(occ.startAt, occ.endAt) * 60_000) : occ.endAt);
-	const made = create(meId, {
-		label: set.label ?? cur.label,
+	if (set.itemId === undefined) setType(meId, cur, set.type);
+	const made = create(
+		meId,
+		{
+		label: set.label ?? unlinkedLabel(meId, cur, set.itemId) ?? cur.label,
 		type: set.type !== undefined ? set.type : cur.type,
 		itemId: set.itemId !== undefined ? set.itemId : cur.itemId,
 		startAt,
 		endAt,
 		rrule,
-	});
-	if (set.status && set.status !== made.status)
+	},
+		rrule !== null,
+	);
+	if (set.status && set.status !== made.status) {
 		db().update(blocks).set({ status: set.status }).where(eq(blocks.id, made.id)).run();
+		if (made.itemId) itemsRepo.statusFromBlocks(meId, made.itemId);
+	}
 	return mustOwn(meId, made.id);
 } // prettier-ignore
 
@@ -397,14 +438,29 @@ function patchRow(meId: string, cur: BlockRow, p: Omit<BlockPatch, 'scope' | 'ed
 		if (rule !== cur.rrule || day !== utcToLocal(cur.startAt, tz).date) itemsRepo.checkRuleEnd(day, rule);
 	}
 	if (p.itemId) itemsRepo.mustOwn(meId, p.itemId);
-	// unlinking from a private item: its title (copied into the label) must not become shareable text
-	if (p.itemId === null && cur.itemId && p.label === undefined && itemsRepo.getOwn(meId, cur.itemId)?.private)
-		set.label = 'Block';
+	if (p.label === undefined) set.label = unlinkedLabel(meId, cur, p.itemId);
+	if (p.itemId === undefined) setType(meId, cur, p.type);
+	// renaming a block that carries the item's title renames the item; other text stays the block's own
+	if (p.label !== undefined && p.itemId === undefined && p.label !== cur.label && cur.itemId) {
+		const it = itemsRepo.getOwn(meId, cur.itemId);
+		if (it && it.title === cur.label) {
+			db().update(items).set({ title: p.label, updatedBy: meId }).where(eq(items.id, it.id)).run();
+			itemsRepo.followTitle(it.id, it.title, p.label);
+		}
+	}
 	db()
 		.update(blocks)
 		.set({ ...set, updatedAt: nowUtcIso(), updatedBy: meId })
 		.where(eq(blocks.id, id))
 		.run();
+	// unlinked: the block still needs an item, so it gets its own
+	if (p.itemId === null) itemsRepo.itemFor(mustOwn(meId, id));
+	else if (p.status !== undefined && p.status !== cur.status) {
+		const itemId = p.itemId ?? cur.itemId;
+		if (itemId) itemsRepo.statusFromBlocks(meId, itemId);
+	}
+	if ((p.itemId !== undefined && p.itemId !== cur.itemId) || (p.rrule !== undefined && p.rrule !== cur.rrule))
+		for (const itemId of new Set([cur.itemId, p.itemId])) if (itemId) itemsRepo.settleStatus(meId, itemId);
 	return mustOwn(meId, id);
 }
 
@@ -420,6 +476,8 @@ export function softDelete(
 	meId: string,
 	rawId: string,
 	scope?: 'this' | 'following' | 'all',
+	/** the block leaves the planner, the thing stays (dragged back to "Not scheduled") */
+	keepItem = false,
 ): { batch: string } {
 	const { id, occDate } = splitOccId(rawId);
 	const cur = mustOwn(meId, id);
@@ -438,11 +496,15 @@ export function softDelete(
 		}
 	}
 	const batch = newId('del');
-	db()
-		.update(blocks)
-		.set({ deletedAt: now, deletedBatch: batch, updatedAt: now })
-		.where(eq(blocks.id, id))
-		.run();
+	handle().sqlite.transaction(() => {
+		db()
+			.update(blocks)
+			.set({ deletedAt: now, deletedBatch: batch, updatedAt: now })
+			.where(eq(blocks.id, id))
+			.run();
+		if (cur.itemId && !keepItem) itemsRepo.dropIfEmpty(cur.itemId, batch, now);
+		if (cur.itemId) itemsRepo.settleStatus(meId, cur.itemId);
+	})();
 	return { batch };
 }
 

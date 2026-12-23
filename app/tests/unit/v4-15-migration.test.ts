@@ -130,6 +130,19 @@ it('C2 the reminders rebuild keeps 17 columns, copies every row, then recreates 
 });
 
 // ---------- C3 / C7: rows survive the upgrade ----------
+/** migrations through 0012: what this file is about */
+function upTo12(): string {
+	const f = join(tmp, 'upto12');
+	mkdirSync(join(f, 'meta'), { recursive: true });
+	const journal = JSON.parse(readFileSync(join(SRC, 'meta/_journal.json'), 'utf8')) as {
+		entries: { tag: string }[];
+	};
+	journal.entries = journal.entries.slice(0, 13);
+	writeFileSync(join(f, 'meta/_journal.json'), JSON.stringify(journal));
+	for (const e of journal.entries) copyFileSync(join(SRC, `${e.tag}.sql`), join(f, `${e.tag}.sql`));
+	return f;
+}
+
 function v312Folder(): string {
 	const f = join(tmp, 'v312');
 	mkdirSync(join(f, 'meta'), { recursive: true });
@@ -202,7 +215,7 @@ it('C3 the v3.1.2 upgrade keeps every reminder row, id and index exactly', () =>
 		};
 		const pagesBefore = h.sqlite.prepare('SELECT id, title, icon, position FROM pages ORDER BY id').all();
 
-		migrateDb(h);
+		migrateDb(h, upTo12());
 
 		expect(h.sqlite.prepare('SELECT count(*) AS c FROM __drizzle_migrations').get()).toEqual({ c: 13 });
 		expect(h.sqlite.pragma('integrity_check', { simple: true })).toBe('ok');
@@ -218,7 +231,7 @@ it('C3 the v3.1.2 upgrade keeps every reminder row, id and index exactly', () =>
 		}).toEqual(indexSqlBefore);
 
 		// a second run changes nothing
-		migrateDb(h);
+		migrateDb(h, upTo12());
 		expect(dumpReminders(h)).toEqual(before);
 	} finally {
 		h.sqlite.close();
@@ -282,7 +295,6 @@ it('C4 schema.ts, snapshot 0012 and the journal agree on both columns and page_t
 	const journal = JSON.parse(readFileSync(join(SRC, 'meta/_journal.json'), 'utf8')) as {
 		entries: { idx: number; when: number; tag: string }[];
 	};
-	expect(journal.entries).toHaveLength(13);
 	expect(journal.entries[12]).toMatchObject({ idx: 12, tag: '0012_v4_pages' });
 	expect(journal.entries[12]!.when).toBeGreaterThan(journal.entries[11]!.when);
 
@@ -324,7 +336,8 @@ it('C5 REMINDER_SOURCES includes page_todo and sourceInfo ignores it', () => {
 
 // ---------- C6: empty DB ----------
 it('C6 migrateDb runs 0000-0012 on an empty DB and a second run changes nothing', () => {
-	const h = migrated();
+	const h = openDb(':memory:');
+	migrateDb(h, upTo12());
 	try {
 		expect(h.sqlite.pragma('integrity_check', { simple: true })).toBe('ok');
 		expect(h.sqlite.pragma('foreign_key_check')).toEqual([]);
@@ -332,7 +345,7 @@ it('C6 migrateDb runs 0000-0012 on an empty DB and a second run changes nothing'
 			(h.sqlite.prepare('SELECT count(*) AS c FROM __drizzle_migrations').get() as { c: number }).c;
 		expect(applied()).toBe(13);
 		const shape = Object.fromEntries(tables(h).map((t) => [t, cols(h, t)]));
-		migrateDb(h);
+		migrateDb(h, upTo12());
 		expect(applied()).toBe(13);
 		expect(Object.fromEntries(tables(h).map((t) => [t, cols(h, t)]))).toEqual(shape);
 	} finally {

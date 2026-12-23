@@ -429,7 +429,9 @@ export function importIcs(me: App.SafeUser, parsed: IcsParse, type: string | nul
 	itemsRepo.checkCapFor(cal.id, parsed.events.filter((e) => !ids.has(e.uid)).length);
 	const targets: Target[] = parsed.events
 		.filter((e) => ids.has(e.uid))
-		.map((e) => ({ t: 'items', id: ids.get(e.uid) as string }));
+		.map((e) => ids.get(e.uid) as string)
+		// a new title reaches the item's blocks
+		.flatMap((id) => [...itemsRepo.familyTargets(id), { t: 'items', id }]);
 
 	let imported = 0;
 	let updated = 0;

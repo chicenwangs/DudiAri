@@ -40,7 +40,11 @@ export const load: PageServerLoad = ({ locals }) => {
 	for (const b of items.trashBlocks((locals.user as App.SafeUser).id)) {
 		if (!b.batch) continue;
 		const cur = batches.get(b.batch);
-		if (cur) continue; // part of an item's batch: restored with it
+		if (cur) {
+			// part of an item's batch: restored with it. An item without a date shows its block's day
+			cur.date ??= utcToLocal(b.startAt, (locals.user as App.SafeUser).timezone).date;
+			continue;
+		}
 		batches.set(b.batch, {
 			batch: b.batch,
 			title: b.label,

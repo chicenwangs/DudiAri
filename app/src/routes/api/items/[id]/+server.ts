@@ -46,7 +46,11 @@ export const PATCH = api(async (e) => {
 	const r = undoable(
 		u.id,
 		`${what(p)} "${cur.title}"`,
-		[{ t: 'items', id: cur.id }, ...siblings.map((sid) => ({ t: 'reminders' as const, id: sid }))],
+		[
+			...items.familyTargets(cur.id),
+			{ t: 'items', id: cur.id },
+			...siblings.map((sid) => ({ t: 'reminders' as const, id: sid })),
+		],
 		() => {
 			const result = items.patch(u.id, id, p);
 			// card 09 C9: a completion creates the done copy — journal it with the series in the same entry
