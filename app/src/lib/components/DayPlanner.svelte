@@ -22,6 +22,7 @@
 		fixRange,
 		clock,
 		isoPlus,
+		minutesOf,
 		localToUtc,
 		nowLocalMinutes,
 		prettyDate,
@@ -386,12 +387,15 @@
 		const was = (iso: string, time: string) => utcToLocal(iso, tz).time === time;
 		const startAt = was(b.startAt, menuStart) ? b.startAt : localToUtc(d0, menuStart, tz);
 		// the end keeps its day only while the start stays: a new start can turn an overnight block into a short one
-		let endAt = startAt === b.startAt && was(b.endAt, menuEnd) ? b.endAt : localToUtc(d0, menuEnd, tz);
-		if (endAt <= startAt) endAt = localToUtc(addDays(d0, 1), menuEnd, tz);
+		const len = minutesOf(menuEnd) - minutesOf(menuStart);
+		let endAt = startAt === b.startAt && was(b.endAt, menuEnd) ? b.endAt : localToUtc(addDays(d0, len > 0 ? 0 : 1), menuEnd, tz); // prettier-ignore
+		// the hour the clock repeats: 01:45 after the second 01:30 is the second 01:45, not tomorrow's
+		if (endAt <= startAt) endAt = isoPlus(startAt, len * 60_000);
 		const p: Record<string, string | null> = {};
 		if (l !== b.label) p.label = l;
 		if (startAt !== b.startAt) p.startAt = startAt;
-		if (endAt !== b.endAt) p.endAt = endAt;
+		// a start sent alone moves the block of a repeat with its length: send the end that was shown
+		if (startAt !== b.startAt || endAt !== b.endAt) p.endAt = endAt;
 		const rule = menuRRule();
 		if (rule !== (b.rrule ?? null)) p.rrule = rule;
 		if (!Object.keys(p).length) return;
@@ -664,7 +668,10 @@
 								bind:value={menuLabel}
 								autofocus
 								onkeydown={(e) => {
-									if (e.key === 'Enter') renameBlock(p.b.id);
+									if (e.key === 'Enter') {
+										e.preventDefault(); // or the same Enter presses Save in the "which dates" question
+										renameBlock(p.b.id);
+									}
 									if (e.key === 'Escape') menuFor = null;
 								}}
 							/>

@@ -196,6 +196,28 @@ test.describe('a browser far from the account zone', () => {
 		expect(cal.blocks.find((b: { id: string }) => b.id === block.id).startAt).toBe(startAt);
 		await api(page, 'DELETE', `/api/blocks/${block.id}`);
 	});
+
+	test('the block menu on the day the clock goes back: a new end stays the same day', async ({ page }) => {
+		await prefs(page, { timezone: 'America/New_York', visibleHours: '0-24' });
+		const startAt = '2031-11-02T06:30:00Z'; // the second 01:30
+		const { block } = await api(page, 'POST', '/api/blocks', {
+			label: 'back 42',
+			startAt,
+			endAt: '2031-11-02T07:00:00Z',
+		});
+		await page.goto('/?d=2031-11-02');
+		await page.locator('.blk', { hasText: 'back 42' }).focus();
+		await page.keyboard.press('Enter');
+		await page.getByLabel('End', { exact: true }).fill('01:45');
+		await page.getByRole('textbox', { name: 'Block label' }).press('Enter');
+		const saved = async () => {
+			const cal = await api(page, 'GET', '/api/calendar?from=2031-11-01&to=2031-11-04');
+			const b = cal.blocks.find((x: { id: string }) => x.id === block.id);
+			return [b.startAt, b.endAt];
+		};
+		await expect.poll(saved).toEqual([startAt, '2031-11-02T06:45:00Z']);
+		await api(page, 'DELETE', `/api/blocks/${block.id}`);
+	});
 });
 
 test('the block menu of an overnight block: a new start keeps the shown end', async ({ page }) => {
@@ -220,6 +242,36 @@ test('the block menu of an overnight block: a new start keeps the shown end', as
 		};
 		await expect.poll(saved).toEqual([startAt, endAt]);
 		await api(page, 'DELETE', `/api/blocks/${block.id}`);
+	}
+});
+
+test('the block menu of a repeating block: a new start alone keeps the shown end, for every scope', async ({
+	page,
+}) => {
+	for (const scope of ['This item', 'This and following', 'All items']) {
+		await api(page, 'POST', '/api/blocks', {
+			label: 'daily 42',
+			startAt: '2031-06-04T01:00:00Z', // 09:00-11:00 in KL
+			endAt: '2031-06-04T03:00:00Z',
+			rrule: 'FREQ=DAILY;COUNT=5',
+		});
+		await page.goto('/?d=2031-06-05');
+		await page.locator('.blk', { hasText: 'daily 42' }).focus();
+		await page.keyboard.press('Enter');
+		await page.getByLabel('Start', { exact: true }).fill('10:00');
+		// Enter in a field asks which dates too: it must not answer the question by itself
+		await page.getByRole('textbox', { name: 'Block label' }).press('Enter');
+		const ask = page.getByRole('alertdialog', { name: /repeating block/ });
+		await ask.getByText(scope, { exact: true }).click();
+		await ask.getByRole('button', { name: 'Save' }).click();
+		await expect(page.locator('.blk', { hasText: 'daily 42' })).toContainText('10:00 – 11:00');
+		await page.reload();
+		await expect(page.locator('.blk', { hasText: 'daily 42' })).toContainText('10:00 – 11:00');
+		const cal = await api(page, 'GET', '/api/calendar?from=2031-06-03&to=2031-06-12');
+		const ids = cal.blocks
+			.filter((x: { label: string }) => x.label === 'daily 42')
+			.map((x: { id: string }) => x.id.split('@')[0]);
+		for (const id of new Set(ids)) await api(page, 'DELETE', `/api/blocks/${id}?scope=all`);
 	}
 });
 
