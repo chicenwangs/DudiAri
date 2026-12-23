@@ -65,15 +65,22 @@
 				</div>
 			{/if}
 			<div class="row">
-				<button class="btn" type="button" onclick={cancel}
-					>{d.kind === 'confirm' && d.cancel ? d.cancel : 'Cancel'}</button
+				<!-- svelte-ignore a11y_autofocus -->
+				<button
+					class="btn"
+					type="button"
+					autofocus={d.kind === 'confirm' && d.focusCancel}
+					onclick={() => {
+						if (d.kind === 'confirm') d.onCancel?.();
+						cancel();
+					}}>{d.kind === 'confirm' && d.cancel ? d.cancel : 'Cancel'}</button
 				>
 				<!-- svelte-ignore a11y_autofocus -->
 				<button
 					class="btn primary"
 					class:danger={(d.kind === 'confirm' || d.kind === 'scope') && d.danger}
 					type="submit"
-					autofocus={d.kind === 'confirm' || d.kind === 'scope'}>{d.ok}</button
+					autofocus={(d.kind === 'confirm' && !d.focusCancel) || d.kind === 'scope'}>{d.ok}</button
 				>
 			</div>
 		</form>

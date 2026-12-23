@@ -8,6 +8,10 @@ export type Ask =
 			text: string;
 			ok: string;
 			cancel?: string;
+			/** focus starts on cancel, so Enter does not agree */
+			focusCancel?: boolean;
+			/** the cancel button itself was pressed (scrim, Esc and Back do not count) */
+			onCancel?: () => void;
 			danger: boolean;
 			done: (v: boolean) => void;
 	  }
@@ -43,13 +47,18 @@ function open(a: Ask) {
 }
 
 /** true = the user chose `ok`. `danger` paints it red (deletes). */
-export function askConfirm(text: string, opts: { ok?: string; cancel?: string; danger?: boolean } = {}) {
+export function askConfirm(
+	text: string,
+	opts: { ok?: string; cancel?: string; danger?: boolean; focusCancel?: boolean; onCancel?: () => void } = {},
+) {
 	return new Promise<boolean>((done) =>
 		open({
 			kind: 'confirm',
 			text,
 			ok: opts.ok ?? 'OK',
 			cancel: opts.cancel,
+			focusCancel: opts.focusCancel,
+			onCancel: opts.onCancel,
 			danger: opts.danger ?? false,
 			done: (v) => done(!!v),
 		}),

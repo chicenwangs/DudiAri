@@ -5,7 +5,7 @@
 // then writes the before-rows back in one transaction.
 import { handle } from './db';
 import { ApiFail, notFound } from './http';
-import { need, needDb, needRecord } from './repo/shares';
+import { need, needCells, needDb } from './repo/shares';
 import { newId } from './crypto';
 import * as fts from './search';
 import { reindex as reindexPage } from './repo/pages';
@@ -408,7 +408,7 @@ function mayUndo(userId: string, r: Snap, ref: Row | undefined, rows: Snap[]): v
 			// a record in the entry is checked above; one deleted since its column was takes no value back
 			const column = rows.some((x) => x.t === 'database_properties');
 			if (!inEntry('database_records', rec) && !(column && !get('database_records', rec)))
-				needRecord(userId, rec, 'edit');
+				needCells(userId, rec);
 		}
 	}
 }

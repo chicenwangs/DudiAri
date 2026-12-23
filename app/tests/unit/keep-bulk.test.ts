@@ -51,7 +51,8 @@ describe('Keep bulk', () => {
 	});
 
 	it('restores notes that are in Trash', async () => {
-		const ids = [note(me, { trashed: true }), note(me, { trashed: true })];
+		const ids = [note(), note()]; // create() ignores `trashed`
+		for (const id of ids) keep.update(me, id, { trashed: true });
 		const r = await bulk({ ids, trashed: false });
 		expect([r.status, r.body.count]).toEqual([200, 2]);
 		expect(ids.map((id) => keep.get(me, id).trashed)).toEqual([false, false]);

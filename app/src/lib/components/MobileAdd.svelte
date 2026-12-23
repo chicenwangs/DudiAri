@@ -120,13 +120,15 @@
 			problem = '';
 			calendarChanged();
 		} catch (e) {
-			if (waitsForSignIn(e)) {
+			if (
+				waitsForSignIn(e) &&
 				enqueueAction({
 					key: `qa_${Date.now()}_${Math.random().toString(36).slice(2)}`,
 					method: 'POST',
 					path: '/api/quickadd',
 					payload: { text: addSheet.text, day: addSheet.day ?? undefined },
-				});
+				})
+			) {
 				buzz('success');
 				showToast(`Added "${parsed.title}" · Waiting to sync`);
 				addSheet.text = '';
@@ -156,13 +158,15 @@
 			close();
 			await invalidateAll();
 		} catch (e) {
-			if (waitsForSignIn(e)) {
-				const clientId = `kn_${uid().replaceAll('-', '').slice(0, 26)}`;
+			const clientId = `kn_${uid().replaceAll('-', '').slice(0, 26)}`;
+			if (
+				waitsForSignIn(e) &&
 				enqueue({
 					key: `new_${Date.now()}_${Math.random().toString(36).slice(2)}`,
 					noteId: null,
 					payload: { id: clientId, body: note },
-				});
+				})
+			) {
 				note = '';
 				clearDraft(NOTE_DRAFT);
 				buzz('success');

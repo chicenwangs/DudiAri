@@ -542,7 +542,7 @@ export function upcoming(ownerId: string, now = Date.now(), ms = 48 * 3_600_000)
 }
 
 /** in-app channel: the oldest sent/missed reminder not shown yet (#198: one at a time, the toast has one slot) */
-export function inbox(ownerId: string) {
+export function inbox(ownerId: string, markSeen = true) {
 	const rows = db().prepare(`SELECT * FROM reminders WHERE owner_id = ? AND status IN ('sent','missed') AND seen_at IS NULL ORDER BY sent_at LIMIT 21`).all(ownerId) as Row[]; // prettier-ignore
 	const out = rows.slice(0, 1).map((r) => {
 		const i = sourceInfo(ownerId, r.source_type, r.source_id);
@@ -558,7 +558,8 @@ export function inbox(ownerId: string) {
 			more: Math.min(20, rows.length - 1),
 		};
 	});
-	if (rows[0]) db().prepare(`UPDATE reminders SET seen_at = ? WHERE id = ?`).run(nowUtcIso(), rows[0].id);
+	if (markSeen && rows[0])
+		db().prepare(`UPDATE reminders SET seen_at = ? WHERE id = ?`).run(nowUtcIso(), rows[0].id);
 	return out;
 }
 

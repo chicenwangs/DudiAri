@@ -320,6 +320,8 @@ function skipTruncated(props: Prop[], out: IcsParse): void {
 }
 
 /** C3: parse one file. Pure: no DB, no clock, no network. */
+/** real files nest 3 deep; every END looks through this list */
+const MAX_NESTING = 20;
 export function parseIcs(raw: string, tz: string): IcsParse {
 	const out: IcsParse = { total: 0, events: [], skipped: [], repeating: 0, shortened: 0 };
 	const seen = new Set<string>();
@@ -343,7 +345,7 @@ export function parseIcs(raw: string, tz: string): IcsParse {
 				stack.push('VEVENT');
 				continue;
 			}
-			stack.push(kind);
+			if (stack.length < MAX_NESTING) stack.push(kind);
 			continue;
 		}
 		if (p.name === 'END') {
