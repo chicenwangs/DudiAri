@@ -6,6 +6,8 @@
 <script lang="ts">
 	import { hoursState, setHours } from '$lib/client/hours.svelte';
 	import { pad2 } from '$lib/hours';
+	import { page } from '$app/state';
+	import { prettyTime } from '$lib/time';
 
 	let {
 		edge,
@@ -23,8 +25,11 @@
 	} = $props();
 
 	const rolled = $derived(edge === 'top' ? hoursState.start > 0 : hoursState.end < 24);
+	const hourText = (h: number) => prettyTime(`${pad2(h)}:00`, page.data.user?.region === 'us');
 	const range = $derived(
-		edge === 'top' ? `00:00 – ${pad2(hoursState.start)}:00` : `${pad2(hoursState.end)}:00 – 24:00`,
+		edge === 'top'
+			? `${hourText(0)} – ${hourText(hoursState.start)}`
+			: `${hourText(hoursState.end)} – ${hourText(24)}`,
 	);
 	let g: { y0: number; s0: number; e0: number; moved: boolean } | null = null;
 	let dragging = $state(false);
@@ -88,8 +93,8 @@
 	aria-valuemax={24}
 	aria-valuenow={edge === 'top' ? hoursState.start : hoursState.end}
 	aria-label={edge === 'top'
-		? `Timeline starts at ${pad2(hoursState.start)}:00. Drag or arrow keys to roll early hours${rolled ? ', Enter shows them' : ''}`
-		: `Timeline ends at ${pad2(hoursState.end)}:00. Drag or arrow keys to roll late hours${rolled ? ', Enter shows them' : ''}`}
+		? `Timeline starts at ${hourText(hoursState.start)}. Drag or arrow keys to roll early hours${rolled ? ', Enter shows them' : ''}`
+		: `Timeline ends at ${hourText(hoursState.end)}. Drag or arrow keys to roll late hours${rolled ? ', Enter shows them' : ''}`}
 	title={rolled ? `${range} rolled up · click to show, drag to adjust` : 'Drag to roll hours away'}
 	tabindex="0"
 	onpointerdown={down}

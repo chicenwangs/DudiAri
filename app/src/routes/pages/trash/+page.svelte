@@ -1,5 +1,7 @@
 <!-- Pages Trash (D-18): restore within 30 days, then gone. -->
 <script lang="ts">
+	import { page } from '$app/state';
+	import { prettyDay } from '$lib/time';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { post } from '$lib/client/api';
 	import { showError, showToast } from '$lib/client/toast.svelte';
@@ -36,7 +38,8 @@
 					<span class="hint">+ {t.count - 1} subpages</span>{/if}</span
 			>
 			<span class="hint"
-				>{new Date(t.deletedAt).toLocaleDateString()} · {daysLeft(t.deletedAt)} days left</span
+				>{prettyDay(t.deletedAt, page.data.user?.timezone ?? 'Asia/Kuala_Lumpur')} · {daysLeft(t.deletedAt)} days
+				left</span
 			>
 			<button class="btn sm" type="button" onclick={() => restore(t.batch, t.title)}>Restore</button>
 		</div>

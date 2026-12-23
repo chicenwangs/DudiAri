@@ -3,7 +3,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { onSignedOut } from '$lib/client/api';
-	import { asText, uniqueOptions } from '$lib/dbvalues';
+	import { asText, cardText, uniqueOptions } from '$lib/dbvalues';
 	import type { DbProp } from '$lib/types';
 
 	let {
@@ -101,7 +101,7 @@
 				>{:else}<span class="hint">—</span>{/each}
 		{:else}
 			<span class="ro"
-				>{asText(prop.type, value, prop.config) || (prop.type === 'title' ? 'Untitled' : '—')}</span
+				>{cardText(prop.type, value, prop.config) || (prop.type === 'title' ? 'Untitled' : '—')}</span
 			>
 		{/if}
 	{:else if prop.type === 'checkbox'}

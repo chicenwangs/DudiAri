@@ -7,7 +7,16 @@
 	import { entryColors, theirClasses } from '$lib/client/partner';
 	import OverlapToggle from '$lib/components/OverlapToggle.svelte';
 	import PartnerBadge from '$lib/components/PartnerBadge.svelte';
-	import { addDays, clipBoundsMs, clipToDay, dayBoundsMs, hhmm, prettyDate, weekStartOf } from '$lib/time';
+	import {
+		addDays,
+		clipBoundsMs,
+		clipToDay,
+		dayBoundsMs,
+		hhmm,
+		prettyDate,
+		prettyTime,
+		weekStartOf,
+	} from '$lib/time';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { openItem } from '$lib/client/peek.svelte';
@@ -148,7 +157,8 @@
 			{@const id = itemIdOf(t)}
 			{@const c = entryColors(t)}
 			{#snippet body()}
-				<span class="tm">{timeOf(t) || 'All day'}</span><span class="tt">{labelOf(t)}</span>
+				<span class="tm">{timeOf(t) ? prettyTime(timeOf(t), data.user?.region === 'us') : 'All day'}</span
+				><span class="tt">{labelOf(t)}</span>
 				{#if t.theirs && t.owner}<PartnerBadge owner={t.owner} />{/if}
 			{/snippet}
 			<div

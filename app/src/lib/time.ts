@@ -159,7 +159,7 @@ export function clipBoundsMs(
 	};
 }
 
-/** Piece of a block that falls on local `date`. Minutes from that day's 00:00. null = not on day. */
+/** Piece of a block that falls on local `date`, in wall-clock minutes (the planner ruler). null = not on day. */
 export function clipToDay(
 	startZ: string,
 	endZ: string,
@@ -167,7 +167,15 @@ export function clipToDay(
 	tz: string,
 ): { top: number; bottom: number; clippedStart: boolean; clippedEnd: boolean } | null {
 	const { ds, de } = dayBoundsMs(date, tz);
-	return clipBoundsMs(Date.parse(startZ), Date.parse(endZ), ds, de);
+	const s = Date.parse(startZ);
+	const e = Date.parse(endZ);
+	const c = clipBoundsMs(s, e, ds, de);
+	if (!c || de - ds === DAY_MIN * MIN) return c;
+	// clock-change day: minutes elapsed since midnight are not where the ruler shows them
+	const top = utcToLocal(toIsoZ(Math.max(s, ds)), tz).minutes;
+	const bottom = e >= de ? DAY_MIN : utcToLocal(endZ, tz).minutes;
+	// across the repeated hour the clock can end where it began: draw the real length, never nothing
+	return { ...c, top, bottom: bottom > top ? bottom : top + (c.bottom - c.top) };
 }
 
 // ---------- planner snap ----------
@@ -225,6 +233,15 @@ export function clock(min: number, h12 = false): string {
 export function prettyDate(date: string): string {
 	const [y, m, d] = parts(date);
 	return `${WD[weekdayOf(date) - 1]} ${d} ${MONTHS[m - 1]} ${y}`;
+}
+/** the calendar day of a UTC instant in the account's zone, like prettyDate */
+export function prettyDay(iso: string, tz: string): string {
+	return prettyDate(utcToLocal(iso, tz).date);
+}
+/** "Wed 2 Dec 2026, 14:30" for a UTC instant in the account's zone and Region */
+export function prettyInstant(iso: string, tz: string, h12 = false): string {
+	const l = utcToLocal(iso, tz);
+	return `${prettyDate(l.date)}, ${clock(l.minutes, h12)}`;
 }
 export function prettyTime(time: string, twelve = false): string {
 	if (!twelve) return time; // 24 h regions (my) keep "14:30"; only region us reads "2:30pm"

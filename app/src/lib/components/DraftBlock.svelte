@@ -3,7 +3,8 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { colorsFor } from '$lib/colors';
-	import { hhmm } from '$lib/time';
+	import { page } from '$app/state';
+	import { clock, prettyTime } from '$lib/time';
 	import type { ItemType } from '$lib/types';
 
 	let {
@@ -36,7 +37,8 @@
 	} = $props();
 
 	const c = $derived(colorsFor(type));
-	const endLabel = $derived(end >= 1440 ? '24:00' : hhmm(end));
+	const h12 = $derived(page.data.user?.region === 'us');
+	const endLabel = $derived(end >= 1440 ? prettyTime('24:00', h12) : clock(end, h12));
 </script>
 
 <div
@@ -51,7 +53,7 @@
 	style:--d-ink={c?.ink}
 >
 	<span class="tm"
-		>{hhmm(start)}{thin ? '' : ` – ${clippedEnd ? '…' : endLabel}`}{#if note}<span class="nt">
+		>{clock(start, h12)}{thin ? '' : ` – ${clippedEnd ? '…' : endLabel}`}{#if note}<span class="nt">
 				· {note}</span
 			>{/if}</span
 	>

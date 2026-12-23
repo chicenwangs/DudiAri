@@ -76,7 +76,7 @@ test('C10 Remind me… sits in the block action sheet, the picker is the shared 
 	await expectTargets48(page);
 	await sheet.getByLabel('Exact reminder time').fill('2031-03-05T09:00');
 	await sheet.getByRole('button', { name: 'Add at time' }).tap();
-	await expect(sheet.locator('.row').filter({ hasText: 'Mar 5' }).first()).toBeVisible();
+	await expect(sheet.locator('.row').filter({ hasText: '5 Mar' }).first()).toBeVisible();
 
 	// Back closes the reminder sheet before the page
 	await page.waitForTimeout(200);
@@ -118,12 +118,12 @@ test('C9/C10 two reminders on one to-do are listed, and removing one leaves the 
 	await page.locator('.todo-chip').tap();
 	const sheet = page.getByRole('dialog', { name: 'Reminders' });
 	await expect(sheet).toBeVisible();
-	await expect(sheet.locator('.row').filter({ hasText: /Mar [56]/ })).toHaveCount(2);
+	await expect(sheet.locator('.row').filter({ hasText: /[56] Mar/ })).toHaveCount(2);
 	await sheet
 		.getByRole('button', { name: /Remove reminder/ })
 		.first()
 		.tap();
-	await expect(sheet.locator('.row').filter({ hasText: /Mar [56]/ })).toHaveCount(1);
+	await expect(sheet.locator('.row').filter({ hasText: /[56] Mar/ })).toHaveCount(1);
 	const left = await page.evaluate(async (sourceId) => {
 		const r = await fetch(`/api/reminders?source=page_todo&id=${sourceId}`);
 		return ((await r.json()) as { reminders: { id: string }[] }).reminders.map((x) => x.id);

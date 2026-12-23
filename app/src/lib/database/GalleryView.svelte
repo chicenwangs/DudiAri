@@ -2,7 +2,7 @@
      M 240 / L 320 px, a 16:9 cover (the record page's cover, else --ground + its icon, else a neutral glyph),
      the title on two lines and the two Card shows properties as chips. The whole card is the open control. -->
 <script lang="ts">
-	import { asText, CARD_WIDTHS } from '$lib/dbvalues';
+	import { cardText, CARD_WIDTHS } from '$lib/dbvalues';
 	import type { DatabaseDTO, DbProp, DbRow } from '$lib/types';
 
 	let {
@@ -33,7 +33,7 @@
 	const chips = $derived(
 		cardProps.map((id) => db.props.find((p) => p.id === id)).filter(Boolean) as DbProp[],
 	);
-	const text = (p: DbProp, r: DbRow) => asText(p.type, r.values[p.id] ?? null, p.config);
+	const text = (p: DbProp, r: DbRow) => cardText(p.type, r.values[p.id] ?? null, p.config);
 	// a 404/403 cover hides its image so the --ground + icon/glyph fallback shows (no broken-image glyph)
 	let broken = $state<Record<string, true>>({});
 </script>
@@ -71,7 +71,8 @@
 						<span class="chips">
 							{#each chips as p (p.id)}
 								{@const t = text(p, r)}
-								{#if t}<span class="chip">{t}</span>{/if}
+								{#if t}<span class="pv"><span class="pn">{p.name}</span> <span class="chip">{t}</span></span
+									>{/if}
 							{/each}
 						</span>
 					{/if}
@@ -85,6 +86,10 @@
 {/if}
 
 <style>
+	.pn {
+		color: var(--muted);
+		font-size: 11px;
+	}
 	.hint {
 		margin: 0 0 8px;
 		color: var(--muted);

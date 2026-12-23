@@ -1,5 +1,7 @@
 <!-- Pages Archive (PG-ARCHIVE): search, sort, Restore per row, "Was in"; 90-day suggestions, nothing pre-ticked. -->
 <script lang="ts">
+	import { page } from '$app/state';
+	import { prettyDay } from '$lib/time';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { post } from '$lib/client/api';
 	import { showError, showToast } from '$lib/client/toast.svelte';
@@ -49,7 +51,8 @@
 			await invalidateAll();
 		}
 	}
-	const day = (z: string | null) => (z ? new Date(z).toLocaleDateString() : 'never');
+	const day = (z: string | null) =>
+		z ? prettyDay(z, page.data.user?.timezone ?? 'Asia/Kuala_Lumpur') : 'never';
 </script>
 
 <svelte:head><title>Pages archive · Life Tracker</title></svelte:head>

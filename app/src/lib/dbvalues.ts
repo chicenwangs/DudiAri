@@ -1,6 +1,8 @@
 // Database property values, filters and sorts (DESIGN §7, FEATURES PG-DB / PG-SORTFILTER). Pure, shared.
 // Operator list per type is written here first, as the spec asks.
 
+import { prettyDate } from './time';
+
 export const PROP_TYPES = [
 	'title',
 	'text',
@@ -130,6 +132,12 @@ export function asText(type: PropType, v: unknown, config: PropConfig = {}): str
 	if (type === 'multi_select') return Array.isArray(v) ? v.map(opt).join(', ') : '';
 	if (type === 'checkbox') return v ? 'Yes' : 'No';
 	return String(v);
+}
+
+/** asText for the screen: a date reads like everywhere else in the app (exports and sorting keep ISO) */
+export function cardText(type: PropType, v: unknown, config: PropConfig = {}): string {
+	const s = asText(type, v, config);
+	return type === 'date' && isDate(s) ? prettyDate(s) : s;
 }
 
 export interface Filter {

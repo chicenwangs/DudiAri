@@ -5,7 +5,8 @@
 	import { shown } from '$lib/client/itemtypes.svelte';
 	import { entryColors, theirClasses } from '$lib/client/partner';
 	import PartnerBadge from './PartnerBadge.svelte';
-	import { addDays, clipBoundsMs, dayBoundsMs, hhmm, prettyDate } from '$lib/time';
+	import { page } from '$app/state';
+	import { addDays, clipBoundsMs, clipToDay, dayBoundsMs, hhmm, prettyDate, prettyTime } from '$lib/time';
 	import type { BlockDTO, CalendarPayload, ItemDTO } from '$lib/types';
 	import ActionSheet from './ActionSheet.svelte';
 	import { askText } from '$lib/client/dialog.svelte';
@@ -58,7 +59,8 @@
 				const bd = bounds[idx];
 				const dayKey = dates[idx];
 				if (!bd || !dayKey) continue;
-				const c = clipBoundsMs(s, e, bd.ds, bd.de); // a block over midnight shows on both days
+				// a block over midnight shows on both days
+				const c = clipBoundsMs(s, e, bd.ds, bd.de) && clipToDay(b.startAt, b.endAt, dayKey, tz);
 				if (c) buckets[dayKey]?.push({ key: b.id, time: hhmm(c.top), label: b.label, href, x: b });
 			}
 		}
@@ -119,7 +121,7 @@
 				<div class="rw" use:rowGestures={gestures(r, d.date)}>
 					<!-- #222: a div, not <a href>: Android WebView's link preview on a long press would take the hold -->
 					{#snippet inner()}
-						<span class="tm">{r.time || 'all day'}</span>
+						<span class="tm">{r.time ? prettyTime(r.time, page.data.user?.region === 'us') : 'all day'}</span>
 						<span class="lb">{r.x.busy ? 'Busy' : r.label}</span>
 						{#if r.x.theirs && r.x.owner}<PartnerBadge owner={r.x.owner} />{/if}
 					{/snippet}
