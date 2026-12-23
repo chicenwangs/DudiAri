@@ -978,15 +978,17 @@ export function restore(meId: string, batch: string): number {
 		// found while the blocks still carry the batch
 		const stranded = strandedItems(cals, batch);
 		// card 11: a re-import may own this UID with a live twin; the restored row becomes an ordinary item
-		handle()
-			.sqlite.prepare(
-				`UPDATE items SET ics_uid = NULL
-				 WHERE deleted_batch = ? AND calendar_id IN (${cals.map(() => '?').join(',')})
-				   AND ics_uid IS NOT NULL
-				   AND EXISTS (SELECT 1 FROM items x WHERE x.calendar_id = items.calendar_id
-				               AND x.ics_uid = items.ics_uid AND x.deleted_at IS NULL)`,
-			)
-			.run(batch, ...cals);
+		const freeUid = (which: string, args: string[]) =>
+			handle()
+				.sqlite.prepare(
+					`UPDATE items SET ics_uid = NULL
+					 WHERE ${which} AND calendar_id IN (${cals.map(() => '?').join(',')})
+					   AND ics_uid IS NOT NULL
+					   AND EXISTS (SELECT 1 FROM items x WHERE x.calendar_id = items.calendar_id
+					               AND x.ics_uid = items.ics_uid AND x.deleted_at IS NULL)`,
+				)
+				.run(...args, ...cals);
+		freeUid('deleted_batch = ?', [batch]);
 		n = db()
 			.update(items)
 			.set({ deletedAt: null, deletedBatch: null })
@@ -997,12 +999,14 @@ export function restore(meId: string, batch: string): number {
 			.set({ deletedAt: null, deletedBatch: null })
 			.where(and(eq(blocks.deletedBatch, batch), inArray(blocks.calendarId, cals)))
 			.run().changes;
-		if (stranded.length)
+		if (stranded.length) {
+			freeUid(`id IN (${stranded.map(() => '?').join(',')})`, stranded);
 			n += db()
 				.update(items)
 				.set({ deletedAt: null, deletedBatch: null })
 				.where(inArray(items.id, stranded))
 				.run().changes;
+		}
 		// a step restored without its (still deleted) parent would be invisible: make it a normal item
 		handle()
 			.sqlite.prepare(

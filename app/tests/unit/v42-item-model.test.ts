@@ -383,6 +383,23 @@ describe('delete, Trash, restore', () => {
 		},
 	);
 
+	it('Restore of a block brings its imported item back, also when the file was imported again', async () => {
+		const uid = (id: string) => handle().sqlite.prepare("UPDATE items SET ics_uid = 'uid-1' WHERE id = ?").run(id); // prettier-ignore
+		const it1 = mkItem();
+		uid(it1.id);
+		const b = link(it1.id, 3);
+		link(it1.id, 5);
+		blocks.softDelete(me, b.id);
+		const batch = String(blockRow(b.id).deleted_batch);
+		items.softDelete(me, it1.id);
+		const twin = mkItem();
+		uid(twin.id);
+		expect(items.restore(me, batch)).toBe(2);
+		expect(blockRow(b.id).deleted_at).toBeNull();
+		expect(itemRow(it1.id)).toMatchObject({ deleted_at: null, ics_uid: null, title: 'Essay' });
+		expect(itemRow(twin.id)).toMatchObject({ deleted_at: null, ics_uid: 'uid-1' });
+	});
+
 	it('Trash shows one line with the day, and Restore brings both back', async () => {
 		const b = mkBlock({ type: 'Hobby' });
 		const r = await delBlock(b.id);
