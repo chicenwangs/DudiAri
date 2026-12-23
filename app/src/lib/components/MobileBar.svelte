@@ -118,12 +118,15 @@
 			}
 		}
 		const d = page.data as { day?: string; from?: string; to?: string; today?: string };
+		// a day tapped on Month (?d=) starts as Calendar; elsewhere the quick-add setting decides
+		const tapped = p.startsWith('/month') ? page.url.searchParams.get('d') : null;
 		const day = p.startsWith('/today')
 			? d.day
 			: p.startsWith('/week') && d.from && d.today && !(d.today >= d.from && d.today < (d.to ?? ''))
 				? d.from
-				: undefined;
-		openAdd('', 'plan', { day, from });
+				: (tapped ?? undefined);
+		const kind = tapped ? 'month' : undefined;
+		openAdd('', 'plan', { day, from, kind });
 	}
 	// warm app: every tab's code ready before the first tap
 	onMount(() => {

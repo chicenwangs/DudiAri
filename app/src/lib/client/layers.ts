@@ -4,7 +4,10 @@
 import { goto, pushState, replaceState } from '$app/navigation';
 import { invalidateAll, refreshing } from './refresh';
 
-type Layer = { id: number; node: Node; close: () => void; gone: boolean };
+/** `close` answering STAY = the layer stays (something in it still needs the person). Not `false`:
+ *  `() => (open = false)` returns that */
+export const STAY = Symbol('stay');
+type Layer = { id: number; node: Node; close: () => unknown; gone: boolean };
 const stack: Layer[] = [];
 let skip = 0; // popstates from our own history.back() after a layer closed in the UI
 const waiting: (() => void)[] = []; // layers opened while such a back() still runs: an entry pushed now would be lost
@@ -16,7 +19,12 @@ if (typeof window !== 'undefined')
 		const top = self ? (skip--, null) : stack.pop();
 		if (top) {
 			top.gone = true;
-			top.close();
+			if (top.close() === STAY) {
+				top.gone = false;
+				stack.push(top);
+				// next task: SvelteKit's own popstate listener has to be done first
+				setTimeout(() => stack.includes(top) && pushState('', { layer: top.id }));
+			}
 		}
 		// SvelteKit drops a data refresh in flight on any popstate (e.g. save + close a dialog): refetch once
 		// (next task: SvelteKit's own popstate listener resets its load token after ours runs)
@@ -77,7 +85,7 @@ let ids = 0;
 let pending: { id: number; dropped: boolean } | null = null; // a closed layer about to go back
 
 /** Svelte action for a layer's root element: `use:backCloses={() => (open = false)}`. */
-export function backCloses(node: HTMLElement, close: () => void) {
+export function backCloses(node: HTMLElement, close: () => unknown) {
 	const id = ++ids;
 	const layer: Layer = { id, node, close: () => close(), gone: false };
 	let dead = false;
@@ -95,7 +103,7 @@ export function backCloses(node: HTMLElement, close: () => void) {
 	queueMicrotask(enter);
 	stack.push(layer);
 	return {
-		update(next: () => void) {
+		update(next: () => unknown) {
 			close = next;
 		},
 		destroy() {

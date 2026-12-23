@@ -1,6 +1,6 @@
 // 4.2 Add (docs/v4.2/ADD-SHEET.md): typed text + picks + where you started -> what is saved.
 // PURE. The screens only draw what this returns; POST /api/quickadd { add } saves `add` as it is.
-import { clock, diffDays, localToUtc, prettyDate, prettyInstant } from './time';
+import { addDays, clock, diffDays, localToUtc, prettyDate, prettyInstant } from './time';
 import { parseQuickAdd, type QAContext, type QASpan, type QATarget } from './quickadd';
 import { canonicalOffset, itemRef, offsetLabel, offsetMs, parseOffset } from './remind';
 import { describeRRule } from './rrule';
@@ -61,6 +61,63 @@ const snap = (min: number) => Math.round(min / 15) * 15;
 const blank = (text: string, spans: QASpan[]) =>
 	spans.reduce((t, s) => t.slice(0, s.from) + ' '.repeat(s.to - s.from) + t.slice(s.to), text);
 
+/** one choice made in a picker: "All day" and a Planner / Both destination rule each other out */
+export function choose(picks: AddPicks, patch: AddPicks): AddPicks {
+	const next = { ...picks, ...patch };
+	if (patch.time === 'allDay') delete next.on;
+	if (patch.on && patch.on !== 'calendar' && next.time === 'allDay') delete next.time;
+	return next;
+}
+
+const same = (r: AddReminder, offset: string) =>
+	'offset' in r && canonicalOffset(r.offset) === canonicalOffset(offset);
+
+export function toggleReminder(list: AddReminder[], offset: string): AddReminder[] {
+	const rest = list.filter((r) => !same(r, offset));
+	return rest.length < list.length ? rest : [...list, { offset }];
+}
+
+/** number + unit from the Remind picker; null = not a reminder time */
+export function addOffset(
+	list: AddReminder[],
+	value: string,
+	unit: 'min' | 'h' | 'd' | 'w',
+): AddReminder[] | null {
+	const offset = canonicalOffset(`${value}${unit}`);
+	if (!offset) return null;
+	return list.some((r) => same(r, offset)) ? list : [...list, { offset }];
+}
+
+/** kept words are positions in the text: move them with an edit, drop the ones the edit touched */
+export function shiftKeep(keep: number[], before: string, after: string): number[] {
+	const max = Math.min(before.length, after.length);
+	let head = 0;
+	while (head < max && before[head] === after[head]) head++;
+	let tail = 0;
+	while (tail < max - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+	return keep
+		.map((k) => (k < head ? k : k >= before.length - tail ? k + after.length - before.length : -1))
+		.filter(
+			(k) => k >= 0 && k < after.length && !/\s/.test(after[k] ?? '') && /^\s?$/.test(after[k - 1] ?? ''),
+		);
+}
+
+/** a block's end is minutes from its start day's 00:00: the day it ends, and changing day or time alone */
+export const endDay = (date: string, end: number) => addDays(date, Math.floor(end / DAY));
+export const withEndDay = (date: string, end: number, day: string) =>
+	Math.max(0, diffDays(date, day)) * DAY + (end % DAY);
+export const withEndTime = (end: number | undefined, time: number) =>
+	Math.floor((end ?? 0) / DAY) * DAY + time;
+
+/** the Day picker's quick choices */
+export function dayChoices(today: string): { date: string; label: string }[] {
+	return Array.from({ length: 7 }, (_, i) => {
+		const date = addDays(today, i);
+		const [weekday, day, month] = prettyDate(date).split(' ');
+		return { date, label: i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : `${weekday} ${day} ${month}` };
+	});
+}
+
 /** picked times: 15 min steps, end before start = next day, at least 15 min */
 function pickedRange(p: { start: number; end?: number }, len: number) {
 	const start = Math.min(snap(p.start), DAY - 15);
@@ -68,6 +125,8 @@ function pickedRange(p: { start: number; end?: number }, len: number) {
 	if (p.end !== undefined && p.end < p.start && end <= start) end += DAY;
 	return { start, end: Math.max(end, start + 15) };
 }
+
+const shortDay = (date: string) => prettyDate(date).split(' ').slice(0, 3).join(' ');
 
 function buttonFor(date: string, today: string): string {
 	const away = diffDays(today, date);
@@ -97,7 +156,10 @@ export function addDraft(
 	const typedOn = typed.targetSet ? typed.target : undefined;
 	// a repeat with no time anywhere goes to the calendar, as typing it always has
 	const noTime = !pickedTime && from?.kind !== 'range' && typed.startMinutes === null;
-	const on = picks.on ?? (allDay ? 'calendar' : (typedOn ?? (typed.rrule && noTime ? 'calendar' : startOn)));
+	const on =
+		picks.time === 'allDay'
+			? 'calendar'
+			: (picks.on ?? (allDay ? 'calendar' : (typedOn ?? (typed.rrule && noTime ? 'calendar' : startOn))));
 
 	// read the day and time again as `on` reads them, without the words a pick replaces
 	const replaced = typed.used.filter(
@@ -140,6 +202,7 @@ export function addDraft(
 	const title = typed.fullTitle;
 	const notes = picks.notes?.trim() ? picks.notes : '';
 
+	// said while typing; the rest of `errors` waits for the button (a word may be half typed)
 	const errors: string[] = [];
 	if (title.length > TITLE_MAX)
 		errors.push(`Title can be at most ${TITLE_MAX} characters (${title.length} now).`);
@@ -147,6 +210,7 @@ export function addDraft(
 	if (notes.length > NOTES_MAX) errors.push(`Notes can be at most ${NOTES_MAX} characters.`);
 	if (start !== undefined && end !== undefined && end - start > 7 * DAY)
 		errors.push('A block can be at most 7 days.');
+	const live = [...errors];
 	// the 24 h limit belongs to typing; a picked block may run for days
 	for (const p of read.problems)
 		if (!MISSING.test(p) && !(pickedTime && p.startsWith('A planner block')))
@@ -193,14 +257,19 @@ export function addDraft(
 				: 'Pick a time'
 			: end === undefined
 				? clock(start, h12)
-				: `${clock(start, h12)} – ${clock(end, h12)}`;
+				: `${clock(start, h12)} – ${clock(end, h12)}${end - start > DAY ? ` (ends ${shortDay(endDay(date, end))})` : ''}`;
 	return {
 		add,
 		missing,
 		errors,
+		live,
 		warnings,
 		/** the typed words understood, to mark in the title box */
 		used: typed.used,
+		/** the words kept as text */
+		kept: keep
+			.filter((k) => /\S/.test(text[k] ?? '') && /^\s?$/.test(text[k - 1] ?? ''))
+			.map((from) => ({ from, to: from + (/^\S*/.exec(text.slice(from))?.[0].length ?? 0) })),
 		button: buttonFor(date, prefs.today),
 		shows: {
 			day: prettyDate(date),

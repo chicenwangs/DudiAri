@@ -6,6 +6,8 @@ import { peek } from './peek.svelte';
 
 export const PLAN_DRAFT = 'lt_add_plan_draft';
 export const NOTE_DRAFT = 'lt_add_note_draft';
+/** what was picked in the Add form (the typed text is PLAN_DRAFT) */
+export const PLAN_FIELDS = 'lt_add_plan_fields';
 
 export const addSheet = $state<{
 	open: boolean;
@@ -14,12 +16,18 @@ export const addSheet = $state<{
 	prefilled: boolean;
 	day: string | null;
 	from: { x: number; y: number } | null;
-}>({ open: false, tab: 'plan', text: '', prefilled: false, day: null, from: null });
+	/** where `day` came from: it decides the default "Show on" */
+	kind: 'month' | null;
+}>({ open: false, tab: 'plan', text: '', prefilled: false, day: null, from: null, kind: null });
 
 export function openAdd(
 	text = '',
 	tab: 'plan' | 'note' | 'page' = 'plan',
-	opts: { day?: string | null; from?: { x: number; y: number } | null } = {},
+	opts: {
+		day?: string | null;
+		from?: { x: number; y: number } | null;
+		kind?: 'month';
+	} = {},
 ) {
 	if (peek.id) return; // never stack two sheets (G10)
 	Object.assign(addSheet, {
@@ -29,6 +37,7 @@ export function openAdd(
 		prefilled: Boolean(text),
 		day: opts.day ?? null,
 		from: opts.from ?? null,
+		kind: opts.kind ?? null,
 	});
 }
 
