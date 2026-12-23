@@ -6,8 +6,8 @@ Read this first. One page of truth; deeper docs at the end. Caveman style: short
 
 - Self-hosted Notion replacement for one household (owner + partner, 2–5 users). Calendar + day planner + notes (Keep) + wiki (Pages, databases, graph) + reminders + sharing.
 - Repo `github.com/chicenwangs/DudiAri` (public). Local: `C:\Users\jeremy josh\Desktop\life-tracker`. Branch `main`.
-- Latest release: **v4.1.0** (released & live 2026-12-11, merge `b8145f9`; QA-loop reliability, offline, phone polish & hardening fixes; no database migration). `app/package.json` = 4.1.0. **Owner tags and deploys; agents never tag, release or deploy.**
-- Live: `https://planner.jeremyjosh.org` (homelab Docker Compose + Cloudflare Tunnel) — **v4.1.0 live** (deployed 2026-12-11). **Owner deploys. Agents never deploy and never touch live data.**
+- **Latest release = v4.1.1** (2026-12-23; Undo, saving, repeating items, databases and hardening; no database migration). `app/package.json` = 4.1.1. **A published release deploys itself to production, majors included** (`docs/DEPLOYMENT.md`).
+- Live = `https://planner.jeremyjosh.org` (homelab Docker Compose + Cloudflare Tunnel). The server installs each new release by itself within about 5 minutes. Never touch live data.
 - **A published release deploys itself to production, majors included** (within about 5 minutes, no approval on the server). What it needs: `docs/DEPLOYMENT.md` §What the updater needs.
 - Android app ships per release (`life-tracker-X.Y.Z.apk`), Capacitor 8 shell in `mobile/`.
 - v4 sprint (2026-11-26 →): `sprint/v4/SPRINT.md`. Plan: `docs/v4/PLAN.md` (§7 owner decisions), `BREAKDOWN.md`, `DESIGN.md`, `wireframes/v4/index.html`. Decisions: `sprint/v4/DECISIONS.md` (O-1…O-12 + D-V4-01…58, all in PRD §12). One release v4.0.0.
@@ -60,11 +60,12 @@ Routes that exist (2026-11): `/`, `/today`, `/week`, `/month`, `/item/[id]`, `/k
 - Offline: service worker shell + offline badge; Keep edits and quick adds queue in `lib/client/offline.ts`; the Android app adds a real `offline.html` fallback.
 - Android extras: 6 widgets (Timeline, Keep, Now&Next, Quick, Countdown, Week), exact-alarm reminders (no FCM), in-app updater that polls GitHub Releases, theme-matched status bars, sign-out clears alarms/cache.
 
-## Current state (2026-12-11, v4.1.0 live)
+## Current state (2026-12-23, v4.1.1)
 
+- v4.1.1: what changed per issue is in `docs/BUILD-NOTES.md`.
 - v4.1.0 (tag `v4.1.0`, live 2026-12-11) shipped 77 QA-loop fixes plus partial progress on #542 and #544 across Keep/offline, Pages save/sync/undo, Databases conflict/retry/view merge, Undo journal coverage, Planner/repeats/reminders/print, Phone 48 dp sizing/320 px layout/Add draft persistence, Desktop header/tables, Ops backup/restore, and hardening. No database migration (last migration remains **0012**).
-- Tests at v4.1.0 (`main` `b8145f9`, lint + check + unit + build + desktop + phone + phone-landscape): **980 unit (1 skipped)**, **desktop e2e 544**, **phone e2e 351 + 337 landscape (14 skipped)** — 0 failed, 0 flaky.
-- Next backlog: milestone **4.1.1** (21 open issues) and milestone **4.2** (`#537`). Older v2.1 backlog lives in `docs/v2/CHAT-HANDOFF.md` §"v2.1" and open review items in `docs/REVIEW.md`.
+- Tests at v4.1.1: **1618 unit (1 skipped) · desktop e2e 857 · phone e2e 413 + 399 landscape (14 skipped)**.
+- Next = milestone **4.2**, see `gh issue list --state open`. v2.1 backlog (`docs/v2/CHAT-HANDOFF.md`) and `docs/REVIEW.md` Open items are parked. One branch + PR per group of issues off `main`.
 - Earlier v4.0.0 (2026-11-26, migrations **0011** and **0012**) shipped the planner + Keep + Pages overhaul, followed by owner review fixes (2026-12-01). Details: `docs/BUILD-NOTES.md`.
 - Android-only additions in v4: `RECORD_AUDIO` voice dictation (Keep composer; text only, no recording) and the digest exact alarm. The web app has no mic. The owner's real-phone dictation test is still outstanding (`NEEDS_REAL_PHONE`).
 - Docs drift: if a doc disagrees with code, code wins, then update the doc.
@@ -76,7 +77,7 @@ Routes that exist (2026-11): `/`, `/today`, `/week`, `/month`, `/item/[id]`, `/k
 
 ## Testing recipe (localhost + Android emulator)
 
-- Unit: `cd app; npm run test:unit`. E2E: `npm run test:e2e` (544 desktop) / `npm run test:e2e:phone` (phone + landscape, 351 + 337). E2E uses its own temp DB (`E2E_DIR`, port 4173) — no need to stop a dev server on another port, but both share `.svelte-kit`, so do not run two Vite servers on the same checkout.
+- Unit: `cd app; npm run test:unit`. E2E: `npm run test:e2e` (857 desktop) / `npm run test:e2e:phone` (phone + landscape, 413 + 399). E2E uses its own temp DB (`E2E_DIR`, port 4173) — no need to stop a dev server on another port, but both share `.svelte-kit`, so do not run two Vite servers on the same checkout.
 - Emulator: AVD `lt_pixel7` (`%LOCALAPPDATA%\Android\Sdk\emulator\emulator.exe -avd lt_pixel7`), `adb` in `%LOCALAPPDATA%\Android\Sdk\platform-tools\`. Start the dev server on **4174** against `data/qa/app.db`, then `adb reverse tcp:4174 tcp:4174`.
 - Debug APK `mobile/android/app/build/outputs/apk/debug/app-debug.apk` embeds `http://localhost:4174` (cleartext). `adb install -r` it; the installed release app is older and will offer the newest release as an update instead.
 - WebView inspection works on the debug build: `adb shell cat /proc/net/unix | findstr webview_devtools`, `adb forward tcp:9223 localabstract:webview_devtools_remote_<pid>`, then `http://127.0.0.1:9223/json` → CDP WebSocket (Node 22 has global `WebSocket`). That is how to read `document.body.innerText`, click, and screenshot without OCR. `adb shell uiautomator dump` shows only an empty `<WebView>` node — not useful here.

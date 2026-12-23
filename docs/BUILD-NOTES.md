@@ -1,9 +1,11 @@
 # Build notes — what the app does now
 
 Caveman doc. Was P1-NOTES.md (renamed in v2 P1). Wins over REQUIREMENTS + TECHNICAL where they differ. History is in git log.
-Newest first. Latest release = v4.1.0 (2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
+Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items, databases, hardening, no migration; v4.1.0 2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
 
-## v4.1.1 (in progress, safety fixes, no migration)
+## v4.1.1 (2026-12-23, Undo, saving, repeating items, databases, hardening, no migration)
+
+- Verified on the joined code: 1618 unit (1 skipped) · desktop e2e 857 · phone e2e 413 + 399 landscape (14 skipped). CI reruns all of it.
 
 - **Database overwrites (#620, seen again):** a board move goes through the table's save queue and sends the revision it saw; a card changed elsewhere stays put with "Changed elsewhere" + Reload. A record's title is written by the table and by its page: a rename sends `titleWas` (optional, both PATCH routes) and is refused only when the title itself changed since. A rename that passes over other changes keeps the old revision in the client, so the next text or cell save still conflicts. A tab still running 4.1.0 sends no `titleWas` until it is reloaded.
 - **Hardening (#701, #704, #844).**

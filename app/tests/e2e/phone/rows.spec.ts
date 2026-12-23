@@ -13,7 +13,7 @@ test.beforeAll(async ({ browser }, info) => {
 		await browser.newContext({ viewport, isMobile, hasTouch, userAgent, deviceScaleFactor })
 	).newPage();
 	await signIn(page);
-	P = info.project.name;
+	P = `${info.project.name} ${Date.now().toString(36)}`; // a retry must not meet the rows of the first try
 });
 test.afterAll(() => page.context().close());
 
@@ -106,6 +106,8 @@ for (const [name, url] of [
 		await page.getByRole('dialog').getByRole('button', { name: 'Done', exact: true }).click();
 		await expect.poll(async () => (await item(id)).status).toBe('done');
 		await expect(page.locator('.toast').getByRole('button', { name: 'Undo' })).toBeVisible();
+		// the closed sheet still steps back in history: a page.goto before that is aborted
+		await expect.poll(() => page.evaluate(() => history.state?.['sveltekit:states']?.layer)).toBeUndefined();
 		page.off('pageerror', onErr);
 		expect(errors).toEqual([]);
 	});

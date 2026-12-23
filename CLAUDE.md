@@ -4,13 +4,13 @@ Caveman rules for Claude Code in this repo. Read `AGENTS.md` first (one page of 
 
 ## Now
 
-- **Latest release = v4.1.0** (released & live 2026-12-11, merge `b8145f9`; reliability, offline, phone polish & hardening release on top of v4.0.0; no database migration). `app/package.json` = 4.1.0. **Owner tags and deploys; agents never tag, release or deploy.**
+- **Latest release = v4.1.1** (2026-12-23; Undo, saving, repeating items, databases and hardening; no database migration). `app/package.json` = 4.1.1. **A published release deploys itself to production, majors included** (`docs/DEPLOYMENT.md`).
 - Earlier: v4.0.0 (2026-12-02, one release holding v3.2 + v3.3 + Pages overhaul, migrations 0011 + 0012) + owner review fixes (2026-12-01). See BUILD-NOTES.
-- Live = `https://planner.jeremyjosh.org` (homelab Docker + Cloudflare Tunnel) — **v4.1.0 live** (deployed 2026-12-11). **Owner deploys. Agents never deploy, never touch live data.**
+- Live = `https://planner.jeremyjosh.org` (homelab Docker Compose + Cloudflare Tunnel). The server installs each new release by itself within about 5 minutes. Never touch live data.
 - **A published release deploys itself to production, majors included** (within about 5 minutes, no approval on the server). What it needs: `docs/DEPLOYMENT.md` §What the updater needs.
-- Last migration = **0012** (`pages.is_template`, `pages.cover_attachment_id`, `reminders.source_type` for `page_todo`); 0011 added `repeat_from_completion`, `ics_uid`, `types.on_calendar`, `users.digest_time`. No migration in v4.1.0.
-- Tests at v4.1.0 (`main` `b8145f9`): **980 unit (1 skipped) · desktop e2e 544 · phone e2e 351 + 337 landscape (14 skipped)** — 0 failed, 0 flaky.
-- Known bugs before you touch anything: `AGENTS.md` §Known issues. Next = milestone `4.1.1` (21 open issues) and `4.2` (`#537`); v2.1 backlog (`docs/v2/CHAT-HANDOFF.md`) + `docs/REVIEW.md` Open items are parked. One branch + PR per issue off `main`.
+- Last migration = **0012** (`pages.is_template`, `pages.cover_attachment_id`, `reminders.source_type` for `page_todo`); 0011 added `repeat_from_completion`, `ics_uid`, `types.on_calendar`, `users.digest_time`. No migration in v4.1.0 and v4.1.1.
+- Tests at v4.1.1: **1618 unit (1 skipped) · desktop e2e 857 · phone e2e 413 + 399 landscape (14 skipped)**.
+- Known bugs before you touch anything: `AGENTS.md` §Known issues. Next = milestone `4.2`; v2.1 backlog (`docs/v2/CHAT-HANDOFF.md`) + `docs/REVIEW.md` Open items are parked. One branch + PR per issue off `main`.
 
 ## Docs
 
