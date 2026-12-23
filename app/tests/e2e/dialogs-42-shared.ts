@@ -51,13 +51,21 @@ export function listCaretTests(page: () => Page) {
 		await expect(rows.nth(1)).toBeFocused();
 	});
 
-	test('#668 the row delete button goes to the end of the row above', async () => {
+	test('#668 the row delete button goes to the end of the row above, on phone to no text field', async () => {
+		const phone = test.info().project.name.startsWith('phone');
 		await k.checklist(page(), ['one', 'two', 'three']);
 		const rows = k.rows(page());
 		await caretAtEnd(rows.nth(1));
 		await k.editor(page()).getByRole('button', { name: 'Delete two' }).click();
 		await expect(rows).toHaveCount(2);
-		await caret(rows.nth(0)).toEqual([true, 3]);
+		if (!phone) return void (await caret(rows.nth(0)).toEqual([true, 3]));
+		// a tap on × closed the keyboard: it must not come back
+		const focus = () =>
+			page().evaluate(() => {
+				const a = document.activeElement as HTMLElement;
+				return [!!a.closest('[role="dialog"]'), a.matches('input:not([type=checkbox]), textarea')];
+			});
+		await expect.poll(focus).toEqual([true, false]);
 	});
 
 	test('#668 deleting the only row goes to the add button', async () => {
