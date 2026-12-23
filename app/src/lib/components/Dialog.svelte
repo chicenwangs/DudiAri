@@ -27,13 +27,6 @@
 		tabindex="-1"
 		use:backCloses={cancel}
 		use:modal={cancel}
-		onkeydown={(e) => {
-			if (e.key === 'Escape') {
-				e.preventDefault();
-				e.stopPropagation();
-				cancel();
-			}
-		}}
 	>
 		<form
 			onsubmit={(e) => {

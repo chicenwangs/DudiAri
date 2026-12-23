@@ -3,6 +3,7 @@
      Every move is a write to the select value, one undo step (message Undo or Ctrl+Z).
      Desktop drags or uses Card ⋯ → Move to ▸; phone shows one column at a time and long-press picks a card up, then a column chip moves it. -->
 <script lang="ts">
+	import { menu as menuLayer } from '$lib/client/modal';
 	import { onMount } from 'svelte';
 	import { del, patch, post, isNoReply, NO_REPLY } from '$lib/client/api';
 	import { isPhone } from '$lib/client/phone';
@@ -227,9 +228,7 @@
 	});
 </script>
 
-<svelte:window
-	onkeydown={(e) => e.key === 'Escape' && ((menu = null), (moveOpen = false), (picked = null))}
-/>
+<svelte:window onkeydown={(e) => e.key === 'Escape' && (picked = null)} />
 
 <div class="board">
 	{#if picked}
@@ -323,7 +322,12 @@
 							onclick={() => openMenu(r)}>⋯</button
 						>
 						{#if menu?.id === r.id}
-							<div class="cmenu" role="menu" aria-label="Card {title(r)}">
+							<div
+								class="cmenu"
+								role="menu"
+								aria-label="Card {title(r)}"
+								use:menuLayer={() => ((menu = null), (moveOpen = false))}
+							>
 								<button
 									type="button"
 									role="menuitem"

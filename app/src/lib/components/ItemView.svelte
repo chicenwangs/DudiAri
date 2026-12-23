@@ -633,9 +633,6 @@
 	};
 	const stepsDone = $derived(v ? v.steps.filter((s) => s.status === 'done').length : 0);
 
-	function onKey(e: KeyboardEvent) {
-		if (e.key === 'Escape' && peek && !editingTitle && !editingNotes) onclose?.();
-	}
 	function dragItem(e: DragEvent) {
 		if (!it || !e.dataTransfer) return;
 		e.dataTransfer.setData('application/x-lt-item', it.id);
@@ -643,7 +640,7 @@
 	}
 </script>
 
-<svelte:window onkeydown={onKey} onbeforeunload={onUnload} />
+<svelte:window onbeforeunload={onUnload} />
 
 <div class="iv" class:peek>
 	<header class="top">
