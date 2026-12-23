@@ -268,14 +268,15 @@ export function syncPageTodos(
 			restored = true;
 	let undo: UndoRef | undefined;
 	if (ticked.length) {
-		if (journal && actor === ownerId) {
+		if (journal || actor !== ownerId) {
 			// the reminders table is not in the page journal: this is the one new undo entry of card 30
-			undo = undoable(
+			const made = undoable(
 				ownerId,
 				'Reminder cancelled',
 				ticked.map((id) => ({ t: 'reminders' as const, id })),
 				() => ({ result: cancelIds(ownerId, ticked) }),
 			).undo;
+			if (actor === ownerId) undo = made;
 		} else cancelIds(ownerId, ticked);
 	}
 	return { cancelled: [...new Set(cancelled)], undo, restored };

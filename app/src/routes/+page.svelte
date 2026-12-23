@@ -13,7 +13,8 @@
 	import { patch } from '$lib/client/api';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { calendarBus } from '$lib/client/bus.svelte';
-	import { nextStatus, type ItemDTO, type Status } from '$lib/types';
+	import { undoLast } from '$lib/client/undo.svelte';
+	import { nextStatus, type ItemDTO, type Status, type UndoRef } from '$lib/types';
 	import { prettyDate } from '$lib/time';
 	import { without } from '$lib/client/obj';
 	import { openItem } from '$lib/client/peek.svelte';
@@ -97,24 +98,18 @@
 
 	async function moveItem(id: string, date: string, endDate: string | null) {
 		const orig = data.month_.items.find((i) => i.id === id);
+		let undo: UndoRef | undefined;
 		try {
-			await patch(`/api/items/${id}`, { date, endDate });
+			({ undo } = await patch<{ undo?: UndoRef }>(`/api/items/${id}`, { date, endDate }));
 		} catch (e) {
 			showError(e);
 			throw e;
 		}
 		await refresh();
 		if (orig?.date) {
-			const back = { date: orig.date, endDate: orig.endDate };
+			// the journal, not a second PATCH: a moved date of a series has left `id@date` behind
 			showToast(`Moved "${orig.title}" to ${prettyDate(date)}`, {
-				undo: async () => {
-					try {
-						await patch(`/api/items/${id}`, back);
-						await refresh();
-					} catch (e) {
-						showError(e);
-					}
-				},
+				undo: undo ? async () => void ((await undoLast(undo.id)) && (await refresh())) : undefined,
 			});
 		}
 	}
