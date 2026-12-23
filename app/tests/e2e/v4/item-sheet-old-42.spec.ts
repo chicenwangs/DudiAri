@@ -241,3 +241,113 @@ test('a background refresh cut off by a lost connection never reloads the page',
 	await drop(page, b.itemId);
 	await drop(page, id);
 });
+
+// ---------- review of PR 884: the date and time fields on a slow connection ----------
+const slowSaves = (page: Page, ms: number) =>
+	page.route(/\/api\/(blocks|items)\/[^/]+$/, async (r) => {
+		if (r.request().method() === 'PATCH') await new Promise((ok) => setTimeout(ok, ms));
+		await r.continue().catch(() => {});
+	});
+const block = async (p: Page, id: string) => {
+	const b = (await view(p, id)).blocks[0];
+	return `${b.startAt} ${b.endAt}`;
+};
+const typeIn = async (p: Page, n: string, v: string) => {
+	await field(p, n).press('Home'); // typed: it waits for leave or Enter
+	await field(p, n).fill(v);
+};
+
+test('Start, then End before the first save is back: both are kept', async ({ page }) => {
+	await signIn(page);
+	const id = await mk(page, { title: `Both ${stamp()}` });
+	await api(page, 'POST', '/api/blocks', { itemId: id, startAt: '2031-11-03T01:00:00Z', endAt: '2031-11-03T02:00:00Z' }); // prettier-ignore
+	await page.goto(`/item/${id}`);
+	await slowSaves(page, 1200);
+	await typeIn(page, 'Start', '08:00');
+	await field(page, 'Start').blur(); // Tab only goes from hours to minutes
+	await typeIn(page, 'End', '11:00');
+	await field(page, 'End').blur(); // Tab only goes from hours to minutes
+	await expect.poll(() => block(page, id)).toBe('2031-11-03T00:00:00Z 2031-11-03T03:00:00Z');
+	await expect(field(page, 'Start')).toHaveValue('08:00');
+	await expect(field(page, 'End')).toHaveValue('11:00');
+	await drop(page, id);
+});
+
+test('one date of a series, two quick edits: the second goes to the date that was split off', async ({
+	page,
+}) => {
+	await signIn(page);
+	const id = await mk(page, { title: `Split ${stamp()}` });
+	await api(page, 'POST', '/api/blocks', { itemId: id, startAt: '2031-11-03T01:00:00Z', endAt: '2031-11-03T02:00:00Z', rrule: 'FREQ=DAILY;COUNT=3' }); // prettier-ignore
+	await page.goto(`/item/${id}`);
+	await slowSaves(page, 1200);
+	await typeIn(page, 'Start', '08:00');
+	await field(page, 'Start').blur(); // Tab only goes from hours to minutes
+	const ask = page.getByRole('alertdialog', { name: /repeating block/ });
+	await ask.getByText('This item', { exact: true }).click();
+	await ask.getByRole('button', { name: 'Save' }).click();
+	await expect(ask).toBeHidden();
+	await typeIn(page, 'End', '11:00');
+	await field(page, 'End').blur(); // Tab only goes from hours to minutes
+	const all = async () =>
+		(await view(page, id)).blocks.map((b: any) => `${b.startAt} ${b.endAt} ${b.rrule ? 'series' : 'one'}`).sort(); // prettier-ignore
+	await expect.poll(all, { timeout: 10_000 }).toContain('2031-11-03T00:00:00Z 2031-11-03T03:00:00Z one');
+	expect(await all()).toHaveLength(2);
+	await expect(page.getByRole('alertdialog')).toBeHidden();
+	await drop(page, id);
+});
+
+test('the same field changed again during its save keeps the newer value', async ({ page }) => {
+	await signIn(page);
+	const id = await mk(page, { title: `Again ${stamp()}`, date: '2031-11-03', time: '09:00' });
+	await page.goto(`/item/${id}`);
+	await slowSaves(page, 1200);
+	await typeIn(page, 'Time', '10:00');
+	await field(page, 'Time').press('Enter');
+	await typeIn(page, 'Time', '11:00');
+	await field(page, 'Time').press('Enter');
+	await expect.poll(async () => (await view(page, id)).item.time, { timeout: 10_000 }).toBe('11:00');
+	await expect(field(page, 'Time')).toHaveValue('11:00');
+	await drop(page, id);
+});
+
+test('closing the tab while typing a time sends it, on an item and on a planner time', async ({
+	page,
+	context,
+}) => {
+	await signIn(page);
+	const id = await mk(page, { title: `Left ${stamp()}`, date: '2031-11-03', time: '09:00' });
+	const planned = await mk(page, { title: `Left too ${stamp()}` });
+	await api(page, 'POST', '/api/blocks', { itemId: planned, startAt: '2031-11-03T01:00:00Z', endAt: '2031-11-03T02:00:00Z' }); // prettier-ignore
+	for (const [it, name, v] of [
+		[id, 'Time', '15:00'],
+		[planned, 'End', '12:00'],
+	] as const) {
+		const tab = await context.newPage();
+		await tab.goto(`/item/${it}`);
+		await typeIn(tab, name, v);
+		await tab.close({ runBeforeUnload: true });
+	}
+	await page.goto('/');
+	await expect.poll(async () => (await view(page, id)).item.time).toBe('15:00');
+	await expect.poll(() => block(page, planned)).toBe('2031-11-03T01:00:00Z 2031-11-03T04:00:00Z');
+	await drop(page, id);
+	await drop(page, planned);
+});
+
+test('Add time tapped twice on a slow connection makes one time', async ({ page }) => {
+	await signIn(page);
+	const id = await mk(page, { title: `Twice ${stamp()}` });
+	await api(page, 'POST', '/api/blocks', { itemId: id, startAt: '2031-11-03T01:00:00Z', endAt: '2031-11-03T02:00:00Z' }); // prettier-ignore
+	await page.goto(`/item/${id}`);
+	await page.route('**/api/blocks', async (r) => {
+		await new Promise((ok) => setTimeout(ok, 800));
+		await r.continue();
+	});
+	await page.getByRole('button', { name: /Another time/ }).click();
+	await page.getByRole('button', { name: 'Add time' }).dblclick();
+	await expect.poll(async () => (await view(page, id)).blocks.length).toBe(2);
+	await page.waitForTimeout(1200);
+	expect((await view(page, id)).blocks).toHaveLength(2);
+	await drop(page, id);
+});
