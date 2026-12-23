@@ -172,7 +172,7 @@
 			const has = (d.title ?? pg.title) === pg.title && (!d.doc || JSON.stringify(d.doc) === JSON.stringify(pg.doc)); // prettier-ignore
 			if (has) return dropPageDraft(pg.id);
 			// same revision: it goes back as an unsaved edit. Another one: saving meets "changed elsewhere"
-			line.rebase(d.revision, d.titleWas);
+			line.rebase(d);
 			if (d.title !== undefined && d.title !== pg.title) {
 				title = d.title;
 				onTitle();
