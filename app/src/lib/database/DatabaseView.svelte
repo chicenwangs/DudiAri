@@ -541,23 +541,30 @@
 	// ---------- records ----------
 	// #620: serialize saves per record so Tabbing between cells reads the updated revision after the first PATCH returns
 	const saves: Record<string, Promise<unknown>> = {};
-	function setValue(r: DbRow, p: DbProp, v: unknown): Promise<string | null> {
-		const next = (saves[r.id] ?? Promise.resolve()).then(() => setValueNow(r, p, v));
+	type Written = { values: Record<string, unknown>; revision?: number; undo?: UndoRef };
+	/** every cell write of this view, table and board: one queue per record, each with the revision it saw */
+	function write(r: DbRow, p: DbProp, v: unknown): Promise<Written> {
+		const next = (saves[r.id] ?? Promise.resolve()).then(async () => {
+			const sent = r.revision;
+			const rename = p.type === 'title';
+			const out = await patch<Written>(`/api/database-records/${r.id}`, {
+				values: { [p.id]: v },
+				...(sent !== undefined ? { revision: sent } : {}),
+				...(rename ? { titleWas: r.values[p.id] ?? null } : {}),
+			});
+			// a rename can pass over other cells changed elsewhere: they are not on screen, so keep the old revision
+			const passed = rename && sent !== undefined && (out.revision ?? 0) > sent + 1;
+			if (out.revision !== undefined && !passed) r.revision = out.revision;
+			r.values[p.id] = out.values[p.id];
+			r.invalid = r.invalid?.filter((x) => x !== p.id);
+			return out;
+		});
 		saves[r.id] = next.catch(() => null);
 		return next;
 	}
-	async function setValueNow(r: DbRow, p: DbProp, v: unknown): Promise<string | null> {
+	async function setValue(r: DbRow, p: DbProp, v: unknown): Promise<string | null> {
 		try {
-			const out = await patch<{ values: Record<string, unknown>; revision?: number }>(
-				`/api/database-records/${r.id}`,
-				{
-					values: { [p.id]: v },
-					...(r.revision !== undefined ? { revision: r.revision } : {}),
-				},
-			);
-			if (out.revision !== undefined) r.revision = out.revision;
-			r.values[p.id] = out.values[p.id];
-			r.invalid = r.invalid?.filter((x) => x !== p.id);
+			await write(r, p, v);
 			// #602: a filter or sort on this column must see the new value (a plain Tab between cells is not reloaded)
 			if (cfg.filters?.some((f) => f.prop === p.id) || cfg.sort?.prop === p.id) await load();
 			return null;
@@ -1139,6 +1146,7 @@
 					cardProps={bset.cardProps}
 					canWrite={writable}
 					filtered={(cfg.filters ?? []).length > 0 || !!cfg.sort}
+					onsave={write}
 					onreload={load}
 					onopen={openRecord}
 					ondelete={deleteRecord}
