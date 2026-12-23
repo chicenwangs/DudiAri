@@ -606,9 +606,12 @@
 		const row = (el: HTMLElement) => Number(el.closest('li')?.dataset.i);
 		const prev = fields.findLast((el) => row(el) < a);
 		const field = prev ?? fields.find((el) => row(el) >= b);
-		field?.focus();
-		const caret = prev ? prev.value.length : 0;
-		field?.setSelectionRange(caret, caret);
+		// phone: only from the keyboard itself, a tap on × must not raise it
+		if (field && (!phone || document.activeElement?.matches('.items input.it'))) {
+			const caret = prev ? prev.value.length : 0;
+			field.focus();
+			field.setSelectionRange(caret, caret);
+		}
 		if (!field) noteEl?.querySelector<HTMLElement>('.items + button')?.focus();
 		const removed = items.splice(a, b - a);
 		changed();
