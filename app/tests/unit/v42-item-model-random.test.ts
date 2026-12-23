@@ -37,6 +37,16 @@ function broken(): string[] {
 			 WHERE b.deleted_at IS NULL AND (i.id IS NULL OR i.deleted_at IS NOT NULL)`,
 		),
 	);
+	add(
+		'done item with an open time, or an open item with every time done',
+		all(
+			`SELECT i.id, i.status, group_concat(b.status || COALESCE(b.rrule, '')) AS blocks
+			 FROM items i JOIN blocks b ON b.item_id = i.id AND b.deleted_at IS NULL
+			 WHERE i.deleted_at IS NULL AND i.rrule IS NULL GROUP BY i.id
+			 HAVING (i.status = 'done' AND SUM(b.rrule IS NULL AND b.status <> 'done') > 0)
+			     OR (i.status <> 'done' AND SUM(b.rrule IS NOT NULL OR b.status <> 'done') = 0)`,
+		),
+	);
 	add('foreign key', all('PRAGMA foreign_key_check'));
 	return out;
 }

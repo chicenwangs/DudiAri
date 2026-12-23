@@ -342,6 +342,76 @@ describe('the tick', () => {
 	});
 });
 
+describe('done means every time is done, whichever way the blocks change', () => {
+	const statuses = (id: string) => [
+		itemRow(id)?.status,
+		...all('SELECT status FROM blocks WHERE item_id = ? AND deleted_at IS NULL ORDER BY start_at', id).map((b) => b.status), // prettier-ignore
+	];
+	const doneItem = () => {
+		const i = mkItem();
+		const b = link(i.id, 3);
+		items.patch(me, i.id, { status: 'done' });
+		return { i, b };
+	};
+
+	it('a new block, a copy and a linked block reopen a done item', async () => {
+		const { i } = doneItem();
+		await undone(
+			() => post({ itemId: i.id, startAt: at(5) }),
+			() => expect(statuses(i.id)).toEqual(['doing', 'done', 'todo']),
+		);
+		const { i: j, b } = doneItem();
+		await undone(
+			() => call(user, 'POST /api/blocks/[id]/duplicate', { params: { id: b.id }, body: { startAt: at(6) } }),
+			() => expect(statuses(j.id)).toEqual(['doing', 'done', 'todo']),
+		);
+		const loose = mkBlock({ startAt: at(8) });
+		await undone(
+			() => patchBlock(loose.id, { itemId: j.id }),
+			() => expect(statuses(j.id)).toEqual(['doing', 'done', 'todo']),
+		);
+	});
+
+	it('a new block leaves the status of a started item alone', async () => {
+		const i = mkItem();
+		link(i.id, 3);
+		link(i.id, 4);
+		items.patch(me, i.id, { status: 'doing' });
+		await post({ itemId: i.id, startAt: at(5) });
+		expect(itemRow(i.id)?.status).toBe('doing');
+	});
+
+	it('deleting the last open block finishes the item; restoring it reopens the item', async () => {
+		const i = mkItem();
+		const b1 = link(i.id, 3);
+		const b2 = link(i.id, 5);
+		blocks.patch(me, b1.id, { status: 'done' });
+		await undone(
+			() => delBlock(b2.id),
+			() => expect(statuses(i.id)).toEqual(['done', 'done']),
+		);
+		blocks.softDelete(me, b2.id);
+		const batch = String(blockRow(b2.id).deleted_batch);
+		await undone(
+			() => call(user, 'POST /api/trash/[batch]/restore', { params: { batch } }),
+			() => expect(statuses(i.id)).toEqual(['doing', 'done', 'todo']),
+		);
+	});
+
+	it('unticking an item with several blocks opens them again', async () => {
+		const i = mkItem();
+		link(i.id, 3);
+		link(i.id, 5);
+		await cycleItem(i.id);
+		await cycleItem(i.id);
+		expect(statuses(i.id)).toEqual(['done', 'done', 'done']);
+		await undone(
+			() => cycleItem(i.id),
+			() => expect(statuses(i.id)).toEqual(['todo', 'todo', 'todo']),
+		);
+	});
+});
+
 describe('delete, Trash, restore', () => {
 	const trash = () =>
 		(trashLoad as unknown as (e: unknown) => { batches: Row[] })({ locals: { user } }).batches;
@@ -596,13 +666,13 @@ describe('one block, one tick', () => {
 		);
 	});
 
-	it('with several blocks, un-ticking the item leaves them', async () => {
+	it('with several blocks, un-ticking the item opens them all', async () => {
 		const i = mkItem();
 		const a = link(i.id, 3).id;
 		const b = link(i.id, 5).id;
 		await patchItem(i.id, { status: 'done' });
 		await patchItem(i.id, { status: 'todo' });
-		expect([blockRow(a).status, blockRow(b).status]).toEqual(['done', 'done']);
+		expect([blockRow(a).status, blockRow(b).status]).toEqual(['todo', 'todo']);
 	});
 
 	it('an edit that keeps the status does not touch a block that differs', async () => {
