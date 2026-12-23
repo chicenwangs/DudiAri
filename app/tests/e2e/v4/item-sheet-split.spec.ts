@@ -76,12 +76,14 @@ test('time blocks: a chip moves the planner to its day', async ({ page }) => {
 		).toBe(201);
 	try {
 		await page.goto(`/item/${id}`);
-		const chips = page.locator('.blist .bchip');
-		await expect(chips).toHaveCount(2);
-		await expect(chips.first()).toHaveClass(/on/);
-		await chips.nth(1).click();
-		await expect(chips.nth(1)).toHaveClass(/on/);
-		await expect(chips.first()).not.toHaveClass(/on/);
+		const rows = page.getByRole('list', { name: 'Times' }).getByRole('listitem');
+		await expect(rows).toHaveCount(2);
+		await expect(page.getByRole('region', { name: 'Planner for Wed 2 Apr 2031' })).toBeVisible();
+		await rows
+			.nth(1)
+			.getByRole('button', { name: /^Wed 9 Apr/ })
+			.click();
+		await expect(page.getByRole('region', { name: 'Planner for Wed 9 Apr 2031' })).toBeVisible();
 		await expect(page.locator('.tb .planner .blk')).toHaveCount(1);
 	} finally {
 		await drop(page, id);

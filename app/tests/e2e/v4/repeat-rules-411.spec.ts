@@ -99,7 +99,7 @@ test('#709 an end date that gives no date is refused with a message', async ({ p
 	}
 });
 
-test('#709 the block menu says so before saving a repeat with no date', async ({ page }) => {
+test('#709 a planner block: the sheet says so before saving a repeat with no date', async ({ page }) => {
 	await signIn(page);
 	// 2031-03-08 is a Saturday: "Every weekday" ending that day has no date
 	const made = await api(page, 'POST', '/api/blocks', { label: 'Saturday only', startAt: '2031-03-08T02:00:00Z' }); // prettier-ignore
@@ -107,13 +107,17 @@ test('#709 the block menu says so before saving a repeat with no date', async ({
 	try {
 		await page.goto('/?d=2031-03-08');
 		await page.getByRole('group', { name: 'Saturday only' }).click();
-		const menu = page.locator('.menu');
-		await menu.locator('select').first().selectOption('FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR');
-		await menu.locator('select').nth(1).selectOption('until');
-		await menu.getByLabel('Repeat until').fill('2031-03-08');
+		const sheet = page.getByRole('dialog', { name: 'Item' });
+		await sheet.getByLabel('Repeat', { exact: true }).selectOption('FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR'); // prettier-ignore
+		await expect(page.locator('.toast')).toContainText('Saved');
 		let sent = false;
 		page.on('request', (r) => (sent ||= r.method() === 'PATCH' && r.url().includes(id)));
-		await menu.getByRole('button', { name: 'Save' }).click();
+		await sheet.getByLabel('Repeat ends').selectOption('until');
+		// "On date" starts a month out; typing the first day itself leaves no date
+		await expect.poll(() => sent).toBe(true);
+		sent = false;
+		await sheet.getByLabel('End date').fill('2031-03-08');
+		await sheet.getByLabel('End date').press('Tab');
 		await expect(page.locator('.toast')).toContainText('No date falls');
 		expect(sent).toBe(false);
 	} finally {

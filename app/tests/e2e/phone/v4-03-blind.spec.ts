@@ -83,6 +83,7 @@ test('C12 phone: the set lives in ItemView and the Today row ⋯ sheet (Skip whe
 
 	// ItemView on the phone: the same five, 48 dp, and Back closes the list before the page
 	await page.goto(`/item/${plain.id}`);
+	await page.locator('summary', { hasText: 'More' }).click(); // 4.2 sheet
 	await page.getByRole('button', { name: 'Postpone ▾' }).click();
 	const list = page.getByRole('group', { name: 'Postpone' });
 	await expect(list).toBeVisible();
@@ -149,6 +150,7 @@ test('C15 offline: a postpone queues and syncs; Skip shows the offline toast, ch
 	const target = addDays(await klToday(), 1);
 	await page.goto(`/item/${plain.id}`);
 	await page.context().setOffline(true);
+	await page.locator('summary', { hasText: 'More' }).click(); // 4.2 sheet
 	await page.getByRole('button', { name: 'Postpone ▾' }).click();
 	await page
 		.getByRole('group', { name: 'Postpone' })
@@ -173,6 +175,7 @@ test('C15 offline: a postpone queues and syncs; Skip shows the offline toast, ch
 	const occ = `${series.id}@2031-03-13`;
 	await page.goto(`/item/${occ}`);
 	await page.context().setOffline(true);
+	await page.locator('summary', { hasText: 'More' }).click(); // 4.2 sheet
 	await page.getByRole('button', { name: 'Postpone ▾' }).click();
 	await page.getByRole('group', { name: 'Postpone' }).getByRole('button', { name: 'Skip this one' }).click();
 	await expect(page.locator('.toast')).toContainText("You're offline. Not saved.");

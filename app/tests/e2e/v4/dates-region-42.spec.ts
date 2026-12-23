@@ -175,6 +175,15 @@ for (const [d, offset] of [
 	});
 }
 
+// the sheet of a planner block: Enter on it opens its item
+async function openBlock(page: Page, label: string) {
+	await page.locator('.blk', { hasText: label }).focus();
+	await page.keyboard.press('Enter');
+	const sheet = page.getByRole('dialog', { name: 'Item' });
+	await expect(sheet.locator('.title-btn .tt')).toHaveText(label);
+	return sheet;
+}
+
 test.describe('a browser far from the account zone', () => {
 	// in a US browser the old code found the second 01:30 by luck
 	test.use({ timezoneId: KL });
@@ -187,17 +196,17 @@ test.describe('a browser far from the account zone', () => {
 			endAt: '2031-11-02T07:00:00Z',
 		});
 		await page.goto('/?d=2031-11-02');
-		await page.locator('.blk', { hasText: 'twice 42' }).focus();
-		await page.keyboard.press('Enter');
-		await page.getByRole('textbox', { name: 'Block label' }).fill('renamed 42');
-		await page.getByRole('textbox', { name: 'Block label' }).press('Enter');
+		const sheet = await openBlock(page, 'twice 42');
+		await sheet.locator('.title-btn').click();
+		await sheet.locator('#iv-title').fill('renamed 42');
+		await sheet.locator('#iv-title').press('Enter');
 		await expect(page.locator('.blk', { hasText: 'renamed 42' })).toBeVisible();
 		const cal = await api(page, 'GET', '/api/calendar?from=2031-11-02&to=2031-11-03');
 		expect(cal.blocks.find((b: { id: string }) => b.id === block.id).startAt).toBe(startAt);
 		await api(page, 'DELETE', `/api/blocks/${block.id}`);
 	});
 
-	test('the block menu on the day the clock goes back: a new end stays the same day', async ({ page }) => {
+	test('the sheet on the day the clock goes back: a new end stays the same day', async ({ page }) => {
 		await prefs(page, { timezone: 'America/New_York', visibleHours: '0-24' });
 		const startAt = '2031-11-02T06:30:00Z'; // the second 01:30
 		const { block } = await api(page, 'POST', '/api/blocks', {
@@ -206,10 +215,8 @@ test.describe('a browser far from the account zone', () => {
 			endAt: '2031-11-02T07:00:00Z',
 		});
 		await page.goto('/?d=2031-11-02');
-		await page.locator('.blk', { hasText: 'back 42' }).focus();
-		await page.keyboard.press('Enter');
-		await page.getByLabel('End', { exact: true }).fill('01:45');
-		await page.getByRole('textbox', { name: 'Block label' }).press('Enter');
+		const sheet = await openBlock(page, 'back 42');
+		await sheet.getByLabel('End', { exact: true }).fill('01:45');
 		const saved = async () => {
 			const cal = await api(page, 'GET', '/api/calendar?from=2031-11-01&to=2031-11-04');
 			const b = cal.blocks.find((x: { id: string }) => x.id === block.id);
@@ -220,7 +227,7 @@ test.describe('a browser far from the account zone', () => {
 	});
 });
 
-test('the block menu of an overnight block: a new start keeps the shown end', async ({ page }) => {
+test('the sheet of an overnight block: a new start keeps the shown end', async ({ page }) => {
 	for (const [start, startAt, endAt] of [
 		['06:00', '2031-06-03T22:00:00Z', '2031-06-03T23:00:00Z'], // same day: 06:00-07:00
 		['23:00', '2031-06-04T15:00:00Z', '2031-06-04T23:00:00Z'], // still over midnight
@@ -231,10 +238,8 @@ test('the block menu of an overnight block: a new start keeps the shown end', as
 			endAt: '2031-06-04T23:00:00Z',
 		});
 		await page.goto('/?d=2031-06-04');
-		await page.locator('.blk', { hasText: 'night 42' }).focus();
-		await page.keyboard.press('Enter');
-		await page.getByLabel('Start', { exact: true }).fill(start);
-		await page.getByRole('textbox', { name: 'Block label' }).press('Enter');
+		const sheet = await openBlock(page, 'night 42');
+		await sheet.getByLabel('Start', { exact: true }).fill(start);
 		const saved = async () => {
 			const cal = await api(page, 'GET', '/api/calendar?from=2031-06-03&to=2031-06-06');
 			const b = cal.blocks.find((x: { id: string }) => x.id === block.id);
@@ -245,7 +250,7 @@ test('the block menu of an overnight block: a new start keeps the shown end', as
 	}
 });
 
-test('the block menu of a repeating block: a new start alone keeps the shown end, for every scope', async ({
+test('the sheet of a repeating block: a new start alone keeps the shown end, for every scope', async ({
 	page,
 }) => {
 	for (const scope of ['This item', 'This and following', 'All items']) {
@@ -256,16 +261,18 @@ test('the block menu of a repeating block: a new start alone keeps the shown end
 			rrule: 'FREQ=DAILY;COUNT=5',
 		});
 		await page.goto('/?d=2031-06-05');
-		await page.locator('.blk', { hasText: 'daily 42' }).focus();
-		await page.keyboard.press('Enter');
-		await page.getByLabel('Start', { exact: true }).fill('10:00');
+		const field = (await openBlock(page, 'daily 42')).getByLabel('Start', { exact: true });
+		await field.press('Home'); // typed by hand: it saves on Enter, not on each key
+		await field.fill('10:00');
 		// Enter in a field asks which dates too: it must not answer the question by itself
-		await page.getByRole('textbox', { name: 'Block label' }).press('Enter');
+		await field.press('Enter');
 		const ask = page.getByRole('alertdialog', { name: /repeating block/ });
 		await ask.getByText(scope, { exact: true }).click();
 		await ask.getByRole('button', { name: 'Save' }).click();
-		await expect(page.locator('.blk', { hasText: 'daily 42' })).toContainText('10:00 – 11:00');
-		await page.reload();
+		// the open sheet has a planner of its own: look at Home's
+		const home = page.getByRole('complementary', { name: 'Daily planner' }).locator('.blk', { hasText: 'daily 42' }); // prettier-ignore
+		await expect(home).toContainText('10:00 – 11:00');
+		await page.goto('/?d=2031-06-05'); // a reload would be the sheet's own address
 		await expect(page.locator('.blk', { hasText: 'daily 42' })).toContainText('10:00 – 11:00');
 		const cal = await api(page, 'GET', '/api/calendar?from=2031-06-03&to=2031-06-12');
 		const ids = cal.blocks
