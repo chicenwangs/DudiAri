@@ -175,7 +175,7 @@ test('C1 C2 C7 the to-do ⋮⋮ menu holds Remind me…, the picker is exact-tim
 	);
 	await menu(page).getByRole('menuitem', { name: 'Remind me' }).click();
 	await addReminder(page);
-	await expect(dialog(page).locator('.row').filter({ hasText: 'Mar 5' }).first()).toBeVisible();
+	await expect(dialog(page).locator('.row').filter({ hasText: '5 Mar' }).first()).toBeVisible();
 
 	await expect(chip(page)).toHaveText(CHIP);
 	const source = `${id}:${ID1}`;
