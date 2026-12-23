@@ -103,10 +103,13 @@ function formatHref(href: string): string {
 	return href;
 }
 
+/** escape `|` inside table-cell code spans/blocks; odd backslash count survives `marked` splitCells without splitting */
+const escapeTableCodePipes = (s: string) => s.replace(/(\\*)\|/g, (_, bs: string) => bs + bs + '\\|');
+
 /** CommonMark code span: delimiter longer than any inner run, padded when touching backticks or symmetric spaces (#813) */
 const codeSpan = (text: string, inTable = false) => {
 	let flat = text.replace(/\r?\n/g, ' ');
-	if (inTable) flat = flat.replace(/(\\*)\|/g, (_, bs: string) => bs + bs + '\\|');
+	if (inTable) flat = escapeTableCodePipes(flat);
 	const runs = flat.match(/`+/g) ?? [];
 	const ticks = '`'.repeat(Math.max(1, ...runs.map((r) => r.length + 1)));
 	const pad =
@@ -141,10 +144,11 @@ function wrapMarks(content: string, marks: Mark[] = [], inTable = false): string
 		const core = out.slice(lead.length, out.length - trail.length);
 		if (core) {
 			const href = formatHref(linkMark.attrs.href);
-			const title =
+			const rawTitle =
 				typeof linkMark.attrs?.title === 'string' && linkMark.attrs.title
-					? ` "${linkMark.attrs.title.replace(/["\\]/g, '\\$&')}"`
+					? linkMark.attrs.title.replace(/["\\]/g, '\\$&')
 					: '';
+			const title = rawTitle ? ` "${inTable ? rawTitle.replace(/\|/g, '\\|') : rawTitle}"` : '';
 			out = `${lead}[${core}](${inTable ? href.replace(/\|/g, '\\|') : href}${title})${trail}`;
 		}
 	}
@@ -163,9 +167,16 @@ function plainText(nodes: Node[] | undefined): string {
 	return (nodes ?? []).map((n) => (n.type === 'text' ? (n.text ?? '') : plainText(n.content))).join('');
 }
 
-/** escape a raw database snapshot cell for a GFM table row (#812) */
-function dbCell(text: string): string {
-	return escapeText(text.replace(/\r?\n/g, '<br>').trim(), { inTable: true });
+/** escape a raw database snapshot cell for a GFM table row (#812); inside an outer table cell, use HTML entities so pipes and newlines survive both passes */
+function dbCell(text: string, inOuterTable = false): string {
+	const parts = text
+		.trim()
+		.split(/\r?\n/)
+		.map((part) => {
+			const esc = escapeText(part, { inTable: !inOuterTable });
+			return inOuterTable ? esc.replace(/\|/g, '&#124;') : esc;
+		});
+	return parts.join(inOuterTable ? '&#10;' : '<br>');
 }
 
 /** escape an image alt label inside `![alt](src)` */
@@ -311,11 +322,6 @@ function list(
 		.join('\n');
 }
 
-/** escape pipes (and preceding backslashes) so a nested table/database does not split an outer GFM table cell */
-function escapeNestedTablePipes(md: string): string {
-	return md.replace(/(\\*)\|/g, (_, bs: string) => bs + bs + '\\|');
-}
-
 function table(
 	node: Node,
 	page: PageDTO,
@@ -325,48 +331,54 @@ function table(
 	const rows = (node.content ?? []).filter((r) => r.type === 'tableRow');
 	if (!rows.length) return '';
 	const cellOpts: InlineOpts = { singleLine: true, inTable: true };
+	const sep = opts.inTable ? '\\|' : '|';
 	const out = rows.map((r) => {
 		const cells = (r.content ?? []).map((c) => {
 			const children = c.content ?? [];
 			const onlyParas = children.every((x) => x.type === 'paragraph');
 			if (onlyParas) {
-				// #603: every paragraph of a cell is kept, one <br> apart (the importer reads <br> as a hard break)
+				// #603: every paragraph of a cell is kept, one <br> apart; #687: escape line-start block markers
 				return children
-					.map((x) => inline(x.content, page, cellOpts))
-					.join('<br>')
+					.map((x) => escapeLineStarts(inline(x.content, page, cellOpts)))
+					.join(opts.inTable ? '&#10;' : '<br>')
 					.trim();
 			}
 			// #723, #786: non-paragraph blocks inside a table cell keep their Markdown structure via <br>
 			const rendered = blocksWithTypes(children, page, dbOf, { ...opts, inTable: true });
-			const parts = rendered.map((b) => {
-				const text = b.type === 'database' || b.type === 'table' ? escapeNestedTablePipes(b.text) : b.text;
-				return text.replace(/\r?\n/g, '<br>');
-			});
-			return parts.join('<br><br>').trim();
+			return rendered
+				.map((b) => b.text.replace(/\r?\n/g, '<br>'))
+				.join('<br><br>')
+				.trim();
 		});
-		return `| ${cells.join(' | ')} |`;
+		const rowText = cells.map((cellText) => (opts.inTable ? cellText.replace(/\|/g, '&#124;') : cellText));
+		return `${sep} ${rowText.join(` ${sep} `)} ${sep}`;
 	});
 	const width = Math.max(...rows.map((r) => (r.content ?? []).length));
 	const head = out[0];
 	if (!head) return '';
-	out.splice(1, 0, `| ${Array.from({ length: width }, () => '---').join(' | ')} |`);
+	out.splice(1, 0, `${sep} ${Array.from({ length: width }, () => '---').join(` ${sep} `)} ${sep}`);
 	return out.join('\n');
 }
 
-function databaseSnapshot(id: string, dbOf: (dbId: string) => DatabaseDTO | null): string {
+function databaseSnapshot(
+	id: string,
+	dbOf: (dbId: string) => DatabaseDTO | null,
+	inOuterTable = false,
+): string {
 	const d = dbOf(id);
 	if (!d) return 'Database unavailable.';
 	const title = d.props.find((p) => p.type === 'title');
 	// every property in position order, title first (D-V4-44)
 	const props = title ? [title, ...d.props.filter((p) => p.id !== title.id)] : d.props;
-	const names = props.map((p) => dbCell(p.name));
+	const names = props.map((p) => dbCell(p.name, inOuterTable));
+	const sep = inOuterTable ? '\\|' : '|';
 	const lines = [
 		`## ${escapeHeadingEnd(escapeText(d.title || 'Untitled database'))}`,
-		`| ${names.join(' | ')} |`,
-		`| ${props.map(() => '---').join(' | ')} |`,
+		`${sep} ${names.join(` ${sep} `)} ${sep}`,
+		`${sep} ${props.map(() => '---').join(` ${sep} `)} ${sep}`,
 		...d.rows.map((r) => {
-			const cells = props.map((p) => dbCell(asText(p.type, r.values[p.id] ?? null, p.config)));
-			return `| ${cells.join(' | ')} |`;
+			const cells = props.map((p) => dbCell(asText(p.type, r.values[p.id] ?? null, p.config), inOuterTable));
+			return `${sep} ${cells.join(` ${sep} `)} ${sep}`;
 		}),
 	];
 	if (d.rows.length < d.total) lines.push('', `Showing ${d.rows.length} of ${d.total}`);
@@ -416,7 +428,8 @@ function blocksWithTypes(
 			}
 			case 'codeBlock': {
 				const lang = typeof n.attrs?.language === 'string' ? n.attrs.language : '';
-				const code = plainText(n.content);
+				const rawCode = plainText(n.content);
+				const code = opts.inTable ? escapeTableCodePipes(rawCode) : rawCode;
 				// #574: the fence must be longer than any backtick run inside the code
 				const runs = code.match(/`+/g) ?? [];
 				const fence = '`'.repeat(Math.max(3, ...runs.map((r) => r.length + 1)));
@@ -467,7 +480,10 @@ function blocksWithTypes(
 				break;
 			}
 			case 'database':
-				out.push({ type: 'database', text: databaseSnapshot(String(n.attrs?.databaseId ?? ''), dbOf) });
+				out.push({
+					type: 'database',
+					text: databaseSnapshot(String(n.attrs?.databaseId ?? ''), dbOf, !!opts.inTable),
+				});
 				break;
 			case 'toc':
 				break; // no content of its own

@@ -215,7 +215,11 @@ function guardEscapedBrackets(label: string): string {
 	return out;
 }
 
-function inline(tokens: Token[] | undefined, marks: Mark[] = []): Node[] {
+/** halve doubled backslashes directly before `|` emitted for table-cell code spans/blocks (#812, #813) */
+const unescapeTableCodePipes = (s: string) =>
+	s.replace(/((?:\\\\)+)\|/g, (_, bs: string) => '\\'.repeat(bs.length / 2) + '|');
+
+function inline(tokens: Token[] | undefined, marks: Mark[] = [], inTable = false): Node[] {
 	const out: Node[] = [];
 	const list = tokens ?? [];
 	let run: { text: string; escaped: boolean }[] = [];
@@ -235,20 +239,21 @@ function inline(tokens: Token[] | undefined, marks: Mark[] = []): Node[] {
 				break;
 			case 'strong':
 				flushRun();
-				out.push(...inline((t as Tokens.Strong).tokens, [...marks, { type: 'bold' }]));
+				out.push(...inline((t as Tokens.Strong).tokens, [...marks, { type: 'bold' }], inTable));
 				break;
 			case 'em':
 				flushRun();
-				out.push(...inline((t as Tokens.Em).tokens, [...marks, { type: 'italic' }]));
+				out.push(...inline((t as Tokens.Em).tokens, [...marks, { type: 'italic' }], inTable));
 				break;
 			case 'del':
 				flushRun();
-				out.push(...inline((t as Tokens.Del).tokens, [...marks, { type: 'strike' }]));
+				out.push(...inline((t as Tokens.Del).tokens, [...marks, { type: 'strike' }], inTable));
 				break;
 			case 'codespan': {
 				flushRun();
 				// a code span is code: a [[title]] inside it must never become a page link
-				const code = (t as Tokens.Codespan).text;
+				const rawCode = (t as Tokens.Codespan).text;
+				const code = inTable ? unescapeTableCodePipes(rawCode) : rawCode;
 				if (code) out.push(textNode(code, [...marks, { type: 'code' }]));
 				break;
 			}
@@ -273,7 +278,7 @@ function inline(tokens: Token[] | undefined, marks: Mark[] = []): Node[] {
 					}
 				}
 				// an unsafe href never fails the import: the label stays as plain text (C6)
-				out.push(...inline(labelTokens, SAFE_HREF.test(l.href) ? [...marks, link] : marks));
+				out.push(...inline(labelTokens, SAFE_HREF.test(l.href) ? [...marks, link] : marks, inTable));
 				break;
 			}
 			case 'image': {
@@ -330,11 +335,11 @@ function emptyTaskState(it: Tokens.ListItem): boolean | null {
 	return (m[1] ?? '').toLowerCase() === 'x';
 }
 
-function listNodes(t: Tokens.List): Node[] {
+function listNodes(t: Tokens.List, inTable = false): Node[] {
 	const make = (entries: { it: Tokens.ListItem; emptyChecked: boolean | null }[], task: boolean): Node => {
 		const content = entries.map(({ it, emptyChecked }) => {
 			const checked = emptyChecked !== null ? emptyChecked : !!it.checked;
-			const body = itemBlocks(it, emptyChecked !== null);
+			const body = itemBlocks(it, emptyChecked !== null, inTable);
 			return task
 				? { type: 'taskItem', attrs: { checked }, content: body }
 				: { type: 'listItem', content: body };
@@ -354,7 +359,7 @@ function listNodes(t: Tokens.List): Node[] {
 	}
 	return runs.map((r) => make(r.entries, r.task));
 }
-function itemBlocks(it: Tokens.ListItem, stripEmptyCheckbox = false): Node[] {
+function itemBlocks(it: Tokens.ListItem, stripEmptyCheckbox = false, inTable = false): Node[] {
 	const out: Node[] = [];
 	let stripped = !stripEmptyCheckbox;
 	for (const t of it.tokens) {
@@ -364,14 +369,14 @@ function itemBlocks(it: Tokens.ListItem, stripEmptyCheckbox = false): Node[] {
 			out.push({ type: 'paragraph' });
 			continue;
 		}
-		if (t.type === 'list') out.push(...listNodes(t as Tokens.List));
+		if (t.type === 'list') out.push(...listNodes(t as Tokens.List, inTable));
 		else if (t.type === 'paragraph') {
-			const n = inline((t as Tokens.Paragraph).tokens);
+			const n = inline((t as Tokens.Paragraph).tokens, [], inTable);
 			out.push(n.length ? { type: 'paragraph', content: n } : { type: 'paragraph' });
 		} else if (t.type === 'text' || t.type === 'escape') {
 			const n = itemInline(t);
 			out.push(n.length ? { type: 'paragraph', content: n } : { type: 'paragraph' });
-		} else out.push(...blocks([t]));
+		} else out.push(...blocks([t], inTable));
 	}
 	return out.length ? out : [{ type: 'paragraph' }];
 }
@@ -382,6 +387,9 @@ function cellRawWithBreaks(tokens: Token[] | undefined): string {
 		.map((t) => {
 			if (t.type === 'html' && /^<br\s*\/?>$/i.test((t as Tokens.HTML).text.trim())) return '\n';
 			if (t.type === 'br') return '\n';
+			if (t.type === 'codespan' && /^(?:```|~~~)/.test(t.raw ?? '') && /<br\s*\/?>/i.test(t.raw ?? '')) {
+				return (t.raw ?? '').replace(/<br\s*\/?>/gi, '\n');
+			}
 			return t.raw ?? '';
 		})
 		.join('');
@@ -395,14 +403,14 @@ function tableNode(t: Tokens.Table): Node {
 			const parsed = (lexer(rawMd) as Token[]).filter((tk) => tk.type !== 'space');
 			const firstParsed = parsed[0];
 			if (parsed.length > 1 || (parsed.length === 1 && firstParsed && firstParsed.type !== 'paragraph')) {
-				const body = blocks(parsed);
+				const body = blocks(parsed, true);
 				return {
 					type: header ? 'tableHeader' : 'tableCell',
 					content: body.length ? body : [{ type: 'paragraph' }],
 				};
 			}
 		}
-		const n = inline(c.tokens);
+		const n = inline(c.tokens, [], true);
 		return {
 			type: header ? 'tableHeader' : 'tableCell',
 			content: [n.length ? { type: 'paragraph', content: n } : { type: 'paragraph' }],
@@ -418,7 +426,7 @@ function tableNode(t: Tokens.Table): Node {
 }
 
 /** Obsidian callouts (D-V4-49) and `<details>` -> toggle; anything else in a quote stays a quote */
-function quoteNode(t: Tokens.Blockquote): Node {
+function quoteNode(t: Tokens.Blockquote, inTable = false): Node {
 	const first = t.tokens[0];
 	if (first?.type === 'paragraph') {
 		const lines = (first as Tokens.Paragraph).text.split(/\r?\n/);
@@ -428,7 +436,7 @@ function quoteNode(t: Tokens.Blockquote): Node {
 			// the marker line goes; its optional title stays as the callout's first line (no text is lost)
 			const rest = [m?.[2] ?? '', ...lines.slice(1)].join('\n').trim();
 			const body = [...(rest ? (lexer(rest) as Token[]) : []), ...t.tokens.slice(1)];
-			const content = blocks(body);
+			const content = blocks(body, inTable);
 			return {
 				type: 'callout',
 				attrs: { tone, emoji: CALLOUT_EMOJI },
@@ -436,17 +444,18 @@ function quoteNode(t: Tokens.Blockquote): Node {
 			};
 		}
 	}
-	return { type: 'blockquote', content: blocks(t.tokens) };
+	return { type: 'blockquote', content: blocks(t.tokens, inTable) };
 }
 
-/** scan `<details>` / `</details>` tags in `html`, returning the updated depth and the index of the closing tag if depth hits 0 (#785) */
+/** scan `<details>` / `</details>` tags in `html`, ignoring HTML comments, returning updated depth and close offsets (#785) */
 function scanDetailsTags(
 	html: string,
 	startDepth: number,
 ): { depth: number; closeIndex: number; closeEnd: number } {
+	const masked = html.replace(/<!--[\s\S]*?-->/g, (m) => ' '.repeat(m.length));
 	const re = /<(\/?)details\b[^>]*>/gi;
 	let depth = startDepth;
-	for (const m of html.matchAll(re)) {
+	for (const m of masked.matchAll(re)) {
 		if (m[1] === '/') {
 			depth--;
 			if (depth === 0) {
@@ -491,7 +500,7 @@ function detailsParts(html: string): {
 	};
 }
 
-function blocks(tokens: Token[]): Node[] {
+function blocks(tokens: Token[], inTable = false): Node[] {
 	const out: Node[] = [];
 	for (let i = 0; i < tokens.length; i++) {
 		const t = tokens[i];
@@ -513,18 +522,19 @@ function blocks(tokens: Token[]): Node[] {
 				break;
 			}
 			case 'list':
-				out.push(...listNodes(t as Tokens.List));
+				out.push(...listNodes(t as Tokens.List, inTable));
 				break;
 			case 'blockquote':
-				out.push(quoteNode(t as Tokens.Blockquote));
+				out.push(quoteNode(t as Tokens.Blockquote, inTable));
 				break;
 			case 'code': {
 				const c = t as Tokens.Code;
+				const text = inTable && c.text ? unescapeTableCodePipes(c.text.replace(/\\\|/g, '|')) : c.text;
 				// #790: marked already strips the closing fence newline; preserve every real trailing newline in c.text
 				out.push({
 					type: 'codeBlock',
 					...(c.lang ? { attrs: { language: c.lang } } : {}),
-					content: c.text ? [textNode(c.text)] : [],
+					content: text ? [textNode(text)] : [],
 				});
 				break;
 			}
@@ -565,11 +575,11 @@ function blocks(tokens: Token[]): Node[] {
 						attrs: { open: parts.open },
 						content: [
 							parts.summary.length ? { type: 'paragraph', content: parts.summary } : { type: 'paragraph' },
-							...blocks(body),
+							...blocks(body, inTable),
 						],
 					});
 					// content after </details> in the same HTML token (marked keeps the block together until a blank line)
-					if (tail.trim()) out.push(...blocks(lexer(tail) as Token[]));
+					if (tail.trim()) out.push(...blocks(lexer(tail) as Token[], inTable));
 				} else {
 					const text = stripHtml((t as Tokens.HTML).text);
 					if (text) out.push(para(text));
@@ -585,7 +595,18 @@ function blocks(tokens: Token[]): Node[] {
 	return out;
 }
 
-/** the inline tokens' plain text: a heading title shows `Bold`, not `**Bold**`, and raw HTML tags are stripped (#809) */
+/** strip HTML comments and tags repeatedly until no tag pattern remains (#809 hardening) */
+function stripHtmlTagsStable(s: string): string {
+	let prev: string;
+	let cur = s;
+	do {
+		prev = cur;
+		cur = cur.replace(/<!--[\s\S]*?-->/g, ' ').replace(/<[^>]*>/g, '');
+	} while (cur !== prev);
+	return cur;
+}
+
+/** the inline tokens' plain text: a heading title shows `Bold`, not `**Bold**`, and raw HTML tags are stripped (#809 hardening) */
 function plainInline(tokens: Token[] | undefined): string {
 	return (tokens ?? [])
 		.map((t) => {
@@ -594,10 +615,11 @@ function plainInline(tokens: Token[] | undefined): string {
 				if (/^<br\s*\/?>$/i.test(raw.trim())) return ' ';
 				return stripHtml(raw);
 			}
-			const text = (t as { text?: string }).text;
-			if (typeof text === 'string') return text;
+			// recurse into nested tokens (links, emphasis, etc.) before falling back to t.text so embedded HTML is stripped
 			const nested = (t as { tokens?: Token[] }).tokens;
-			return nested ? plainInline(nested) : '';
+			if (nested?.length) return plainInline(nested);
+			const text = (t as { text?: string }).text;
+			return typeof text === 'string' ? text : '';
 		})
 		.join('');
 }
@@ -615,13 +637,14 @@ function split(source: string): { root: Token[]; sections: { title: string; toke
 		if (detailsDepth === 0 && t.type === 'heading' && (t as Tokens.Heading).depth === 1) {
 			const h = t as Tokens.Heading;
 			const rawTitle = h.tokens?.length ? plainInline(h.tokens) : stripHtml(h.text);
-			sections.push({ title: cut(rawTitle.trim()), tokens: [] });
+			sections.push({ title: cut(stripHtmlTagsStable(rawTitle).trim()), tokens: [] });
 		} else {
 			bucket.push(t);
 		}
 		if (html) {
-			const opens = (html.match(/<details\b[^>]*>/gi) ?? []).length;
-			const closes = (html.match(/<\/details\s*>/gi) ?? []).length;
+			const unCommented = html.replace(/<!--[\s\S]*?-->/g, '');
+			const opens = (unCommented.match(/<details\b[^>]*>/gi) ?? []).length;
+			const closes = (unCommented.match(/<\/details\s*>/gi) ?? []).length;
 			detailsDepth = Math.max(0, detailsDepth + opens - closes);
 		}
 	}
