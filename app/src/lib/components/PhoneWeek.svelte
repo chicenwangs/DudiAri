@@ -227,7 +227,7 @@
 		font-size: 14px;
 	}
 	.tm {
-		width: 52px;
+		min-width: 52px; /* big text: the column grows, the time never paints over the title */
 		flex: none;
 		font-size: 12px;
 	}

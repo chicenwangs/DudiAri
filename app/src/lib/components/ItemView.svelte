@@ -1599,16 +1599,46 @@
 		.delbox .hint {
 			display: none;
 		}
+		.acts {
+			flex-wrap: wrap;
+		}
+		.acts .btn {
+			white-space: nowrap; /* a long crumb would break "Open full" in two */
+		}
 		.title-btn {
 			min-height: 48px;
+			max-width: 100%;
+		}
+		/* the status square's 48 dp reaches 13 px past its box: room, or the sheet cuts it (#731) */
+		.kick,
+		.step {
+			padding-left: 16px;
+		}
+		.step a {
+			min-height: 48px;
+			display: flex;
+			align-items: center;
+		}
+		/* custom repeat (#692) */
+		.crow input {
+			min-height: 48px;
+		}
+		.wds .bchip {
+			min-width: 48px;
+			min-height: 48px;
+		}
+		dl {
+			grid-template-columns: fit-content(40%) minmax(0, 1fr);
 		}
 		.props {
 			flex-direction: column;
+			flex-wrap: nowrap; /* a wrapping column is as wide as its widest child */
 			gap: 0;
 		}
 		.prop {
 			height: auto;
 			min-height: 48px;
+			flex-wrap: wrap; /* big text: the control drops under its label */
 			justify-content: space-between;
 			border: 0;
 			border-bottom: 1px solid var(--rule);
@@ -1662,6 +1692,12 @@
 		.ra {
 			min-height: 48px;
 			font-size: 16px;
+		}
+	}
+	/* the narrowest phones: a date goes under its label */
+	@media (max-width: 359px) {
+		dl {
+			grid-template-columns: minmax(0, 1fr);
 		}
 	}
 </style>

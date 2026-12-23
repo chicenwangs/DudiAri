@@ -965,4 +965,15 @@
 			display: none;
 		}
 	}
+	/* a long binder or label name ends in "…" inside its chip */
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.side a,
+		.lab {
+			display: block;
+			max-width: 75vw;
+			line-height: 45px; /* one line in the 48 dp chip, a long name ends in "…" */
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+	}
 </style>

@@ -478,6 +478,7 @@
 			min-height: 48px;
 			padding: 0 2px;
 			font-size: 12px;
+			overflow-wrap: anywhere; /* big text stays inside the button, off the switch next to it */
 		}
 		th,
 		td {
@@ -523,5 +524,52 @@
 		display: flex;
 		gap: 8px;
 		justify-content: flex-end;
+	}
+	/* phones: five columns do not fit with big text, so each type wraps as its own list row */
+	@media (max-width: 479px) {
+		table,
+		tbody,
+		.extra,
+		.extra > td {
+			display: block;
+		}
+		thead,
+		.ord,
+		td.used,
+		td.counts,
+		td.shares {
+			display: none;
+		}
+		tr:not(.extra) {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: 0 8px;
+			border-top: 1px solid var(--rule);
+		}
+		tr:not(.extra) > td {
+			display: block;
+			border: 0;
+		}
+		.color {
+			width: 64px;
+		}
+		td:has(> input:not([type])),
+		.slug {
+			flex: 1 1 8em;
+		}
+		.slug {
+			display: flex !important;
+			align-items: center;
+		}
+		/* the header is hidden: the switch says what it is */
+		td:has(input[role='switch'])::after {
+			content: 'Month calendar';
+		}
+		td:has(input[role='switch']) {
+			display: flex !important;
+			align-items: center;
+			flex: 1 1 auto;
+		}
 	}
 </style>

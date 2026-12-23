@@ -1177,6 +1177,20 @@
 	}
 	.rec dd {
 		margin: 0;
+		min-width: 0;
+	}
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.rec dl {
+			grid-template-columns: fit-content(45%) minmax(0, 1fr);
+		}
+		.rec dt {
+			overflow-wrap: anywhere; /* a property name is the user's text */
+		}
+		.rec > a {
+			display: inline-flex;
+			align-items: center;
+			min-height: 48px;
+		}
 	}
 	.arch {
 		display: flex;
@@ -1678,6 +1692,24 @@
 		}
 		.bl-s {
 			width: 100%;
+		}
+	}
+	/* a long title takes one line of the breadcrumb; the title field below shows all of it */
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.crumbs a,
+		.crumbs .here {
+			display: block;
+			max-width: 100%;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+			line-height: 48px;
+		}
+	}
+	@media (max-width: 399px) {
+		.body:has(:global(section[data-db])) {
+			padding-left: 8px;
+			padding-right: 8px;
 		}
 	}
 </style>
