@@ -4,13 +4,12 @@ import * as blocks from './repo/blocks';
 import { splitOccId } from '$lib/rrule';
 import { notFound } from './http';
 import { addDays, diffDays, todayLocal } from '$lib/time';
-import type { ItemDTO } from '$lib/types';
 
 export function itemView(me: App.SafeUser, rawId: string) {
 	const { id, occDate } = splitOccId(rawId);
 	const it = items.mustOwn(me.id, id); // 404 if not mine
 	const parent = it.parentId ? items.getOwn(me.id, it.parentId) : undefined;
-	const dto = { ...(items.withCounts([it])[0] as ItemDTO), notes: it.notes };
+	const dto = { ...items.one(me.id, it), notes: it.notes };
 	// #296: only dates the rule really generates are occurrences; any other @date is a 404
 	if (occDate && it.rrule && it.date) {
 		if (!items.isOccurrence(it, occDate)) notFound();

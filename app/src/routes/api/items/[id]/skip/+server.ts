@@ -28,5 +28,5 @@ export const POST = api((e) => {
 			return { result };
 		},
 	);
-	return json({ item: items.withCounts([r.result])[0], undo: r.undo });
+	return json({ item: items.one(u.id, r.result), undo: r.undo });
 });

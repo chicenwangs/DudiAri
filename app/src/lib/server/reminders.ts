@@ -432,6 +432,14 @@ export function cancelIds(ownerId: string, ids: string[], now = Date.now()): voi
 	for (const id of ids) st.run(t, t, id, ownerId);
 }
 
+/** hang reminders on another source (the caller's undo entry captures them first) */
+export function moveIds(ownerId: string, ids: string[], type: Source, sourceId: string): void {
+	const st = db().prepare(
+		`UPDATE reminders SET source_type = ?, source_id = ? WHERE id = ? AND owner_id = ?`,
+	);
+	for (const id of ids) st.run(type, sourceId, id, ownerId);
+}
+
 /** After a reminder on a repeating item fires (#72, #261), schedule the next occurrence if one exists. */
 export function advanceRepeating(id: string, ownerId: string, now = Date.now()): void {
 	const r = db().prepare(`SELECT * FROM reminders WHERE id = ? AND owner_id = ?`).get(id, ownerId) as Row | undefined; // prettier-ignore

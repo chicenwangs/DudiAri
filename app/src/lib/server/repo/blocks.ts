@@ -1,5 +1,5 @@
 // Planner blocks. Instants UTC Z. Scoped to calendars `me` owns.
-import { and, asc, eq, gt, inArray, isNotNull, isNull, lt } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import { z } from 'zod';
 import { db, handle } from '../db';
@@ -132,6 +132,56 @@ export function inRange(calendarId: string, fromZ: string, toZ: string): BlockDT
 	return rowsInRange(calendarId, fromZ, toZ).map((r) => toDTO(r.b, r.itemType, !!r.itemDate));
 }
 
+/** notes, page and part for the asker's own blocks of a calendar answer, loaded for all of them in one go.
+ *  Never call it for widgets, notifications, the digest or the feed: those leave the app. */
+export function withDetails(meId: string, list: BlockDTO[]): BlockDTO[] {
+	const cals = itemsRepo.myCalendarIds(meId);
+	const ids = [...new Set(list.flatMap((b) => (!b.theirs && b.itemId ? [b.itemId] : [])))];
+	if (!ids.length || !cals.length) return list;
+	const info = new Map(
+		db()
+			.select({
+				id: items.id,
+				notes: sql<string | null>`substr(${items.notes}, 1, 500)`,
+				pageId: items.pageId,
+			})
+			.from(items)
+			.where(and(inArray(items.id, ids), inArray(items.calendarId, cals), isNull(items.deletedAt)))
+			.all()
+			.map((r) => [r.id, r]),
+	);
+	const times = new Map<string, string[]>();
+	for (const r of db()
+		.select({ id: blocks.id, itemId: blocks.itemId })
+		.from(blocks)
+		.where(and(inArray(blocks.itemId, ids), inArray(blocks.calendarId, cals), live))
+		.orderBy(asc(blocks.startAt), asc(blocks.id))
+		.all()) {
+		const of = times.get(r.itemId as string);
+		if (of) of.push(r.id);
+		else times.set(r.itemId as string, [r.id]);
+	}
+	// one access check per linked page, not per block
+	const pages = new Map(
+		[...new Set([...info.values()].flatMap((i) => (i.pageId ? [i.pageId] : [])))].map((id) => [
+			id,
+			itemsRepo.pageRef(meId, id),
+		]),
+	);
+	return list.map((b) => {
+		const it = !b.theirs && b.itemId ? info.get(b.itemId) : undefined;
+		if (!it) return b;
+		const page = it.pageId ? pages.get(it.pageId) : undefined;
+		const all = times.get(it.id) ?? [];
+		return {
+			...b,
+			...(it.notes ? { notes: it.notes } : {}),
+			...(page && 'title' in page ? { page } : {}),
+			...(all.length > 1 ? { part: { n: all.indexOf(splitOccId(b.id).id) + 1, of: all.length } } : {}),
+		};
+	});
+}
+
 /** items with a planner block on that owner-local day */
 export function itemIdsOn(meId: string, day: string): Set<string> {
 	const out = new Set<string>();
@@ -228,7 +278,7 @@ export const blockCreateSchema = z
 
 export function create(
 	meId: string,
-	input: Omit<z.infer<typeof blockCreateSchema>, 'rrule'> & { rrule?: string | null },
+	input: Omit<z.infer<typeof blockCreateSchema>, 'rrule'> & { rrule?: string | null; status?: 'done' },
 ): BlockRow {
 	itemTypesRepo.mustHave(meId, input.type);
 	let label = input.label;
@@ -259,14 +309,14 @@ export function create(
 				startAt: input.startAt,
 				endAt,
 				rrule: input.rrule ?? null,
-				status: 'todo',
+				status: input.status ?? 'todo',
 				createdAt: now,
 				updatedAt: now,
 				updatedBy: meId,
 			})
 			.run();
 		// one more time to do: a done item is open again
-		if (input.itemId && itemsRepo.mustOwn(meId, itemId).status === 'done')
+		if (input.itemId && !input.status && itemsRepo.mustOwn(meId, itemId).status === 'done')
 			itemsRepo.statusFromBlocks(meId, itemId);
 	})();
 	return mustOwn(meId, id);

@@ -9,6 +9,8 @@ export class ApiFail extends Error {
 		public status: number,
 		public code: string,
 		message: string,
+		/** more fields of the error object, e.g. the count a question needs */
+		public extra: Record<string, unknown> = {},
 	) {
 		super(message);
 	}
@@ -23,7 +25,7 @@ export const bad = (message: string, code = 'bad_request'): never => {
 
 export function errJson(e: unknown): Response {
 	if (e instanceof ApiFail)
-		return json({ error: { code: e.code, message: e.message } }, { status: e.status });
+		return json({ error: { code: e.code, message: e.message, ...e.extra } }, { status: e.status });
 	throw e;
 }
 

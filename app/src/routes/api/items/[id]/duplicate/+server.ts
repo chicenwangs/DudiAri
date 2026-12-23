@@ -14,5 +14,5 @@ export const POST = api(async (e) => {
 		const row = items.duplicateTo(u.id, src.id, date);
 		return { result: row, created: [{ t: 'items', id: row.id }] };
 	});
-	return json({ item: items.withCounts([r.result])[0], undo: r.undo }, { status: 201 });
+	return json({ item: items.one(u.id, r.result), undo: r.undo }, { status: 201 });
 });
