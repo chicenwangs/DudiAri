@@ -3,6 +3,14 @@
 Caveman doc. Was P1-NOTES.md (renamed in v2 P1). Wins over REQUIREMENTS + TECHNICAL where they differ. History is in git log.
 Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items, databases, hardening, no migration; v4.1.0 2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
 
+## Every planner block belongs to an item (4.2, migration 0013)
+
+- 0013 gives each block without an item one of its own (same title, type, status and dates of creation; no date on the item; a trashed block's item sits in the same Trash batch) and adds `items.page_id` (unused yet). No existing value changes; a checked `pre-migrate` backup is written first. `app/scripts/compare-db.mjs <old.db> <new.db>` lists any difference.
+- The item's title and type are the truth: blocks that carried the old one follow; a block with its own text keeps it. Renaming or retyping such a block changes the item.
+- One tick: a block's tick sets the item (done when all are, doing when one is started). Ticking the item ticks its open blocks; with one block, that block takes any status. Repeating blocks and items tick date by date. Reminder "Done" follows the same rules.
+- Deleting the last block of an item without a date deletes the item (same Trash batch, one Undo); a step stays. Dragging a block to "Not scheduled" keeps the item. Restoring a block brings its item back.
+- "Due today" leaves out an item with a block that day; "Unscheduled" leaves out an item with a block.
+
 ## Dialogs, sheets and menus behave the same (4.2, #668 #680 #696 #715 #721 #746 #768 #770 #791 #819 #822 #825 #826 #827 #829 #830, no migration)
 
 - One stack (`lib/client/modal.ts`): `use:modal` for dialogs and sheets, `use:menu` for popover menus, `use:keepFocus` for lists whose focused row can go. Escape and Tab belong to the top layer; focus goes back to the opener or the nearest control left.

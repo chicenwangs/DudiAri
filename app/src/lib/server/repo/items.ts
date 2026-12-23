@@ -361,6 +361,18 @@ function tickBlocks(meId: string, itemId: string): void {
 		.run();
 }
 
+/** an item with one block shows one tick: that block takes any status, unless it repeats */
+function tickOnlyBlock(meId: string, itemId: string, status: Status): void {
+	const [only, more] = db()
+		.select({ id: blocks.id, rrule: blocks.rrule })
+		.from(blocks)
+		.where(and(eq(blocks.itemId, itemId), isNull(blocks.deletedAt)))
+		.limit(2)
+		.all();
+	if (!only || more || only.rrule) return;
+	db().update(blocks).set({ status, updatedBy: meId }).where(eq(blocks.id, only.id)).run();
+}
+
 /** after a block's tick: done when all are (never while one repeats), doing when one is started, else to do.
  *  A repeating item keeps its own status: its dates are ticked on the item. */
 export function statusFromBlocks(meId: string, itemId: string): void {
@@ -390,7 +402,8 @@ export function statusFromBlocks(meId: string, itemId: string): void {
 }
 
 /** the last block of an item without a date is gone: the item goes with it, in the same Trash batch.
- *  A step stays: it is part of its parent's list. */
+ *  A step stays (it is part of its parent's list), and so does an item whose step has its own day or block:
+ *  that step is still on the calendar. */
 export function dropIfEmpty(itemId: string, batch: string, now: string): void {
 	const cur = db()
 		.select()
@@ -404,6 +417,13 @@ export function dropIfEmpty(itemId: string, batch: string, now: string): void {
 		.where(and(eq(blocks.itemId, itemId), isNull(blocks.deletedAt)))
 		.get();
 	if (left) return;
+	const placed = db()
+		.select({ id: items.id })
+		.from(items)
+		.leftJoin(blocks, and(eq(blocks.itemId, items.id), isNull(blocks.deletedAt)))
+		.where(and(eq(items.parentId, itemId), live, or(isNotNull(items.date), isNotNull(blocks.id))))
+		.get();
+	if (placed) return;
 	db()
 		.update(items)
 		.set({ deletedAt: now, deletedBatch: batch, updatedAt: now })
@@ -858,7 +878,10 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 		.run();
 	if (fields.title !== undefined && fields.title !== cur.title) followTitle(id, cur.title, fields.title);
 	if (fields.type !== undefined && fields.type !== cur.type) followType(id, cur.type, fields.type);
-	if (fields.status === 'done' && !rrule) tickBlocks(meId, id);
+	if (fields.status && !rrule) {
+		if (fields.status === 'done') tickBlocks(meId, id);
+		else if (fields.status !== cur.status) tickOnlyBlock(meId, id, fields.status);
+	}
 	return mustOwn(meId, id);
 }
 
@@ -991,8 +1014,8 @@ export function restore(meId: string, batch: string): number {
 	return n;
 }
 
-/** items without a date that went to Trash after one of this batch's blocks did: a restored block brings its
- *  item back (with the steps deleted along with it) */
+/** items that went to Trash after one of this batch's blocks did: a restored block brings its item back
+ *  (with the steps deleted along with it), never a live block of a trashed item */
 function strandedItems(cals: string[], batch: string): string[] {
 	const q = cals.map(() => '?').join(',');
 	return (
@@ -1000,7 +1023,7 @@ function strandedItems(cals: string[], batch: string): string[] {
 			.sqlite.prepare(
 				`WITH gone AS (
 					SELECT id, deleted_batch AS batch FROM items
-					WHERE date IS NULL AND deleted_at IS NOT NULL AND deleted_batch IS NOT ?
+					WHERE deleted_at IS NOT NULL AND deleted_batch IS NOT ?
 					  AND id IN (SELECT item_id FROM blocks WHERE deleted_batch = ? AND calendar_id IN (${q})))
 				 SELECT id FROM gone
 				 UNION SELECT s.id FROM items s JOIN gone g ON s.parent_id = g.id AND s.deleted_batch = g.batch`,
