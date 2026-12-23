@@ -279,6 +279,8 @@ export const blockCreateSchema = z
 export function create(
 	meId: string,
 	input: Omit<z.infer<typeof blockCreateSchema>, 'rrule'> & { rrule?: string | null; status?: 'done' },
+	/** the later part of a split series, not a new time */
+	split = false,
 ): BlockRow {
 	itemTypesRepo.mustHave(meId, input.type);
 	let label = input.label;
@@ -316,7 +318,7 @@ export function create(
 			})
 			.run();
 		// one more time to do: a done item is open again
-		if (input.itemId && !input.status && itemsRepo.mustOwn(meId, itemId).status === 'done')
+		if (input.itemId && !split && !input.status && itemsRepo.mustOwn(meId, itemId).status === 'done')
 			itemsRepo.statusFromBlocks(meId, itemId);
 	})();
 	return mustOwn(meId, id);
@@ -389,14 +391,18 @@ function single(meId: string, cur: BlockRow, occ: BlockRow, set: BlockPatch, rru
 	const startAt = set.startAt ?? occ.startAt;
 	const endAt = set.endAt ?? (set.startAt ? isoPlus(startAt, durationMin(occ.startAt, occ.endAt) * 60_000) : occ.endAt);
 	if (set.itemId === undefined) setType(meId, cur, set.type);
-	const made = create(meId, {
+	const made = create(
+		meId,
+		{
 		label: set.label ?? unlinkedLabel(meId, cur, set.itemId) ?? cur.label,
 		type: set.type !== undefined ? set.type : cur.type,
 		itemId: set.itemId !== undefined ? set.itemId : cur.itemId,
 		startAt,
 		endAt,
 		rrule,
-	});
+	},
+		rrule !== null,
+	);
 	if (set.status && set.status !== made.status) {
 		db().update(blocks).set({ status: set.status }).where(eq(blocks.id, made.id)).run();
 		if (made.itemId) itemsRepo.statusFromBlocks(meId, made.itemId);

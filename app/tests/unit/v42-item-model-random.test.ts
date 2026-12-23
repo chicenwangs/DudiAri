@@ -182,6 +182,14 @@ async function run(seed: number, steps: number) {
 			['pageId', 3, item ? patchI({ pageId: pick([...notes, null]) }) : null],
 			['purge', 1, async () => (vi.setSystemTime(Date.now() + 31 * 86_400_000), purgeTrash())],
 			['undo older', 4, c('POST /api/undo', { body: {} })],
+			[
+				'undo any',
+				4,
+				(() => {
+					const u = pick(all('SELECT id FROM undo_actions WHERE user_id = ? AND undone_at IS NULL ORDER BY rowid', user.id)); // prettier-ignore
+					return u ? c('POST /api/undo', { body: { id: u.id } }) : null;
+				})(),
+			],
 		];
 
 		const open = ops.filter((o) => o[2]);
@@ -203,11 +211,12 @@ async function run(seed: number, steps: number) {
 			r = { status: 400, body: null };
 		}
 		expect(r?.status ?? 200, `${where()}\n${JSON.stringify(r?.body)}`).toBeLessThan(500);
-		if (r && r.status >= 400 && name !== 'undo older') expect(dump(), `${where()}\nrefused`).toEqual(before);
+		if (r && r.status >= 400 && !name.startsWith('undo'))
+			expect(dump(), `${where()}\nrefused`).toEqual(before);
 		else done.set(name, (done.get(name) ?? 0) + 1);
 		expect(broken(), where()).toEqual([]);
 
-		if (name !== 'undo older' && name !== 'restore') {
+		if (!name.startsWith('undo') && name !== 'restore') {
 			const lost = had.filter(
 				(id) =>
 					!excused.includes(id) &&
@@ -223,7 +232,7 @@ async function run(seed: number, steps: number) {
 			expect(lost, `${where()}\nlive undated item left without a block`).toEqual([]);
 		}
 
-		if (r?.undo && name !== 'undo older' && rnd() < 0.3) {
+		if (r?.undo && !name.startsWith('undo') && rnd() < 0.3) {
 			const after = dump();
 			const u = await call(user, 'POST /api/undo', { body: { id: r.undo.id } });
 			expect(u.status, `${where()}\nundo ${JSON.stringify(u.body)}`).toBe(200);
@@ -237,7 +246,7 @@ async function run(seed: number, steps: number) {
 }
 
 describe('random sequences', () => {
-	it.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 23, 54])(
+	it.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 23, 54, 120, 129])(
 		'seed %i holds every guarantee',
 		async (seed) => {
 			const done = await run(seed, 400);

@@ -591,6 +591,7 @@ export function updateFromIcs(
 		.where(and(eq(items.id, id), eq(items.calendarId, calendarId), live))
 		.run();
 	if (x.title !== cur.title) followTitle(id, cur.title, x.title);
+	if (cur.rrule && !rrule) settleStatus(meId, id);
 }
 
 /** Alt-drag copy (D-09 allowlist): title, type, time, span length, notes. Never status, audit, steps, secret flag. */
@@ -933,12 +934,11 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 		.run();
 	if (fields.title !== undefined && fields.title !== cur.title) followTitle(id, cur.title, fields.title);
 	if (fields.type !== undefined && fields.type !== cur.type) followType(id, cur.type, fields.type);
-	// a series ticked done that stops repeating has to agree with its times again
-	if (cur.rrule && !rrule) settleStatus(meId, id);
 	if (fields.status && !rrule) {
 		if (fields.status === 'done') tickBlocks(meId, id);
 		else if (fields.status !== cur.status) untickBlocks(meId, id, cur.status, fields.status);
 	}
+	if (cur.rrule && !rrule) settleStatus(meId, id);
 	return mustOwn(meId, id);
 }
 

@@ -5,6 +5,7 @@
 // then writes the before-rows back in one transaction.
 import { handle } from './db';
 import { ApiFail, notFound } from './http';
+import { settleStatus } from './repo/items';
 import { need, needCells, needDb } from './repo/shares';
 import { newId } from './crypto';
 import * as fts from './search';
@@ -517,6 +518,13 @@ export function undo(userId: string, id?: string): { id: string; label: string }
 						if (!records.has(rec))
 							db().prepare(`UPDATE database_records SET revision = revision + 1, updated_at = ? WHERE id = ?`).run(now, rec);
 				titlesFollow(rows, now);
+				// a live block of a trashed item would be out of reach; Restore in Trash brings back both
+				const apart = (col: string) => db().prepare(`SELECT 1 FROM blocks b JOIN items i ON i.id = b.item_id WHERE ${col} = ? AND b.deleted_at IS NULL AND i.deleted_at IS NOT NULL`);
+				if (rows.some((r) => (r.t === 'blocks' || r.t === 'items') && apart(r.t === 'items' ? 'i.id' : 'b.id').get(r.id))) {
+					stuck = a.id;
+					throw new ApiFail(409, 'cant_undo', `Can't undo safely: "${a.label}" was changed since. Look in Trash.`);
+				}
+				statusesFollow(userId, rows);
 				// #542 #575: keep FTS search index aligned after restoring or removing pages and Keep notes
 				for (const r of rows) {
 					if (r.t === 'pages') {
@@ -571,6 +579,18 @@ function titlesFollow(rows: Snap[], now: string): void {
 		db().prepare(`UPDATE pages SET title = ?, updated_at = ? WHERE id = ?`).run(text(r.before), now, page.id);
 		reindexPage(page.owner_id, page.id);
 	}
+}
+
+/** undone out of order: a time that came back or left must still agree with its item's tick */
+function statusesFollow(userId: string, rows: Snap[]): void {
+	const ids = new Set<unknown>();
+	for (const r of rows) {
+		const changed = (cols: string[]) => cols.some((c) => (r.before?.[c] ?? null) !== (r.after?.[c] ?? null));
+		if (r.t === 'items' && changed(['status', 'rrule', 'deleted_at'])) ids.add(r.id);
+		if (r.t === 'blocks' && changed(['status', 'rrule', 'deleted_at', 'item_id']))
+			ids.add(r.before?.item_id).add(r.after?.item_id);
+	}
+	for (const id of ids) if (id) settleStatus(userId, String(id));
 }
 
 export function purgeExpired(now: number = Date.now()): void {

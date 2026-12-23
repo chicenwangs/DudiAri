@@ -398,6 +398,69 @@ describe('done means every time is done, whichever way the blocks change', () =>
 		);
 	});
 
+	it('splitting a series leaves a done item done; a date taken out is an open time of its own', async () => {
+		const i = mkItem();
+		const b = link(i.id, 3, { rrule: 'FREQ=DAILY' });
+		items.patch(me, i.id, { status: 'done' });
+		await undone(
+			() => patchBlock(`${b.id}@2026-12-12`, { startAt: at(4, '2026-12-12'), scope: 'following' }),
+			() => expect(statuses(i.id)).toEqual(['done', 'todo', 'todo']),
+		);
+		await undone(
+			() => patchBlock(`${b.id}@2026-12-12`, { startAt: at(4, '2026-12-12'), scope: 'this' }),
+			() => expect(statuses(i.id)).toEqual(['todo', 'todo', 'todo']),
+		);
+	});
+
+	it('Undo out of order never leaves a done item with an open time', async () => {
+		const i = mkItem();
+		const a = link(i.id, 3);
+		const b = link(i.id, 5);
+		const del = await delBlock(a.id);
+		await cycleBlock(b.id);
+		await cycleBlock(b.id);
+		expect(statuses(i.id)).toEqual(['done', 'done']);
+		undo(me, del.undo?.id);
+		expect(statuses(i.id)).toEqual(['doing', 'todo', 'done']);
+
+		const { i: j } = doneItem();
+		const add = await post({ itemId: j.id, startAt: at(5) });
+		await post({ itemId: j.id, startAt: at(6) });
+		undo(me, add.undo?.id);
+		expect(statuses(j.id)).toEqual(['doing', 'done', 'todo']);
+	});
+
+	it('Undo of a block delete is refused once its item is in Trash; Restore brings back both', async () => {
+		const i = mkItem();
+		const a = link(i.id, 3);
+		link(i.id, 5);
+		const del = await delBlock(a.id);
+		items.softDelete(me, i.id);
+		const before = dump();
+		expect((await call(user, 'POST /api/undo', { body: { id: del.undo?.id } })).status).toBe(409);
+		expect(dump()).toEqual(before);
+		items.restore(me, String(blockRow(a.id).deleted_batch));
+		expect(blockRow(a.id).deleted_at).toBeNull();
+		expect(itemRow(i.id)?.deleted_at).toBeNull();
+	});
+
+	it('the end of an item repeat puts the status right', async () => {
+		const i = mkItem({ date: D, rrule: 'FREQ=WEEKLY' });
+		const b = link(i.id, 3);
+		blocks.patch(me, b.id, { status: 'done' });
+		expect(statuses(i.id)).toEqual(['todo', 'done']);
+		await undone(
+			() => patchItem(i.id, { rrule: null }),
+			() => expect(statuses(i.id)).toEqual(['done', 'done']),
+		);
+		handle().sqlite.prepare("UPDATE items SET ics_uid = 'e1@x' WHERE id = ?").run(i.id);
+		const ics = 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:e1@x\r\nSUMMARY:Essay\r\nDTSTART;VALUE=DATE:20261209\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n'; // prettier-ignore
+		await undone(
+			async () => ({ undo: importIcs(user, parseIcs(ics, 'UTC'), null).undo as { id: string } }),
+			() => expect(statuses(i.id)).toEqual(['done', 'done']),
+		);
+	});
+
 	it('unticking an item with several blocks opens them again', async () => {
 		const i = mkItem();
 		link(i.id, 3);
