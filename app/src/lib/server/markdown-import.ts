@@ -51,7 +51,9 @@ const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"'
 function stripHtml(s: string): string {
 	// no tag starts after the last ">": looking for one from every "<" there would take minutes
 	const end = s.lastIndexOf('>') + 1;
-	return (s.slice(0, end).replace(/<(?![a-z][a-z0-9+.-]+:)(?=[a-z/!?])[^>]*>/gi, ' ') + s.slice(end))
+	return (
+		s.slice(0, end).replace(/<(?![a-z][a-z0-9+.-]*:\/\/|mailto:)(?=[a-z/!?])[^>]*>/gi, ' ') + s.slice(end)
+	)
 		.replace(/&(#\d+|#x[\da-f]+|[a-z]+);/gi, (m, e: string) => {
 			if (e[0] === '#') {
 				const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
