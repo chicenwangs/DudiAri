@@ -538,8 +538,8 @@ describe('/remind (P6)', () => {
 		expect(p('gym tmr 6pm /remind 1d 2h').reminders).toEqual(['1d', '2h']);
 		expect(p('gym tmr 6pm /remind15min').reminders).toEqual(['15min']);
 		expect(p('gym tmr 6pm /remind 1d 2h').title).toBe('gym');
-		expect(p('gym tmr 6pm /remind 5h').problems.join()).toMatch(/needs a time/);
-		expect(p('gym tmr 6pm /remind3h').problems.join()).toMatch(/1w, 3d, 2d, 1d, 2h or 15min/);
+		expect(p('gym tmr 6pm /remind 5w').problems.join()).toMatch(/needs a time/);
+		expect(p('gym tmr 6pm /remind5w').problems.join()).toMatch(/up to 4 weeks/);
 		expect(p('gym tmr 6pm').reminders).toEqual([]);
 	});
 });

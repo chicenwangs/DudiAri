@@ -181,7 +181,7 @@ describe('missing, limits, reminders, button', () => {
 		expect(d('a'.repeat(200)).errors).toEqual([]);
 	});
 	it('the default reminder shows as picked and can be removed; typed ones replace it', () => {
-		const over = { defaultReminder: '1d' };
+		const over = { defaultReminder: '1d', qaTarget: 'calendar' as const };
 		expect(d('x 6pm', {}, undefined, over).add.reminders).toEqual([{ offset: '1d' }]);
 		expect(d('x 6pm', { reminders: [] }, undefined, over).add.reminders).toEqual([]);
 		expect(d('x 6pm /remind 2h', {}, undefined, over).add.reminders).toEqual([{ offset: '2h' }]);
