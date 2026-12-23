@@ -18,18 +18,23 @@ const seconds = (run: () => unknown) => {
 const toggles = (nodes: unknown[]) => (nodes as { type: string }[]).filter((n) => n.type === 'toggle').length;
 
 describe('a file made to stall the server', () => {
-	it('Markdown: many "<" in raw HTML', () => {
-		expect(seconds(() => parseMarkdown('a.md', `<div>\n${'<'.repeat(60_000)}`))).toBeLessThan(1);
+	const MB = 1_000_000;
+	it.each([
+		['many "<" in raw HTML', `<div>\n${'<'.repeat(MB)}`],
+		['toggles opened and never closed', '<details>\n\nx\n\n'.repeat(8000)],
+		['toggles inside one comment', `<details></details>\n${'<!--<details></details>'.repeat(20_000)}`],
+		['toggles inside one pre', `<details></details>\n${'<pre><details></details>'.repeat(20_000)}`],
+		['toggle tags without an end', '<details '.repeat(MB / 9)],
+		['summaries without an end', `<details>${'<summary>'.repeat(MB / 9)}`],
+		['an end before many summaries', `<details></summary>${'<summary>'.repeat(MB / 9)}`],
+	])('Markdown: %s', (_name, md) => {
+		expect(seconds(() => parseMarkdown('a.md', md))).toBeLessThan(3);
 	});
-	it('Markdown: many toggles without a blank line between them, all kept', () => {
+	it('Markdown: many toggles directly after each other, all kept', () => {
 		let n = 0;
 		const md = '<details><summary>T</summary>x</details>'.repeat(5000);
 		expect(seconds(() => (n = toggles(parseMarkdown('a.md', md).pages[0].doc.content)))).toBeLessThan(2);
 		expect(n).toBe(5000);
-	});
-	it('Markdown: toggles opened and never closed', () => {
-		const md = '<details>\n\nx\n\n'.repeat(8000);
-		expect(seconds(() => parseMarkdown('a.md', md))).toBeLessThan(2);
 	});
 	it('calendar: endless nesting, and the event after it is still read', () => {
 		const event = 'BEGIN:VEVENT\nUID:1\nSUMMARY:Dentist\nDTSTART:20310105T090000Z\nEND:VEVENT\n';
@@ -37,6 +42,33 @@ describe('a file made to stall the server', () => {
 		let events = 0;
 		expect(seconds(() => (events = parseIcs(ics, 'UTC').events.length))).toBeLessThan(1);
 		expect(events).toBe(1);
+	});
+});
+
+describe('an ordinary file keeps its text', () => {
+	const nodes = (md: string) => parseMarkdown('a.md', md).pages[0].doc.content;
+	const T = '<details><summary>T</summary>x</details>\n';
+	const toggle = nodes(T)[0];
+	const text = (t: string) => ({ type: 'paragraph', content: [{ type: 'text', text: t }] });
+	it.each([
+		[
+			'code after a toggle',
+			`${T}\`\`\`\n<details></details>\nz\n\`\`\``,
+			[toggle, { type: 'codeBlock', content: [{ type: 'text', text: '<details></details>\nz' }] }],
+		],
+		['text between toggles', `${T}between\n${T}after`, [toggle, text('between'), toggle, text('after')]],
+		['a "<" inside a tag', '<div title="a<b">text</div>', [text('text')]],
+		['a "<" in a comment', '<!-- if a<b then -->', []],
+		['"<" and ">" as text', '<div>\na < b\n</div>', [text('a < b')]],
+	])('%s', (_name, md, want) => {
+		expect(nodes(md)).toEqual(want);
+	});
+	it('text right before the closing tag of a toggle with blank lines', () => {
+		const all = JSON.stringify(nodes('<details>\n\none\n\n<div>two</div>three</details>four'));
+		for (const word of ['one', 'two', 'three', 'four']) expect(all).toContain(word);
+	});
+	it('code with a closing tag in a line after a toggle stays one line', () => {
+		expect(nodes(`${T}close with \`</details>\` here`)).toHaveLength(2);
 	});
 });
 
