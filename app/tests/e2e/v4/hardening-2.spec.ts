@@ -388,11 +388,13 @@ test('a form left open is not sent as the account signed in since', async () => 
 	const tab1 = await deafTab();
 	await tab1.goto('/settings/account', { waitUntil: 'networkidle' });
 	await tab1.getByLabel('Display name').fill(name);
+	const last = (p: Page) => p.evaluate(() => localStorage.getItem('lt_last_user'));
+	const before = await last(tab1);
 	const tab2 = await ctx.newPage();
 	await ctx.clearCookies();
 	await signInOther(tab2);
-	// storage reaches another tab a moment later
-	const last = (p: Page) => p.evaluate(() => localStorage.getItem('lt_last_user'));
+	// written once the new page runs, and it reaches another tab a moment later
+	await expect.poll(() => last(tab2)).not.toBe(before);
 	const now = await last(tab2);
 	await expect.poll(() => last(tab1)).toBe(now);
 	await tab1.getByRole('button', { name: 'Save', exact: true }).click();
