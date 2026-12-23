@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { page } from '$app/state';
+	import { prettyDay } from '$lib/time';
 	import { post, apiFetch, NO_UNDO } from '$lib/client/api';
 	import { createPage } from '$lib/client/newPage';
 	import { treeReveal } from '$lib/client/tree.svelte';
@@ -66,8 +67,12 @@
 			: [],
 	);
 	const recent = $derived((data.recent ?? []) as { id: string; title: string; lastOpenedAt: string }[]);
+	/** "2 Dec" */
 	const shortDay = (iso: string) =>
-		new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+		prettyDay(iso, page.data.user?.timezone ?? 'Asia/Kuala_Lumpur')
+			.split(' ')
+			.slice(1, 3)
+			.join(' ');
 	const pinned = $derived(new Set(((page.data.pins ?? []) as { id: string }[]).map((p) => p.id)));
 	const tools = [
 		{ href: '/pages/graph', label: 'Knowledge graph', tip: 'Every page and its links' },

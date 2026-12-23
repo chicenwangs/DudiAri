@@ -4,7 +4,7 @@
 import { agenda } from './agenda';
 import * as meta from './repo/meta';
 import * as usersRepo from './repo/users';
-import { addDays, hhmm, localToUtc, minutesOf, nowLocalMinutes, todayLocal, utcToLocal } from '$lib/time';
+import { addDays, clock, localToUtc, minutesOf, nowLocalMinutes, todayLocal, utcToLocal } from '$lib/time';
 
 /** the client sends this on the first switch to On (D-V4-30: no server-side default write) */
 export const DEFAULT_DIGEST_TIME = '07:30';
@@ -47,7 +47,7 @@ export function digestText(me: App.SafeUser, date: string): string | null {
 	const parts: string[] = [];
 	if (c.items) parts.push(n(c.items, 'item'));
 	if (c.blocks) parts.push(n(c.blocks, 'block'));
-	if (c.first !== null) parts.push(`first ${hhmm(c.first)}`);
+	if (c.first !== null) parts.push(`first ${clock(c.first, me.region === 'us')}`);
 	return parts.join(' · ');
 }
 

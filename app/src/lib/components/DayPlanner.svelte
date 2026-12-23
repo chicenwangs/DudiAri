@@ -22,6 +22,7 @@
 		fixRange,
 		clock,
 		isoPlus,
+		minutesOf,
 		localToUtc,
 		nowLocalMinutes,
 		prettyDate,
@@ -213,12 +214,20 @@
 	export async function createLinked(itemId: string, startMin: number) {
 		const s = localToUtc(date, startMin, tz);
 		try {
-			await post('/api/blocks', { itemId, startAt: s, endAt: isoPlus(s, blockMin * 60_000) });
-			showToast(`Blocked ${clock(startMin, h12)}–${clock(startMin + blockMin, h12)}`);
+			const end = isoPlus(s, blockMin * 60_000);
+			await post('/api/blocks', { itemId, startAt: s, endAt: end });
+			showToast(`Blocked ${clock(startMin, h12)}–${clock(utcToLocal(end, tz).minutes, h12)}`);
 			onchanged();
 		} catch (e) {
 			showError(e);
 		}
+	}
+
+	/** wall-clock minutes of `date` -> instant range; a clock change can't leave it empty or backwards */
+	function wallRange(start: number, end: number) {
+		const startAt = localToUtc(date, start, tz);
+		const endAt = localToUtc(date, end, tz);
+		return { startAt, endAt: endAt > startAt ? endAt : isoPlus(startAt, 15 * 60_000) };
 	}
 
 	// ---------- pointer: create ----------
@@ -276,13 +285,21 @@
 		if (g.kind === 'move') {
 			const newTop = snap15(g.origTop + deltaRaw);
 			const d = newTop - g.origTop;
-			over[g.id] = { startAt: isoPlus(g.origStart, d * 60_000), endAt: isoPlus(g.origEnd, d * 60_000) };
+			// move on the wall clock (where the box is drawn), keep the real length
+			const from = utcToLocal(g.origStart, tz);
+			const startAt = d ? localToUtc(from.date, from.minutes + d, tz) : g.origStart;
+			const length = Date.parse(g.origEnd) - Date.parse(g.origStart);
+			over[g.id] = { startAt, endAt: isoPlus(startAt, length) };
 		} else if (g.kind === 'top') {
 			const newTop = Math.min(snap15(g.origTop + deltaRaw), g.origBottom - 15);
-			over[g.id] = { startAt: localToUtc(date, Math.max(0, newTop), tz), endAt: g.origEnd };
+			const startAt = localToUtc(date, Math.max(0, newTop), tz);
+			const latest = isoPlus(g.origEnd, -15 * 60_000);
+			over[g.id] = { startAt: startAt < latest ? startAt : latest, endAt: g.origEnd };
 		} else {
 			const newBot = Math.max(snap15(g.origBottom + deltaRaw), g.origTop + 15);
-			over[g.id] = { startAt: g.origStart, endAt: localToUtc(date, Math.min(DAY_MIN, newBot), tz) };
+			const endAt = localToUtc(date, Math.min(DAY_MIN, newBot), tz);
+			const earliest = isoPlus(g.origStart, 15 * 60_000);
+			over[g.id] = { startAt: g.origStart, endAt: endAt > earliest ? endAt : earliest };
 		}
 	}
 
@@ -303,8 +320,7 @@
 				try {
 					await post('/api/blocks', {
 						itemId: linkItemId,
-						startAt: localToUtc(date, d.start, tz),
-						endAt: localToUtc(date, d.end, tz),
+						...wallRange(d.start, d.end),
 					});
 					onchanged();
 				} catch (e) {
@@ -367,13 +383,19 @@
 		}
 		menuFor = null;
 		if (!l || !b) return;
-		const startAt = localToUtc(d0, menuStart, tz);
-		let endAt = localToUtc(d0, menuEnd, tz);
-		if (endAt <= startAt) endAt = localToUtc(addDays(d0, 1), menuEnd, tz);
+		// an untouched field keeps its instant: a second 01:30 must not become the first one
+		const was = (iso: string, time: string) => utcToLocal(iso, tz).time === time;
+		const startAt = was(b.startAt, menuStart) ? b.startAt : localToUtc(d0, menuStart, tz);
+		// the end keeps its day only while the start stays: a new start can turn an overnight block into a short one
+		const len = minutesOf(menuEnd) - minutesOf(menuStart);
+		let endAt = startAt === b.startAt && was(b.endAt, menuEnd) ? b.endAt : localToUtc(addDays(d0, len > 0 ? 0 : 1), menuEnd, tz); // prettier-ignore
+		// the hour the clock repeats: 01:45 after the second 01:30 is the second 01:45, not tomorrow's
+		if (endAt <= startAt) endAt = isoPlus(startAt, len * 60_000);
 		const p: Record<string, string | null> = {};
 		if (l !== b.label) p.label = l;
 		if (startAt !== b.startAt) p.startAt = startAt;
-		if (endAt !== b.endAt) p.endAt = endAt;
+		// a start sent alone moves the block of a repeat with its length: send the end that was shown
+		if (startAt !== b.startAt || endAt !== b.endAt) p.endAt = endAt;
 		const rule = menuRRule();
 		if (rule !== (b.rrule ?? null)) p.rrule = rule;
 		if (!Object.keys(p).length) return;
@@ -461,8 +483,9 @@
 	}
 
 	const fmt = (p: Piece) => {
+		// the end comes from the instant: across the repeated hour the box's bottom is not the clock
 		const s = p.clippedStart ? '…' : clock(p.top, h12);
-		const en = p.clippedEnd ? '…' : clock(p.bottom, h12);
+		const en = p.clippedEnd ? '…' : clock(utcToLocal(p.b.endAt, tz).minutes, h12);
 		return `${s} – ${en}`;
 	};
 </script>
@@ -531,7 +554,7 @@
 		>
 			{#each hourList as h (h)}
 				<div class="hr" style:top="{(h * 60 - S) * PX_MIN}px">
-					<span>{h12 ? clock(h * 60, true) : `${String(h).padStart(2, '0')}:00`}</span>
+					<span>{clock(h * 60, h12)}</span>
 				</div>
 			{/each}
 
@@ -645,7 +668,10 @@
 								bind:value={menuLabel}
 								autofocus
 								onkeydown={(e) => {
-									if (e.key === 'Enter') renameBlock(p.b.id);
+									if (e.key === 'Enter') {
+										e.preventDefault(); // or the same Enter presses Save in the "which dates" question
+										renameBlock(p.b.id);
+									}
 									if (e.key === 'Escape') menuFor = null;
 								}}
 							/>

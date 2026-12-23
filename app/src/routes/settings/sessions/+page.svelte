@@ -2,11 +2,11 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { formEnhance } from '$lib/client/enhance';
-	import { prettyDate, utcToLocal } from '$lib/time';
+	import { prettyDate, prettyTime, utcToLocal } from '$lib/time';
 	let { data, form } = $props();
 	const when = (z: string) => {
 		const l = utcToLocal(z, data.user?.timezone ?? 'Asia/Kuala_Lumpur');
-		return `${prettyDate(l.date)} ${l.time}`;
+		return `${prettyDate(l.date)} ${prettyTime(l.time, data.user?.region === 'us')}`;
 	};
 </script>
 

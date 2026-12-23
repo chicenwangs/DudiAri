@@ -31,6 +31,7 @@
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import StatusSquare from './StatusSquare.svelte';
+	import { page } from '$app/state';
 	import Markdown from './Markdown.svelte';
 	import DayPlanner from './DayPlanner.svelte';
 	import { typeOf, typesState } from '$lib/client/itemtypes.svelte';
@@ -51,7 +52,16 @@
 		type Freq,
 		type WdCode,
 	} from '$lib/rrule';
-	import { addDays, examCountdown, isDate, prettyDate, todayLocal, utcToLocal, weekdayOf } from '$lib/time';
+	import {
+		addDays,
+		examCountdown,
+		isDate,
+		prettyDate,
+		prettyTime,
+		todayLocal,
+		utcToLocal,
+		weekdayOf,
+	} from '$lib/time';
 	import {
 		nextStatus,
 		type BlockDTO,
@@ -624,12 +634,16 @@
 	}
 
 	// #608: history stamps are UTC; show the owner-local day, not the UTC one
+	const h12 = $derived(page.data.user?.region === 'us');
 	const fmtZ = (z: string | null) => (z ? prettyDate(utcToLocal(z, v?.tz ?? 'Asia/Kuala_Lumpur').date) : '—');
 	const fmtBlock = (b: BlockDTO) => {
 		if (!v) return { date: '', text: '' };
 		const s = utcToLocal(b.startAt, v.tz);
 		const e = utcToLocal(b.endAt, v.tz);
-		return { date: s.date, text: `${prettyDate(s.date)} · ${s.time}–${e.time}` };
+		return {
+			date: s.date,
+			text: `${prettyDate(s.date)} · ${prettyTime(s.time, h12)}–${prettyTime(e.time, h12)}`,
+		};
 	};
 	const stepsDone = $derived(v ? v.steps.filter((s) => s.status === 'done').length : 0);
 

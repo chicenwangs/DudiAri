@@ -14,7 +14,7 @@
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { openEditors, undoLast } from '$lib/client/undo.svelte';
 	import BottomSheet from '$lib/components/BottomSheet.svelte';
-	import { asText, boardDefaults, cardDefaults, dateProps, isValidFilter, NO_VALUE_OPS, OP_LABEL, OPTION_COLORS, OPS, PROP_TYPES, reconcileOptions, uniqueOptions, type Filter, type PropType, type ViewConfig } from '$lib/dbvalues'; // prettier-ignore
+	import { boardDefaults, cardDefaults, cardText, dateProps, isValidFilter, NO_VALUE_OPS, OP_LABEL, OPTION_COLORS, OPS, PROP_TYPES, reconcileOptions, uniqueOptions, type Filter, type PropType, type ViewConfig } from '$lib/dbvalues'; // prettier-ignore
 	import type { DatabaseDTO, DbProp, DbRow, UndoRef } from '$lib/types';
 	import BoardView from './BoardView.svelte';
 	import CalendarView from './CalendarView.svelte';
@@ -328,7 +328,7 @@
 					? f.value
 						? 'checked'
 						: 'unchecked'
-					: asText(p.type === 'multi_select' ? 'select' : p.type, f.value, p.config);
+					: cardText(p.type === 'multi_select' ? 'select' : p.type, f.value, p.config);
 		return `${p.name} ${OP_LABEL[f.op] ?? f.op} ${v}`.trim();
 	}
 

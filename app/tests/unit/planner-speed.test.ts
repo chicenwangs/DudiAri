@@ -18,9 +18,14 @@ function referenceClipToDay(
 	const s = Date.parse(startZ);
 	const e = Date.parse(endZ);
 	if (e <= ds || s >= de) return null;
+	// positions are wall clock (the planner ruler), also on clock-change days
+	const wall = (ms: number) => {
+		const t = new TZDate(ms, tz);
+		return t.getHours() * 60 + t.getMinutes();
+	};
 	return {
-		top: Math.round((Math.max(s, ds) - ds) / 60_000),
-		bottom: Math.round((Math.min(e, de) - ds) / 60_000),
+		top: wall(Math.max(s, ds)),
+		bottom: e >= de ? 1440 : wall(e),
 		clippedStart: s < ds,
 		clippedEnd: e > de,
 	};

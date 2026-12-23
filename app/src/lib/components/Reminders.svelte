@@ -6,7 +6,8 @@
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
 	import { OFFSET_LABEL, OFFSETS } from '$lib/remind';
-	import { addDays } from '$lib/time';
+	import { page } from '$app/state';
+	import { addDays, prettyInstant } from '$lib/time';
 	import type { ReminderDTO, UndoRef } from '$lib/types';
 
 	let {
@@ -36,7 +37,7 @@
 	const load = async () => (list = (await get<{ reminders: ReminderDTO[] }>(`/api/reminders?source=${source}&id=${sourceId}`)).reminders); // prettier-ignore
 	onMount(() => void load().catch(showError));
 	const fmt = (z: string | null) =>
-		z && !Number.isNaN(Date.parse(z)) ? new Intl.DateTimeFormat(undefined, { timeZone: tz, weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(z)) : '—'; // prettier-ignore
+		z && !Number.isNaN(Date.parse(z)) ? prettyInstant(z, tz, page.data.user?.region === 'us') : '—';
 	async function add(body: Record<string, string>) {
 		err = '';
 		try {
