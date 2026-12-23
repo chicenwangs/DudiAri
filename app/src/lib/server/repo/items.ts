@@ -8,6 +8,7 @@ import { notFound, bad } from '../http';
 import { zDate, zIsoZ, zStatus, zTime, zTitle, zType, zId } from '../validate';
 import * as calendarsRepo from './calendars';
 import * as itemTypesRepo from './itemtypes';
+import { level, need } from './shares';
 import { itemIdsOn } from './blocks';
 import { addDays, diffDays, nowUtcIso, todayLocal, DEFAULT_TZ } from '$lib/time';
 import {
@@ -24,7 +25,7 @@ import {
 	splitOccId,
 	withUntil,
 } from '$lib/rrule';
-import { nextStatus, type ItemDTO, type Status } from '$lib/types';
+import { nextStatus, type ItemDTO, type PageRef, type Status } from '$lib/types';
 
 export type ItemRow = typeof items.$inferSelect & {
 	seriesId?: string;
@@ -61,6 +62,7 @@ export function toDTO(r: ItemRow, counts?: { done: number; total: number }): Ite
 		stepsTotal: counts?.total ?? 0,
 		editable: true,
 	};
+	if (r.pageId) dto.pageId = r.pageId;
 	if (r.rrule) {
 		dto.rrule = r.rrule;
 		dto.seriesId = r.seriesId ?? baseItemId(r.id);
@@ -112,6 +114,20 @@ function stepCountsChunk(ids: string[]): Map<string, { done: number; total: numb
 export function withCounts(rows: ItemRow[]): ItemDTO[] {
 	const c = stepCounts([...new Set(rows.map((r) => baseItemId(r.id)))]);
 	return rows.map((r) => toDTO(r, c.get(baseItemId(r.id))));
+}
+
+/** the linked page as `meId` may see it: no title once it is in Trash or out of reach */
+export function pageRef(meId: string, id: string): PageRef {
+	const p = handle().sqlite.prepare('SELECT owner_id, title, icon, deleted_at FROM pages WHERE id = ?').get(id) as { owner_id: string; title: string; icon: string | null; deleted_at: string | null } | undefined; // prettier-ignore
+	if (p && level('page', meId, id)) return { id, title: p.title, icon: p.icon };
+	return { id, gone: p?.deleted_at && p.owner_id === meId ? 'trash' : 'unavailable' };
+}
+
+/** one item as the item routes answer it: with its page */
+export function one(meId: string, r: ItemRow): ItemDTO {
+	const dto = withCounts([r])[0] as ItemDTO;
+	if (r.pageId) dto.page = pageRef(meId, r.pageId);
+	return dto;
 }
 
 /** notes of a set of items in one query (ICS DESCRIPTION, D-V4-37: never one query per series) */
@@ -244,12 +260,15 @@ export const itemCreateSchema = z
 		notes: z.string().max(20_000).nullable().default(null),
 		private: z.boolean().default(false),
 		rrule: zRRule.nullable().default(null),
+		pageId: zId('pg').nullable().default(null),
 	})
 	.strict();
 export type ItemCreate = z.infer<typeof itemCreateSchema>;
 
-export function create(meId: string, input: ItemCreate): ItemRow {
+/** `carried` = the page link a copy takes over from its source, which may be out of reach by now */
+export function create(meId: string, input: ItemCreate, carried?: string | null): ItemRow {
 	itemTypesRepo.mustHave(meId, input.type);
+	if (input.pageId) need('page', meId, input.pageId);
 	checkDates(input.date, input.endDate);
 	if (input.time && !input.date) bad('time needs a date');
 	if (input.rrule && !input.date) bad('repeat needs a date');
@@ -275,6 +294,7 @@ export function create(meId: string, input: ItemCreate): ItemRow {
 			notes: input.notes,
 			private: input.private,
 			rrule: input.rrule ?? null,
+			pageId: carried === undefined ? input.pageId : carried,
 			startedAt: input.status !== 'todo' ? now : null,
 			completedAt: input.status === 'done' ? now : null,
 			createdAt: now,
@@ -574,8 +594,8 @@ export function updateFromIcs(
 	if (cur.rrule && !rrule) settleStatus(meId, id);
 }
 
-/** Alt-drag copy (D-09 allowlist): title, type, time, span length, notes. Never status, audit, steps, secret flag. */
-export function duplicateTo(meId: string, id: string, date: string): ItemRow {
+/** Alt-drag copy (D-09 allowlist): title, type, time, span length, notes, "Keep secret". Never status, audit, steps. */
+export function duplicateTo(meId: string, id: string, date: string | null): ItemRow {
 	const src = mustOwn(meId, id);
 	return create(
 		meId,
@@ -583,9 +603,12 @@ export function duplicateTo(meId: string, id: string, date: string): ItemRow {
 			title: src.title,
 			type: src.type,
 			date,
-			time: src.time,
-			endDate: src.date && src.endDate ? addDays(date, diffDays(src.date, src.endDate)) : null,
+			time: date ? src.time : null,
+			endDate: date && src.date && src.endDate ? addDays(date, diffDays(src.date, src.endDate)) : null,
+			private: src.private,
 			notes: src.notes,
+			// the link travels like the notes, as far as the page can still be opened
+			pageId: src.pageId && level('page', meId, src.pageId) ? src.pageId : null,
 		}),
 	);
 }
@@ -603,6 +626,7 @@ export const itemPatchSchema = z
 		notes: z.string().max(20_000).nullable(),
 		private: z.boolean(),
 		rrule: zRRule.nullable(),
+		pageId: zId('pg').nullable(),
 		/** card 09 C1: the next date counts from completion (only for a qualifying daily/monthly rule) */
 		repeatFromCompletion: z.boolean(),
 		/** card 09 MUST 2: the series date the client saw, so a replayed completion no-ops.
@@ -658,6 +682,8 @@ function addExdate(meId: string, cur: ItemRow, occDate: string, now: string): vo
 	db().update(items).set({ exdates: ex, updatedAt: now, updatedBy: meId }).where(eq(items.id, cur.id)).run();
 }
 
+const linkOf = (cur: ItemRow, p: ItemPatch) => (p.pageId === undefined ? cur.pageId : p.pageId);
+
 function detachOccurrence(meId: string, cur: ItemRow, occDate: string, p: ItemPatch): ItemRow {
 	const now = nowUtcIso();
 	const span = cur.date && cur.endDate ? diffDays(cur.date, cur.endDate) : 0;
@@ -679,6 +705,7 @@ function detachOccurrence(meId: string, cur: ItemRow, occDate: string, p: ItemPa
 				private: p.private !== undefined ? p.private : cur.private,
 				rrule: null,
 			}),
+			linkOf(cur, p),
 		);
 		// O-11 (card 09 C15): finishing one occurrence leaves the series at todo; the copy keeps done.
 		// Only an incoming `status: done` finishes — a title/time edit of an already-done occurrence does not.
@@ -722,6 +749,7 @@ function completeFromCompletion(meId: string, cur: ItemRow, now: string): ItemRo
 				private: cur.private,
 				rrule: null,
 			}),
+			cur.pageId,
 		);
 		db()
 			.update(items)
@@ -751,6 +779,8 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 	// #105 offline edit made before the server copy last changed: the server wins
 	if (editedAt && cur.updatedAt > editedAt) return cur;
 	if (fields.type !== undefined) itemTypesRepo.mustHave(meId, fields.type);
+	// only a new link is checked: saving a row whose page is gone meanwhile still works
+	if (fields.pageId && fields.pageId !== cur.pageId) need('page', meId, fields.pageId);
 
 	// Card 09 C5/C6 (D-V4-10, D-V4-27): a from-completion series has one occurrence and no edit scope.
 	// A tick to done files the done copy and moves the series; any other edit changes the whole row.
@@ -822,6 +852,7 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 							private: fields.private !== undefined ? fields.private : cur.private,
 							rrule: newDate === null ? null : newRule,
 						}),
+						linkOf(cur, fields),
 					);
 					if (!newEx.length || !made.rrule) return made;
 					db().update(items).set({ exdates: newEx }).where(eq(items.id, made.id)).run();

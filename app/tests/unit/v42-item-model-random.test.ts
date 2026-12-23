@@ -8,6 +8,7 @@ import { handle } from '../../src/lib/server/db';
 import { importIcs, parseIcs } from '../../src/lib/server/ics-import';
 import { purgeTrash } from '../../src/lib/server/purge';
 import * as reminders from '../../src/lib/server/reminders';
+import * as pages from '../../src/lib/server/repo/pages';
 import { addDays } from '../../src/lib/time';
 
 afterEach(() => vi.useRealTimers());
@@ -47,6 +48,13 @@ function broken(): string[] {
 			     OR (i.status <> 'done' AND SUM(b.rrule IS NOT NULL OR b.status <> 'done') = 0)`,
 		),
 	);
+	add(
+		'item linked to someone else’s page',
+		all(
+			`SELECT i.id FROM items i JOIN calendars c ON c.id = i.calendar_id JOIN pages p ON p.id = i.page_id
+			 WHERE p.owner_id <> c.owner_id`,
+		),
+	);
 	add('foreign key', all('PRAGMA foreign_key_check'));
 	return out;
 }
@@ -55,6 +63,7 @@ async function run(seed: number, steps: number) {
 	vi.useFakeTimers({ now: new Date(`${DAY}T02:00:00Z`), toFake: ['Date'] });
 	freshDb();
 	const users = [newUser('jeremy'), newUser('neina')];
+	const notes = users.map((u) => pages.create(u.id, { title: 'Notes', parentId: null }).id);
 
 	let n = seed;
 	const rnd = () => {
@@ -169,6 +178,8 @@ async function run(seed: number, steps: number) {
 					return r ? c('POST /api/reminders/[id]', { params: { id: r.id as string }, body: { action: 'done' } }) : null; // prettier-ignore
 				})(),
 			],
+			['show', 9, item ? c('POST /api/items/[id]/show', { params: { id: iid }, body: { on: pick(['calendar', 'planner', 'both']), startAt: rnd() < 0.5 ? at() : undefined, confirm: rnd() < 0.7 } }) : null], // prettier-ignore
+			['pageId', 3, item ? patchI({ pageId: pick([...notes, null]) }) : null],
 			['purge', 1, async () => (vi.setSystemTime(Date.now() + 31 * 86_400_000), purgeTrash())],
 			['undo older', 4, c('POST /api/undo', { body: {} })],
 			[

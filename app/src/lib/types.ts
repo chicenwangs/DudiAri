@@ -40,6 +40,10 @@ export interface ItemDTO {
 	stepsDone: number;
 	stepsTotal: number;
 	editable: boolean;
+	/** the page linked to the item (own items only) */
+	pageId?: string;
+	/** that page, resolved for the asker (item routes only) */
+	page?: PageRef;
 	/** RFC 5545 repeat rule (#72), e.g. FREQ=WEEKLY;BYDAY=MO,WE */
 	rrule?: string | null;
 	/** series item id when this is an expanded occurrence (#72) */
@@ -66,6 +70,9 @@ export interface PartnerTag {
 	color: string;
 }
 
+export type PageRef =
+	{ id: string; title: string; icon: string | null } | { id: string; gone: 'trash' | 'unavailable' };
+
 export interface BlockDTO {
 	id: string;
 	label: string;
@@ -84,6 +91,11 @@ export interface BlockDTO {
 	theirs?: boolean;
 	owner?: PartnerTag;
 	busy?: boolean;
+	/** own blocks in calendar answers only: start of the item's notes, its page, and which time of several */
+	notes?: string;
+	/** visible to the user, or their own in Trash */
+	page?: PageRef;
+	part?: { n: number; of: number };
 }
 
 /** what a share code / grant lets the other person see: a type key, 'None' = no type, 'Blocks' = planner blocks */

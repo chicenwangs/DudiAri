@@ -118,6 +118,7 @@ test('Item sheet: tick and edit show an Undo snackbar; an offline tick waits to 
 	// edit a plain item, then Undo
 	const one = await mk({ title: `${T} edit`, date: '2031-05-06' });
 	await page.goto(`/item/${one}`);
+	await page.locator('summary', { hasText: 'More' }).click(); // 4.2 sheet
 	await page.getByLabel('Keep secret').check();
 	await expect(toast).toContainText('Saved');
 	expect((await get(one)).private).toBe(true);

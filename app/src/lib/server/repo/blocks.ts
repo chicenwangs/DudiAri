@@ -1,5 +1,5 @@
 // Planner blocks. Instants UTC Z. Scoped to calendars `me` owns.
-import { and, asc, eq, gt, inArray, isNotNull, isNull, lt } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import { z } from 'zod';
 import { db, handle } from '../db';
@@ -132,6 +132,56 @@ export function inRange(calendarId: string, fromZ: string, toZ: string): BlockDT
 	return rowsInRange(calendarId, fromZ, toZ).map((r) => toDTO(r.b, r.itemType, !!r.itemDate));
 }
 
+/** notes, page and part for the asker's own blocks of a calendar answer, loaded for all of them in one go.
+ *  Never call it for widgets, notifications, the digest or the feed: those leave the app. */
+export function withDetails(meId: string, list: BlockDTO[]): BlockDTO[] {
+	const cals = itemsRepo.myCalendarIds(meId);
+	const ids = [...new Set(list.flatMap((b) => (!b.theirs && b.itemId ? [b.itemId] : [])))];
+	if (!ids.length || !cals.length) return list;
+	const info = new Map(
+		db()
+			.select({
+				id: items.id,
+				notes: sql<string | null>`substr(${items.notes}, 1, 500)`,
+				pageId: items.pageId,
+			})
+			.from(items)
+			.where(and(inArray(items.id, ids), inArray(items.calendarId, cals), isNull(items.deletedAt)))
+			.all()
+			.map((r) => [r.id, r]),
+	);
+	const times = new Map<string, string[]>();
+	for (const r of db()
+		.select({ id: blocks.id, itemId: blocks.itemId })
+		.from(blocks)
+		.where(and(inArray(blocks.itemId, ids), inArray(blocks.calendarId, cals), live))
+		.orderBy(asc(blocks.startAt), asc(blocks.id))
+		.all()) {
+		const of = times.get(r.itemId as string);
+		if (of) of.push(r.id);
+		else times.set(r.itemId as string, [r.id]);
+	}
+	// one access check per linked page, not per block
+	const pages = new Map(
+		[...new Set([...info.values()].flatMap((i) => (i.pageId ? [i.pageId] : [])))].map((id) => [
+			id,
+			itemsRepo.pageRef(meId, id),
+		]),
+	);
+	return list.map((b) => {
+		const it = !b.theirs && b.itemId ? info.get(b.itemId) : undefined;
+		if (!it) return b;
+		const page = it.pageId ? pages.get(it.pageId) : undefined;
+		const all = times.get(it.id) ?? [];
+		return {
+			...b,
+			...(it.notes ? { notes: it.notes } : {}),
+			...(page && ('title' in page || page.gone === 'trash') ? { page } : {}),
+			...(all.length > 1 ? { part: { n: all.indexOf(splitOccId(b.id).id) + 1, of: all.length } } : {}),
+		};
+	});
+}
+
 /** items with a planner block on that owner-local day */
 export function itemIdsOn(meId: string, day: string): Set<string> {
 	const out = new Set<string>();
@@ -228,7 +278,7 @@ export const blockCreateSchema = z
 
 export function create(
 	meId: string,
-	input: Omit<z.infer<typeof blockCreateSchema>, 'rrule'> & { rrule?: string | null },
+	input: Omit<z.infer<typeof blockCreateSchema>, 'rrule'> & { rrule?: string | null; status?: 'done' },
 	/** the later part of a split series, not a new time */
 	split = false,
 ): BlockRow {
@@ -261,14 +311,14 @@ export function create(
 				startAt: input.startAt,
 				endAt,
 				rrule: input.rrule ?? null,
-				status: 'todo',
+				status: input.status ?? 'todo',
 				createdAt: now,
 				updatedAt: now,
 				updatedBy: meId,
 			})
 			.run();
 		// one more time to do: a done item is open again
-		if (input.itemId && !split && itemsRepo.mustOwn(meId, itemId).status === 'done')
+		if (input.itemId && !split && !input.status && itemsRepo.mustOwn(meId, itemId).status === 'done')
 			itemsRepo.statusFromBlocks(meId, itemId);
 	})();
 	return mustOwn(meId, id);
@@ -303,8 +353,6 @@ export const blockPatchSchema = z
 	.partial()
 	.strict();
 export type BlockPatch = z.infer<typeof blockPatchSchema>;
-
-const ms = (iso: string) => Date.parse(iso);
 
 function addExdate(meId: string, cur: BlockRow, occDate: string, now: string) {
 	const ex = parseExdates(cur.exdates);
@@ -397,21 +445,34 @@ export function patch(meId: string, rawId: string, p: BlockPatch): BlockRow {
 		}
 		// all (or following from the first date): move the series by what this occurrence moved
 		const base = eff === 'following' && occDate > first ? cur : occ;
-		const dS = set.startAt ? ms(set.startAt) - ms(base.startAt) : 0;
-		const dE = set.endAt ? ms(set.endAt) - ms(base.endAt) : dS;
+		// by wall clock: the series start may be on the other side of a clock change from the date that moved
+		const shift = (iso: string, from: string, to: string) => {
+			const f = utcToLocal(from, tz);
+			const t = utcToLocal(to, tz);
+			const i = utcToLocal(iso, tz);
+			return localToUtc(addDays(i.date, diffDays(f.date, t.date)), i.minutes + t.minutes - f.minutes, tz);
+		};
 		const next: BlockPatch = { ...set };
 		if (set.startAt || set.endAt) {
-			next.startAt = isoPlus(cur.startAt, dS);
-			next.endAt = isoPlus(cur.endAt, dE);
+			next.startAt = set.startAt ? shift(cur.startAt, base.startAt, set.startAt) : cur.startAt;
+			next.endAt = set.endAt
+				? shift(cur.endAt, base.endAt, set.endAt)
+				: set.startAt
+					? shift(cur.endAt, base.startAt, set.startAt)
+					: cur.endAt;
 			const moved = set.startAt ? utcToLocal(set.startAt, tz).date : occDate;
 			if (moved !== occDate && set.rrule === undefined) {
 				const start = utcToLocal(next.startAt, tz).date;
 				const ex = parseExdates(cur.exdates);
 				const m = moveSeries(cur.rrule, first, first, occDate, moved, start, ex, true);
-				const days = diffDays(start, m.start) * 86_400_000;
+				const days = diffDays(start, m.start);
+				const later = (iso: string) => {
+					const at = utcToLocal(iso, tz);
+					return localToUtc(addDays(at.date, days), at.minutes, tz);
+				};
 				next.rrule = m.rrule;
-				next.startAt = isoPlus(next.startAt, days);
-				next.endAt = isoPlus(next.endAt, days);
+				next.startAt = later(next.startAt);
+				next.endAt = later(next.endAt ?? cur.endAt);
 				return handle().sqlite.transaction(() => {
 					db().update(blocks).set({ exdates: m.exdates }).where(eq(blocks.id, cur.id)).run();
 					return patchRow(meId, cur, next);

@@ -28,7 +28,10 @@
 		use:backCloses={cancel}
 		use:modal={cancel}
 	>
+		<!-- a held Enter never answers: the question opened under the key that is still down -->
+		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<form
+			onkeydown={(e) => e.key === 'Enter' && e.repeat && e.preventDefault()}
 			onsubmit={(e) => {
 				e.preventDefault();
 				ok();

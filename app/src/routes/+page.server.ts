@@ -1,7 +1,7 @@
 import type { PageServerLoad } from './$types';
 import { getCalendar } from '$lib/server/calendar';
 import * as itemsRepo from '$lib/server/repo/items';
-import { itemIdsOn } from '$lib/server/repo/blocks';
+import { itemIdsOn, withDetails } from '$lib/server/repo/blocks';
 import { baseItemId } from '$lib/rrule';
 import { addDays, isDate, localToUtc, monthGridRange, todayLocal } from '$lib/time';
 import { itemSpans, planDay } from '$lib/planahead';
@@ -65,7 +65,7 @@ export const load: PageServerLoad = ({ locals, url }) => {
 		year,
 		month,
 		month_,
-		planner,
+		planner: { ...planner, blocks: withDetails(me.id, planner.blocks) },
 		due,
 		// card 04: overdue one-off items, always from the real today (never the planner's ?d= day)
 		slipped: itemsRepo.slipped(me.id, today),

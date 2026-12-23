@@ -3,6 +3,7 @@
 import type { PageServerLoad } from './$types';
 import { getCalendar } from '$lib/server/calendar';
 import * as itemsRepo from '$lib/server/repo/items';
+import { withDetails } from '$lib/server/repo/blocks';
 import { addDays, dayBoundsMs, isDate, localToUtc, todayLocal, weekStartOf } from '$lib/time';
 
 export const load: PageServerLoad = ({ locals, url }) => {
@@ -48,7 +49,7 @@ export const load: PageServerLoad = ({ locals, url }) => {
 		week: { from, busy },
 		cal: {
 			items: wk.items.filter((i) => i.date && i.date <= day && (i.endDate ?? i.date) >= day),
-			blocks: wk.blocks.filter((b) => b.startAt < toZ && b.endAt > fromZ),
+			blocks: withDetails(me.id, wk.blocks.filter((b) => b.startAt < toZ && b.endAt > fromZ)), // prettier-ignore
 		},
 		// card 04: the same strip as Home, from the real today (not the viewed ?d= day)
 		slipped: itemsRepo.slipped(me.id, today),

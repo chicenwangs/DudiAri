@@ -413,7 +413,7 @@ test('#715 Escape on Pick date stays inside the item sheet', async () => {
 test('#680 the item sheet X closes everything inside at once', async () => {
 	const { dlg } = await monthSheet('2027-03-15');
 	await expect(page.getByRole('group', { name: 'Postpone' })).toBeVisible();
-	await dlg.getByRole('button', { name: 'Close', exact: true }).click();
+	await dlg.locator('button.close').click(); // the X; the foot of the sheet has a "Close" too
 	await expect(dlg).toHaveCount(0);
 	await expect(page).toHaveURL(/\?m=2027-03&d=2027-03-15$/);
 });

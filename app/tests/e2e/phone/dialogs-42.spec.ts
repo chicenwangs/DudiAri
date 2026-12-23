@@ -85,6 +85,7 @@ async function itemSheet() {
 	await page.locator('.ent', { hasText: title }).getByText(title).tap();
 	const dlg = sheet('Item');
 	await expect(dlg).toBeVisible();
+	await dlg.locator('summary', { hasText: 'More' }).tap(); // 4.2 sheet: Postpone lives there
 	await dlg.getByRole('button', { name: /Postpone/ }).first().tap(); // prettier-ignore
 	const card = page.getByRole('group', { name: 'Postpone' });
 	await expect(card).toBeVisible();

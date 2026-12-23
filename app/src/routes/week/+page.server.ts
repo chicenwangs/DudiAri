@@ -1,6 +1,7 @@
 import type { PageServerLoad } from './$types';
 import { getCalendar } from '$lib/server/calendar';
 import * as itemsRepo from '$lib/server/repo/items';
+import { withDetails } from '$lib/server/repo/blocks';
 import type { HeatDay } from '$lib/types';
 import { addDays, clipBoundsMs, dayBoundsMs, isDate, monthGridRange, todayLocal, weekRange } from '$lib/time';
 
@@ -77,7 +78,7 @@ export const load: PageServerLoad = ({ locals, url }) => {
 		today,
 		from,
 		to,
-		cal,
+		cal: { ...cal, blocks: withDetails(me.id, cal.blocks) },
 		// undated items have no other home in the UI: list them here too
 		notBlocked: itemsRepo.withCounts([...weekUnblocked, ...itemsRepo.unscheduled(me.id)]),
 		month: { year, month, heat },
