@@ -233,7 +233,11 @@ test('quick add palette: planner by default, /calendar big events, /both', async
 	// planner-only: block, no calendar item
 	expect(j.items.some((i) => i.title === 'e2e drive')).toBe(false);
 	const drive = j.blocks.find((b) => b.label === 'e2e drive');
-	expect(drive?.itemId).toBeNull();
+	// planner-only still has an item of its own, without a date
+	const own = (await api('GET', `/api/items/${drive?.itemId}`)).j as {
+		item: { title: string; date: string | null };
+	};
+	expect(own.item).toMatchObject({ title: 'e2e drive', date: null });
 	expect(drive?.startAt.slice(11, 16)).toBe('10:00'); // 18:00 KL
 	expect(drive?.endAt.slice(11, 16)).toBe('12:00');
 	// both: item + linked block

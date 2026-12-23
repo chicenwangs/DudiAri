@@ -8,7 +8,9 @@ import { freshDb } from './helpers';
 import { call, dump, entries, newUser } from './undo-harness';
 import { handle } from '../../src/lib/server/db';
 import { getCalendar } from '../../src/lib/server/calendar';
+import { importIcs, parseIcs } from '../../src/lib/server/ics-import';
 import { purgeTrash } from '../../src/lib/server/purge';
+import * as reminders from '../../src/lib/server/reminders';
 import { importSeed, ORDER } from '../../src/lib/server/seed';
 import * as blocks from '../../src/lib/server/repo/blocks';
 import * as items from '../../src/lib/server/repo/items';
@@ -367,6 +369,20 @@ describe('delete, Trash, restore', () => {
 		expect([itemRow(dated.id)?.deleted_at, itemRow(step.id)?.deleted_at]).toEqual([null, null]);
 	});
 
+	it.each(['block', 'date'])(
+		'a step with its own %s keeps the item when the last block goes',
+		async (own) => {
+			const i = mkItem();
+			const step = mkItem({ title: 'Step', parentId: i.id, date: own === 'date' ? D : null });
+			if (own === 'block') link(step.id, 5);
+			const b = link(i.id, 3).id;
+			await undone(
+				() => delBlock(b),
+				() => expect([itemRow(i.id)?.deleted_at, itemRow(step.id)?.deleted_at]).toEqual([null, null]),
+			);
+		},
+	);
+
 	it('Trash shows one line with the day, and Restore brings both back', async () => {
 		const b = mkBlock({ type: 'Hobby' });
 		const r = await delBlock(b.id);
@@ -388,6 +404,17 @@ describe('delete, Trash, restore', () => {
 				expect(blockRow(a).deleted_at).toBeNull();
 				expect(blockRow(b).deleted_at).toBeTruthy();
 			},
+		);
+	});
+
+	it('restoring a block brings its item back, also one with a date', async () => {
+		const i = mkItem({ date: D });
+		const b = link(i.id, 3).id;
+		const first = await delBlock(b);
+		await call(user, 'DELETE /api/items/[id]', { params: { id: i.id } });
+		await undone(
+			() => call(user, 'POST /api/trash/[batch]/restore', { params: { batch: first.body.batch } }),
+			() => expect([itemRow(i.id)?.deleted_at, blockRow(b).deleted_at]).toEqual([null, null]),
 		);
 	});
 
@@ -428,9 +455,9 @@ describe('delete, Trash, restore', () => {
 	it.each([false, true])('a block that outlives its purged item gets a new one (secret: %s)', (secret) => {
 		const i = mkItem({ title: 'Therapy', date: D, private: secret });
 		const b = link(i.id, 3).id;
-		const { batch } = blocks.softDelete(me, b);
+		// only old data has this: before 4.2 a restored block could stay behind its trashed item
 		items.softDelete(me, i.id);
-		items.restore(me, batch);
+		handle().sqlite.prepare('UPDATE blocks SET deleted_at = NULL, deleted_batch = NULL WHERE id = ?').run(b);
 		purgeTrash(Date.now() + 31 * 86_400_000);
 		expect(itemRow(i.id)).toBeUndefined();
 		expect(itemRow(blockRow(b).item_id as string)).toMatchObject({
@@ -495,5 +522,84 @@ describe('where an item shows', () => {
 		expect(due(D)).toEqual(['Elsewhere']);
 		expect(items.dueOn(me, D).map((i) => i.title)).toEqual(['Elsewhere']);
 		expect(items.dueOn(me, '2026-12-16').map((i) => i.title)).toEqual([]);
+	});
+});
+
+describe('the other ways to tick or rename', () => {
+	const remind = (type: 'planner_item' | 'planner_block', id: string) =>
+		reminders.add(me, type, id, { at: at(4) });
+	const done = (id: string) => call(user, 'POST /api/reminders/[id]', { params: { id }, body: { action: 'done' } }); // prettier-ignore
+
+	it('"Done" on a block reminder ticks the item too', async () => {
+		const b = mkBlock();
+		const r = remind('planner_block', b.id);
+		await undone(
+			() => done(r.id),
+			() => expect([itemRow(b.itemId)?.status, blockRow(b.id).status]).toEqual(['done', 'done']),
+		);
+	});
+
+	it('"Done" on an item reminder ticks its blocks, and Undo takes both back', async () => {
+		const i = mkItem({ date: D });
+		const b = link(i.id, 3).id;
+		const r = remind('planner_item', i.id);
+		await undone(
+			() => done(r.id),
+			() => expect([itemRow(i.id)?.status, blockRow(b).status]).toEqual(['done', 'done']),
+		);
+	});
+
+	it('Undo of an import that renamed an event gives the block its title back', () => {
+		const file = (title: string) =>
+			parseIcs(`BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a@x\r\nSUMMARY:${title}\r\nDTSTART;VALUE=DATE:20261209\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`, 'UTC'); // prettier-ignore
+		importIcs(user, file('Exam'), null);
+		const b = link(all('SELECT id FROM items')[0]?.id as string, 3).id;
+		const before = dump();
+		const r = importIcs(user, file('Final exam'), null);
+		expect(blockRow(b).label).toBe('Final exam');
+		undo(me, r.undo?.id);
+		expect(dump()).toEqual(before);
+	});
+});
+
+describe('one block, one tick', () => {
+	it('un-ticking or starting the item does the same to its only block', async () => {
+		const b = mkBlock();
+		const i = b.itemId as string;
+		await cycleBlock(b.id);
+		await cycleBlock(b.id);
+		expect([itemRow(i)?.status, blockRow(b.id).status]).toEqual(['done', 'done']);
+		await undone(
+			() => cycleItem(i),
+			() => expect([itemRow(i)?.status, blockRow(b.id).status]).toEqual(['todo', 'todo']),
+		);
+		await undone(
+			() => patchItem(i, { status: 'doing' }),
+			() => expect(blockRow(b.id).status).toBe('doing'),
+		);
+	});
+
+	it('with several blocks, un-ticking the item leaves them', async () => {
+		const i = mkItem();
+		const a = link(i.id, 3).id;
+		const b = link(i.id, 5).id;
+		await patchItem(i.id, { status: 'done' });
+		await patchItem(i.id, { status: 'todo' });
+		expect([blockRow(a).status, blockRow(b).status]).toEqual(['done', 'done']);
+	});
+
+	it('an edit that keeps the status does not touch a block that differs', async () => {
+		const i = mkItem({ date: D });
+		const b = link(i.id, 3).id;
+		handle().sqlite.prepare(`UPDATE blocks SET status = 'done' WHERE id = ?`).run(b);
+		await patchItem(i.id, { status: 'todo', notes: 'x' });
+		expect(blockRow(b).status).toBe('done');
+	});
+
+	it('a repeating block keeps its own status', async () => {
+		const i = mkItem();
+		const s = link(i.id, 3, { rrule: 'FREQ=WEEKLY' }).id;
+		await patchItem(i.id, { status: 'doing' });
+		expect(blockRow(s).status).toBe('todo');
 	});
 });
