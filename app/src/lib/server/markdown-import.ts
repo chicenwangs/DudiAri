@@ -51,7 +51,7 @@ const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"'
 function stripHtml(s: string): string {
 	// no tag starts after the last ">": looking for one from every "<" there would take minutes
 	const end = s.lastIndexOf('>') + 1;
-	return (s.slice(0, end).replace(/<(?=[a-z/!?])[^>]*>/gi, ' ') + s.slice(end))
+	return (s.slice(0, end).replace(/<(?![a-z][a-z0-9+.-]+:)(?=[a-z/!?])[^>]*>/gi, ' ') + s.slice(end))
 		.replace(/&(#\d+|#x[\da-f]+|[a-z]+);/gi, (m, e: string) => {
 			if (e[0] === '#') {
 				const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
@@ -406,7 +406,7 @@ export function rootTitle(fileName: string): string {
 }
 
 export function parseMarkdown(fileName: string, source: string): Parsed {
-	reread = 5_000_000;
+	reread = 50_000_000;
 	const { root, sections } = split(source.replace(/^\uFEFF/, '')); // Notepad/Word exports may start with a BOM
 	const title = rootTitle(fileName);
 	const list: [ImportPage, ...ImportPage[]] = [
