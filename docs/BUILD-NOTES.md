@@ -11,7 +11,7 @@ Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items
 
 ## v4.1.1 (2026-12-23, Undo, saving, repeating items, databases, hardening, no migration)
 
-- Verified on the joined code: 1616 unit (1 skipped) · desktop e2e 857 · phone e2e 413 + 399 landscape (14 skipped). CI reruns all of it.
+- Verified on the joined code: 1618 unit (1 skipped) · desktop e2e 857 · phone e2e 413 + 399 landscape (14 skipped). CI reruns all of it.
 
 - **Database overwrites (#620, seen again):** a board move goes through the table's save queue and sends the revision it saw; a card changed elsewhere stays put with "Changed elsewhere" + Reload. A record's title is written by the table and by its page: a rename sends `titleWas` (optional, both PATCH routes) and is refused only when the title itself changed since. A rename that passes over other changes keeps the old revision in the client, so the next text or cell save still conflicts. A tab still running 4.1.0 sends no `titleWas` until it is reloaded.
 - **Hardening (#701, #704, #844).**
