@@ -249,7 +249,18 @@ test('edit becomes view with unsaved text: the text stays, typing is not dropped
 	await s.share('view');
 	await typeAtEnd(p, ' keep-this');
 	await expect(p.getByRole('button', { name: 'Save failed · Retry' })).toBeVisible();
-	await refreshInPlace(p, inDatabase(p));
+	// Undo saves the text first and stops when that is refused; coming back online with something to send refreshes too
+	const data = p.waitForResponse((r) => r.url().includes('__data.json'), { timeout: 15_000 });
+	await p.context().setOffline(true);
+	await p.getByRole('button', { name: 'Add N' }).click();
+	const box = p.getByRole('dialog', { name: 'Quick add' }).getByRole('combobox');
+	await box.fill(`Aside ${stamp()} /calendar `);
+	await box.press('Enter');
+	await expect(box).toHaveValue('');
+	await box.press('Escape');
+	await expect(box).toHaveCount(0);
+	await p.context().setOffline(false);
+	await data;
 	await expect(p.getByText('view only')).toBeVisible();
 	await expect(line(p)).toHaveText('read me keep-this');
 	await typeAtEnd(p, ' more');

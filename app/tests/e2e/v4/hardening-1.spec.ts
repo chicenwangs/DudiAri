@@ -316,10 +316,11 @@ test('hardening: only the app itself marks a reminder as seen', async ({ page, c
 		res.writeHead(200, { 'content-type': 'text/html' });
 		res.end(`<a href="${APP}/api/reminders/inbox">go</a>`);
 	});
-	await new Promise<void>((r) => other.listen(PORT + 1, '127.0.0.1', r));
+	await new Promise<void>((r) => other.listen(0, '127.0.0.1', r)); // any free port
+	const otherPort = (other.address() as { port: number }).port;
 	try {
 		// another site: 127.0.0.1 and localhost are different sites; the Lax cookie still goes with a link
-		await page.goto(`http://127.0.0.1:${PORT + 1}/`);
+		await page.goto(`http://127.0.0.1:${otherPort}/`);
 		await page.getByRole('link', { name: 'go' }).click();
 		await expect(page.locator('body')).toContainText(title);
 		await page.goto('about:blank');
