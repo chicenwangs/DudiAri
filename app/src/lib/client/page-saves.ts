@@ -68,6 +68,8 @@ export function saveLine(page: Known) {
 			// text save still has to meet "changed elsewhere"
 			if (fields.doc === undefined && r.page.revision > seen.revision + 1 && !same(r.page.doc, seen.doc))
 				known = { ...seen, title: r.page.title };
+			// a title renamed elsewhere is not in the title box yet: a rename from here still has to meet it
+			if (fields.title === undefined) known = { ...known, title: seen.title };
 			return r;
 		} catch (e) {
 			const status = e instanceof ApiError ? e.status : -1;
@@ -95,7 +97,8 @@ export function saveLine(page: Known) {
 		keep,
 		/** text put back from an older revision: saving it must meet "changed elsewhere", not overwrite */
 		rebase(revision: number, title = known.title) {
-			known = { ...known, revision, title };
+			// the text of that revision is unknown here: `doc` must match nothing, so no save takes over newer text
+			known = { ...known, revision, title, ...(revision === known.revision ? {} : { doc: null as never }) };
 		},
 		/** Undo puts fields back without a new revision: a refresh of the same revision is what we now know.
 		 *  The title box follows every refresh unless it is being typed in, so what it saw does too */

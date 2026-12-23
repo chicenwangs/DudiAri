@@ -156,4 +156,39 @@ describe('rename on the record page', () => {
 		await expect(line.save({ title: 'Mine' })).rejects.toMatchObject({ status: 409 });
 		expect(titles(t)).toEqual(['Theirs', 'Theirs']);
 	});
+
+	const route = (t: T) =>
+		vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+			const r = init?.body
+				? await pagePatch(t.page, JSON.parse(init.body as string) as Record<string, unknown>)
+				: { status: 200, body: { page: pages.get(user.id, t.page) } };
+			return new Response(JSON.stringify(r.body), { status: r.status });
+		});
+
+	it('a draft put back after signing in: its title is saved, its text never over newer text', async () => {
+		const t = table();
+		const was = pages.get(user.id, t.page);
+		await pagePatch(t.page, { doc: doc('theirs'), revision: was.revision });
+		const line = saveLine(pages.get(user.id, t.page));
+		route(t);
+		line.rebase(was.revision, was.title);
+		await line.save({ title: 'Squat' });
+		await expect(line.save({ doc: doc('mine') })).rejects.toMatchObject({ status: 409 });
+		expect(pages.get(user.id, t.page).doc).toMatchObject(doc('theirs'));
+		expect(titles(t)).toEqual(['Squat', 'Squat']);
+	});
+
+	it('a text save does not claim a title it never showed', async () => {
+		const t = table();
+		const line = saveLine(pages.get(user.id, t.page));
+		route(t);
+		await cell(t, { [t.name]: 'Theirs' });
+		await line.save({ doc: doc('mine') });
+		await expect(line.save({ title: 'Bench 2' })).rejects.toMatchObject({ status: 409 });
+		expect(titles(t)).toEqual(['Theirs', 'Theirs']);
+		// a refresh shows the new title, and a rename from there is fine
+		line.sync(pages.get(user.id, t.page));
+		await line.save({ title: 'Ours' });
+		expect(titles(t)).toEqual(['Ours', 'Ours']);
+	});
 });
