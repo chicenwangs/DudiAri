@@ -27,10 +27,10 @@
 	import { calendarBus } from '$lib/client/bus.svelte';
 	import { shown } from '$lib/client/itemtypes.svelte';
 	import { openItem } from '$lib/client/peek.svelte';
-	import { entryColors } from '$lib/client/partner';
+	import { entryColors, theirClasses } from '$lib/client/partner';
+	import PartnerBadge from '$lib/components/PartnerBadge.svelte';
 	import { without } from '$lib/client/obj';
 	import { openAdd } from '$lib/client/mobile.svelte';
-	import { colorsFor } from '$lib/colors';
 	import StatusSquare from '$lib/components/StatusSquare.svelte';
 	import { addDays, clock, isDate, nowLocalMinutes, prettyDate, utcToLocal } from '$lib/time';
 	import { get } from '$lib/client/api';
@@ -316,17 +316,24 @@
 		{#if isToday}
 			<section class="now card" aria-label="Now">
 				{#if current}
-					{@const c = current.block ? entryColors(current.block) : colorsFor(current.item?.type)}
+					{@const x = current.block ?? (current.item as ItemDTO)}
+					{@const c = entryColors(x)}
 					<span class="k">Now</span>
-					<div class="cur" style:--bg={c.bg} style:--fg={c.ink}>
-						<b>{current.label}</b>
+					<div class={['cur', 'lt-row', ...theirClasses(x)]} style:--bg={c.bg} style:--fg={c.ink}>
+						<b
+							>{#if x.theirs && x.owner}<PartnerBadge owner={x.owner} />
+							{/if}{current.label}</b
+						>
 						<span>{fmt(current.start)} – {fmt(current.end)} · {left(current.end - nowMin)} left</span>
 					</div>
 				{:else}
 					<span class="k">Now</span>
 					<b>{next ? `Free until ${fmt(next.start)}` : 'Free for the rest of the day'}</b>
 				{/if}
-				{#if next && current}<span class="hint">Next: {next.label} at {fmt(next.start)}</span>{/if}
+				{#if next && current}
+					{@const who = (next.block ?? next.item)?.owner}
+					<span class="hint">Next: {who ? `${who.name}'s ` : ''}{next.label} at {fmt(next.start)}</span>
+				{/if}
 			</section>
 		{/if}
 
@@ -334,13 +341,13 @@
 			{#if entries.length}
 				<div class="wheel" bind:this={wheel}>
 					{#each visibleEntries as e (e.key)}
-						{@const c = e.block ? entryColors(e.block) : colorsFor(e.item?.type)}
+						{@const x = e.block ?? (e.item as ItemDTO)}
+						{@const c = entryColors(x)}
 						{@const past = isToday && e.end <= nowMin}
 						<div
 							class="ent"
 							class:past
 							class:live={current?.key === e.key}
-							class:theirs={(e.block ?? e.item)?.theirs}
 							data-now={e.key === nowKey ? '' : undefined}
 							style:--bg={c.bg}
 							style:--fg={c.ink}
@@ -354,11 +361,9 @@
 									>{fmt(e.end + (carry?.key === e.key ? carry.min : 0))}</span
 								></span
 							>
-							<div class="box">
-								{#if (e.block ?? e.item)?.theirs}
-									<span class="who" style:background={(e.block ?? e.item)?.owner?.color}
-										>{(e.block ?? e.item)?.owner?.initial}</span
-									>
+							<div class={['box', 'lt-row', ...theirClasses(x)]}>
+								{#if x.theirs && x.owner}
+									<PartnerBadge owner={x.owner} />
 								{:else if e.block}
 									{@const st = statusOf('blocks', e.key, e.block.status)}
 									<StatusSquare
@@ -377,7 +382,7 @@
 								<button
 									class="t"
 									type="button"
-									disabled={!!(e.block ?? e.item)?.theirs || (!!e.block && !e.block.itemId)}
+									disabled={!!x.theirs || (!!e.block && !e.block.itemId)}
 									onclick={() => (e.item ? openItem(e.item.id) : e.block?.itemId && openItem(e.block.itemId))}
 									>{e.label}</button
 								>
@@ -527,6 +532,10 @@
 		flex-direction: column;
 		gap: 2px;
 	}
+	.cur b :global(.lt-who) {
+		margin-right: 8px;
+		vertical-align: text-bottom;
+	}
 	.t {
 		min-height: 48px;
 		flex: 1;
@@ -605,19 +614,6 @@
 		border-radius: 10px;
 		padding: 8px 10px;
 		min-height: 44px;
-	}
-	.ent.theirs .box {
-		background: repeating-linear-gradient(135deg, var(--bg) 0 8px, transparent 8px 14px);
-		border: 1.5px dashed var(--fg);
-	}
-	.who {
-		width: 22px;
-		height: 22px;
-		border-radius: 50%;
-		color: #fff;
-		font-size: max(var(--fs-min), 11px);
-		display: grid;
-		place-items: center;
 	}
 	.empty {
 		text-align: center;

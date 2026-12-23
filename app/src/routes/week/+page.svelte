@@ -284,6 +284,7 @@
 		id="calendar"
 		text="Swipe sideways for the week before or after. Hold a plan and drag it onto another day; ⋯ moves it by tap."
 	/>
+	<OverlapToggle />
 	<div class="pbar">
 		<a class="btn sm" href="/week?w={addDays(data.from, -7)}" aria-label="Previous week">‹</a>
 		<strong>{weekLabel(data.from)}</strong>
@@ -542,7 +543,8 @@
 		display: none;
 		padding: 8px 12px 24px;
 	}
-	.phone :global(.cs) {
+	.phone :global(.cs),
+	.phone :global(.ov) {
 		margin-bottom: 8px;
 	}
 	.pbar {
