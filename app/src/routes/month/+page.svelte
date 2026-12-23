@@ -5,7 +5,16 @@
 	import GestureHint from '$lib/components/GestureHint.svelte';
 	import { shown, shownOnMonth } from '$lib/client/itemtypes.svelte';
 	import { entryColors } from '$lib/client/partner';
-	import { addDays, clipBoundsMs, clipToDay, dayBoundsMs, hhmm, prettyDate, weekStartOf } from '$lib/time';
+	import {
+		addDays,
+		clipBoundsMs,
+		clipToDay,
+		dayBoundsMs,
+		hhmm,
+		prettyDate,
+		prettyTime,
+		weekStartOf,
+	} from '$lib/time';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { openItem } from '$lib/client/peek.svelte';
@@ -145,7 +154,8 @@
 			{@const id = itemIdOf(t)}
 			{@const c = entryColors(t)}
 			{#snippet body()}
-				<span class="tm">{timeOf(t) || 'All day'}</span><span class="tt">{labelOf(t)}</span>
+				<span class="tm">{timeOf(t) ? prettyTime(timeOf(t), data.user?.region === 'us') : 'All day'}</span
+				><span class="tt">{labelOf(t)}</span>
 			{/snippet}
 			<div
 				class="rw"

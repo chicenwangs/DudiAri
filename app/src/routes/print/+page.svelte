@@ -3,7 +3,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { blockType, colorsFor } from '$lib/colors';
-	import { addDays, clipToDay, diffDays, prettyDate, utcToLocal, weekdayOf } from '$lib/time';
+	import { addDays, clipToDay, diffDays, prettyDate, prettyTime, utcToLocal, weekdayOf } from '$lib/time';
 	import type { BlockDTO } from '$lib/types';
 
 	let { data } = $props();
@@ -20,6 +20,8 @@
 	const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 	const hours = $derived(Array.from({ length: data.endH - data.startH }, (_, i) => data.startH + i));
 	const span = $derived((data.endH - data.startH) * 60);
+	const t12 = (t: string) => prettyTime(t, data.user?.region === 'us');
+	const hourText = (h: number) => t12(`${String(h).padStart(2, '0')}:00`);
 	/** 7-day sheets */
 	const sheets = $derived.by(() => {
 		const out: string[][] = [];
@@ -46,7 +48,7 @@
 				b,
 				top: (top / span) * 100,
 				h: ((bot - top) / span) * 100,
-				time: `${s}–${e}`,
+				time: `${t12(s)}–${t12(e)}`,
 				lane: 0,
 				lanes: 1,
 			});
@@ -78,10 +80,8 @@
 	<label>From <input type="date" bind:value={from} onchange={apply} /></label>
 	<label>To <input type="date" bind:value={last} min={from} onchange={apply} /></label>
 	<span class="note"
-		>{prettyDate(data.from)} – {prettyDate(data.last)} · hours {String(data.startH).padStart(
-			2,
-			'0',
-		)}:00–{String(data.endH).padStart(2, '0')}:00, cropped to your first and last entry · up to {data.maxDays} days</span
+		>{prettyDate(data.from)} – {prettyDate(data.last)} · hours {hourText(data.startH)}–{hourText(data.endH)},
+		cropped to your first and last entry · up to {data.maxDays} days</span
 	>
 	<span class="grow"></span>
 	<a class="btn sm" href="/week">Back</a>
@@ -103,7 +103,7 @@
 					{#each itemsOn(d) as i (i.id)}
 						{@const c = colorsFor(i.type)}
 						<span class="chip" style:background={c.bg} style:color={c.ink} class:done={i.status === 'done'}
-							>{i.time ? `${i.time} ` : ''}{i.title}</span
+							>{i.time ? `${t12(i.time)} ` : ''}{i.title}</span
 						>
 					{/each}
 				</div>
@@ -111,7 +111,7 @@
 
 			<div class="hrs">
 				{#each hours as h (h)}<span style:top="{((h - data.startH) / (data.endH - data.startH)) * 100}%"
-						>{String(h).padStart(2, '0')}:00</span
+						>{hourText(h)}</span
 					>{/each}
 			</div>
 			{#each days as d (d)}

@@ -3,6 +3,10 @@
 Caveman doc. Was P1-NOTES.md (renamed in v2 P1). Wins over REQUIREMENTS + TECHNICAL where they differ. History is in git log.
 Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items, databases, hardening, no migration; v4.1.0 2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
 
+## v4.2 (in progress)
+
+- **Dates and times follow your settings (#548, #728, #759, #767):** every date and time the app prints comes from `lib/time.ts` (`prettyDate`, `prettyDay`, `prettyInstant`, `prettyTime`, `clock`), in the account's time zone and Region (`my` 24 h, `us` 12 h), never the browser's. On a clock-change day `clipToDay` gives wall-clock minutes, so a block sits on its own hour line; a drag moves the wall time and keeps the real length. Database cards show the column name with its value. "29 feb" finds the next real leap day. Native date and time boxes still follow the browser.
+
 ## v4.1.1 (2026-12-23, Undo, saving, repeating items, databases, hardening, no migration)
 
 - Verified on the joined code: 1618 unit (1 skipped) · desktop e2e 857 · phone e2e 413 + 399 landscape (14 skipped). CI reruns all of it.

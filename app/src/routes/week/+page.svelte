@@ -29,7 +29,16 @@
 	import { calendarBus } from '$lib/client/bus.svelte';
 	import { colorsFor } from '$lib/colors';
 	import { openItem } from '$lib/client/peek.svelte';
-	import { addDays, diffDays, hhmm, isoPlus, localToUtc, prettyDate, utcToLocal } from '$lib/time';
+	import {
+		addDays,
+		clock,
+		diffDays,
+		isoPlus,
+		localToUtc,
+		prettyDate,
+		prettyTime,
+		utcToLocal,
+	} from '$lib/time';
 
 	let { data } = $props();
 	let side: HTMLElement | undefined = $state();
@@ -260,10 +269,10 @@
 	const fmtSlot = (s: { date: string; start: number; end: number; thin?: boolean } | null) =>
 		!s
 			? ''
-			: `${prettyDate(s.date).split(' ').slice(0, 3).join(' ')} · ${hhmm(s.start)}` +
+			: `${prettyDate(s.date).split(' ').slice(0, 3).join(' ')} · ${clock(s.start, data.user?.region === 'us')}` +
 				(s.thin
 					? ' · calendar item'
-					: ` – ${s.end === 1440 ? '24:00' : hhmm(s.end)}${s.end > 1440 ? ' (+1 day)' : ''}`);
+					: ` – ${s.end === 1440 ? prettyTime('24:00', data.user?.region === 'us') : clock(s.end, data.user?.region === 'us')}${s.end > 1440 ? ' (+1 day)' : ''}`);
 
 	$effect(() => {
 		void calendarBus.version;

@@ -7,6 +7,7 @@
 	import { openItem } from '$lib/client/peek.svelte';
 	import { showError } from '$lib/client/toast.svelte';
 	import { tick } from 'svelte';
+	import { prettyDate } from '$lib/time';
 	import { isPhone, finePointer } from '$lib/client/phone';
 
 	let { onquickadd }: { onquickadd?: () => void } = $props();
@@ -112,7 +113,12 @@
 					}),
 				);
 			const plan = r.items.map((i): Row =>
-				revive({ group: 'Planner', label: i.title, sub: i.date ?? 'no date', go: { item: i.id } }),
+				revive({
+					group: 'Planner',
+					label: i.title,
+					sub: i.date ? prettyDate(i.date) : 'no date',
+					go: { item: i.id },
+				}),
 			);
 			results = phone ? [...plan, ...notes, ...pages] : [...acts, ...pages, ...notes, ...plan];
 		} catch (e) {

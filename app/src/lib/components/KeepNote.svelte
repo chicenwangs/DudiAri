@@ -17,6 +17,7 @@
 	import ActionSheet from './ActionSheet.svelte';
 	import BottomSheet from './BottomSheet.svelte';
 	import { page } from '$app/state';
+	import { prettyDay, prettyInstant } from '$lib/time';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { apiFetch, ApiError, onSignedOut, get, patch, post, apiRaw } from '$lib/client/api';
 	import { isPhone } from '$lib/client/phone';
@@ -1272,9 +1273,11 @@
 			/>
 		</div>{/if}
 	{#if start}<span class="hint meta"
-			>Edited {new Date(start.updatedAt).toLocaleString()} · Created {new Date(
-				start.createdAt,
-			).toLocaleDateString()}</span
+			>Edited {prettyInstant(
+				start.updatedAt,
+				page.data.user?.timezone ?? 'Asia/Kuala_Lumpur',
+				page.data.user?.region === 'us',
+			)} · Created {prettyDay(start.createdAt, page.data.user?.timezone ?? 'Asia/Kuala_Lumpur')}</span
 		>{/if}
 	{#if shared !== 'view'}
 		<div class="pbot" role="toolbar" aria-label="Note tools">

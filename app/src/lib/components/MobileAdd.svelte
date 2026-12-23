@@ -23,7 +23,7 @@
 	import { raiseShield } from '$lib/client/tapShield';
 	import { parseQuickAdd } from '$lib/quickadd';
 	import { STARTERS, type StarterKind } from '$lib/starters';
-	import { nowLocalMinutes, prettyDate, todayLocal } from '$lib/time';
+	import { nowLocalMinutes, prettyDate, prettyTime, todayLocal } from '$lib/time';
 	import type { PageNode } from '$lib/types';
 	import BottomSheet from './BottomSheet.svelte';
 	import CommandInput from './CommandInput.svelte';
@@ -104,7 +104,12 @@
 				day: addSheet.day ?? undefined,
 			});
 			buzz('success');
-			const when = [parsed.date ? prettyDate(parsed.date) : '', parsed.time].filter(Boolean).join(' · ');
+			const when = [
+				parsed.date ? prettyDate(parsed.date) : '',
+				parsed.time && prettyTime(parsed.time, page.data.user?.region === 'us'),
+			]
+				.filter(Boolean)
+				.join(' · ');
 			const undoId = r.undo?.id;
 			showToast(
 				`Added "${parsed.title}"` +
