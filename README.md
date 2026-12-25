@@ -1,118 +1,105 @@
-# Life Tracker
+# Dudi Ari
 
-A self-hosted planner, notebook and wiki in one app. It runs as a single service with one SQLite file — no separate database, queue or external service to manage.
+An open-source, self-hosted calendar, day planner, notes, and wiki workspace in one app. It runs as a single Node 22 service with one SQLite file — no separate database, queue, or external broker to manage.
 
-**[Download the latest release](https://github.com/chicenwangs/DudiAri/releases/latest)** · **[Docker image: `ghcr.io/chicenwangs/lifetracker`](https://github.com/chicenwangs/DudiAri/pkgs/container/lifetracker)** · **Current version: 4.1.1**
+Dudi Ari is built to be forked and adapted to your own workflow, whether you edit it by hand or customize it with AI coding tools.
 
-![Life Tracker](https://img.shields.io/badge/version-4.1.1-blue) ![Tests](https://img.shields.io/badge/tests-1618%20unit%20%7C%20856%20desktop%20%7C%20812%20phone-green)
+**[Latest release](https://github.com/chicenwangs/DudiAri/releases/latest)** · **[Docs map & glossary](docs/README.md)** · **[Release notes](docs/releases/README.md)** · **[Contributing](CONTRIBUTING.md)**
+
+![Version](https://img.shields.io/badge/version-4.1.1-blue) [![CI](https://github.com/chicenwangs/DudiAri/actions/workflows/ci.yml/badge.svg)](https://github.com/chicenwangs/DudiAri/actions/workflows/ci.yml)
+
+> **Naming note:** Dudi Ari is the product and repository name (`chicenwangs/DudiAri`). For backwards compatibility with existing installs, the Docker image (`ghcr.io/chicenwangs/lifetracker`) and internal package metadata still use `lifetracker`.
 
 ---
 
 ## Features
 
-### Plan the day, week and month
+### Calendar and day planner
 
-- **Month and week calendars** with typed item colours, status squares and drag-and-drop.
-- **Day planner** with 15-minute snap, drag to create, move and resize, midnight-crossing blocks, and a "not scheduled" tray.
-- **Quick add** in one line: `Class tomorrow 3pm to 4pm /hobby /calendar`. Dates, times, types, destinations and reminders are typed, not picked from a long form.
-- **Ctrl+K / Cmd+K command palette** to jump to pages, notes and items, or run actions.
-- **Undo** with Ctrl+Z / Cmd+Z for planner, notes, pages and databases.
-- **Keyboard and screen-reader friendly**: every drag has a button path, hit targets meet WCAG 2.2 minimums, and the app is checked with axe in light and dark themes.
+- **Month and week calendars** with colour-coded item types, status squares, and drag-and-drop.
+- **Day planner** with 15-minute snapping, drag to create, move, and resize, midnight-crossing blocks, and an unscheduled tray.
+- **Quick add** in one line: `Class tomorrow 3pm to 4pm /hobby /calendar` — type dates, times, types, destinations, and reminders instead of clicking through a long form.
+- **Command palette** (`Ctrl+K` / `Cmd+K`) to jump to pages, notes, and items or run actions.
+- **Undo** (`Ctrl+Z` / `Cmd+Z`) across planner, notes, pages, and databases.
+- **Keyboard and screen-reader support:** drag actions have button equivalents, touch targets meet WCAG 2.2 minimums, and screens are checked with axe in light and dark themes.
 
-### Repeats that are easy to read
+### Repeating items
 
-- Daily, weekly, monthly and yearly rules, including selected weekdays, intervals, `UNTIL` dates and occurrence counts.
-- A repeat row shows **Never / On date / After N** without opening a separate editor, and the rule is written in plain words.
-- Editing one occurrence asks **This item / This and following / All items**, so changing notes or a date never silently rewrites the whole series.
-- Quick add understands `every tue until 2027-05-18` and `for 6 months`, and writes the correct start date and repeat rule.
+- Daily, weekly, monthly, and yearly recurrence rules with selected weekdays, intervals, end dates (`UNTIL`), and occurrence counts.
+- Plain-language summaries (**Never / On date / After N**) without opening a separate rule editor.
+- Editing a recurring item prompts for **This item / This and following / All items**, so changing one occurrence never silently rewrites the series.
 
-### Notes, wiki and databases
+### Notes, pages, and databases
 
-- **Keep notes** with autosave, nested checklists, labels, binders, pinning, archive, trash, search and attachments.
-- **Pages** with a tree, nested blocks, a `/` insert menu, inline formatting, internal links, tables, databases, archive/trash and a link graph.
-- **Databases** with title, text, number, date, checkbox, select, multi-select and URL properties; records open as pages.
-- **Search** across pages, notes and planner items, with access filtering.
+- **Notes** (currently labelled **Keep** in the app UI) with autosave, nested checklists, labels, binders, pinning, archive, trash, search, and attachments.
+- **Pages** with a nested page tree, reorderable blocks, a `/` insert menu, inline formatting, internal links, tables, embedded databases, archive/trash, and a link graph.
+- **Databases** with title, text, number, date, checkbox, select, multi-select, and URL properties; every record opens as its own page.
+- **Unified search** across pages, notes, and planner items with access checks applied.
 
-### Reminders
+### Reminders and sharing
 
-- Relative reminders (`1w`, `3d`, `2d`, `1d`, `2h`, `15min`) before an item, or exact times.
-- Repeating items advance reminders to later occurrences; "Done" ticks only the occurrence it belongs to.
-- In-app reminders with actions: **Done**, **Snooze 10 min**, **Tomorrow**.
-- Browser push notifications when enabled; the Android app uses exact alarms without Firebase.
+- Relative reminders (`1w`, `3d`, `2d`, `1d`, `2h`, `15min`) or exact times, with in-app actions (**Done**, **Snooze 10 min**, **Tomorrow**).
+- Optional Web Push notifications using your own VAPID keys (outbound calls restricted to standard browser push services).
+- Share calendars and pages with other registered users with view-only or edit access; revocation takes effect on the next request.
+- Hidden item types appear as **Busy** to users who do not have permission to view their titles.
+- Passwords are hashed with argon2id, sessions use HttpOnly cookies, and state-changing requests enforce Origin checks.
 
-### Sharing and access
+### Desktop, phone, and Android
 
-- Share calendars and pages with other registered users; the same access checks cover notes and database records.
-- View-only or edit access, with revocation that takes effect on the next request.
-- Hidden types appear as **Busy** to people who are not allowed to see their titles.
-- Passwords use argon2id; sessions are HttpOnly cookies; writes are protected by an Origin check.
-
-### Made for desktop and phone
-
-- Responsive layout: a focused phone UI with Today, Calendar, Add, Keep and Pages, and a full desktop UI.
-- Installable web app (PWA) with a service worker. Keep edits and quick adds queue offline and sync when the connection returns.
-- Light, dark and automatic themes, editable schedule, per-user timezone, and 12/24-hour clocks.
-- Custom item types with colours, quick-add slugs and a "counts down" option.
-
-### Android app
-
-- Six home-screen widgets: Today timeline, Keep, Now & Next, Quick add, Countdowns and Week ahead.
-- Exact-alarm reminders, system-bar theming, and an in-app updater that checks GitHub Releases.
-- The app loads the server's own pages, so features update with the server; only native changes need a new APK.
+- Responsive layout with a dedicated phone navigation bar and full desktop workspace.
+- Installable PWA with a service worker and offline queue for edits and quick adds.
+- Light, dark, and automatic themes, editable schedule hours, per-user timezone, and 12/24-hour clocks.
+- Optional Capacitor 8 Android shell in [`mobile/`](mobile/README.md) with six home-screen widgets, exact-alarm reminders (no Firebase required), and an in-app updater.
 
 ---
 
-## Download
+## Quick start: Docker Compose
 
-| What                                  | Link                                                                                                         |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Latest release, deploy bundle and APK | [GitHub Releases](https://github.com/chicenwangs/DudiAri/releases/latest)                                    |
-| Docker image                          | `ghcr.io/chicenwangs/lifetracker:4.1.1`                                                                      |
-| Android APK                           | `life-tracker-4.1.1.apk` on the [v4.1.1 release](https://github.com/chicenwangs/DudiAri/releases/tag/v4.1.1) |
-| Deploy bundle                         | `deploy-v4.1.1.tar.gz` on the release page                                                                   |
-
-The published APK points at the project's hosted instance. To use the Android app with your own server, build it from source after setting your server URL in `mobile/capacitor.config.json` and `mobile/android/app/src/main/res/values/strings.xml`.
-
----
-
-## Install with Docker
-
-You need Docker Engine with the Compose plugin. The image is private unless access has been granted.
+You need Docker Engine with the Compose plugin.
 
 ```bash
-sudo mkdir -p /opt/life-tracker && sudo chown $USER /opt/life-tracker && cd /opt/life-tracker
+sudo mkdir -p /opt/dudi-ari && sudo chown "$USER" /opt/dudi-ari && cd /opt/dudi-ari
 curl -L -o deploy.tar.gz \
   https://github.com/chicenwangs/DudiAri/releases/download/v4.1.1/deploy-v4.1.1.tar.gz
 tar -xzf deploy.tar.gz
 cp .env.example .env && chmod 600 .env
-mkdir -p data && sudo chown -R 1000:1000 data && sudo chmod 700 data   # the container runs as uid 1000
+mkdir -p data && sudo chown -R 1000:1000 data && sudo chmod 700 data   # container runs as uid 1000
 ```
 
-If the repository is private, authenticate with GitHub first (`gh auth login`) and use `gh release download v4.1.1 -p 'deploy-*.tar.gz'` instead of the `curl` line above.
+Configure `.env` (all values are validated at boot by [`app/src/lib/server/env.ts`](app/src/lib/server/env.ts)):
 
-Edit `.env`:
+| Variable           | Required               | Notes                                                                                                       |
+| ------------------ | ---------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `APP_VERSION`      | Yes                    | Release tag without `v`, e.g. `4.1.1`.                                                                      |
+| `ORIGIN`           | Yes                    | Exact browser origin (scheme + host + optional port), lowercase, **no trailing slash** or path.             |
+| `APP_SECRET`       | Yes                    | 32+ random characters. Generate with `openssl rand -base64 48`.                                             |
+| `SETUP_TOKEN`      | First run only         | 20+ random characters to unlock `/setup`. Remove and restart after creating the first account.              |
+| `TZ`               | No                     | Default timezone, e.g. `UTC` or `Asia/Kuala_Lumpur`.                                                        |
+| `ADDRESS_HEADER`   | Yes for prod `https://`| Client IP header from your reverse proxy/tunnel (e.g. `CF-Connecting-IP`). Leave empty for plain HTTP LAN.  |
+| `VAPID_*`          | No                     | Optional Web Push (`VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` must be set together, plus `VAPID_SUBJECT`).  |
+| `UPLOAD_DIR`       | No                     | Defaults to `uploads/` next to `DATABASE_PATH`.                                                             |
+| `MAX_UPLOAD_BYTES` | No                     | Per-file upload limit in bytes (default 25 MiB).                                                            |
+| `UPLOAD_QUOTA_BYTES` | No                   | Per-user upload quota in bytes (default 2 GiB).                                                             |
+| `JOBS_ENABLED`     | No                     | `true` (default) or `false` to disable the in-process reminder scheduler.                                   |
 
-- `APP_VERSION=4.1.1`
-- `ORIGIN` — the exact browser URL, with no trailing slash.
-- `APP_SECRET` — a long random value: `openssl rand -base64 48`.
-- `SETUP_TOKEN` — a long random value used only to create the first account.
-- `TZ` — your timezone, for example `Asia/Kuala_Lumpur`.
-
-For a local network test, leave `ADDRESS_HEADER` empty and uncomment the `ports:` line in `compose.yaml`. Behind Cloudflare Tunnel, create `tunnel.env` (`cp tunnel.env.example tunnel.env && chmod 600 tunnel.env`; compose fails if the file is missing), put `TUNNEL_TOKEN` in it, keep the port commented, set `ADDRESS_HEADER=CF-Connecting-IP`, and run:
+- **Local network test (HTTP):** leave `ADDRESS_HEADER` empty, set `ORIGIN=http://<server-ip>:3000`, uncomment the `ports:` section in `compose.yaml`, and run `docker compose up -d`.
+- **Behind Cloudflare Tunnel (HTTPS):** keep `ports:` commented, set `ADDRESS_HEADER=CF-Connecting-IP`, create `tunnel.env` (`cp tunnel.env.example tunnel.env && chmod 600 tunnel.env`) with your `TUNNEL_TOKEN`, and run:
 
 ```bash
 docker compose --profile tunnel up -d
 ```
 
-Then open your `ORIGIN` URL, go to `/setup`, enter the setup token and create the first account. Remove `SETUP_TOKEN` from `.env` and restart afterwards. Check `/healthz` for `{"ok":true,"db":true,"version":"4.1.1"}`.
+Open your `ORIGIN` URL, visit `/setup`, enter `SETUP_TOKEN`, and create the first account. Then remove `SETUP_TOKEN` from `.env` and restart the container.
 
-Before any upgrade, run `sudo ./backup.sh`. To upgrade, set the new `APP_VERSION` in `.env`, then `docker compose pull app && docker compose up -d app`. Rollback is the previous version tag; if that version ran a database migration, restore the backup first.
+Verify health at `GET /healthz` — it returns JSON including `"ok":true`, `"db":true`, `"version":"4.1.1"`, `"jobs"`, and `"reminderBacklog"`.
+
+To upgrade: run `sudo ./backup.sh`, update `APP_VERSION` in `.env`, then run `docker compose pull app && docker compose up -d app`. See [`docs/SERVICE-HANDOFF.md`](docs/SERVICE-HANDOFF.md) for backup, restore, and rollback details.
 
 ---
 
-## Run from source
+## Quick start: Run from source
 
-Requires **Node 22**.
+Requires **Node 22** (`>=22 <23`).
 
 ```bash
 git clone https://github.com/chicenwangs/DudiAri.git
@@ -121,27 +108,43 @@ mkdir -p data/seed
 cp .env.example app/.env
 ```
 
-Set `APP_SECRET` and `SETUP_TOKEN` in `app/.env`, then:
+Generate random values for `APP_SECRET` (32+ chars) and `SETUP_TOKEN` (20+ chars):
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+```
+
+Install dependencies and start the dev server:
 
 ```bash
 cd app
-npm install
+npm ci
 npm run dev
 ```
 
-The dev server runs at `http://localhost:5173`. Use a separate database file for testing; `DATABASE_PATH=../data/app.db` in the example points at the normal data directory.
+Open `http://localhost:5173`. Database migrations run automatically on boot. To load sample phone-friendly dev data into a separate throwaway database (`../data/phone-dev.db`), run `npm run db:seed:phone`.
 
-Useful commands from `app/`:
+### Common commands (from `app/`)
 
-| Command                  | What it does                         |
-| ------------------------ | ------------------------------------ |
-| `npm run check`          | Svelte and TypeScript check          |
-| `npm run lint`           | Prettier and ESLint                  |
-| `npm run test:unit`      | Vitest unit tests                    |
-| `npm run test:e2e`       | Playwright desktop tests             |
-| `npm run test:e2e:phone` | Playwright phone and landscape tests |
+| Command                  | What it does                                                |
+| ------------------------ | ----------------------------------------------------------- |
+| `npm run dev`            | Start the Vite dev server (`http://localhost:5173`)         |
+| `npm run build`          | Build the production SvelteKit Node server                  |
+| `npm run start`          | Run the built server (`node --env-file=.env build`)         |
+| `npm run check`          | Run `svelte-kit sync` and `svelte-check` TypeScript checks  |
+| `npm run lint`           | Check formatting and linting (`prettier --check` + `eslint`)|
+| `npm run format`         | Format code with Prettier                                   |
+| `npm run db:generate`    | Generate a new Drizzle SQL migration                        |
+| `npm run db:seed`        | Import seed data (`-- --owner <username> [--dir <path>]`)   |
+| `npm run db:seed:phone`  | Seed sample data into a fresh `../data/phone-dev.db`        |
+| `npm run reset-password` | Reset a user password from the CLI                          |
+| `npm run test:unit`      | Run Vitest unit tests                                       |
+| `npm run test:e2e`       | Run Playwright desktop end-to-end tests                     |
+| `npm run test:e2e:phone` | Run Playwright phone and landscape end-to-end tests         |
 
-Build the Android shell with JDK 21 and the Android SDK installed:
+### Android shell (optional)
+
+Requires JDK 21 and the Android SDK. Set your own server URL in `mobile/capacitor.config.json` and `mobile/android/app/src/main/res/values/strings.xml`, then:
 
 ```bash
 cd mobile
@@ -150,18 +153,31 @@ npx cap sync android
 cd android && ./gradlew assembleDebug
 ```
 
+See [`mobile/README.md`](mobile/README.md) for signing, release, and emulator instructions.
+
 ---
 
 ## Project layout
 
-| Path                      | What it contains                                                                                               |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `app/`                    | SvelteKit app: calendar, planner, quick add, Keep, Pages, reminders, sharing, phone UI, PWA and offline queue. |
-| `mobile/`                 | Capacitor 8 Android shell, widgets, exact-alarm reminders, theme bars and updater.                             |
-| `deploy/`                 | Production Compose file, environment example, backup and restore scripts.                                      |
-| `docs/v2/`                | Product specification, feature list, design decisions and release notes.                                       |
-| `docs/DEPLOYMENT.md`      | From local development to an image.                                                                            |
-| `docs/SERVICE-HANDOFF.md` | Operations: deploy, upgrade, rollback, backup and troubleshooting.                                             |
-| `.github/workflows/`      | CI and the tagged release pipeline.                                                                            |
+| Path                 | What it contains                                                                                |
+| -------------------- | ----------------------------------------------------------------------------------------------- |
+| `app/`               | SvelteKit app: calendar, planner, quick add, notes, pages, databases, reminders, sharing, PWA.  |
+| `mobile/`            | Capacitor 8 Android shell: widgets, exact-alarm reminders, system-bar theming, and updater.     |
+| `deploy/`            | Production Docker Compose file, `.env.example`, `backup.sh`, and `restore.sh`.                  |
+| `docs/`              | Guides, architecture decisions, release notes, and historical specs ([docs map](docs/README.md)).|
+| `scripts/`           | Helper scripts (e.g. raw Notion export transformation).                                         |
+| `.github/workflows/` | CI (`ci.yml`) and tagged release pipeline (`release.yml`).                                      |
 
 All user data lives under `data/`, which is gitignored. Never commit it.
+
+---
+
+## Documentation and community
+
+- **[Docs map & glossary](docs/README.md)** — index of current docs, historical archives, and key terms.
+- **[Release notes](docs/releases/README.md)** — human-readable release history and note format.
+- **[Deployment guide](docs/DEPLOYMENT.md)** — local development, image builds, and updater contract.
+- **[Operations guide](docs/SERVICE-HANDOFF.md)** — deploy, upgrade, rollback, backup, and recovery.
+- **[GitHub repository](https://github.com/chicenwangs/DudiAri)** — issues, discussions, releases, and source code.
+- **[Contributing](CONTRIBUTING.md)** — how to fork, set up sample data, run checks, and submit changes.
+- **[License](LICENSE)** · **[Trademark](TRADEMARK.md)** — MIT code license and Dudi Ari name/logo notice.
