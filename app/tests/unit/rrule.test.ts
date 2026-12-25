@@ -40,6 +40,49 @@ describe('rrule pure expansion', () => {
 		expect(parseRRule('FREQ=MONTHLY;BYDAY=3TU')).toMatchObject({ freq: 'MONTHLY', byday: ['3TU'] });
 	});
 
+	it('jumps ahead for MONTHLY rules older than 50 years without affecting COUNT, INTERVAL, BYDAY, BYMONTHDAY or spanDays', () => {
+		// >50y old monthly series (612 months before Jan 2026)
+		expect(expandRRule('1975-01-15', 'FREQ=MONTHLY', [], '2026-01-01', '2026-04-01')).toEqual([
+			'2026-01-15',
+			'2026-02-15',
+			'2026-03-15',
+		]);
+
+		// INTERVAL=3 preserves phase from 1975-01 (Jan/Apr/Jul/Oct)
+		expect(expandRRule('1975-01-15', 'FREQ=MONTHLY;INTERVAL=3', [], '2026-01-01', '2026-08-01')).toEqual([
+			'2026-01-15',
+			'2026-04-15',
+			'2026-07-15',
+		]);
+
+		// BYMONTHDAY=31 clamps across months after jumping ahead
+		expect(expandRRule('1975-01-31', 'FREQ=MONTHLY;BYMONTHDAY=31', [], '2026-01-01', '2026-05-01')).toEqual([
+			'2026-01-31',
+			'2026-02-28',
+			'2026-03-31',
+			'2026-04-30',
+		]);
+
+		// BYDAY (3rd Tuesday) after jumping ahead
+		expect(expandRRule('1975-01-21', 'FREQ=MONTHLY;BYDAY=3TU', [], '2026-11-01', '2027-01-01')).toEqual([
+			'2026-11-17',
+			'2026-12-15',
+		]);
+
+		// Multi-day span overlapping `from` from the previous month is still included
+		expect(
+			expandRRule('1975-01-31', 'FREQ=MONTHLY;BYMONTHDAY=31', [], '2026-02-02', '2026-03-01', 5),
+		).toEqual(['2026-01-31', '2026-02-28']);
+
+		// UNTIL stops correctly after jump-ahead
+		expect(
+			expandRRule('1975-01-15', 'FREQ=MONTHLY;UNTIL=2026-02-15', [], '2026-01-01', '2026-06-01'),
+		).toEqual(['2026-01-15', '2026-02-15']);
+
+		// COUNT is never skipped by jump-ahead (12 occurrences from 1975 end in Dec 1975)
+		expect(expandRRule('1975-01-15', 'FREQ=MONTHLY;COUNT=12', [], '2026-01-01', '2026-06-01')).toEqual([]);
+	});
+
 	it('parses quick-add repeat phrases', () => {
 		const ctx = { today: '2026-11-16', nowMinutes: 9 * 60 };
 		expect(parseQuickAdd('standup 10am every weekday', ctx)).toMatchObject({

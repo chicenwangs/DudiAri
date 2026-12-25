@@ -279,7 +279,17 @@ export function expandRRule(
 	} else if (r.freq === 'MONTHLY') {
 		const [y0, m0, d0] = dateParts(startDate);
 		const byDayMatch = r.byday?.[0] ? /^(-1|[1-5])?(MO|TU|WE|TH|FR|SA|SU)$/.exec(r.byday[0]) : null;
-		for (let k = 0; k < 600; k++) {
+		let startK = 0;
+		// When there is no COUNT, jump straight to the first month whose occurrence span can reach [from, to)
+		if (!r.count && startDate < from) {
+			const target = addDays(from, -spanDays);
+			if (target > startDate) {
+				const [yt, mt] = dateParts(target);
+				const diffMonths = (yt - y0) * 12 + (mt - m0);
+				startK = Math.max(0, Math.floor((diffMonths - 1) / r.interval));
+			}
+		}
+		for (let k = startK; k < startK + 600; k++) {
 			const totalM = y0 * 12 + (m0 - 1) + k * r.interval;
 			const y = Math.floor(totalM / 12);
 			const m = (totalM % 12) + 1;

@@ -400,6 +400,8 @@ function mayUndo(userId: string, r: Snap, ref: Row | undefined, rows: Snap[]): v
 		}
 		case 'reminders':
 			if (!others) return;
+			if (ref?.source_type === 'database_record' && inEntry('database_records', String(ref.source_id)))
+				return;
 			if (ref?.source_type !== 'page_todo') notFound();
 			need('page', userId, String(ref?.source_id).split(':')[0] as string, 'edit');
 			return;

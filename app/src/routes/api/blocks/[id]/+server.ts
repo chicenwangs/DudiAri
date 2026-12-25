@@ -3,7 +3,7 @@ import { api, body, me } from '$lib/server/http';
 import * as blocks from '$lib/server/repo/blocks';
 import { familyTargets } from '$lib/server/repo/items';
 import { undoable } from '$lib/server/undo';
-import { recalcOwner } from '$lib/server/reminders';
+import { recalcOwner, splitSeries } from '$lib/server/reminders';
 
 /** a repeating block's occurrence may come back as a new single block (detach / split): journal it too */
 const made = (seriesId: string, r: { id: string }) =>
@@ -29,6 +29,8 @@ export const PATCH = api(async (e) => {
 			created: [...made(cur.id, result), ...(own ? [{ t: 'items' as const, id: result.itemId as string }] : [])], // prettier-ignore
 		};
 	});
+	if (p.scope === 'following' && r.result.id !== cur.id)
+		splitSeries(u.id, cur.id, r.result.id, Date.now(), 'planner_block');
 	recalcOwner(u.id);
 	return json({ block: blocks.toDTO(r.result, blocks.itemTypeOf(r.result)), undo: r.undo });
 });

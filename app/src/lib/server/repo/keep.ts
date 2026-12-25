@@ -262,6 +262,9 @@ export function destroy(ownerId: string, id: string): void {
 		if (!cur.deleted_at) bad('Move the note to Trash first.', 'not_in_trash');
 		attachments.dropRefs('keep_note', id);
 		fts.unindex('note', id);
+		db()
+			.prepare(`DELETE FROM reminders WHERE owner_id = ? AND source_type = 'keep_note' AND source_id = ?`)
+			.run(ownerId, id);
 		db().prepare(`DELETE FROM keep_notes WHERE id = ?`).run(id);
 	});
 }
@@ -377,9 +380,12 @@ export function reorderBinders(ownerId: string, ids: string[]): void {
 /** D-17: notes in Trash for 30 days are deleted for good */
 export function purgeTrash(now: number = Date.now()): void {
 	const cut = nowUtcIso(now - TRASH_DAYS * 86_400_000);
-	for (const r of db().prepare(`SELECT id FROM keep_notes WHERE deleted_at IS NOT NULL AND deleted_at < ?`).all(cut) as { id: string }[]) {
+	for (const r of db().prepare(`SELECT id, owner_id FROM keep_notes WHERE deleted_at IS NOT NULL AND deleted_at < ?`).all(cut) as { id: string; owner_id: string }[]) {
 		attachments.dropRefs('keep_note', r.id);
 		fts.unindex('note', r.id);
+		db()
+			.prepare(`DELETE FROM reminders WHERE owner_id = ? AND source_type = 'keep_note' AND source_id = ?`)
+			.run(r.owner_id, r.id);
 		db().prepare(`DELETE FROM keep_notes WHERE id = ?`).run(r.id);
 	}
 } // prettier-ignore

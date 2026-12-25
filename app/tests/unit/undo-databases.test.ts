@@ -7,6 +7,7 @@ import * as dbs from '../../src/lib/server/repo/databases';
 import * as pages from '../../src/lib/server/repo/pages';
 import * as shares from '../../src/lib/server/repo/shares';
 import * as search from '../../src/lib/server/search';
+import * as rem from '../../src/lib/server/reminders';
 import * as api from '../../src/lib/client/api';
 import { openEditors, undoLast } from '../../src/lib/client/undo.svelte';
 
@@ -214,6 +215,82 @@ describe('someone with a share', () => {
 		const b = await ok(on('POST /api/databases/[id]/records', t.id, {}, other));
 		handle().sqlite.prepare(`DELETE FROM page_shares`).run();
 		await refused(b.undo, other, 404);
+	});
+
+	it('deleting an owner row with an owner database_record reminder can be undone only while edit access holds', async () => {
+		const t = table();
+		share(t.pageId, 'edit');
+		const r = rem.add(me, 'database_record', t.rec, { at: '2028-11-20T01:00:00Z' }, Date.now());
+		const before = dump();
+
+		// Collaborator deletes the row and undoes: both row and owner's reminder come back
+		const del = await ok(on('DELETE /api/database-records/[id]', t.rec, undefined, other));
+		expect(rem.list(me, 'database_record', t.rec)).toEqual([]);
+		await ok(undo(del.undo!.id, other));
+		expect(rem.list(me, 'database_record', t.rec).map((x) => x.id)).toEqual([r.id]);
+		expect(dump()).toEqual(before);
+
+		// Downgraded to view before undo: refused with 403, neither record nor reminder restored
+		const del2 = await ok(on('DELETE /api/database-records/[id]', t.rec, undefined, other));
+		share(t.pageId, 'view');
+		await refused(del2.undo, other, 403);
+		expect(rem.list(me, 'database_record', t.rec)).toEqual([]);
+
+		// Restore state & delete again, then revoke share before undo: refused with 404
+		share(t.pageId, 'edit');
+		const t2 = table();
+		share(t2.pageId, 'edit');
+		rem.add(me, 'database_record', t2.rec, { at: '2028-11-20T02:00:00Z' }, Date.now());
+		const del3 = await ok(on('DELETE /api/database-records/[id]', t2.rec, undefined, other));
+		handle().sqlite.prepare(`DELETE FROM page_shares WHERE page_id = ?`).run(t2.pageId);
+		await refused(del3.undo, other, 404);
+		expect(rem.list(me, 'database_record', t2.rec)).toEqual([]);
+	});
+
+	it('a standalone owner database_record reminder without a matching database_records row in the entry is refused with 404', async () => {
+		const t = table();
+		share(t.pageId, 'edit');
+		const otherRec = dbs.addRecord(me, t.id, { [t.name]: 'Other' }).id;
+		const r = rem.add(me, 'database_record', t.rec, { at: '2028-11-20T03:00:00Z' }, Date.now());
+		const rawRem = handle().sqlite.prepare(`SELECT * FROM reminders WHERE id = ?`).get(r.id);
+		const rawOtherRec = handle().sqlite.prepare(`SELECT * FROM database_records WHERE id = ?`).get(otherRec);
+		handle().sqlite.prepare(`DELETE FROM reminders WHERE id = ?`).run(r.id);
+		const expires = new Date(Date.now() + 3600_000).toISOString();
+		const created = new Date().toISOString();
+
+		// No database_records entry at all
+		handle()
+			.sqlite.prepare(
+				`INSERT INTO undo_actions (id, user_id, label, rows, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			)
+			.run(
+				'und_standalone_rem',
+				other.id,
+				'Standalone',
+				JSON.stringify([{ t: 'reminders', id: r.id, before: rawRem, after: null }]),
+				created,
+				expires,
+			);
+		await refused({ id: 'und_standalone_rem' }, other, 404);
+
+		// Mismatched database_records entry (different record id)
+		handle().sqlite.prepare(`DELETE FROM database_records WHERE id = ?`).run(otherRec);
+		handle()
+			.sqlite.prepare(
+				`INSERT INTO undo_actions (id, user_id, label, rows, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			)
+			.run(
+				'und_mismatch_rem',
+				other.id,
+				'Mismatch',
+				JSON.stringify([
+					{ t: 'database_records', id: otherRec, before: rawOtherRec, after: null },
+					{ t: 'reminders', id: r.id, before: rawRem, after: null },
+				]),
+				created,
+				expires,
+			);
+		await refused({ id: 'und_mismatch_rem' }, other, 404);
 	});
 });
 

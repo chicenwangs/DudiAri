@@ -469,6 +469,12 @@ export function deleteTargets(ownerId: string, recordId: string): Target[] {
 	if (r.page_id && db().prepare(`SELECT 1 FROM pages WHERE id = ? AND deleted_at IS NULL`).get(r.page_id)) {
 		for (const t of pages.subtreeTargets(ownerId, r.page_id)) out.push(t);
 	}
+	const rems = db()
+		.prepare(
+			`SELECT id FROM reminders WHERE owner_id = ? AND source_type = 'database_record' AND source_id = ?`,
+		)
+		.all(ownerId, recordId) as { id: string }[];
+	for (const rem of rems) out.push({ t: 'reminders', id: rem.id });
 	return out;
 }
 
@@ -478,6 +484,11 @@ export function deleteRecord(ownerId: string, recordId: string): void {
 		const r = recordOf(ownerId, recordId);
 		if (r.page_id && db().prepare(`SELECT 1 FROM pages WHERE id = ? AND deleted_at IS NULL`).get(r.page_id))
 			pages.trash(ownerId, r.page_id);
+		db()
+			.prepare(
+				`DELETE FROM reminders WHERE owner_id = ? AND source_type = 'database_record' AND source_id = ?`,
+			)
+			.run(ownerId, recordId);
 		db().prepare(`DELETE FROM database_records WHERE id = ?`).run(recordId);
 	});
 }
