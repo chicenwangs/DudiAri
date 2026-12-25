@@ -694,12 +694,22 @@ export function trashed(ownerId: string) {
 export function purgeTrash(now: number = Date.now()): void {
 	const cut = nowUtcIso(now - TRASH_DAYS * 86_400_000);
 	const ids = db()
-		.prepare(`SELECT id FROM pages WHERE deleted_at IS NOT NULL AND deleted_at < ?`)
-		.all(cut) as { id: string }[];
+		.prepare(`SELECT id, owner_id FROM pages WHERE deleted_at IS NOT NULL AND deleted_at < ?`)
+		.all(cut) as { id: string; owner_id: string }[];
 	for (const r of ids) {
 		fts.unindex('page', r.id);
 		attachments.dropRefs('page_block', r.id);
 		attachments.dropRefs('page_cover', r.id);
+		db()
+			.prepare(
+				`DELETE FROM reminders WHERE owner_id = ? AND source_type = 'page_todo' AND substr(source_id, 1, ?) = ?`,
+			)
+			.run(r.owner_id, r.id.length + 1, `${r.id}:`);
+		db()
+			.prepare(
+				`DELETE FROM reminders WHERE owner_id = ? AND source_type = 'database_record' AND source_id IN (SELECT rec.id FROM database_records rec JOIN page_databases d ON d.id = rec.database_id WHERE d.page_id = ? OR rec.page_id = ?)`,
+			)
+			.run(r.owner_id, r.id, r.id);
 	}
 	db().prepare(`DELETE FROM pages WHERE deleted_at IS NOT NULL AND deleted_at < ?`).run(cut);
 }

@@ -4,7 +4,10 @@ import { freshDb } from './helpers';
 import * as usersRepo from '../../src/lib/server/repo/users';
 import * as items from '../../src/lib/server/repo/items';
 import * as calendars from '../../src/lib/server/repo/calendars';
+import * as blocks from '../../src/lib/server/repo/blocks';
 import * as rem from '../../src/lib/server/reminders';
+import { call } from './undo-harness';
+import { localToUtc } from '../../src/lib/time';
 import { itemView } from '../../src/lib/server/itemview';
 import { expandRRule, parseExdates } from '../../src/lib/rrule';
 
@@ -109,5 +112,42 @@ describe('#296 this and following keeps reminders', () => {
 		const list = rem.list(me, 'planner_item', made.id);
 		expect(list).toHaveLength(1);
 		expect(list[0]?.dueAt).toBe('2028-03-03T02:00:00Z'); // 1 d before 4 Mar 10:00 KL
+	});
+
+	it('splitting a repeating planner_block via PATCH /api/blocks/[id] (scope: following) copies relative reminders', async () => {
+		const tz = 'Asia/Kuala_Lumpur';
+		const at = (d: string, hhmm: string) => localToUtc(d, hhmm, tz);
+		const now = Date.parse('2028-02-20T02:00:00Z');
+		const s = blocks.create(
+			me,
+			blocks.blockCreateSchema.parse({
+				label: 'Lecture',
+				startAt: at('2028-03-01', '15:00'),
+				endAt: at('2028-03-01', '16:00'),
+				rrule: 'FREQ=WEEKLY;BYDAY=WE;COUNT=6',
+			}),
+		);
+		rem.add(me, 'planner_block', s.id, { offset: '15min' }, now);
+		rem.add(me, 'planner_block', s.id, { at: '2028-03-02T01:00:00Z' }, now);
+
+		const res = await call(user, 'PATCH /api/blocks/[id]', {
+			params: { id: `${s.id}@2028-03-15` },
+			body: {
+				label: 'Lecture B',
+				startAt: at('2028-03-15', '17:00'),
+				endAt: at('2028-03-15', '18:00'),
+				scope: 'following',
+			},
+		});
+		expect(res.status).toBe(200);
+		const newId = res.body.block.id as string;
+		expect(newId).not.toBe(s.id);
+
+		const copied = rem.list(me, 'planner_block', newId);
+		expect(copied).toHaveLength(1);
+		expect(copied[0]?.kind).toBe('relative');
+		expect(copied[0]?.offset).toBe('15 minute');
+		// 15 min before 2028-03-15 17:00 KL (09:00Z) = 08:45Z
+		expect(copied[0]?.dueAt).toBe('2028-03-15T08:45:00Z');
 	});
 });

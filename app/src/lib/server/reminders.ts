@@ -155,14 +155,25 @@ export function sourceInfo(ownerId: string, type: Source, rawId: string): Source
 			}
 		);
 	}
-	if (type !== 'database_record') return undefined; // page_todo has no resolver until card 30
-	const r = db().prepare(`SELECT r.page_id, d.page_id AS db_page FROM database_records r JOIN page_databases d ON d.id = r.database_id WHERE r.id = ? AND d.owner_id = ?`).get(id, ownerId) as { page_id: string | null; db_page: string } | undefined; // prettier-ignore
+	if (type !== 'database_record') return undefined;
+	const r = db()
+		.prepare(
+			`SELECT r.page_id, d.page_id AS db_page, dp.deleted_at AS db_deleted, rp.deleted_at AS rec_deleted
+			 FROM database_records r
+			 JOIN page_databases d ON d.id = r.database_id
+			 JOIN pages dp ON dp.id = d.page_id
+			 LEFT JOIN pages rp ON rp.id = r.page_id
+			 WHERE r.id = ? AND d.owner_id = ?`,
+		)
+		.get(id, ownerId) as
+		| { page_id: string | null; db_page: string; db_deleted: string | null; rec_deleted: string | null }
+		| undefined;
 	if (!r) return undefined;
 	const t = db().prepare(`SELECT v.value_json FROM database_values v JOIN database_properties p ON p.id = v.property_id WHERE v.record_id = ? AND p.property_type = 'title'`).get(id) as { value_json: string } | undefined; // prettier-ignore
 	return {
 		title: t ? (JSON.parse(t.value_json) as string) : 'Record',
 		ref: null,
-		live: true,
+		live: !r.db_deleted && !r.rec_deleted,
 		route: `/pages/${r.page_id ?? r.db_page}`,
 		kind: 'pages',
 	};
@@ -361,17 +372,23 @@ export function recalc(ownerId: string, type: Source, sourceId: string, now = Da
  * the reminders table is not in the undo journal, so moving them would be lost when the split is undone).
  * shortcut: an exact-time reminder does not repeat into the new half, fine until reminders join the undo journal.
  */
-export function splitSeries(ownerId: string, oldId: string, toId: string, now = Date.now()): void {
-	const rows = db().prepare(`SELECT * FROM reminders WHERE owner_id = ? AND source_type = 'planner_item' AND source_id = ? AND status = 'scheduled'`).all(ownerId, oldId) as Row[]; // prettier-ignore
-	const fresh = sourceInfo(ownerId, 'planner_item', toId)?.repeat;
+export function splitSeries(
+	ownerId: string,
+	oldId: string,
+	toId: string,
+	now = Date.now(),
+	sourceType: 'planner_item' | 'planner_block' = 'planner_item',
+): void {
+	const rows = db().prepare(`SELECT * FROM reminders WHERE owner_id = ? AND source_type = ? AND source_id = ? AND status = 'scheduled'`).all(ownerId, sourceType, oldId) as Row[]; // prettier-ignore
+	const fresh = sourceInfo(ownerId, sourceType, toId)?.repeat;
 	if (!rows.length || !fresh) return;
 	const t = nowUtcIso(now);
 	for (const r of rows) {
 		if (r.rule_kind !== 'relative') continue;
-		db().prepare(`INSERT INTO reminders (id, owner_id, source_type, source_id, rule_kind, rel_value, rel_unit, at_time, due_at, status, created_at, updated_at) VALUES (?, ?, 'planner_item', ?, 'relative', ?, ?, NULL, ?, 'scheduled', ?, ?)`).run(newId('rem'), ownerId, toId, r.rel_value, r.rel_unit, r.due_at, t, t); // prettier-ignore
+		db().prepare(`INSERT INTO reminders (id, owner_id, source_type, source_id, rule_kind, rel_value, rel_unit, at_time, due_at, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'relative', ?, ?, NULL, ?, 'scheduled', ?, ?)`).run(newId('rem'), ownerId, sourceType, toId, r.rel_value, r.rel_unit, r.due_at, t, t); // prettier-ignore
 	}
-	recalc(ownerId, 'planner_item', oldId, now);
-	recalc(ownerId, 'planner_item', toId, now);
+	recalc(ownerId, sourceType, oldId, now);
+	recalc(ownerId, sourceType, toId, now);
 }
 
 /**
