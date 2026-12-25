@@ -24,7 +24,6 @@ export function formEnhance(
 		busy?.(true);
 		opts?.before?.();
 		return async ({ result, update }) => {
-			let restoreFocus = false;
 			try {
 				if (result.type === 'error') {
 					const status = (result as { status?: number }).status;
@@ -42,13 +41,12 @@ export function formEnhance(
 					return;
 				}
 				await update({ reset: false });
-				restoreFocus = result.type !== 'redirect';
 			} finally {
 				inFlight = false;
 				busy?.(false);
 			}
 			// a success resets focus to <body>: a switch must keep it (wait for busy=false to re-enable the button)
-			if (restoreFocus && held) {
+			if (held && result.type !== 'redirect') {
 				await tick();
 				if (document.activeElement === document.body) giveBack(held);
 			}

@@ -161,7 +161,7 @@ test('#802 Share dialog double-tap Remove disables, shows busy label, and sends 
 		await page.goto(`/pages/${pageId}`);
 		await page.getByRole('button', { name: 'Share', exact: true }).click();
 		const dlg = page.getByRole('dialog', { name: /^Share / });
-		const rm = dlg.getByRole('button', { name: 'Remove' });
+		const rm = dlg.getByRole('button', { name: /^(Remove|Removing…)$/ });
 		await expect(rm).toBeVisible();
 
 		await rm.evaluate((b: HTMLButtonElement) => {
@@ -316,7 +316,7 @@ test('#805 Sharing redeem lost reply reports uncertain reply and refreshes list'
 		const toast = page.locator('.toast').first();
 		await expect(toast).toContainText(/No reply from the server|may have saved/i);
 		await expect(toast).not.toContainText(/server had an error/i);
-		const received = page.locator('section', { hasText: 'Calendars I can see' });
+		const received = page.locator('section.card.panel', { hasText: 'Calendars I can see' });
 		await expect(received).toContainText(partner.displayName);
 	} finally {
 		await partner.ctx.close();
