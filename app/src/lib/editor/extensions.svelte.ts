@@ -81,7 +81,8 @@ export const PageLink = Node.create<{
 								turned = !!step.slice.content.firstChild?.type.spec.code;
 							} else if (step instanceof ReplaceStep) {
 								if (step.from <= to && step.to > to && step.slice.size === 0) deleted = true;
-								if (
+								else if (
+									step.toJSON().structure &&
 									step.slice.size === 0 &&
 									step.from < block &&
 									step.to > block &&

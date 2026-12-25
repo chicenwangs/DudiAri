@@ -1,6 +1,7 @@
 <!-- Keep note editor (FEATURES §5 K-NOTE, K-CHECK, K-IMG, K-LABEL, K-BINDER, K-PIN). Autosave ~600 ms + on close.
      A new note is only created once it has content; an empty one is simply dropped on close. -->
 <script module lang="ts">
+	import { getTabUser } from '$lib/client/api';
 	import type { ChecklistItem as Item, NoteDTO } from '$lib/types';
 	type Deleted = { rows: Item[]; above: string | undefined; at: number; undo: () => void; saved?: NoteDTO };
 	/** the editors on screen: an Undo from one that was closed since hands its rows to the same note here */
@@ -8,8 +9,32 @@
 	const editors = new Set<{ key: () => string; takeBack: (d: Deleted) => boolean }>();
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- in-flight saves shared across reopen of same note
 	const activeSaves = new Map<string, Promise<void>>();
-	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- latest server copy saved by this tab
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bounded LRU of latest server copy saved by this tab
 	const latestNotes = new Map<string, NoteDTO>();
+	const MAX_LATEST_NOTES = 20;
+	let cacheUser: string | undefined;
+	function syncCacheUser() {
+		const u = getTabUser() ?? undefined;
+		if (u !== cacheUser) {
+			activeSaves.clear();
+			latestNotes.clear();
+			cacheUser = u;
+		}
+	}
+	function rememberLatest(n: NoteDTO) {
+		syncCacheUser();
+		latestNotes.delete(n.id);
+		latestNotes.set(n.id, n);
+		if (latestNotes.size > MAX_LATEST_NOTES) {
+			const oldest = latestNotes.keys().next().value;
+			if (oldest !== undefined) latestNotes.delete(oldest);
+		}
+	}
+	function clearNoteCaches() {
+		activeSaves.clear();
+		latestNotes.clear();
+		cacheUser = undefined;
+	}
 </script>
 
 <script lang="ts">
@@ -201,9 +226,11 @@
 		timer = null;
 		if (deleted) return;
 		if (saving) await saving; // one request at a time: never two creates
+		syncCacheUser();
 		if (id) {
 			const prev = activeSaves.get(id);
 			if (prev && prev !== saving) await prev;
+			syncCacheUser();
 			const fresh = latestNotes.get(id);
 			if (fresh && fresh.id === id && fresh.revision > revision) revision = fresh.revision;
 		}
@@ -224,7 +251,7 @@
 				id = r.note.id;
 				revision = r.note.revision;
 				lastSaved = r.note;
-				latestNotes.set(r.note.id, r.note);
+				rememberLatest(r.note);
 				// #547: clear any superseded offline draft so a later queue retry cannot overwrite this save
 				dropQueued(localKey);
 				dropQueued(r.note.id);
@@ -325,7 +352,7 @@
 				revision = r.note.revision;
 				serverIds = {};
 				copied = true;
-				latestNotes.set(r.note.id, r.note);
+				rememberLatest(r.note);
 				remember(sent, r.note.items);
 				queuedFailed = false;
 				saveState = dirty ? 'saving' : 'saved';
@@ -549,6 +576,7 @@
 		root.style.setProperty('--keep-bot', `${Math.max(bot, 76)}px`);
 	}
 	onMount(() => {
+		syncCacheUser();
 		const me = { key: noteKey, takeBack };
 		editors.add(me);
 		// reopened while the closed editor's save was still running: catch up once it lands
@@ -557,10 +585,11 @@
 			const syncRecent = async () => {
 				const prev = activeSaves.get(noteId);
 				if (prev) await prev;
+				syncCacheUser();
 				const fresh = latestNotes.get(noteId);
 				if (!gone && fresh && fresh.id === noteId && fresh.revision > revision) {
 					if (!dirty && !saving && (saveState === 'idle' || saveState === 'saved')) catchUp(fresh);
-					else revision = fresh.revision;
+					else if (saveState !== 'offline' && saveState !== 'failed') revision = fresh.revision;
 				}
 			};
 			void syncRecent();
@@ -575,10 +604,17 @@
 		syncFailed();
 		// the session ended: what the server may not have goes into the queue before the page leaves
 		const keep = () => {
-			if (deleted || !(dirty || saving || saveState === 'failed') || (queuedFailed && !dirty)) return true;
-			if (!id && !hasContent()) return true;
+			if (deleted || !(dirty || saving || saveState === 'failed') || (queuedFailed && !dirty)) {
+				clearNoteCaches();
+				return true;
+			}
+			if (!id && !hasContent()) {
+				clearNoteCaches();
+				return true;
+			}
 			const stored = enqueue({ key: id ?? localKey, noteId: id, revision, attempted: !!saving, payload: id ? payload() : { ...payload(), id: newNoteId } }); // prettier-ignore
 			if (stored) initialSeed?.done?.();
+			clearNoteCaches();
 			return stored;
 		};
 		onSignedOut.add(keep);
@@ -749,7 +785,15 @@
 							used = false;
 							return;
 						}
+						// preserve unsynced metadata (color, pinned, labels, binders, images) when the lost PATCH did not commit
+						const meta =
+							base === n || sharedAs
+								? {}
+								: Object.fromEntries(
+										Object.entries(op.payload).filter(([k]) => k !== 'id' && k !== 'editedAt'),
+									);
 						await patch(`/api/keep/notes/${n.id}`, {
+							...meta,
 							type: (base as { type?: string }).type ?? n.type,
 							title: (base as { title?: string }).title ?? n.title,
 							...r,

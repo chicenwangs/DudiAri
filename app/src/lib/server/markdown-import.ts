@@ -92,8 +92,15 @@ function inline(tokens: Token[] | undefined, marks: Mark[] = []): Node[] {
 	for (let idx = 0; idx < list.length; idx++) {
 		const t = list[idx];
 		if (!t) continue;
-		// keep a trailing line break when another token follows (e.g. `**a**\n**b**` or `a\n**b**`)
-		const keepBreak = list.slice(idx + 1).some((x) => x.type !== 'space' && x.type !== 'checkbox');
+		// keep a trailing line break when the very next token is visible inline content (e.g. `**a**\n**b**` or `a\n**b**`)
+		const next = list[idx + 1];
+		const nextHtml = next?.type === 'html' ? (next as Tokens.HTML).text.trim() : '';
+		const keepBreak =
+			!!next &&
+			next.type !== 'space' &&
+			next.type !== 'checkbox' &&
+			next.type !== 'br' &&
+			!(next.type === 'html' && (/^<br\s*\/?>$/i.test(nextHtml) || /^<!--[\s\S]*-->$/.test(nextHtml)));
 		switch (t.type) {
 			case 'text':
 			case 'escape':
