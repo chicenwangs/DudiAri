@@ -990,20 +990,25 @@ export function softDelete(
 	if (cur.rrule && cur.date) {
 		const targetOcc = occDate ?? cur.date;
 		if (scope === 'this') {
+			if (parseExdates(cur.exdates).includes(targetOcc) || !isOccurrence(cur, targetOcc)) return notFound();
 			addExdate(meId, cur, targetOcc, now);
 			return { batch };
 		}
-		if (scope === 'following' && targetOcc > cur.date) {
-			db()
-				.update(items)
-				.set({
-					rrule: withUntil(cur.rrule, addDays(targetOcc, -1)),
-					updatedAt: now,
-					updatedBy: meId,
-				})
-				.where(eq(items.id, cur.id))
-				.run();
-			return { batch };
+		if (scope === 'following') {
+			if (occDate && (parseExdates(cur.exdates).includes(occDate) || !isOccurrence(cur, occDate)))
+				return notFound();
+			if (targetOcc > cur.date) {
+				db()
+					.update(items)
+					.set({
+						rrule: withUntil(cur.rrule, addDays(targetOcc, -1)),
+						updatedAt: now,
+						updatedBy: meId,
+					})
+					.where(eq(items.id, cur.id))
+					.run();
+				return { batch };
+			}
 		}
 	}
 	handle().sqlite.transaction(() => {

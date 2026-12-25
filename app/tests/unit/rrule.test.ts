@@ -6,8 +6,11 @@ import { freshDb } from './helpers';
 import * as usersRepo from '../../src/lib/server/repo/users';
 import * as calendarsRepo from '../../src/lib/server/repo/calendars';
 import * as items from '../../src/lib/server/repo/items';
+import * as blocks from '../../src/lib/server/repo/blocks';
 import * as rem from '../../src/lib/server/reminders';
 import * as jobs from '../../src/lib/server/jobs';
+import { undo } from '../../src/lib/server/undo';
+import { DELETE as itemDelete } from '../../src/routes/api/items/[id]/+server';
 import { quickAdd } from '../../src/lib/server/quickadd-server';
 
 describe('rrule pure expansion', () => {
@@ -38,6 +41,21 @@ describe('rrule pure expansion', () => {
 
 		expect(describeRRule('FREQ=WEEKLY;BYDAY=MO,WE')).toBe('Weekly on Mon, Wed');
 		expect(parseRRule('FREQ=MONTHLY;BYDAY=3TU')).toMatchObject({ freq: 'MONTHLY', byday: ['3TU'] });
+	});
+
+	it('parseRRule rejects duplicate keys, scientific notation, trailing UNTIL garbage, and BYMONTHDAY+BYDAY', () => {
+		expect(parseRRule('FREQ=DAILY;FREQ=WEEKLY')).toBeNull();
+		expect(parseRRule('FREQ=DAILY;INTERVAL=2;INTERVAL=3')).toBeNull();
+		expect(parseRRule('FREQ=DAILY;INTERVAL=1e1')).toBeNull();
+		expect(parseRRule('FREQ=DAILY;COUNT=1e2')).toBeNull();
+		expect(parseRRule('FREQ=MONTHLY;BYMONTHDAY=1e1')).toBeNull();
+		expect(parseRRule('FREQ=DAILY;UNTIL=20260131FOO')).toBeNull();
+		expect(parseRRule('FREQ=DAILY;UNTIL=2026-01-31T00:00:00Z')).toBeNull();
+		expect(parseRRule('FREQ=MONTHLY;BYMONTHDAY=31;BYDAY=1MO')).toBeNull();
+		expect(parseRRule('FREQ=DAILY;UNTIL=20260131')).toMatchObject({ until: '2026-01-31' });
+		expect(parseRRule('FREQ=DAILY;UNTIL=20260131T120000')).toMatchObject({ until: '2026-01-31' });
+		expect(parseRRule('FREQ=DAILY;UNTIL=20260131T120000Z')).toMatchObject({ until: '2026-01-31' });
+		expect(parseRRule('FREQ=DAILY;UNTIL=2026-01-31')).toMatchObject({ until: '2026-01-31' });
 	});
 
 	it('parses quick-add repeat phrases', () => {
@@ -237,5 +255,77 @@ describe('repeating items repo, reminders per occurrence, and default reminders'
 		usersRepo.setPrefs(user.id, { timezone: 'Asia/Tokyo' });
 		rem.recalcOwner(user.id, at);
 		expect(rem.list(user.id, 'planner_item', once.id)[0]?.dueAt).toBe('2026-11-30T23:00:00Z'); // 08:00 Tokyo
+	});
+
+	it('DELETE /api/items/[id] validates occurrence, removes absolute reminders on scope=this, and narrows undo targets', async () => {
+		const at = Date.parse('2026-11-01T00:00:00Z');
+		const s = items.create(
+			user.id,
+			items.itemCreateSchema.parse({
+				title: 'Standup',
+				date: '2026-11-16',
+				time: '10:00',
+				rrule: 'FREQ=DAILY;COUNT=5',
+			}),
+		);
+		const step = items.create(user.id, items.itemCreateSchema.parse({ title: 'Prep', parentId: s.id }));
+		const blk = blocks.create(user.id, {
+			startAt: '2026-11-17T02:00:00Z',
+			endAt: '2026-11-17T03:00:00Z',
+			itemId: s.id,
+			type: null,
+		});
+		const abs = rem.add(user.id, 'planner_item', s.id, { at: '2026-11-17T01:30:00Z' }, at);
+		const callDel = (rawId: string, scope: string) =>
+			itemDelete({
+				params: { id: rawId },
+				locals: { user },
+				url: new URL(`http://localhost/api/items/${rawId}?scope=${scope}`),
+			} as unknown as Parameters<typeof itemDelete>[0]);
+
+		// Invalid non-occurrence date is rejected for both scope=this and scope=following without mutating state
+		expect((await callDel(`${s.id}@2026-11-30`, 'this')).status).toBe(404);
+		expect((await callDel(`${s.id}@2026-11-30`, 'following')).status).toBe(404);
+		expect(items.mustOwn(user.id, s.id).exdates).toBeNull();
+		expect(rem.list(user.id, 'planner_item', s.id).map((x) => x.id)).toContain(abs.id);
+
+		// scope=this deletes absolute reminder inside the undo entry and skips block in undo targets
+		const resThis = await callDel(`${s.id}@2026-11-17`, 'this');
+		expect(resThis.status).toBe(200);
+		const bodyThis = (await resThis.json()) as { undo: { id: string } };
+		expect(rem.list(user.id, 'planner_item', s.id).map((x) => x.id)).not.toContain(abs.id);
+		blocks.patch(user.id, blk.id, {
+			startAt: '2026-11-17T03:00:00Z',
+			endAt: '2026-11-17T04:00:00Z',
+		});
+		undo(user.id, bodyThis.undo.id);
+		expect(rem.list(user.id, 'planner_item', s.id).map((x) => x.id)).toContain(abs.id);
+		expect(items.mustOwn(user.id, s.id).exdates).toBeNull();
+
+		// Already-exdated occurrence is rejected on scope=this and scope=following
+		expect((await callDel(`${s.id}@2026-11-17`, 'this')).status).toBe(200);
+		expect((await callDel(`${s.id}@2026-11-17`, 'this')).status).toBe(404);
+		expect((await callDel(`${s.id}@2026-11-17`, 'following')).status).toBe(404);
+
+		// scope=following after first date narrows undo targets (block edit does not conflict)
+		const resFol = await callDel(`${s.id}@2026-11-19`, 'following');
+		expect(resFol.status).toBe(200);
+		const bodyFol = (await resFol.json()) as { undo: { id: string } };
+		blocks.patch(user.id, blk.id, {
+			startAt: '2026-11-17T04:00:00Z',
+			endAt: '2026-11-17T05:00:00Z',
+		});
+		undo(user.id, bodyFol.undo.id);
+		expect(items.mustOwn(user.id, s.id).rrule).toBe('FREQ=DAILY;COUNT=5');
+
+		// scope=following on the first date still deletes steps + blocks and Undo restores them
+		const resAll = await callDel(`${s.id}@2026-11-16`, 'following');
+		expect(resAll.status).toBe(200);
+		const bodyAll = (await resAll.json()) as { undo: { id: string } };
+		expect(items.getOwn(user.id, step.id)).toBeUndefined();
+		expect(blocks.getOwn(user.id, blk.id)).toBeUndefined();
+		undo(user.id, bodyAll.undo.id);
+		expect(items.getOwn(user.id, step.id)).toBeDefined();
+		expect(blocks.getOwn(user.id, blk.id)).toBeDefined();
 	});
 });
