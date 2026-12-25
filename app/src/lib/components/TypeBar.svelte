@@ -7,6 +7,7 @@
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { colorsFor, typeClass } from '$lib/colors';
 	import { contrast, inkFor, MAX_TYPES, RESERVED_SLUGS, slugify, TYPE_SWATCHES } from '$lib/itemtypes';
+	import { firstInitial } from '$lib/text';
 
 	const full = $derived(typesState.list.length >= MAX_TYPES);
 	const shared = $derived((page.data.shared ?? []) as { id: string; name: string; color: string }[]);
@@ -157,7 +158,7 @@
 	</div>
 	{#each shared as s (s.id)}
 		<span class="key" title="Striped entries with this badge are {s.name}'s"
-			><span class="who" style:background={s.color}>{s.name.slice(0, 1).toUpperCase()}</span>{s.name} (shared)</span
+			><span class="who" style:background={s.color}>{firstInitial(s.name)}</span>{s.name} (shared)</span
 		>
 	{/each}
 	<span class="count">{typesState.list.length} / {MAX_TYPES} types</span>

@@ -201,6 +201,30 @@ describe('D-22 dormant v1 data', () => {
 		expect(handle().sqlite.prepare(`SELECT count(*) AS n FROM list_items`).get()).toEqual({ n: 2 });
 		expect(pending(viewer)).not.toBeNull(); // per user
 	});
+
+	it('preserves part suffix and code-point boundaries on long emoji titles and items', () => {
+		const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+		const sqlite = handle().sqlite;
+		const title = '🚀'.repeat(305);
+		sqlite.prepare(`INSERT INTO lists (id, owner_id, name) VALUES ('l_long', ?, ?)`).run(owner, title);
+		const ins = sqlite.prepare(
+			`INSERT INTO list_items (id, list_id, text, done, sort, created_at) VALUES (?, 'l_long', ?, 0, ?, 'x')`,
+		);
+		const longItem = 'a' + '🎯'.repeat(1005);
+		for (let i = 0; i < 501; i++) ins.run(`li_long_${i}`, i === 0 ? longItem : `item ${i}`, i);
+		expect(importDormant(owner).notes).toBe(2);
+		const notes = keep.list(owner);
+		const part1 = notes.find((n) => !n.title.endsWith(' (2)'));
+		const part2 = notes.find((n) => n.title.endsWith(' (2)'));
+		expect(part1?.title).toBe('🚀'.repeat(300));
+		expect(Array.from(part2?.title ?? '')).toHaveLength(300);
+		expect(part2?.title).toBe('🚀'.repeat(296) + ' (2)');
+		expect(lone.test(part1?.title ?? '')).toBe(false);
+		expect(lone.test(part2?.title ?? '')).toBe(false);
+		const firstItem = part1?.items[0]?.text ?? '';
+		expect(Array.from(firstItem)).toHaveLength(1000);
+		expect(lone.test(firstItem)).toBe(false);
+	});
 });
 
 describe('security audit 2026-11-16 (#36)', () => {

@@ -4,6 +4,7 @@
 	import { invalidateAll } from '$lib/client/refresh';
 	import { patch } from '$lib/client/api';
 	import { showError } from '$lib/client/toast.svelte';
+	import { firstInitial } from '$lib/text';
 
 	type Shared = { id: string; name: string; color: string; inOverlap: boolean };
 	const shared = $derived((page.data.shared ?? []) as Shared[]);
@@ -46,7 +47,7 @@
 	>
 		<span class="faces" aria-hidden="true">
 			{#each shownPeople.slice(0, 3) as s (s.id)}
-				<span class="face" style:background={s.color}>{s.name.slice(0, 1).toUpperCase()}</span>
+				<span class="face" style:background={s.color}>{firstInitial(s.name)}</span>
 			{/each}
 		</span>
 		<span class="lbl">Overlap</span>

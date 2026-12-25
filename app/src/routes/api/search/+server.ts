@@ -3,10 +3,11 @@ import { json } from '@sveltejs/kit';
 import { api, me } from '$lib/server/http';
 import { search } from '$lib/server/search';
 import { handle } from '$lib/server/db';
+import { cutChars } from '$lib/text';
 
 export const GET = api((e) => {
 	const u = me(e);
-	const q = (e.url.searchParams.get('q') ?? '').slice(0, 200);
+	const q = cutChars(e.url.searchParams.get('q') ?? '', 200);
 	const kind = e.url.searchParams.get('kind');
 	const includeArchived = e.url.searchParams.get('archived') === '1';
 	const hits = search(u.id, q, { kinds: kind === 'page' || kind === 'note' ? [kind] : undefined, includeArchived, limit: 12 }); // prettier-ignore

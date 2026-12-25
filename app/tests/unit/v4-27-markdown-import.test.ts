@@ -55,9 +55,13 @@ describe('card 27 · Markdown import', () => {
 		expect(parsed.count).toBe(1);
 		expect(parsed.pages[0]!.title).toBe('notes');
 		expect(content(parsed.pages[0]!.doc).map((n) => n.type)).toEqual(['paragraph', 'bulletList']);
-		// name rules: .md removed, trimmed, 300 characters, Imported page when empty
+		// name rules: no directory prefix, .md removed, trimmed, 300 characters, Imported page when empty
 		expect(md.rootTitle('Deep Work.md')).toBe('Deep Work');
+		expect(md.rootTitle('folder/Note.md')).toBe('Note');
+		expect(md.rootTitle('a\\b\\Note.md')).toBe('Note');
 		expect(md.rootTitle('.md')).toBe('Imported page');
+		expect(md.rootTitle('folder/.md')).toBe('Imported page');
+		expect(md.rootTitle('folder/')).toBe('Imported page');
 		expect(md.rootTitle('x'.repeat(400) + '.md')).toHaveLength(300);
 	});
 

@@ -1,6 +1,7 @@
 <!-- Phone account sheet (#88): opened from the avatar. Everything the old More tab had that isn't a tab now. -->
 <script lang="ts">
 	import BottomSheet from './BottomSheet.svelte';
+	import { firstInitial } from '$lib/text';
 
 	let { user, onclose }: { user: App.SafeUser; onclose: () => void } = $props();
 	const LINKS = [
@@ -14,9 +15,7 @@
 
 <BottomSheet label="Account" {onclose}>
 	<div class="who">
-		<span class="av" style:background={user.color} aria-hidden="true"
-			>{user.displayName.slice(0, 1).toUpperCase()}</span
-		>
+		<span class="av" style:background={user.color} aria-hidden="true">{firstInitial(user.displayName)}</span>
 		<div><b>{user.displayName}</b><span class="muted">@{user.username}</span></div>
 	</div>
 	<nav aria-label="Account">
