@@ -51,11 +51,6 @@ test.describe('PR 892 · phone', () => {
 	test.afterAll(async () => {
 		for (const pid of createdPages) {
 			await page.evaluate(async (id) => {
-				await fetch(`/api/pages/${id}`, {
-					method: 'PATCH',
-					headers: { 'content-type': 'application/json' },
-					body: JSON.stringify({ trashed: true }),
-				}).catch(() => {});
 				await fetch(`/api/pages/${id}`, { method: 'DELETE' }).catch(() => {});
 			}, pid);
 		}
@@ -171,6 +166,63 @@ test.describe('PR 892 · phone', () => {
 		expect(new URL(page.url()).pathname).toBe(`/pages/${pid}`);
 	});
 
+	test('#686 tapping an inline image attachment link on a page opens the lightbox', async () => {
+		const info = test.info();
+		const att = await uploadAttachment(
+			page,
+			`phone-link-${info.project.name}.png`,
+			'image/png',
+			Buffer.from(PNG_B64, 'base64'),
+		);
+		const pid = await page.evaluate(
+			async ({ t, name, url }) => {
+				const r = await fetch('/api/pages', {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ title: t }),
+				});
+				const j = (await r.json()) as { page: { id: string; revision: number } };
+				await fetch(`/api/pages/${j.page.id}`, {
+					method: 'PATCH',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({
+						revision: j.page.revision,
+						doc: {
+							type: 'doc',
+							content: [
+								{
+									type: 'paragraph',
+									content: [
+										{
+											type: 'text',
+											text: name,
+											marks: [{ type: 'link', attrs: { href: url, target: '_blank' } }],
+										},
+									],
+								},
+							],
+						},
+					}),
+				});
+				return j.page.id;
+			},
+			{ t: `Phone img link ${info.project.name}`, name: att.name, url: att.url },
+		);
+		createdPages.push(pid);
+
+		await page.goto(`/pages/${pid}`);
+		const link = page.locator(`.ProseMirror a[href="${att.url}"]`);
+		await expect(link).toBeVisible();
+		await link.click();
+
+		const lb = page.getByRole('dialog', { name: att.name, exact: true });
+		await expect(lb).toBeVisible();
+		await expect(lb.locator('img')).toHaveAttribute('src', att.url);
+		expect(new URL(page.url()).pathname).toBe(`/pages/${pid}`);
+		await page.goBack();
+		await expect(lb).toBeHidden();
+	});
+
 	test('#852 pasting an image into a Keep note on phone attaches and saves it', async () => {
 		const info = test.info();
 		const title = `Phone paste ${info.project.name}`;
@@ -193,8 +245,8 @@ test.describe('PR 892 · phone', () => {
 			const j = (await r.json()) as { notes: { id: string; title: string; images: { id: string }[] }[] };
 			return j.notes.find((n) => n.title === t) ?? null;
 		}, title);
+		if (saved) createdNotes.push(saved.id);
 		expect(saved).not.toBeNull();
-		createdNotes.push(saved!.id);
 		expect(saved!.images.length).toBe(1);
 	});
 });
