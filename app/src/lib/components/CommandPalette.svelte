@@ -53,16 +53,27 @@
 		...r,
 		run: () => (r.go?.item ? openItem(r.go.item) : goto(r.go?.to ?? '/')),
 	});
-	function recent(): Row[] {
+	const visibleRecent = (r: Saved) =>
+		r.go?.item
+			? features.calendar
+			: r.go?.to?.startsWith('/pages')
+				? features.pages
+				: r.go?.to?.startsWith('/keep')
+					? features.notes
+					: true;
+	function readRecent(): Saved[] {
 		try {
-			return (JSON.parse(localStorage.getItem(RECENT) ?? '[]') as Saved[]).map(revive);
+			return JSON.parse(localStorage.getItem(RECENT) ?? '[]') as Saved[];
 		} catch {
 			return [];
 		}
 	}
+	function recent(): Row[] {
+		return readRecent().filter(visibleRecent).map(revive);
+	}
 	function remember(r: Row) {
 		try {
-			const keep = recent().filter((x) => x.label !== r.label || x.group !== r.group);
+			const keep = readRecent().filter((x) => x.label !== r.label || x.group !== r.group);
 			const out = [r, ...keep].slice(0, 8).map(({ group, label, sub, go }) => ({ group, label, sub, go }));
 			localStorage.setItem(RECENT, JSON.stringify(out));
 		} catch {

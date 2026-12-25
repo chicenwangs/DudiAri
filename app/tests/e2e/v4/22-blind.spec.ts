@@ -77,7 +77,7 @@ async function signIn(p: Page) {
 	const skip = p.getByRole('button', { name: 'Skip tour' });
 	await skip.waitFor({ state: 'visible', timeout: 1000 }).catch(() => {});
 	if (await skip.isVisible().catch(() => false)) await skip.click();
-	await api(p, 'PATCH', '/api/me/prefs', { features: { graph: true } });
+	expect((await api(p, 'PATCH', '/api/me/prefs', { features: { graph: true } })).status).toBe(200);
 }
 
 /** undo journal straight from the e2e DB (from-template must write no row) */
@@ -248,6 +248,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
 });
 
 test.afterAll(async () => {
+	await api(page, 'PATCH', '/api/me/prefs', { features: { graph: false } }).catch(() => {});
 	await page.context().close();
 	await partner.context().close();
 });

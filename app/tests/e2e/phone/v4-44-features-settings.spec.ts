@@ -73,8 +73,27 @@ test('turning Notes and Pages off removes them from bottom bar and + Add, direct
 	await expect(dlg.getByRole('tab', { name: 'Page' })).toHaveCount(0);
 	await dlg.getByRole('button', { name: 'Close' }).click();
 
-	// direct /pages link still works and offers a >= 48 dp "Switch Pages on" button
+	// phone Search recents must hide Notes and Pages entries when turned off (without erasing them)
+	await page.evaluate(() => {
+		localStorage.setItem(
+			'lt-search-recent',
+			JSON.stringify([
+				{ group: 'Planner', label: 'Recent Planner Item', go: { item: 'itm_1' } },
+				{ group: 'Notes', label: 'Recent Keep Note', go: { to: '/keep?note=kn_1' } },
+				{ group: 'Pages', label: 'Recent Secret Page', go: { to: '/pages/pg_1' } },
+			]),
+		);
+	});
+	await page.getByRole('button', { name: 'Search' }).click();
+	const search = page.getByRole('dialog', { name: 'Search and go' });
+	await expect(search.getByRole('option', { name: 'Recent Planner Item' })).toBeVisible();
+	await expect(search.getByRole('option', { name: 'Recent Keep Note' })).toHaveCount(0);
+	await expect(search.getByRole('option', { name: 'Recent Secret Page' })).toHaveCount(0);
+	await search.getByRole('button', { name: 'Close search' }).click();
+
+	// direct /pages link still works, + label falls back to Add, and offers a >= 48 dp "Switch Pages on" button
 	await page.goto('/pages');
+	await expect(mbar.getByRole('button', { name: 'Add' })).toBeVisible();
 	const btn = page.getByRole('button', { name: 'Switch Pages on' });
 	await expect(btn).toBeVisible();
 	const box = await btn.boundingBox();
@@ -82,4 +101,10 @@ test('turning Notes and Pages off removes them from bottom bar and + Add, direct
 	await btn.click();
 	await expect(btn).toHaveCount(0);
 	await expect(mbar.getByRole('link', { name: 'Pages' })).toBeVisible();
+
+	// once Pages is back ON, preserved Page recent reappears
+	await page.getByRole('button', { name: 'Search' }).click();
+	await expect(search.getByRole('option', { name: 'Recent Secret Page' })).toBeVisible();
+	await expect(search.getByRole('option', { name: 'Recent Keep Note' })).toHaveCount(0);
+	await search.getByRole('button', { name: 'Close search' }).click();
 });

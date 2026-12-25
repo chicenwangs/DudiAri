@@ -139,6 +139,28 @@ test('switching Pages OFF confirms with count, hides Pages & Graph from nav/sear
 	await expect(mainNav.getByRole('link', { name: 'Pages' })).toBeVisible();
 });
 
+test('turning Calendar OFF hides desktop + Add and disables N shortcut', async () => {
+	// restore Notes and Pages first so Calendar can be turned off
+	await api('PATCH', '/api/me/prefs', {
+		features: { calendar: true, notes: true, pages: true, graph: false },
+	});
+	await page.goto('/settings/features');
+	await expect(page.locator('header button.opener')).toBeVisible();
+
+	await sw('Calendar and Today').click();
+	await expect(sw('Calendar and Today')).toHaveAttribute('aria-checked', 'false');
+	await expect(page.locator('header button.opener')).toHaveCount(0);
+
+	// pressing global N shortcut must not open Quick add
+	await page.keyboard.press('n');
+	await expect(page.getByRole('dialog', { name: 'Quick add' })).toHaveCount(0);
+
+	// restore Calendar ON
+	await sw('Calendar and Today').click();
+	await expect(sw('Calendar and Today')).toHaveAttribute('aria-checked', 'true');
+	await expect(page.locator('header button.opener')).toBeVisible();
+});
+
 test('last remaining primary feature switch is disabled with explanation', async () => {
 	await page.goto('/settings/features');
 	await sw('Notes').click();

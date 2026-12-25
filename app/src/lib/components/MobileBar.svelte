@@ -60,9 +60,9 @@
 	});
 	const on = (href: string) => (current ?? last) === href;
 	const addLabel = $derived(
-		page.url.pathname.startsWith('/keep')
+		page.url.pathname.startsWith('/keep') && features.notes
 			? 'New note'
-			: page.url.pathname.startsWith('/pages')
+			: page.url.pathname.startsWith('/pages') && features.pages
 				? 'New page'
 				: 'Add',
 	);

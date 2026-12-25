@@ -221,7 +221,7 @@ test.beforeAll(async ({ browser }, info) => {
 		await browser.newContext({ viewport, isMobile, hasTouch, userAgent, deviceScaleFactor })
 	).newPage();
 	await signIn(page);
-	await api('PATCH', '/api/me/prefs', { features: { graph: true } });
+	expect((await api('PATCH', '/api/me/prefs', { features: { graph: true } })).status).toBe(200);
 	centreId = await makePage(`${PREFIX}${project} centre`, BOOKS);
 	oneId = await makePage(`${PREFIX}${project} one hop`);
 	twoId = await makePage(`${PREFIX}${project} two hops`);
@@ -230,6 +230,7 @@ test.beforeAll(async ({ browser }, info) => {
 });
 
 test.afterAll(async () => {
+	await api('PATCH', '/api/me/prefs', { features: { graph: false } }).catch(() => {});
 	for (const id of made.splice(0)) await api('DELETE', `/api/pages/${id}`).catch(() => {});
 	await page.context().close();
 });

@@ -163,7 +163,7 @@
 			><span class="stext">Search</span>
 			{#if $finePointer}<kbd>{mod}+K</kbd>{/if}</button
 		>
-		<QuickAdd bind:this={qa} tz={user.timezone} />
+		{#if features.calendar}<QuickAdd bind:this={qa} tz={user.timezone} />{/if}
 		<button
 			class="theme"
 			type="button"

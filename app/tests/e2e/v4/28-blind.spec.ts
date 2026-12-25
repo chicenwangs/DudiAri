@@ -80,7 +80,7 @@ async function signIn(p: Page) {
 	const skip = p.getByRole('button', { name: 'Skip tour' });
 	await skip.waitFor({ state: 'visible', timeout: 1000 }).catch(() => {});
 	if (await skip.isVisible().catch(() => false)) await skip.click();
-	await api(p, 'PATCH', '/api/me/prefs', { features: { graph: true } });
+	expect((await api(p, 'PATCH', '/api/me/prefs', { features: { graph: true } })).status).toBe(200);
 }
 
 const docOf = async (id: string, p: Page = page) =>
@@ -181,6 +181,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
 });
 
 test.afterAll(async () => {
+	await api(page, 'PATCH', '/api/me/prefs', { features: { graph: false } }).catch(() => {});
 	for (const id of [...made]) await api(page, 'DELETE', `/api/pages/${id}`).catch(() => {});
 	await other?.context().close();
 	await page.context().close();
