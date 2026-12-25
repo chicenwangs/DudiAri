@@ -1,27 +1,91 @@
-<!-- Owner review (2026-12-01): print a chosen date range of the planner. The bar (From / To / Print) never prints;
-     each 7-day chunk is one A4 landscape sheet; hours run only from the earliest start to the latest end in range. -->
+<!-- Export a timeframe (4.3): keep the /print engine (1–42 days, 7-day sheets, browser "Save as PDF")
+     and add presets, Show toggles, Paper/Layout selector, live preview aspect ratio, and URL sync. -->
 <script lang="ts">
+	import { browser } from '$app/environment';
+	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { noteLines } from '$lib/block-notes';
+	import { fitLines } from '$lib/client/fit-lines';
 	import { blockType, colorsFor } from '$lib/colors';
 	import { addDays, clipToDay, diffDays, prettyDate, prettyTime, utcToLocal, weekdayOf } from '$lib/time';
 	import type { BlockDTO } from '$lib/types';
+	import {
+		activePreset,
+		cropHours,
+		pageRuleCss,
+		pageSpec,
+		plainPageName,
+		presetRange,
+		printUrl,
+		type PrintLayout,
+		type PrintPaper,
+		type PrintPreset,
+	} from './options';
 
 	let { data } = $props();
 
 	// svelte-ignore state_referenced_locally
-	let from = $state(data.from);
+	let from = $state(data.options.from);
 	// svelte-ignore state_referenced_locally
-	let last = $state(data.last);
+	let last = $state(data.options.last);
+	// svelte-ignore state_referenced_locally
+	let desc = $state(data.options.desc);
+	// svelte-ignore state_referenced_locally
+	let pages = $state(data.options.pages);
+	// svelte-ignore state_referenced_locally
+	let done = $state(data.options.done);
+	// svelte-ignore state_referenced_locally
+	let allDay = $state(data.options.allDay);
+	// svelte-ignore state_referenced_locally
+	let paper = $state<PrintPaper>(data.options.paper);
+	// svelte-ignore state_referenced_locally
+	let layout = $state<PrintLayout>(data.options.layout);
+
 	$effect(() => {
-		from = data.from;
-		last = data.last;
+		from = data.options.from;
+		last = data.options.last;
+		desc = data.options.desc;
+		pages = data.options.pages;
+		done = data.options.done;
+		allDay = data.options.allDay;
+		paper = data.options.paper;
+		layout = data.options.layout;
+	});
+
+	$effect(() => {
+		const css = pageRuleCss(paper, layout);
+		let el = document.getElementById('lt-print-page') as HTMLStyleElement | null;
+		if (!el) {
+			el = document.createElement('style');
+			el.id = 'lt-print-page';
+			document.head.appendChild(el);
+		}
+		el.textContent = css;
+	});
+
+	onDestroy(() => {
+		if (browser) document.getElementById('lt-print-page')?.remove();
 	});
 
 	const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-	const hours = $derived(Array.from({ length: data.endH - data.startH }, (_, i) => data.startH + i));
-	const span = $derived((data.endH - data.startH) * 60);
+	const spec = $derived(pageSpec(paper, layout));
+	const preset = $derived(activePreset(from, last, data.today, data.ws));
+	const visibleBlocks = $derived(done ? data.blocks : data.blocks.filter((b) => b.status !== 'done'));
+	const visibleItems = $derived(done ? data.items : data.items.filter((i) => i.status !== 'done'));
+	const crop = $derived(
+		cropHours(
+			visibleBlocks,
+			allDay ? visibleItems : visibleItems.filter((i) => !!i.time),
+			data.from,
+			data.to,
+			data.tz,
+		),
+	);
+	const hours = $derived(Array.from({ length: crop.endH - crop.startH }, (_, i) => crop.startH + i));
+	const span = $derived((crop.endH - crop.startH) * 60);
 	const t12 = (t: string) => prettyTime(t, data.user?.region === 'us');
 	const hourText = (h: number) => t12(`${String(h).padStart(2, '0')}:00`);
+
 	/** 7-day sheets */
 	const sheets = $derived.by(() => {
 		const out: string[][] = [];
@@ -30,27 +94,44 @@
 			out.push(Array.from({ length: Math.min(7, n - i) }, (_, k) => addDays(data.from, i + k)));
 		return out;
 	});
+
 	const itemsOn = (d: string) =>
-		data.items
+		visibleItems
 			.filter((i) => i.date && i.date <= d && (i.endDate ?? i.date) >= d)
 			.sort((a, b) => (a.time ?? '').localeCompare(b.time ?? ''));
-	function piecesOn(d: string) {
-		const out: { b: BlockDTO; top: number; h: number; time: string; lane: number; lanes: number }[] = [];
-		for (const b of data.blocks) {
+
+	interface Piece {
+		b: BlockDTO;
+		top: number;
+		h: number;
+		minutes: number;
+		time: string;
+		lane: number;
+		lanes: number;
+		lines: string[];
+		pageName: string | null;
+	}
+
+	function piecesOn(d: string): Piece[] {
+		const out: Piece[] = [];
+		for (const b of visibleBlocks) {
 			const c = clipToDay(b.startAt, b.endAt, d, data.tz);
 			if (!c) continue;
-			const top = Math.max(c.top, data.startH * 60) - data.startH * 60;
-			const bot = Math.min(c.bottom, data.endH * 60) - data.startH * 60;
-			if (bot <= top) continue;
+			const topMin = Math.max(c.top, crop.startH * 60);
+			const botMin = Math.min(c.bottom, crop.endH * 60);
+			if (botMin <= topMin) continue;
 			const s = utcToLocal(b.startAt, data.tz).time;
 			const e = utcToLocal(b.endAt, data.tz).time;
 			out.push({
 				b,
-				top: (top / span) * 100,
-				h: ((bot - top) / span) * 100,
+				top: ((topMin - crop.startH * 60) / span) * 100,
+				h: ((botMin - topMin) / span) * 100,
+				minutes: botMin - topMin,
 				time: `${t12(s)}–${t12(e)}`,
 				lane: 0,
 				lanes: 1,
+				lines: noteLines(b.notes),
+				pageName: plainPageName(b.page),
 			});
 		}
 		// overlapping blocks sit side by side: greedy lanes, each piece as wide as the busiest moment allows
@@ -66,149 +147,467 @@
 				Math.max(...out.filter((q) => q.top < p.top + p.h && p.top < q.top + q.h).map((q) => q.lane)) + 1;
 		return out;
 	}
+
 	const fmt = (d: string) => `${WD[weekdayOf(d) - 1]} ${Number(d.slice(8))}`;
-	function apply() {
-		if (!from || !last || last < from) return;
-		void goto(`/print?from=${from}&to=${last}`, { replaceState: true, keepFocus: true });
+
+	function syncUrl(nextFrom = from, nextLast = last) {
+		if (!nextFrom || !nextLast || nextLast < nextFrom) return;
+		void goto(
+			printUrl({
+				from: nextFrom,
+				last: nextLast,
+				desc,
+				pages,
+				done,
+				allDay,
+				paper,
+				layout,
+			}),
+			{ replaceState: true, keepFocus: true, noScroll: true },
+		);
+	}
+
+	function applyPreset(p: PrintPreset) {
+		const r = presetRange(p, data.today, data.ws);
+		from = r.from;
+		last = r.last;
+		syncUrl(r.from, r.last);
+	}
+
+	function setPaper(next: PrintPaper) {
+		paper = next;
+		syncUrl();
+	}
+
+	function setLayout(next: PrintLayout) {
+		layout = next;
+		syncUrl();
 	}
 </script>
 
-<svelte:head><title>Print · Life Tracker</title></svelte:head>
+<svelte:head><title>Export timeframe · Life Tracker</title></svelte:head>
 
-<div class="pbar card" role="group" aria-label="Print range">
-	<h1>Print the planner</h1>
-	<label>From <input type="date" bind:value={from} onchange={apply} /></label>
-	<label>To <input type="date" bind:value={last} min={from} onchange={apply} /></label>
-	<span class="note"
-		>{prettyDate(data.from)} – {prettyDate(data.last)} · hours {hourText(data.startH)}–{hourText(data.endH)},
-		cropped to your first and last entry · up to {data.maxDays} days</span
-	>
-	<span class="grow"></span>
-	<a class="btn sm" href="/week">Back</a>
-	<button class="btn sm primary" type="button" onclick={() => window.print()}>Print</button>
-</div>
-
-{#each sheets as days, si (si)}
-	<section class="sheet" aria-label="Sheet {si + 1}">
-		<header>
-			<b>{prettyDate(days[0] ?? '')} – {prettyDate(days[days.length - 1] ?? '')}</b>
-		</header>
-		<div class="grid" style:--n={days.length}>
-			<div class="corner"></div>
-			{#each days as d (d)}<div class="dh">{fmt(d)}</div>{/each}
-
-			<div class="lab">All day</div>
-			{#each days as d (d)}
-				<div class="ad">
-					{#each itemsOn(d) as i (i.id)}
-						{@const c = colorsFor(i.type)}
-						<span class="chip" style:background={c.bg} style:color={c.ink} class:done={i.status === 'done'}
-							>{i.time ? `${t12(i.time)} ` : ''}{i.title}</span
-						>
-					{/each}
-				</div>
-			{/each}
-
-			<div class="hrs">
-				{#each hours as h (h)}<span style:top="{((h - data.startH) / (data.endH - data.startH)) * 100}%"
-						>{hourText(h)}</span
-					>{/each}
+<div class="export-layout">
+	<aside class="export-panel">
+		<div class="panel-head">
+			<div>
+				<h1>Export a timeframe</h1>
+				<p class="subtitle">1–{data.maxDays} days · browser “Save as PDF”</p>
 			</div>
-			{#each days as d (d)}
-				<div class="col">
-					{#each hours as h (h)}<i style:top="{((h - data.startH) / (data.endH - data.startH)) * 100}%"
-						></i>{/each}
-					{#each piecesOn(d) as p (p.b.id)}
-						{@const c = colorsFor(blockType(p.b))}
-						<div
-							class="blk"
-							class:done={p.b.status === 'done'}
-							style:top="{p.top}%"
-							style:height="{p.h}%"
-							style:left="calc({(p.lane / p.lanes) * 100}% + 2px)"
-							style:width="calc({100 / p.lanes}% - 4px)"
-							style:background={c.bg}
-							style:color={c.ink}
+			<a class="btn sm" href="/week">Back</a>
+		</div>
+
+		<section class="pbar card" role="group" aria-label="Print range">
+			<div class="date-row">
+				<label class="field-lbl">
+					<span>From</span>
+					<input type="date" bind:value={from} onchange={() => syncUrl()} />
+				</label>
+				<label class="field-lbl">
+					<span>To</span>
+					<input type="date" bind:value={last} min={from} onchange={() => syncUrl()} />
+				</label>
+			</div>
+
+			<div class="preset-row">
+				<button
+					class="btn sm preset-btn"
+					type="button"
+					aria-pressed={preset === 'this-week'}
+					onclick={() => applyPreset('this-week')}>This week</button
+				>
+				<button
+					class="btn sm preset-btn"
+					type="button"
+					aria-pressed={preset === 'next-week'}
+					onclick={() => applyPreset('next-week')}>Next week</button
+				>
+				<button
+					class="btn sm preset-btn"
+					type="button"
+					aria-pressed={preset === 'this-month'}
+					onclick={() => applyPreset('this-month')}>This month</button
+				>
+			</div>
+
+			<div class="show-group">
+				<span class="grp-lbl">Show</span>
+				<label class="ck">
+					<input type="checkbox" bind:checked={desc} onchange={() => syncUrl()} />
+					<span>Descriptions</span>
+				</label>
+				<label class="ck">
+					<input type="checkbox" bind:checked={pages} onchange={() => syncUrl()} />
+					<span>Page shortcuts</span>
+				</label>
+				<label class="ck">
+					<input type="checkbox" bind:checked={done} onchange={() => syncUrl()} />
+					<span>Done items</span>
+				</label>
+				<label class="ck">
+					<input type="checkbox" bind:checked={allDay} onchange={() => syncUrl()} />
+					<span>All-day items row</span>
+				</label>
+			</div>
+
+			<div class="seg-row">
+				<div>
+					<span class="grp-lbl">Paper</span>
+					<div class="seg" role="group" aria-label="Paper">
+						<button type="button" aria-pressed={paper === 'a4'} onclick={() => setPaper('a4')}>A4</button>
+						<button type="button" aria-pressed={paper === 'letter'} onclick={() => setPaper('letter')}
+							>Letter</button
 						>
-							<b>{p.b.label}</b><small>{p.time}</small>
-						</div>
-					{/each}
+					</div>
 				</div>
+				<div>
+					<span class="grp-lbl">Layout</span>
+					<div class="seg" role="group" aria-label="Layout">
+						<button type="button" aria-pressed={layout === 'landscape'} onclick={() => setLayout('landscape')}
+							>Landscape</button
+						>
+						<button type="button" aria-pressed={layout === 'portrait'} onclick={() => setLayout('portrait')}
+							>Portrait</button
+						>
+					</div>
+				</div>
+			</div>
+
+			<div class="pactions">
+				<button class="btn primary" type="button" onclick={() => window.print()}>Save as PDF</button>
+				<button class="btn" type="button" onclick={() => window.print()}>Print</button>
+			</div>
+		</section>
+
+		<div class="ann">
+			<b>Descriptions on paper.</b> Short blocks get one cut line, long blocks show what fits. Page shortcut prints
+			as “→ page name” (not clickable).
+		</div>
+	</aside>
+
+	<section class="preview-area" aria-label="Preview">
+		<div class="preview-head">
+			<b>Preview · {sheets.length <= 1 ? 'sheet 1 of 1' : `${sheets.length} sheets`}</b>
+			<span class="note">{spec.label} · hours cropped to {hourText(crop.startH)}–{hourText(crop.endH)}</span>
+		</div>
+
+		<div class="sheet-wrap">
+			{#each sheets as days, si (si)}
+				<section
+					class="sheet"
+					aria-label="Sheet {si + 1}"
+					data-paper={paper}
+					data-layout={layout}
+					style:aspect-ratio={spec.aspectRatio}
+					style:--sheet-min-h="{spec.minHeightMm}mm"
+				>
+					<header class="sheet-head">
+						<b>{prettyDate(days[0] ?? '')} – {prettyDate(days[days.length - 1] ?? '')}</b>
+						<span class="brand">Life Tracker</span>
+					</header>
+					<div class="grid" class:no-allday={!allDay} style:--n={days.length}>
+						<div class="corner"></div>
+						{#each days as d (d)}<div class="dh">{fmt(d)}</div>{/each}
+
+						{#if allDay}
+							<div class="lab">All day</div>
+							{#each days as d (d)}
+								<div class="ad">
+									{#each itemsOn(d) as i (i.id)}
+										{@const c = colorsFor(i.type)}
+										{@const ipage = pages ? plainPageName(i.page) : null}
+										<span
+											class="chip"
+											style:background={c.bg}
+											style:color={c.ink}
+											class:done={i.status === 'done'}
+											>{i.time ? `${t12(i.time)} ` : ''}{i.title}{#if ipage}<span class="ppage">
+													→ {ipage}</span
+												>{/if}</span
+										>
+									{/each}
+								</div>
+							{/each}
+						{/if}
+
+						<div class="hrs">
+							{#each hours as h (h)}<span style:top="{((h - crop.startH) / (crop.endH - crop.startH)) * 100}%"
+									>{hourText(h)}</span
+								>{/each}
+						</div>
+						{#each days as d (d)}
+							<div class="col">
+								{#each hours as h (h)}<i style:top="{((h - crop.startH) / (crop.endH - crop.startH)) * 100}%"
+									></i>{/each}
+								{#each piecesOn(d) as p (p.b.id)}
+									{@const c = colorsFor(blockType(p.b))}
+									{@const isShort = p.minutes < 45}
+									<div
+										class="blk"
+										class:short={isShort}
+										class:done={p.b.status === 'done'}
+										style:top="{p.top}%"
+										style:height="{p.h}%"
+										style:left="calc({(p.lane / p.lanes) * 100}% + 2px)"
+										style:width="calc({100 / p.lanes}% - 4px)"
+										style:background={c.bg}
+										style:color={c.ink}
+									>
+										{#if isShort}
+											<span class="pblk-head"
+												><b>{p.b.label}</b>{#if desc && p.lines[0]}<span class="pdesc-line">
+														· {p.lines[0]}</span
+													>{/if}</span
+											>
+											<small>{p.time}</small>
+											{#if pages && p.pageName}<span class="ppage">→ {p.pageName}</span>{/if}
+										{:else}
+											<span class="pblk-title"><b>{p.b.label}</b></span>
+											<small>{p.time}</small>
+											{#if desc && p.lines.length}
+												<div class="pdesc-box" use:fitLines>
+													<div class="pdesc">{p.lines.join('\n')}</div>
+												</div>
+											{/if}
+											{#if pages && p.pageName}<span class="ppage">→ {p.pageName}</span>{/if}
+										{/if}
+									</div>
+								{/each}
+							</div>
+						{/each}
+					</div>
+				</section>
+			{:else}
+				<p class="note">Nothing in this range.</p>
 			{/each}
 		</div>
 	</section>
-{:else}
-	<p class="note">Nothing in this range.</p>
-{/each}
+</div>
 
 <style>
+	.export-layout {
+		display: flex;
+		align-items: flex-start;
+		gap: 24px;
+		padding: 16px 20px 28px;
+		max-width: 1480px;
+		margin: 0 auto;
+	}
+	.export-panel {
+		width: 340px;
+		flex: none;
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+	}
+	.panel-head {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 10px;
+	}
+	.panel-head h1 {
+		margin: 0;
+		font-size: 24px;
+		line-height: 1.15;
+	}
+	.subtitle {
+		margin: 4px 0 0;
+		font-size: 13px;
+		color: var(--quiet);
+	}
 	.pbar {
 		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 10px;
-		padding: 12px 16px;
-		margin: 0 0 16px;
+		flex-direction: column;
+		gap: 14px;
+		padding: 16px;
 	}
-	.pbar h1 {
-		margin: 0 8px 0 0;
-		font-size: 17px;
-	}
-	.pbar label {
+	.date-row {
 		display: flex;
-		align-items: center;
-		gap: 6px;
-		font-size: 13px;
+		flex-wrap: wrap;
+		gap: 10px;
 	}
-	.pbar input {
+	.field-lbl {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		flex: 1 1 130px;
+		min-width: 0;
+		font-size: 12px;
+		font-weight: 600;
+	}
+	.field-lbl input {
 		font: inherit;
-		min-height: 30px;
+		font-size: 14px;
+		font-weight: 400;
+		min-height: 36px;
+		width: 100%;
 		padding: 0 8px;
 		border: 1.5px solid var(--input);
 		border-radius: 8px;
 		background: var(--field);
 		color: var(--ink);
 	}
+	.preset-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.preset-btn[aria-pressed='true'] {
+		background: var(--seg-on);
+		color: var(--seg-on-ink);
+		border-color: var(--seg-on);
+	}
+	.grp-lbl {
+		display: block;
+		font-size: 12px;
+		font-weight: 600;
+		margin-bottom: 4px;
+	}
+	.show-group {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.ck {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 14px;
+		min-height: 32px;
+		cursor: pointer;
+	}
+	.ck input {
+		width: 18px;
+		height: 18px;
+		margin: 0;
+		accent-color: var(--ink);
+		flex: none;
+	}
+	.seg-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 14px;
+	}
+	.seg {
+		display: inline-flex;
+		border: 1.5px solid var(--border);
+		border-radius: 8px;
+		overflow: hidden;
+	}
+	.seg button {
+		font: inherit;
+		font-size: 13px;
+		font-weight: 600;
+		border: 0;
+		padding: 7px 12px;
+		background: var(--card);
+		color: var(--ink);
+		cursor: pointer;
+		min-height: 34px;
+	}
+	.seg button + button {
+		border-left: 1.5px solid var(--border);
+	}
+	.seg button[aria-pressed='true'] {
+		background: var(--seg-on);
+		color: var(--seg-on-ink);
+	}
+	.pactions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 10px;
+		padding-top: 2px;
+	}
+	.ann {
+		background: var(--callout-yellow-bg);
+		border: 1.5px dashed var(--border);
+		border-radius: 10px;
+		padding: 10px 12px;
+		font-size: 12.5px;
+		line-height: 1.45;
+		color: var(--ink);
+	}
+	.preview-area {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+	.preview-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 10px;
+		font-size: 14px;
+	}
 	.note {
 		font-size: 12.5px;
 		color: var(--quiet);
 	}
-	.grow {
-		flex: 1;
+	.sheet-wrap {
+		display: flex;
+		flex-direction: column;
+		gap: 16px;
+		max-width: 100%;
+		overflow-x: auto;
 	}
 	.sheet {
 		background: #fff;
 		color: #111;
+		border: 1.5px solid var(--card-edge);
 		border-radius: 12px;
 		padding: 14px 16px;
-		margin: 0 0 16px;
 		box-shadow: var(--shadow-card);
+		display: flex;
+		flex-direction: column;
+		width: 100%;
+		max-width: 100%;
+		min-width: 0;
 		/* type colours print as they show */
 		print-color-adjust: exact;
 		-webkit-print-color-adjust: exact;
 	}
-	header {
-		font-size: 14px;
+	.sheet-head {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: 8px;
+		font-size: 13px;
 		margin: 0 0 8px;
 	}
+	.brand {
+		font-size: 11px;
+		color: #555;
+		font-weight: 600;
+	}
 	.grid {
+		flex: 1;
+		min-height: 0;
 		display: grid;
-		grid-template-columns: 44px repeat(var(--n), 1fr);
-		grid-template-rows: auto auto 150mm;
+		grid-template-columns: 44px repeat(var(--n), minmax(0, 1fr));
+		grid-template-rows: auto auto minmax(260px, 1fr);
 		border: 1px solid #c9c9d1;
 		border-radius: 8px;
 		overflow: hidden;
 	}
+	.grid.no-allday {
+		grid-template-rows: auto minmax(260px, 1fr);
+	}
 	.corner,
 	.dh {
 		padding: 6px;
-		font-size: 12px;
+		font-size: 11px;
 		font-weight: 700;
 		background: #f2f2f6;
 		border-bottom: 1px solid #c9c9d1;
 	}
 	.dh {
 		border-left: 1px solid #c9c9d1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.lab {
 		font-size: 10px;
@@ -224,9 +623,10 @@
 		border-left: 1px solid #c9c9d1;
 		border-bottom: 1px solid #c9c9d1;
 		min-height: 20px;
+		min-width: 0;
 	}
 	.chip {
-		font-size: 10.5px;
+		font-size: 10px;
 		line-height: 1.3;
 		padding: 1px 5px;
 		border-radius: 4px;
@@ -237,6 +637,7 @@
 	.hrs,
 	.col {
 		position: relative;
+		min-height: 0;
 	}
 	.hrs span {
 		position: absolute;
@@ -259,36 +660,141 @@
 		overflow: hidden;
 		border-radius: 5px;
 		padding: 2px 5px;
-		font-size: 10.5px;
+		font-size: 10px;
 		line-height: 1.25;
 		display: flex;
 		flex-direction: column;
+		gap: 1px;
 		box-shadow: inset 3px 0 0 rgb(0 0 0 / 0.18);
 	}
+	.pblk-head {
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.pblk-title {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.pdesc-line {
+		font-weight: 400;
+		opacity: 0.9;
+	}
+	.pdesc-box {
+		flex: 1;
+		min-height: 0;
+		position: relative;
+		overflow: hidden;
+	}
+	.pdesc {
+		position: absolute;
+		inset: 0 0 auto;
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		font-size: 9px;
+		line-height: 1.3;
+		opacity: 0.92;
+	}
+	.ppage {
+		flex: none;
+		font-size: 9px;
+		font-weight: 600;
+		opacity: 0.9;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
 	.blk small {
-		font-size: 9.5px;
+		flex: none;
+		font-size: 9px;
 		opacity: 0.8;
 	}
 	.done {
 		text-decoration: line-through;
 		opacity: 0.7;
 	}
-	@media print {
-		@page {
-			size: A4 landscape;
-			margin: 8mm;
+
+	@media (max-width: 960px) {
+		.export-layout {
+			flex-direction: column;
+			align-items: stretch;
+			padding: 12px 14px 24px;
+			gap: 16px;
 		}
-		.pbar {
+		.export-panel {
+			width: 100%;
+		}
+	}
+
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.export-layout {
+			padding: 10px 12px 16px;
+			overflow-x: clip;
+		}
+		.panel-head h1 {
+			font-size: 20px;
+		}
+		.field-lbl input,
+		.preset-btn,
+		.seg button,
+		.pactions .btn,
+		.ck {
+			min-height: 48px;
+		}
+		.preset-btn,
+		.seg button,
+		.pactions .btn {
+			min-width: 48px;
+		}
+		.seg {
+			display: flex;
+			width: 100%;
+		}
+		.seg button {
+			flex: 1;
+		}
+		.seg-row > div {
+			flex: 1 1 140px;
+		}
+		.pactions .btn {
+			flex: 1 1 120px;
+		}
+		.sheet {
+			min-width: 620px;
+		}
+	}
+
+	@media print {
+		.export-layout {
+			display: block;
+			padding: 0;
+			margin: 0;
+			max-width: none;
+		}
+		.export-panel,
+		.preview-head {
 			display: none !important;
+		}
+		.sheet-wrap {
+			display: block;
+			overflow: visible;
 		}
 		.sheet {
 			box-shadow: none;
+			border: 0;
+			border-radius: 0;
 			padding: 0;
 			margin: 0;
+			min-width: 0;
+			aspect-ratio: auto !important;
 			break-after: page;
-			/* #598 review: the sheet may grow (min-height, not height): long all-day lists stay readable,
-			   and a normal week is still one A4 landscape page */
-			min-height: 194mm;
+			/* the sheet may grow (min-height, not height): long all-day lists stay readable,
+			   and a normal week stays on one printed sheet */
+			min-height: var(--sheet-min-h, 188mm);
 			display: flex;
 			flex-direction: column;
 		}
@@ -298,6 +804,9 @@
 		.grid {
 			flex: 1;
 			grid-template-rows: auto auto minmax(80mm, 1fr);
+		}
+		.grid.no-allday {
+			grid-template-rows: auto minmax(80mm, 1fr);
 		}
 	}
 </style>

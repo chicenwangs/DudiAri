@@ -57,7 +57,9 @@ async function activePageSize(page: Page): Promise<string | null> {
 	});
 }
 
-test('4.3 Show toggles: descriptions, plain-text page shortcuts, done items, all-day row', async ({ page }) => {
+test('4.3 Show toggles: descriptions, plain-text page shortcuts, done items, all-day row', async ({
+	page,
+}) => {
 	await signIn(page);
 	const day = '2033-05-02'; // Monday
 	const stamp = Date.now().toString(36);
@@ -150,7 +152,8 @@ test('4.3 Show toggles: descriptions, plain-text page shortcuts, done items, all
 		// Print media keeps descriptions and plain page shortcuts visible when enabled
 		await page.emulateMedia({ media: 'print' });
 		await expect(sheet.getByText('First note line')).toBeVisible();
-		await expect(sheet.getByText(`→ ${pgTitle}`)).toBeVisible();
+		await expect(sheet.getByText(`→ ${pgTitle}`)).toHaveCount(2);
+		await expect(sheet.getByText(`→ ${pgTitle}`).first()).toBeVisible();
 		await page.emulateMedia({ media: 'screen' });
 
 		// Toggle Descriptions off
@@ -215,21 +218,23 @@ test('4.3 Paper, Layout, presets, summary header, and print buttons', async ({ p
 	await page.getByRole('group', { name: 'Layout' }).getByRole('button', { name: 'Portrait' }).click();
 	await expect(page).toHaveURL(/layout=portrait/);
 	await expect(previewMeta).toContainText('Letter portrait');
-	expect(await activePageSize(page)).toBe('letter portrait');
+	// Chromium CSSOM normalizes default orientation ("letter portrait" -> "letter")
+	expect(await activePageSize(page)).toMatch(/^letter(\s+portrait)?$/);
+	expect(await page.locator('#lt-print-page').textContent()).toMatch(/size:\s*letter portrait/i);
 
 	const letterPort = (await sheet.boundingBox())!;
 	expect(letterPort.height).toBeGreaterThan(letterPort.width);
 
 	// Reload keeps paper + layout
 	await page.reload();
-	await expect(page.getByRole('group', { name: 'Paper' }).getByRole('button', { name: 'Letter' })).toHaveAttribute(
-		'aria-pressed',
-		'true',
-	);
+	await expect(
+		page.getByRole('group', { name: 'Paper' }).getByRole('button', { name: 'Letter' }),
+	).toHaveAttribute('aria-pressed', 'true');
 	await expect(
 		page.getByRole('group', { name: 'Layout' }).getByRole('button', { name: 'Portrait' }),
 	).toHaveAttribute('aria-pressed', 'true');
-	expect(await activePageSize(page)).toBe('letter portrait');
+	expect(await activePageSize(page)).toMatch(/^letter(\s+portrait)?$/);
+	expect(await page.locator('#lt-print-page').textContent()).toMatch(/size:\s*letter portrait/i);
 
 	// Presets update URL range
 	await page.getByRole('button', { name: 'This month' }).click();

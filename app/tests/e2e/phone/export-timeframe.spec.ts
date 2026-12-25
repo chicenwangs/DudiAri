@@ -16,8 +16,8 @@ test('4.3 print options fit phone width with >= 48dp targets and no overflow', a
 
 	// All interactive option controls meet the 48×48 dp touch floor
 	const controls = [
-		page.getByLabel('From'),
-		page.getByLabel('To'),
+		page.getByLabel('From', { exact: true }),
+		page.getByLabel('To', { exact: true }),
 		page.getByRole('button', { name: 'This week' }),
 		page.getByRole('button', { name: 'Next week' }),
 		page.getByRole('button', { name: 'This month' }),
@@ -44,7 +44,7 @@ test('4.3 print options fit phone width with >= 48dp targets and no overflow', a
 	await expect(page).toHaveURL(/paper=letter/);
 	await page.getByLabel('Done items').check();
 	await expect(page).toHaveURL(/done=1/);
-	expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(
-		1,
-	);
+	expect(
+		await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+	).toBeLessThanOrEqual(1);
 });
