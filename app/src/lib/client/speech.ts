@@ -20,18 +20,15 @@ export function toastFor(err: unknown): { kind: 'info' | 'error'; text: string }
 
 export const isPermissionError = (err: unknown) => (err as SpeechError | null)?.code === 'permission';
 
-let running = false;
-/** C5: closing the note stops a recognition that is still running (a finished one must not start again) */
-export const stopDictation = () =>
-	running
-		? void speech()
-				?.listen({ preferOffline: true })
-				.catch(() => {})
-		: undefined;
+/** C5: idempotent stop — cancels recognition or a permission prompt without starting one (older APKs have no stop) */
+export const stopDictation = () => {
+	void speech()
+		?.stop?.()
+		?.catch(() => {});
+};
 
 /** C3: one dictation, on-device when the phone can; resolves with the text, rejects after saying why */
 export async function dictate(): Promise<string> {
-	running = true;
 	try {
 		return (await speech()?.listen({ preferOffline: true }))?.text ?? '';
 	} catch (e) {
@@ -39,8 +36,6 @@ export async function dictate(): Promise<string> {
 		if (t.kind === 'error') showError(new Error(t.text));
 		else showToast(t.text);
 		throw e;
-	} finally {
-		running = false; // the plugin's second listen stops only a live one
 	}
 }
 

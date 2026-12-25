@@ -14,7 +14,10 @@ type Session = { signOut(): Promise<void> };
 /** #623: may Android show reminders (mobile/…/NotifyPlugin.java); older apps don't have it */
 type Notify = { status(): Promise<{ enabled: boolean }>; openSettings(): Promise<void> };
 /** card 13: Android's own speech recognizer, text only (mobile/…/Speech.java) */
-type Speech = { listen(opts: { preferOffline?: boolean }): Promise<{ text: string }> };
+type Speech = {
+	listen(opts: { preferOffline?: boolean }): Promise<{ text: string }>;
+	stop?(): Promise<void>;
+};
 /** #671: synchronous-commit SharedPreferences mirror for the offline queue on Android */
 type OfflineStore = {
 	set(opts: { key: string; value: string }): Promise<void>;
