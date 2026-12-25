@@ -264,9 +264,7 @@
 			await refresh();
 			if (!count) return showToast(`Nothing done${waiting}`);
 			showToast(`${msg} ${count}${waiting}`, {
-				undo: undo
-					? async () => void ((await undoLast(undo.id)) && (await refresh()))
-					: undefined,
+				undo: undo ? async () => void ((await undoLast(undo.id)) && (await refresh())) : undefined,
 			});
 		} catch (e) {
 			const failed =

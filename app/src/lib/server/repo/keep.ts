@@ -296,14 +296,15 @@ export function bulkEligible(
 	const changed: string[] = [];
 	for (const id of unique) {
 		const row = stmt.get(id, ownerId) as
-			| { id: string; archived_at: string | null; deleted_at: string | null }
-			| undefined;
+			{ id: string; archived_at: string | null; deleted_at: string | null } | undefined;
 		if (!row) {
 			failedIds.push(id);
 			continue;
 		}
 		const willChange =
-			p.trashed === undefined ? Boolean(row.archived_at) !== p.archived : Boolean(row.deleted_at) !== p.trashed;
+			p.trashed === undefined
+				? Boolean(row.archived_at) !== p.archived
+				: Boolean(row.deleted_at) !== p.trashed;
 		if (willChange) changed.push(id);
 	}
 	if (failedIds.length) throw new BulkFail(failedIds);

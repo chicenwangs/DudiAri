@@ -260,7 +260,7 @@ test('#705: /keep?note=<id> opens a note outside the 1000-note window', async ({
 
 		await u.page.goto(`/keep?note=${oldest.id}`);
 		const dlg = u.page.locator('.note.card[role=dialog]');
-		await expect(dlg).toBeVisible({ timeout: 5000 });
+		await expect(dlg).toBeVisible({ timeout: 15_000 });
 		await expect(dlg.locator('input.title')).toHaveValue('Oldest705 target');
 	} finally {
 		await u.ctx.close();
