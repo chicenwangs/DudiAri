@@ -1,26 +1,27 @@
 <!-- Database block (FEATURES PG-DB / PG-RECORDS / PG-VIEWS, wireframes Database + MDb / M-DB1): view tabs (each view's
      type decides the layout — Table, Board, Calendar or Gallery), filter + sort pills, Columns, the table with
-     in-place cells or the board (BoardView.svelte), calendar (CalendarView.svelte) or gallery (GalleryView.svelte),
-     column menu, new row. Phone (≤700 px) = cards, or one board column at a time.
+     in-place cells (DbTable.svelte) or the board (BoardView.svelte), calendar (CalendarView.svelte) or gallery
+     (GalleryView.svelte), column menu (DbColumnMenu.svelte), new row. Phone (≤700 px) = cards, or one board column at a time.
      Every action has a button or field: a board card also drags on desktop. -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
-	import { askConfirm, askText } from '$lib/client/dialog.svelte';
 	import { goto } from '$app/navigation';
 	import { del, get, patch, post, ApiError, isNoReply, NO_REPLY } from '$lib/client/api';
-	import { backCloses } from '$lib/client/layers';
+	import { askConfirm, askText } from '$lib/client/dialog.svelte';
 	import { isPhone } from '$lib/client/phone';
 	import { showError, showToast } from '$lib/client/toast.svelte';
+	import { uid } from '$lib/client/uid';
 	import { openEditors, undoLast } from '$lib/client/undo.svelte';
-	import BottomSheet from '$lib/components/BottomSheet.svelte';
-	import { boardDefaults, cardDefaults, cardText, dateProps, isValidFilter, NO_VALUE_OPS, OP_LABEL, OPTION_COLORS, OPS, PROP_TYPES, reconcileOptions, uniqueOptions, type Filter, type PropType, type ViewConfig } from '$lib/dbvalues'; // prettier-ignore
+	import { boardDefaults, cardDefaults, dateProps, isValidFilter, reconcileOptions, uniqueOptions, type Filter, type PropType, type ViewConfig } from '$lib/dbvalues'; // prettier-ignore
 	import type { DatabaseDTO, DbProp, DbRow, UndoRef } from '$lib/types';
 	import BoardView from './BoardView.svelte';
 	import CalendarView from './CalendarView.svelte';
-	import DbCell from './DbCell.svelte';
+	import DbColumnMenu from './DbColumnMenu.svelte';
+	import DbTable from './DbTable.svelte';
+	import DbToolbar from './DbToolbar.svelte';
 	import GalleryView from './GalleryView.svelte';
-	import { uid } from '$lib/client/uid';
+	import { NEW_VIEW_TYPES, orderedPropIds, orderProps, quickPropBody, swappedCardProps, type ViewPanel, type ViewPatch } from './dbHelpers'; // prettier-ignore
 
 	let { databaseId, access = 'view' }: { databaseId: string; access?: 'owner' | 'edit' | 'view' } = $props();
 	// D-V4-35: only the page owner may change the schema or a view (those routes are owner-scoped); an edit
@@ -29,41 +30,17 @@
 	const writable = $derived(access !== 'view');
 	/** a record page exists or this viewer may make one; a view-only share cannot create it (D-V4-35) */
 	const canOpen = (r: DbRow) => writable || !!r.pageId;
-	const TYPE_LABEL: Record<PropType, string> = { title: 'Aa Title', text: '¶ Text', number: '# Number', date: '▦ Date', checkbox: '☑ Checkbox', select: '◉ Select', multi_select: '◎ Multi-select', url: '↗ URL' }; // prettier-ignore
-	const VIEW_ICON: Record<string, string> = {
-		table: '▤',
-		board: '▦',
-		calendar: '▦',
-		gallery: '▧',
-		list: '☰',
-	};
-	// D-V4-35: the picker offered Table and Board; card 24 adds Calendar, card 25 Gallery
-	const NEW_VIEW_TYPES = [
-		{ type: 'table' as const, label: 'Table', cap: 'Rows and columns' },
-		{ type: 'board' as const, label: 'Board', cap: 'Cards in columns' },
-		{ type: 'calendar' as const, label: 'Calendar', cap: 'By date' },
-		{ type: 'gallery' as const, label: 'Gallery', cap: 'Cards with cover' },
-	];
 
 	let d = $state<DatabaseDTO | null>(null);
 	let gone = $state(false);
-	let panel = $state<'filter' | 'sort' | 'cols' | 'add' | 'view' | 'settings' | null>(null);
+	let panel = $state<ViewPanel>(null);
 	let openProp = $state<string | null>(null);
-	let openPropAnchor: HTMLElement | null = null;
-	let menuEl = $state<HTMLDivElement | undefined>(undefined);
-	let menuPos = $state<{ left: number; top: number; maxHeight: number }>({ left: 8, top: 8, maxHeight: 400 });
+	let openPropAnchor = $state<HTMLElement | null>(null);
+	let colMenu = $state<DbColumnMenu | undefined>(undefined);
 	// column menu as sheet or popup: decided when it opens, kept until it closes (a tablet keyboard shrinks the screen)
 	let narrow = $state(false);
-	let nf = $state<{ prop: string; op: string; value: string }>({ prop: '', op: '', value: '' });
-	let ns = $state<{ prop: string; dir: 'asc' | 'desc' }>({ prop: '', dir: 'asc' });
-	let np = $state('');
-	let nv = $state<{ type: 'table' | 'board' | 'calendar' | 'gallery'; name: string }>({
-		type: 'table',
-		name: '',
-	});
 	// a view config save is queued per call against server-confirmed config so rapid toggles never drop one
 	// and a failed save is never silently re-applied by the next queued save (#764)
-	type ViewPatch = Partial<ViewConfig> | ((cur: ViewConfig) => Partial<ViewConfig>);
 	let saveCount = $state(0);
 	const saving = $derived(saveCount > 0);
 	let viewChain: Promise<unknown> = Promise.resolve();
@@ -72,16 +49,12 @@
 	let online = $state(true);
 	let loadingMore = $state(false);
 	let failedMsg = $state<string | null>(null); // #569: a failed load is a message + Retry, not an endless skeleton
-	let optDraft = $state<Record<string, string | undefined>>({}); // live preview of the choices being typed
+	// this block's own root: one page can hold several databases with the same column names
+	let root = $state<HTMLElement | undefined>(undefined);
 
 	const view = $derived(d?.views.find((v) => v.id === d?.viewId));
 	const cfg = $derived<ViewConfig>(view?.config ?? {});
-	const ordered = $derived.by(() => {
-		if (!d) return [];
-		const order = cfg.order ?? [];
-		const ix = (p: DbProp) => (order.includes(p.id) ? order.indexOf(p.id) : 1e6);
-		return [...d.props].sort((a, b) => ix(a) - ix(b));
-	});
+	const ordered = $derived(d ? orderProps(d.props, cfg.order) : []);
 	const cols = $derived(ordered.filter((p) => !(cfg.hidden ?? []).includes(p.id)));
 	const prop = (id: string) => d?.props.find((p) => p.id === id);
 	const titleProp = $derived(d?.props.find((p) => p.type === 'title'));
@@ -97,6 +70,7 @@
 	const dateCols = $derived(dateProps(d?.props ?? []));
 	const dateCol = $derived(cfg.dateProp ?? dateCols[0]?.id ?? '');
 	const staleDate = $derived(!!cfg.dateProp && !dateCols.some((p) => p.id === cfg.dateProp));
+	const filtered = $derived((cfg.filters ?? []).length > 0 || !!cfg.sort);
 
 	async function load(viewId: string | undefined = d?.viewId) {
 		try {
@@ -156,15 +130,10 @@
 		set();
 		addEventListener('online', set);
 		addEventListener('offline', set);
-		const onScroll = () => {
-			if (openProp && !narrow) placeMenu();
-		};
-		document.addEventListener('scroll', onScroll, true);
 		return () => {
 			openEditors.delete(editor);
 			removeEventListener('online', set);
 			removeEventListener('offline', set);
-			document.removeEventListener('scroll', onScroll, true);
 		};
 	});
 
@@ -260,17 +229,13 @@
 	};
 
 	// ---------- views ----------
-	function addView() {
-		nv = { type: 'table', name: '' };
-		panel = panel === 'view' ? null : 'view';
-	}
-	async function createView() {
-		const name = nv.name.trim() || NEW_VIEW_TYPES.find((t) => t.type === nv.type)?.label || 'Table';
+	async function createView(type: 'table' | 'board' | 'calendar' | 'gallery', rawName: string) {
+		const name = rawName.trim() || NEW_VIEW_TYPES.find((t) => t.type === type)?.label || 'Table';
 		panel = null;
 		await run(async () => {
 			const r = await post<{ view: { id: string } }>(`/api/databases/${databaseId}/views`, {
 				name,
-				type: nv.type,
+				type,
 			});
 			await load(r.view.id);
 		}, false);
@@ -278,13 +243,7 @@
 	function setCard(i: number, v: string) {
 		if (!d) return;
 		const props = d.props;
-		void saveView((c) => {
-			const next = [...cardDefaults(props, c)];
-			const j = next.indexOf(v); // picking the other slot's property swaps the two
-			if (j >= 0 && j !== i) next[j] = next[i] ?? '';
-			next[i] = v;
-			return { cardProps: [...new Set(next.filter(Boolean))].slice(0, 2) };
-		});
+		void saveView((c) => ({ cardProps: swappedCardProps(props, c, i, v) }));
 	}
 	async function renameView() {
 		const name = await askText('Rename the view', { value: view?.name, ok: 'Rename' });
@@ -303,33 +262,19 @@
 		showToast(text, { undo: u && (async () => void (await undoLast(u.id))) });
 
 	// ---------- filter + sort ----------
-	function addFilter() {
-		const p = prop(nf.prop);
-		if (!p || !nf.op) return;
-		const noValue = NO_VALUE_OPS.includes(nf.op);
-		if (p.type === 'number' && !noValue && (nf.value.trim() === '' || !Number.isFinite(Number(nf.value))))
-			return showError(new Error('Number filters need a number, like 40.'));
-		const value =
-			p.type === 'number' ? Number(nf.value) : p.type === 'checkbox' ? nf.value === 'yes' : nf.value;
-		const f: Filter = noValue ? { prop: p.id, op: nf.op } : { prop: p.id, op: nf.op, value };
+	function addFilter(f: Filter) {
 		void saveView((c) => ({
 			filters: [...(c.filters ?? []).filter((x) => isValidFilter(x, d?.props ?? [])), f],
 		}));
 		panel = null;
-		nf = { prop: '', op: '', value: '' };
 	}
-	function filterText(f: Filter) {
-		const p = prop(f.prop);
-		if (!p) return 'removed column';
-		let v = '';
-		if (!NO_VALUE_OPS.includes(f.op))
-			v =
-				p.type === 'checkbox'
-					? f.value
-						? 'checked'
-						: 'unchecked'
-					: cardText(p.type === 'multi_select' ? 'select' : p.type, f.value, p.config);
-		return `${p.name} ${OP_LABEL[f.op] ?? f.op} ${v}`.trim();
+	/** by content, not index: an earlier queued removal may have failed and shifted the list */
+	function removeFilter({ prop, op, value }: Filter) {
+		void saveView((c) => {
+			const all = c.filters ?? [];
+			const at = all.findIndex((x) => x.prop === prop && x.op === op && x.value === value);
+			return { filters: all.filter((x, j) => j !== at && isValidFilter(x, d?.props ?? [])) };
+		});
 	}
 
 	// ---------- columns ----------
@@ -340,42 +285,27 @@
 			return { hidden: hide ? [...h, id] : h };
 		});
 	}
-	/** by content, not index: an earlier queued removal may have failed and shifted the list */
-	function removeFilter({ prop, op, value }: Filter) {
-		void saveView((c) => {
-			const all = c.filters ?? [];
-			const at = all.findIndex((x) => x.prop === prop && x.op === op && x.value === value);
-			return { filters: all.filter((x, j) => j !== at && isValidFilter(x, d?.props ?? [])) };
-		});
-	}
-	function orderedIds(c: ViewConfig): string[] {
-		if (!d) return [];
-		const order = c.order ?? [];
-		const ix = (p: DbProp) => (order.includes(p.id) ? order.indexOf(p.id) : 1e6);
-		return [...d.props].sort((a, b) => ix(a) - ix(b)).map((p) => p.id);
-	}
 	// names where the column goes (before / after its neighbour), so a failed earlier move is not replayed (#764)
 	function shift(id: string, dir: -1 | 1) {
-		const seen = orderedIds(cfg);
+		if (!d) return;
+		const seen = orderedPropIds(d.props, cfg.order);
 		const next = seen[seen.indexOf(id) + dir];
 		if (!next) return;
+		const props = d.props;
 		void saveView((c) => {
-			const ids = orderedIds(c).filter((x) => x !== id);
+			const ids = orderedPropIds(props, c.order).filter((x) => x !== id);
 			const at = ids.indexOf(next);
 			if (at < 0) return {};
 			ids.splice(dir < 0 ? at : at + 1, 0, id);
 			return { order: ids };
 		});
-		if (openProp && !narrow) void tick().then(placeMenu);
+		if (openProp && !narrow) void tick().then(() => colMenu?.place());
 	}
-	// this block's own root: one page can hold several databases with the same column names
-	let root = $state<HTMLElement | undefined>(undefined);
 	const header = (name: string) =>
 		[...(root?.querySelectorAll<HTMLElement>('button.th') ?? [])].find((b) => b.getAttribute('aria-label') === `Column ${name}`); // prettier-ignore
+	const fallbackMenuAnchor = () => root?.querySelector<HTMLElement>('.tools button') ?? null;
 
-	async function addProp(type: PropType) {
-		const name = np.trim() || TYPE_LABEL[type].replace(/^\S+ /, '');
-		np = '';
+	async function addProp(name: string, type: PropType) {
 		panel = null;
 		if (!(await run(() => post(`/api/databases/${databaseId}/properties`, { name, type })))) return;
 		showToast(`Added column "${name}"`);
@@ -384,20 +314,7 @@
 	}
 	/** one click: a Status select (To do / Doing / Done) for a board, a Date column for a calendar */
 	async function quickAdd(kind: 'status' | 'date') {
-		const body =
-			kind === 'date'
-				? { name: 'Date', type: 'date' }
-				: {
-						name: 'Status',
-						type: 'select',
-						config: {
-							options: ['To do', 'Doing', 'Done'].map((label, i) => ({
-								id: uid().slice(0, 8),
-								label,
-								color: OPTION_COLORS[i % OPTION_COLORS.length] as string,
-							})),
-						},
-					};
+		const body = quickPropBody(kind, () => uid().slice(0, 8));
 		panel = null;
 		if (await run(() => post(`/api/databases/${databaseId}/properties`, body)))
 			showToast(`Added column "${body.name}"`);
@@ -414,7 +331,6 @@
 	}
 	function setOptions(p: DbProp, text: string, input?: HTMLInputElement) {
 		const options = reconcileOptions(p.config.options ?? [], text, () => uid().slice(0, 8));
-		optDraft[p.id] = undefined;
 		const id = p.id; // the menu (and `p` with it) may be gone by the time a question is answered
 		void confirmed((confirm) =>
 			patch(`/api/database-properties/${id}`, { config: { options }, confirm }),
@@ -426,11 +342,6 @@
 			input.value = (ok ? options : uniqueOptions(p.config.options)).map((o) => o.label).join(', ');
 		});
 	}
-	/** chips under the choices box: what the typed text will become (existing colours kept, duplicates dropped) */
-	const previewOpts = (p: DbProp) => {
-		let n = 0;
-		return reconcileOptions(p.config.options ?? [], optDraft[p.id] ?? '', () => `preview${n++}`);
-	};
 	function deleteProp(id: string) {
 		closePropMenu();
 		let undo: UndoRef | undefined;
@@ -438,35 +349,7 @@
 			({ undo } = await del<{ undo?: UndoRef }>(`/api/database-properties/${id}${c ? '?confirm=1' : ''}`));
 		}).then((ok) => ok && undoToast('Column deleted', undo));
 	}
-	function placeMenu() {
-		if (!openPropAnchor || narrow) return;
-		const live = document.contains(openPropAnchor)
-			? openPropAnchor
-			: root?.querySelector<HTMLElement>('.tools button');
-		if (!live) return;
-		const r = live.getBoundingClientRect();
-		const vw = window.innerWidth;
-		const vh = window.innerHeight;
-		const mw = menuEl?.offsetWidth || 240;
-		const mh = menuEl?.scrollHeight || 300;
-		const maxHeight = Math.max(120, vh - 16);
-		const wantH = Math.min(mh, maxHeight);
-		let top = r.bottom + 4;
-		if (top + wantH > vh - 8) {
-			if (r.top - 4 - wantH >= 8) top = r.top - 4 - wantH;
-			else top = Math.max(8, vh - wantH - 8);
-		}
-		top = Math.max(8, top);
-		const left = Math.max(8, Math.min(r.left, vw - mw - 8));
-		menuPos = { left, top, maxHeight };
-	}
-	// content that grows (Text -> Select adds Choices) places the menu again; placing changes no size, so no loop
-	function replaceOnResize(node: HTMLElement) {
-		const ro = new ResizeObserver(() => placeMenu());
-		ro.observe(node);
-		return { destroy: () => ro.disconnect() };
-	}
-	async function openColMenu(id: string, anchor: HTMLElement | null) {
+	function openColMenu(id: string, anchor: HTMLElement | null) {
 		if (openProp === id) {
 			closePropMenu();
 			return;
@@ -475,19 +358,21 @@
 		openPropAnchor = anchor;
 		openProp = id;
 		narrow = isPhone();
-		if (!narrow) {
-			placeMenu();
-			await tick();
-			placeMenu();
-			menuEl?.querySelector<HTMLElement>('input, select, button')?.focus({ preventScroll: true });
-		}
+	}
+	function openEditFromPanel(p: DbProp, trigger: HTMLElement) {
+		const anchor = isPhone()
+			? trigger
+			: (header(p.name) ??
+				root?.querySelector<HTMLElement>('.tools button[aria-expanded="true"]') ??
+				trigger);
+		panel = null;
+		openColMenu(p.id, anchor);
 	}
 	function closePropMenu(restoreFocus = false) {
 		// save typed text first (its change event): Esc and Back remove the box while it still has the focus
 		const act = document.activeElement;
 		if (act instanceof HTMLInputElement && act.closest('.pmenu') && root?.contains(act)) act.blur();
 		const anchor = openPropAnchor;
-		if (openProp) optDraft[openProp] = undefined;
 		openProp = null;
 		openPropAnchor = null;
 		if (restoreFocus && anchor && document.contains(anchor)) anchor.focus();
@@ -612,7 +497,7 @@
 			});
 		});
 	}
-	const toggle = (p: typeof panel) => {
+	const toggle = (p: ViewPanel) => {
 		if (panel !== p) closePropMenu();
 		panel = panel === p ? null : p;
 	};
@@ -623,83 +508,7 @@
 	onpointerdown={onWindowDown}
 	onpointerup={onWindowUp}
 	onclick={onWindowClick}
-	onresize={() => openProp && !narrow && placeMenu()}
 />
-
-{#snippet viewActions()}
-	{#if owner}
-		<div class="colrow">
-			<button type="button" class="btn sm" onclick={renameView}>Rename view</button>
-			{#if d && d.views.length > 1}
-				<button type="button" class="btn sm danger" onclick={deleteView}>Delete view</button>
-			{/if}
-		</div>
-	{/if}
-{/snippet}
-
-{#snippet propSettings(p: DbProp)}
-	<label
-		>Name
-		<input value={p.name} maxlength="100" onchange={(e) => renameProp(p, e.currentTarget.value)} /></label
-	>
-	{#if p.type !== 'title'}
-		<label
-			>Type
-			<select value={p.type} onchange={(e) => retype(p, e.currentTarget)}>
-				{#each PROP_TYPES.filter((t) => t !== 'title') as t (t)}
-					<option value={t}>{TYPE_LABEL[t]}</option>
-				{/each}
-			</select></label
-		>
-	{/if}
-	{#if p.type === 'select' || p.type === 'multi_select'}
-		<label
-			>Choices, separated by commas
-			<input
-				value={uniqueOptions(p.config.options)
-					.map((o) => o.label)
-					.join(', ')}
-				placeholder="Light, Moderate, Heavy"
-				oninput={(e) => (optDraft[p.id] = e.currentTarget.value)}
-				onchange={(e) => setOptions(p, e.currentTarget.value, e.currentTarget)}
-			/></label
-		>
-		{#if optDraft[p.id] !== undefined}
-			<div class="prev" aria-hidden="true">
-				{#each previewOpts(p) as o (o.label)}
-					<span class="pchip" style="background: var(--{o.color}-bg); color: var(--{o.color}-ink)"
-						>{o.label}</span
-					>
-				{/each}
-			</div>
-		{/if}
-	{/if}
-	{@const pIdx = ordered.findIndex((x) => x.id === p.id)}
-	<div class="colrow">
-		<button type="button" class="btn sm" disabled={pIdx <= 0} onclick={() => shift(p.id, -1)}>← Move</button>
-		<button
-			type="button"
-			class="btn sm"
-			disabled={pIdx === -1 || pIdx >= ordered.length - 1}
-			onclick={() => shift(p.id, 1)}>Move →</button
-		>
-	</div>
-	{#if p.type !== 'title'}
-		<div class="colrow">
-			<button
-				type="button"
-				class="btn sm"
-				onclick={() => {
-					const id = p.id;
-					const hide = !(cfg.hidden ?? []).includes(id);
-					closePropMenu();
-					setHidden(id, hide);
-				}}>{(cfg.hidden ?? []).includes(p.id) ? 'Show' : 'Hide'}</button
-			>
-			<button type="button" class="btn sm danger" onclick={() => deleteProp(p.id)}>Delete…</button>
-		</div>
-	{/if}
-{/snippet}
 
 {#if gone}
 	<p class="hint dbv">This database is unavailable.</p>
@@ -734,409 +543,47 @@
 		{:else}
 			<p class="dbtitle">{d.title || 'Untitled database'}</p>
 		{/if}
-		<!-- owner review (Notion-like): one toolbar — views on the left, tools on the right, New on the end;
-		     filters/sorts in use show as pills under it; view rename/delete live in ⚙ -->
-		<div class="tabs">
-			<span class="vlab">View:</span>
-			<div class="tl" role="tablist" aria-label="Views">
-				{#each d.views as v (v.id)}
-					<button
-						type="button"
-						role="tab"
-						aria-selected={v.id === d.viewId}
-						onclick={() => {
-							closePropMenu();
-							panel = null;
-							void load(v.id);
-						}}>{VIEW_ICON[v.type] ?? '▤'} {v.name}</button
-					>
-				{/each}
-			</div>
-			{#if owner}
-				<button
-					type="button"
-					class="soft"
-					title="Add a view: table, board, calendar or gallery"
-					aria-expanded={panel === 'view'}
-					onclick={addView}>+ Add view</button
-				>
-			{/if}
-			<span class="grow"></span>
-			<div class="tools">
-				{#if owner}
-					<button
-						type="button"
-						class="tool"
-						aria-expanded={panel === 'filter'}
-						onclick={() => toggle('filter')}>+ Filter</button
-					>
-					<button type="button" class="tool" aria-expanded={panel === 'sort'} onclick={() => toggle('sort')}
-						>+ Sort</button
-					>
-					<button type="button" class="tool" aria-expanded={panel === 'add'} onclick={() => toggle('add')}
-						>+ Column</button
-					>
-					<button type="button" class="tool" aria-expanded={panel === 'cols'} onclick={() => toggle('cols')}
-						>Show/hide columns</button
-					>
-				{/if}
-				{#if access !== 'edit'}
-					<button
-						type="button"
-						class="tool"
-						aria-label="View settings"
-						title="View settings"
-						aria-expanded={panel === 'settings'}
-						onclick={() => toggle('settings')}>⚙</button
-					>
-				{/if}
-				{#if writable}
-					<button
-						type="button"
-						class="btn sm primary"
-						disabled={view?.type === 'gallery' && !online}
-						aria-label="New record"
-						onclick={addRecord}>New</button
-					>
-				{/if}
-			</div>
-		</div>
 
-		{#if (cfg.filters ?? []).length || (cfg.sort && prop(cfg.sort.prop))}
-			<div class="bar">
-				{#each cfg.filters ?? [] as f, i (i)}
-					{#if owner}
-						<button
-							type="button"
-							class="pill on"
-							aria-label="Remove filter: {filterText(f)}"
-							onclick={() => removeFilter(f)}>{filterText(f)} ✕</button
-						>
-					{:else}
-						<span class="pill on">{filterText(f)}</span>
-					{/if}
-				{/each}
-				{#if cfg.sort && prop(cfg.sort.prop)}
-					{#if owner}
-						<button
-							type="button"
-							class="pill on"
-							aria-label="Remove sort: {prop(cfg.sort.prop)?.name} {cfg.sort.dir === 'asc' ? '↑' : '↓'}"
-							onclick={() => saveView({ sort: null })}
-							>{prop(cfg.sort.prop)?.name} {cfg.sort.dir === 'asc' ? '↑' : '↓'} ✕</button
-						>
-					{:else}
-						<span class="pill on">{prop(cfg.sort.prop)?.name} {cfg.sort.dir === 'asc' ? '↑' : '↓'}</span>
-					{/if}
-				{/if}
-				{#if owner && (cfg.filters ?? []).length > 1}
-					<button type="button" class="pill" onclick={() => saveView({ filters: [] })}>Clear all</button>
-					<button
-						type="button"
-						class="pill"
-						title="Switch how filters combine"
-						onclick={() => saveView({ conj: cfg.conj === 'or' ? 'and' : 'or' })}
-						>{cfg.conj === 'or' ? 'Any filter can match' : 'All filters must match'}</button
-					>
-				{/if}
-			</div>
-		{/if}
-		{#if view?.type === 'gallery' && !online}
-			<p class="hint" role="status">You're offline</p>
-		{/if}
-
-		{#if panel === 'filter'}
-			{@const fp = prop(nf.prop)}
-			<form
-				class="panel"
-				use:backCloses={() => (panel = null)}
-				onsubmit={(e) => {
-					e.preventDefault();
-					addFilter();
-				}}
-			>
-				<select
-					aria-label="Filter column"
-					bind:value={nf.prop}
-					onchange={() => {
-						nf.op = OPS[prop(nf.prop)?.type ?? 'text'][0] ?? '';
-						const t = prop(nf.prop);
-						nf.value =
-							t?.type === 'select' || t?.type === 'multi_select' ? (t.config.options?.[0]?.id ?? '') : '';
-					}}
-				>
-					<option value="" disabled>Choose a column</option>
-					{#each d.props as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-				</select>
-				{#if fp}
-					<select aria-label="Filter rule" bind:value={nf.op}>
-						{#each OPS[fp.type] as o (o)}<option value={o}>{OP_LABEL[o]}</option>{/each}
-					</select>
-					{#if !NO_VALUE_OPS.includes(nf.op)}
-						{#if fp.type === 'checkbox'}
-							<select aria-label="Filter value" bind:value={nf.value}>
-								<option value="yes">checked</option>
-								<option value="">unchecked</option>
-							</select>
-						{:else if fp.type === 'select' || fp.type === 'multi_select'}
-							<select aria-label="Filter value" bind:value={nf.value}>
-								{#each uniqueOptions(fp.config.options) as o (o.id)}<option value={o.id}>{o.label}</option
-									>{/each}
-							</select>
-						{:else}
-							<input
-								aria-label="Filter value"
-								type={fp.type === 'date' ? 'date' : 'text'}
-								inputmode={fp.type === 'number' ? 'decimal' : undefined}
-								bind:value={nf.value}
-							/>
-						{/if}
-					{/if}
-					<button class="btn sm" type="submit">Add filter</button>
-				{/if}
-			</form>
-		{:else if panel === 'sort'}
-			<form
-				class="panel"
-				use:backCloses={() => (panel = null)}
-				onsubmit={(e) => {
-					e.preventDefault();
-					if (ns.prop) void saveView({ sort: { ...ns } });
-					panel = null;
-				}}
-			>
-				<select aria-label="Sort column" bind:value={ns.prop}>
-					<option value="" disabled>Choose a column</option>
-					{#each d.props as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-				</select>
-				<select aria-label="Sort direction" bind:value={ns.dir}>
-					<option value="asc">Ascending ↑</option>
-					<option value="desc">Descending ↓</option>
-				</select>
-				<button class="btn sm" type="submit">Sort</button>
-			</form>
-		{:else if panel === 'cols'}
-			<div class="panel col" role="group" aria-label="Columns" use:backCloses={() => (panel = null)}>
-				{#each ordered as p, i (p.id)}
-					<div class="colrow">
-						<label
-							><input
-								type="checkbox"
-								data-undo
-								checked={!(cfg.hidden ?? []).includes(p.id)}
-								disabled={p.type === 'title'}
-								onchange={(e) => setHidden(p.id, !e.currentTarget.checked)}
-							/>
-							{p.name}</label
-						>
-						<button
-							type="button"
-							class="mini editbtn"
-							aria-label="Edit {p.name}"
-							onclick={(e) => {
-								const anchor = isPhone()
-									? e.currentTarget
-									: (header(p.name) ??
-										root?.querySelector<HTMLElement>('.tools button[aria-expanded="true"]') ??
-										e.currentTarget);
-								panel = null;
-								void openColMenu(p.id, anchor);
-							}}>Edit</button
-						>
-						<button
-							type="button"
-							class="mini"
-							aria-label="Move {p.name} left"
-							disabled={i === 0}
-							onclick={() => shift(p.id, -1)}>←</button
-						>
-						<button
-							type="button"
-							class="mini"
-							aria-label="Move {p.name} right"
-							disabled={i === ordered.length - 1}
-							onclick={() => shift(p.id, 1)}>→</button
-						>
-					</div>
-				{/each}
-			</div>
-		{:else if panel === 'add'}
-			<div class="panel col" role="group" aria-label="Add property" use:backCloses={() => (panel = null)}>
-				<p class="hint">Name it, then pick a type to add it.</p>
-				<input
-					aria-label="Property name"
-					placeholder="Column name (optional)"
-					maxlength="100"
-					bind:value={np}
-				/>
-				<div class="types">
-					{#each PROP_TYPES.filter((t) => t !== 'title') as t (t)}
-						<button type="button" onclick={() => addProp(t)}>{TYPE_LABEL[t]}</button>
-					{/each}
-				</div>
-			</div>
-		{:else if panel === 'view'}
-			<form
-				class="panel col"
-				role="group"
-				aria-label="New view"
-				use:backCloses={() => (panel = null)}
-				onsubmit={(e) => {
-					e.preventDefault();
-					void createView();
-				}}
-			>
-				<p class="hint">Show this data as…</p>
-				<div class="types">
-					{#each NEW_VIEW_TYPES as t (t.type)}
-						<div class="vt">
-							<button type="button" aria-pressed={nv.type === t.type} onclick={() => (nv.type = t.type)}
-								>{t.label}</button
-							>
-							<small>{t.cap}</small>
-						</div>
-					{/each}
-				</div>
-				<input
-					aria-label="View name"
-					placeholder={nv.type === 'board'
-						? 'Board'
-						: nv.type === 'calendar'
-							? 'Calendar'
-							: nv.type === 'gallery'
-								? 'Gallery'
-								: 'Table'}
-					maxlength="60"
-					bind:value={nv.name}
-				/>
-				<button class="btn sm primary" type="submit">Add view</button>
-			</form>
-		{:else if panel === 'settings' && (!view || view.type === 'table')}
-			<div
-				class="panel col vset"
-				role="group"
-				aria-label="View settings"
-				use:backCloses={() => (panel = null)}
-			>
-				{@render viewActions()}
-				{#if !owner}<p class="hint">Only the page owner changes views.</p>{/if}
-			</div>
-		{:else if panel === 'settings' && view?.type === 'board'}
-			<div
-				class="panel col vset"
-				role="group"
-				aria-label="View settings"
-				use:backCloses={() => (panel = null)}
-			>
-				{@render viewActions()}
-				<label
-					>Group by
-					<select
-						aria-label="Group by"
-						disabled={!owner || saving}
-						value={bset.groupBy}
-						onchange={(e) => saveView({ groupBy: e.currentTarget.value })}
-					>
-						{#each selectProps as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-					</select>
-				</label>
-				<label
-					>Card shows
-					<select
-						aria-label="Card shows 1"
-						disabled={!owner || saving}
-						value={bset.cardProps[0] ?? ''}
-						onchange={(e) => setCard(0, e.currentTarget.value)}
-					>
-						{#each showProps as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-					</select>
-					<select
-						aria-label="Card shows 2"
-						disabled={!owner || saving}
-						value={bset.cardProps[1] ?? ''}
-						onchange={(e) => setCard(1, e.currentTarget.value)}
-					>
-						<option value="">None</option>
-						{#each showProps as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-					</select>
-				</label>
-			</div>
-		{:else if panel === 'settings' && view?.type === 'calendar'}
-			<div
-				class="panel col vset"
-				role="group"
-				aria-label="View settings"
-				use:backCloses={() => (panel = null)}
-			>
-				{@render viewActions()}
-				{#if dateCols.length}
-					<label
-						>Date property
-						<select
-							aria-label="Date property"
-							disabled={!owner || saving}
-							value={dateCol}
-							onchange={(e) => saveView({ dateProp: e.currentTarget.value })}
-						>
-							{#if staleDate}<option value={cfg.dateProp} disabled>(gone)</option>{/if}
-							{#each dateCols as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-						</select>
-					</label>
-				{:else}
-					<p class="hint">A calendar needs a column with dates.</p>
-					{#if owner}
-						<button type="button" class="btn sm" onclick={() => quickAdd('date')}>Add a Date column</button>
-					{/if}
-				{/if}
-			</div>
-		{:else if panel === 'settings' && view?.type === 'gallery'}
-			<div
-				class="panel col vset"
-				role="group"
-				aria-label="View settings"
-				use:backCloses={() => (panel = null)}
-			>
-				{@render viewActions()}
-				<label
-					>Card size
-					<select
-						aria-label="Card size"
-						disabled={!owner || saving}
-						value={cardSize}
-						onchange={(e) =>
-							saveView({
-								// a deleted Card shows pick must not 400 the size save: write the sanitised pair too
-								cardProps: cardShows,
-								cardSize: e.currentTarget.value as 's' | 'm' | 'l',
-							})}
-					>
-						<option value="s">S</option>
-						<option value="m">M</option>
-						<option value="l">L</option>
-					</select>
-				</label>
-				<label
-					>Card shows
-					<select
-						aria-label="Card shows 1"
-						disabled={!owner || saving}
-						value={cardShows[0] ?? ''}
-						onchange={(e) => setCard(0, e.currentTarget.value)}
-					>
-						{#each showProps as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-					</select>
-					<select
-						aria-label="Card shows 2"
-						disabled={!owner || saving}
-						value={cardShows[1] ?? ''}
-						onchange={(e) => setCard(1, e.currentTarget.value)}
-					>
-						<option value="">None</option>
-						{#each showProps as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-					</select>
-				</label>
-			</div>
-		{/if}
+		<DbToolbar
+			db={d}
+			{view}
+			{cfg}
+			{ordered}
+			{access}
+			{owner}
+			{writable}
+			{online}
+			{saving}
+			{panel}
+			{bset}
+			{selectProps}
+			{showProps}
+			{cardShows}
+			{cardSize}
+			{dateCols}
+			{dateCol}
+			{staleDate}
+			ontogglepanel={toggle}
+			onclosepanel={() => (panel = null)}
+			onselectview={(viewId) => {
+				closePropMenu();
+				panel = null;
+				void load(viewId);
+			}}
+			oncreateview={createView}
+			onrenameview={renameView}
+			ondeleteview={deleteView}
+			onsaveview={saveView}
+			onaddfilter={addFilter}
+			onremovefilter={removeFilter}
+			onsethidden={setHidden}
+			onshift={shift}
+			onopenedit={openEditFromPanel}
+			onaddprop={addProp}
+			onquickadd={quickAdd}
+			onsetcard={setCard}
+			onaddrecord={addRecord}
+		/>
 
 		{#if view?.type === 'board'}
 			{#if bset.groupBy}
@@ -1145,7 +592,7 @@
 					groupBy={bset.groupBy}
 					cardProps={bset.cardProps}
 					canWrite={writable}
-					filtered={(cfg.filters ?? []).length > 0 || !!cfg.sort}
+					{filtered}
 					onsave={write}
 					onreload={load}
 					onopen={openRecord}
@@ -1172,7 +619,7 @@
 					dateProp={dateCol}
 					canWrite={writable}
 					{canOpen}
-					filtered={(cfg.filters ?? []).length > 0 || !!cfg.sort}
+					{filtered}
 					onreload={load}
 					onopen={openRecord}
 				/>
@@ -1196,114 +643,25 @@
 				onadd={addRecord}
 			/>
 		{:else}
-			<div class="scroll">
-				<table>
-					<thead>
-						<tr>
-							{#each cols as p (p.id)}
-								<th>
-									{#if owner}
-										<button
-											type="button"
-											class="th"
-											aria-expanded={openProp === p.id}
-											aria-label="Column {p.name}"
-											data-ico={TYPE_LABEL[p.type].split(' ')[0]}
-											onclick={(e) => void openColMenu(p.id, e.currentTarget)}>{p.name}</button
-										>
-									{:else}
-										<span class="th" data-ico={TYPE_LABEL[p.type].split(' ')[0]}>{p.name}</span>
-									{/if}
-								</th>
-							{/each}
-							<th class="act">
-								{#if owner}
-									<button
-										type="button"
-										class="th"
-										aria-label="Add property"
-										aria-expanded={panel === 'add'}
-										onclick={() => toggle('add')}>+</button
-									>
-								{/if}
-							</th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each d.rows as r (r.id)}
-							<tr>
-								{#each cols as p (p.id)}
-									<td data-label={p.name} class:ttl={p.type === 'title'}>
-										<DbCell
-											prop={p}
-											value={r.values[p.id] ?? null}
-											invalid={r.invalid?.includes(p.id)}
-											label="{p.name} of {title(r)}"
-											readonly={!writable}
-											onsave={(v) => setValue(r, p, v)}
-										/>
-									</td>
-								{/each}
-								<td class="act">
-									<button
-										type="button"
-										class="mini"
-										aria-label="Open {title(r)} as page"
-										disabled={!canOpen(r)}
-										onclick={() => openRecord(r)}>Open</button
-									>
-									{#if writable}
-										<button
-											type="button"
-											class="mini"
-											aria-label="Delete {title(r)}"
-											title="Delete row"
-											onclick={() => deleteRecord(r)}>✕</button
-										>
-									{/if}
-								</td>
-							</tr>
-						{/each}
-						{#if d.total === 0 && !d.rows.length}
-							<tr class="empty"
-								><td colspan={cols.length + 1}
-									><p>
-										{writable
-											? 'Nothing here yet. Add your first row to start. Each row is also its own page.'
-											: 'This database has no rows yet.'}
-									</p>
-									{#if writable}<button type="button" class="btn sm primary" onclick={addRecord}
-											>Add first row</button
-										>{/if}</td
-								></tr
-							>
-						{:else if writable}
-							<tr class="new"
-								><td colspan={cols.length + 1}
-									><button type="button" class="soft" onclick={addRecord}>+ New</button></td
-								></tr
-							>
-						{/if}
-						{#if loadingMore}
-							{#each [0, 1] as i (i)}
-								<tr aria-hidden="true"
-									><td colspan={cols.length + 1}><div class="lt-skel" style="height: 24px"></div></td></tr
-								>
-							{/each}
-						{/if}
-					</tbody>
-				</table>
-			</div>
-			<div class="hint foot">
-				{#if d.rows.length < d.total}
-					Showing {d.rows.length} of {d.total}{(cfg.filters ?? []).length ? ' (filtered)' : ''} ·
-					<button type="button" class="btn sm" disabled={loadingMore} onclick={more}
-						>Load {Math.min(100, d.total - d.rows.length)} more</button
-					>
-				{:else}
-					{d.total} row{d.total === 1 ? '' : 's'}{(cfg.filters ?? []).length ? ' match the filters' : ''}
-				{/if}
-			</div>
+			<DbTable
+				db={d}
+				{cols}
+				{title}
+				{owner}
+				{writable}
+				{openProp}
+				panelAddOpen={panel === 'add'}
+				{loadingMore}
+				filtered={(cfg.filters ?? []).length > 0}
+				{canOpen}
+				onopenmenu={openColMenu}
+				onaddpanel={() => toggle('add')}
+				onsetvalue={setValue}
+				onopen={openRecord}
+				ondelete={deleteRecord}
+				onadd={addRecord}
+				onmore={more}
+			/>
 		{/if}
 		{#if (view?.type === 'board' || view?.type === 'calendar' || view?.type === 'gallery') && d.rows.length < d.total}
 			<p class="hint">Showing {d.rows.length} of {d.total}</p>
@@ -1311,28 +669,22 @@
 		{#if openProp}
 			{@const op = prop(openProp)}
 			{#if op}
-				{#if narrow}
-					<BottomSheet label="{op.name} column settings" onclose={() => closePropMenu()}>
-						<div class="pmenu sheet-inner">
-							{#key openProp}{@render propSettings(op)}{/key}
-						</div>
-					</BottomSheet>
-				{:else}
-					<div
-						class="pmenu"
-						role="group"
-						aria-label="{op.name} column settings"
-						bind:this={menuEl}
-						use:backCloses={() => closePropMenu(true)}
-						use:replaceOnResize
-						style:left="{menuPos.left}px"
-						style:top="{menuPos.top}px"
-						style:max-height="{menuPos.maxHeight}px"
-					>
-						<!-- own inputs per column: a late answer for one never writes into another's box -->
-						{#key openProp}{@render propSettings(op)}{/key}
-					</div>
-				{/if}
+				<DbColumnMenu
+					bind:this={colMenu}
+					prop={op}
+					{ordered}
+					hidden={(cfg.hidden ?? []).includes(op.id)}
+					{narrow}
+					anchor={openPropAnchor}
+					fallbackAnchor={fallbackMenuAnchor}
+					onclose={closePropMenu}
+					onrename={renameProp}
+					onretype={retype}
+					onsetoptions={setOptions}
+					onshift={shift}
+					onsethidden={setHidden}
+					ondelete={deleteProp}
+				/>
 			{/if}
 		{/if}
 	</section>
@@ -1357,294 +709,6 @@
 	p.dbtitle {
 		margin: 0;
 	}
-	.tabs,
-	.bar,
-	.panel,
-	.colrow {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px;
-		align-items: center;
-	}
-	.tabs {
-		border-bottom: 1.5px solid var(--rule);
-		margin-bottom: 10px;
-		gap: 2px;
-	}
-	.tl {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 2px;
-	}
-	.tabs button {
-		font: inherit;
-		font-weight: 600;
-		color: var(--ink);
-		background: transparent;
-		border: 0;
-		border-bottom: 2.5px solid transparent;
-		padding: 6px 10px;
-		min-height: 32px;
-		cursor: pointer;
-	}
-	.tabs button[aria-selected='true'] {
-		border-bottom-color: var(--ink);
-	}
-	.tabs .soft,
-	.soft {
-		font: inherit;
-		font-weight: 500;
-		color: var(--muted);
-		background: transparent;
-		border: 0;
-		min-height: 28px;
-		padding: 0 8px;
-		cursor: pointer;
-	}
-	.grow {
-		flex: 1;
-	}
-	.vlab {
-		font-size: 12px;
-		color: var(--quiet);
-		padding: 0 4px;
-	}
-	.vt {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-	}
-	.vt small {
-		color: var(--muted);
-		font-size: 11.5px;
-	}
-	.prev {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 4px;
-	}
-	.pchip {
-		font-size: 12px;
-		padding: 2px 8px;
-		border-radius: 999px;
-	}
-	tr.empty td {
-		padding: 24px 12px;
-		white-space: normal;
-		color: var(--muted);
-	}
-	tr.empty p {
-		margin: 0 0 10px;
-	}
-	.bar {
-		margin-bottom: 10px;
-	}
-	.pill {
-		font: inherit;
-		font-size: 12.5px;
-		color: var(--ink);
-		background: var(--card);
-		border: 1.5px dashed var(--muted);
-		border-radius: 999px;
-		min-height: 28px;
-		padding: 0 10px;
-		cursor: pointer;
-	}
-	.pill.on {
-		animation: lt-fade 140ms var(--ease) both; /* opacity only: no scale, so 48 dp checks never catch it small */
-		border-style: solid;
-		border-color: var(--ink);
-		background: var(--pill);
-		color: var(--pill-ink);
-	}
-	.panel {
-		border: 1.5px solid var(--ink);
-		border-radius: 10px;
-		padding: 10px;
-		margin-bottom: 10px;
-	}
-	.panel.col {
-		flex-direction: column;
-		align-items: stretch;
-	}
-	.panel input:not([type='checkbox']),
-	.panel select,
-	.pmenu input,
-	.pmenu select {
-		font: inherit;
-		min-height: 30px;
-		padding: 0 8px;
-		border: 1.5px solid var(--border);
-		border-radius: 8px;
-		background: var(--card);
-		color: var(--ink);
-	}
-	.colrow label {
-		flex: 1;
-		display: flex;
-		gap: 6px;
-		align-items: center;
-	}
-	.types {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
-		gap: 6px;
-	}
-	.types button {
-		font: inherit;
-		text-align: left;
-		background: var(--pill);
-		color: var(--pill-ink);
-		border: 1px solid var(--rule);
-		border-radius: 8px;
-		min-height: 32px;
-		padding: 0 8px;
-		cursor: pointer;
-	}
-	.tools {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 2px;
-	}
-	.tool {
-		font: inherit;
-		font-size: 13px;
-		color: var(--quiet);
-		background: transparent;
-		border: 0;
-		border-radius: 6px;
-		min-height: 28px;
-		padding: 0 8px;
-		cursor: pointer;
-	}
-	.tool:hover,
-	.tool[aria-expanded='true'] {
-		background: var(--hover);
-		color: var(--ink);
-	}
-	@media (hover: hover) and (pointer: fine) {
-		tbody tr td.act .mini {
-			opacity: 0;
-			transition: opacity 100ms;
-		}
-		tbody tr:hover td.act .mini,
-		tbody tr:focus-within td.act .mini {
-			opacity: 1;
-		}
-	}
-	.mini {
-		font: inherit;
-		font-size: 12px;
-		min-width: 24px;
-		min-height: 24px;
-		color: var(--ink);
-		background: transparent;
-		border: 1px solid var(--rule);
-		border-radius: 6px;
-		cursor: pointer;
-	}
-	.scroll {
-		overflow-x: auto;
-		scrollbar-width: none;
-		border: 1.5px solid var(--ink);
-		border-radius: 10px;
-		min-height: 120px;
-	}
-	.scroll::-webkit-scrollbar {
-		display: none;
-	}
-	table {
-		border-collapse: collapse;
-		width: 100%;
-		margin: 0;
-	}
-	th,
-	td {
-		border: 0;
-		border-bottom: 1px solid var(--rule);
-		padding: 4px 8px;
-		text-align: left;
-		vertical-align: top;
-		white-space: nowrap;
-		min-width: 90px;
-	}
-	th {
-		position: relative;
-		border-bottom: 1.5px solid var(--ink);
-	}
-	.th::before {
-		content: attr(data-ico) ' '; /* icon kept out of the text so "Column X" holds all visible text */
-	}
-	.th {
-		font: inherit;
-		font-size: 12px;
-		font-weight: 600;
-		color: var(--muted);
-		background: transparent;
-		border: 0;
-		min-height: 28px;
-		min-width: 24px;
-		cursor: pointer;
-	}
-	span.th {
-		cursor: default;
-	}
-	.act {
-		min-width: 0;
-		width: 1%;
-	}
-	.ttl {
-		font-weight: 600;
-		min-width: 160px;
-	}
-	.pmenu {
-		position: fixed;
-		z-index: 40;
-		width: 240px;
-		overflow-y: auto;
-		background: var(--card);
-		border: 1.5px solid var(--ink);
-		border-radius: 10px;
-		padding: 10px;
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-		white-space: normal;
-		font-weight: 400;
-		box-shadow: 0 8px 24px rgb(0 0 0 / 0.16);
-	}
-	.pmenu.sheet-inner {
-		position: static;
-		z-index: auto;
-		width: auto;
-		max-height: none;
-		overflow: visible;
-		background: transparent;
-		border: 0;
-		border-radius: 0;
-		padding: 0 0 8px;
-		box-shadow: none;
-	}
-	.pmenu input,
-	.pmenu select {
-		width: 100%;
-		min-width: 0;
-		box-sizing: border-box;
-	}
-	.editbtn {
-		padding: 0 8px;
-	}
-	.pmenu label {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		font-size: 12px;
-		color: var(--muted);
-	}
-	.foot {
-		margin-top: 6px;
-	}
 	.noboard {
 		display: flex;
 		flex-direction: column;
@@ -1658,106 +722,10 @@
 	.noboard p {
 		margin: 0;
 	}
-	.vset label {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		font-size: 12px;
-		color: var(--muted);
-	}
-	.types button[aria-pressed='true'] {
-		border-color: var(--ink);
-		background: var(--pill);
-		color: var(--pill-ink);
-		font-weight: 600;
-	}
 	/* phone: 48 dp hit areas (#285) */
 	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
-		.dbtitle,
-		.tabs button,
-		.tabs .soft,
-		.soft,
-		.pill,
-		.types button,
-		.th,
-		.mini,
-		.colrow label,
-		.panel input:not([type='checkbox']),
-		.panel select,
-		.pmenu input,
-		.pmenu select,
-		.pmenu .btn {
+		.dbtitle {
 			min-height: 48px;
-		}
-		.tool {
-			min-height: 48px;
-		}
-		.mini,
-		.th,
-		.soft,
-		.tool {
-			min-width: 48px;
-		}
-		.panel.col .colrow {
-			min-width: 0;
-			max-width: 100%;
-			box-sizing: border-box;
-		}
-		.panel.col .colrow label {
-			flex: 1 0 100%;
-			min-width: 0;
-			overflow-wrap: anywhere;
-		}
-	}
-	@media (max-width: 699px) {
-		.vlab {
-			display: none;
-		}
-	}
-	@media (max-width: 699px) {
-		/* MDb: one card per record */
-		thead {
-			display: none;
-		}
-		.scroll {
-			border: 0;
-		}
-		tr {
-			display: block;
-			border: 1.5px solid var(--ink);
-			border-radius: 12px;
-			padding: 8px;
-			margin-bottom: 8px;
-		}
-		tr.new {
-			border-style: dashed;
-		}
-		td {
-			display: flex;
-			gap: 8px;
-			align-items: center;
-			border: 0;
-			white-space: normal;
-			width: auto;
-		}
-		td[data-label]::before {
-			content: attr(data-label);
-			flex: 0 0 90px;
-			font-size: 12px;
-			color: var(--muted);
-		}
-		td.ttl::before {
-			display: none;
-		}
-		td.act {
-			width: auto; /* the table's 1% column width would squeeze "Open" in a card */
-		}
-	}
-	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
-		button.th {
-			max-width: 14em;
-			overflow: hidden;
-			text-overflow: ellipsis;
 		}
 	}
 </style>
