@@ -1,6 +1,7 @@
 <!-- FR-H2..H7, H13. FullCalendar dayGridMonth (MIT plugins). Feeds local strings from lib/time (no FC tz tricks). -->
 <script lang="ts">
 	import { backCloses } from '$lib/client/layers';
+	import { modal } from '$lib/client/modal';
 	import { dragStarted, dragStopped, duplicate } from '$lib/client/altdrag';
 	import { page } from '$app/state';
 	import TypeBar from './TypeBar.svelte';
@@ -273,6 +274,7 @@
 
 	// ---------- double-click a day -> command box (like dragging empty time on Week) ----------
 	let slot = $state<{ key: number; date: string; x: number; y: number } | null>(null);
+	let slotPopEl: HTMLDivElement | undefined = $state();
 	let slotSeq = 0;
 	let slotCell: HTMLElement | null = null;
 	function openDay(date: string, cell: HTMLElement, ev: MouseEvent) {
@@ -293,6 +295,12 @@
 		slotCell?.classList.remove('lt-adding');
 		slotCell = null;
 		slot = null;
+	}
+	function closeDayIfStale(key: number) {
+		if (slot?.key !== key) return;
+		setTimeout(() => {
+			if (slot?.key === key && !slotPopEl?.contains(document.activeElement)) closeDay();
+		}, 250);
 	}
 	const dayLabel = (d: string) => prettyDate(d).split(' ').slice(0, 3).join(' ');
 
@@ -374,20 +382,28 @@
 {#if slot}
 	<div
 		class="slotpop card"
+		bind:this={slotPopEl}
 		use:backCloses={closeDay}
+		use:modal={{ close: closeDay, bubble: true }}
 		style:left="{slot.x}px"
 		style:top="{slot.y}px"
 		role="dialog"
 		tabindex="-1"
 		aria-label="New entry"
-		onkeydown={(e) => e.key === 'Escape' && closeDay()}
 	>
 		<div class="sp-h">
 			<span>{dayLabel(slot.date)} · all day</span>
 			<button type="button" class="x" aria-label="Cancel" onclick={closeDay}>×</button>
 		</div>
 		{#key slot.key}
-			<SlotCommand date={slot.date} day ondone={closeDay} oncancel={closeDay} />
+			{@const slotKey = slot.key}
+			<SlotCommand
+				date={slot.date}
+				day
+				onleave={() => closeDayIfStale(slotKey)}
+				ondone={closeDay}
+				oncancel={closeDay}
+			/>
 		{/key}
 	</div>
 {/if}

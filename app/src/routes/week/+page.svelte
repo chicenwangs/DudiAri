@@ -7,6 +7,7 @@
 	import CalSwitch from '$lib/components/CalSwitch.svelte';
 	import { peerSwipe } from '$lib/client/peerSwipe';
 	import { backCloses } from '$lib/client/layers';
+	import { modal } from '$lib/client/modal';
 	import { shown } from '$lib/client/itemtypes.svelte';
 	import TypeBar from '$lib/components/TypeBar.svelte';
 	import ScheduleButton from '$lib/components/ScheduleButton.svelte';
@@ -477,12 +478,12 @@
 		class="slotpop card"
 		bind:this={slotPopEl}
 		use:backCloses={closeSlot}
+		use:modal={{ close: closeSlot, bubble: true }}
 		style:left="{slot?.x ?? 0}px"
 		style:top="{slot?.y ?? 0}px"
 		role="dialog"
 		tabindex="-1"
 		aria-label="New entry"
-		onkeydown={(e) => e.key === 'Escape' && closeSlot()}
 	>
 		<div class="sp-h">
 			<span>{fmtSlot(live ?? slot)}</span>

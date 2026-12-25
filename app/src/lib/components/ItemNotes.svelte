@@ -76,6 +76,20 @@
 	.editbtn:focus-visible {
 		opacity: 1;
 	}
+	@media (hover: none) {
+		.editbtn {
+			opacity: 1;
+		}
+	}
+	@media (hover: none), (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.editbtn {
+			min-width: 48px;
+			min-height: 48px;
+		}
+		.rendered {
+			padding-right: 64px;
+		}
+	}
 	.notes-in {
 		width: 100%;
 		min-height: 120px;

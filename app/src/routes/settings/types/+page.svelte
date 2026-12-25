@@ -208,6 +208,21 @@
 				<tr class="extra">
 					<td colspan="9">
 						<div class="flags">
+							<div class="ord-m">
+								<button
+									class="mini"
+									type="button"
+									aria-label="Move {t.name} up"
+									disabled={i === 0}
+									onclick={() => move(i, -1)}>↑</button
+								><button
+									class="mini"
+									type="button"
+									aria-label="Move {t.name} down"
+									disabled={i === types.length - 1}
+									onclick={() => move(i, 1)}>↓</button
+								>
+							</div>
 							<label class="cb"
 								><input
 									type="checkbox"
@@ -419,7 +434,26 @@
 		.extra .flags {
 			display: flex;
 			flex-wrap: wrap;
-			gap: 0 12px;
+			align-items: center;
+			gap: 4px 12px;
+		}
+		.extra .ord-m {
+			display: flex;
+			align-items: center;
+			gap: 4px;
+		}
+		.extra .mini {
+			min-width: 48px;
+			min-height: 48px;
+			font-size: 18px;
+			border: 1px solid var(--border);
+			border-radius: 8px;
+			background: var(--card);
+			color: var(--ink);
+		}
+		.extra .mini:disabled {
+			opacity: 0.4;
+			cursor: default;
 		}
 		.extra .cb {
 			padding-right: 2px;
