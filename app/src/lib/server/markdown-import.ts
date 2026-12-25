@@ -402,9 +402,10 @@ function split(source: string): { root: Token[]; sections: { title: string; toke
 	return { root, sections };
 }
 
-/** file name -> root title: no `.md`, trimmed, 300 characters, `Imported page` when empty (D-V4-43) */
+/** file name -> root title: no path prefix, no `.md`, trimmed, 300 characters, `Imported page` when empty (D-V4-43) */
 export function rootTitle(fileName: string): string {
-	return cut(fileName.replace(/\.md$/i, '').trim()) || 'Imported page';
+	const base = fileName.split(/[\\/]/).pop() ?? fileName;
+	return cut(base.replace(/\.md$/i, '').trim()) || 'Imported page';
 }
 
 export function parseMarkdown(fileName: string, source: string): Parsed {

@@ -5,6 +5,7 @@
 	import { colorsFor } from '$lib/colors';
 	import { prettyDate, prettyTime, utcToLocal } from '$lib/time';
 	import { typeName, typesState } from '$lib/client/itemtypes.svelte';
+	import { firstInitial } from '$lib/text';
 	let { data, form } = $props();
 
 	const tz = $derived(data.user?.timezone ?? 'Asia/Kuala_Lumpur');
@@ -142,9 +143,7 @@
 		<h2>Calendars I can see</h2>
 		{#each data.received as g (g.id)}
 			<div class="person">
-				<span class="badge" style:background={g.color} aria-hidden="true"
-					>{g.name.slice(0, 1).toUpperCase()}</span
-				>
+				<span class="badge" style:background={g.color} aria-hidden="true">{firstInitial(g.name)}</span>
 				<span class="who"><b>{g.name}</b><span class="hint">Shows {kinds(g.visibleTypes)}</span></span>
 				<form method="post" action="?/overlap" use:enhance={formEnhance()}>
 					<input type="hidden" name="id" value={g.id} />
@@ -167,9 +166,7 @@
 		<h2>Who can see my calendar</h2>
 		{#each data.given as g (g.id)}
 			<div class="person">
-				<span class="badge" style:background={g.color} aria-hidden="true"
-					>{g.name.slice(0, 1).toUpperCase()}</span
-				>
+				<span class="badge" style:background={g.color} aria-hidden="true">{firstInitial(g.name)}</span>
 				<span class="who"
 					><b>{g.name}</b><span class="hint"
 						>Sees {kinds(g.visibleTypes)}{g.hiddenAs === 'busy' ? ', rest as Busy' : ''}</span

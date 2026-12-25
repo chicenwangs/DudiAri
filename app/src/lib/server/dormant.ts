@@ -4,6 +4,7 @@ import { handle, txImmediate } from './db';
 import { bad } from './http';
 import * as keep from './repo/keep';
 import { nowUtcIso } from '$lib/time';
+import { cutChars } from '$lib/text';
 
 const db = () => handle().sqlite;
 const flag = (ownerId: string) => `dormant_import:${ownerId}`;
@@ -43,16 +44,19 @@ function split(n: Note): Note[] {
 				parts.push({ title: n.title, body: cur });
 				cur = '';
 			}
-			cur += (cur ? '\n' : '') + line.slice(0, MAX_BODY);
+			cur += (cur ? '\n' : '') + cutChars(line, MAX_BODY);
 		}
 		parts.push({ title: n.title, body: cur });
 	}
-	return parts.map((p, i) => ({ ...p, title: (i ? `${p.title} (${i + 1})` : p.title).slice(0, 300) }));
+	return parts.map((p, i) => {
+		const suffix = i ? ` (${i + 1})` : '';
+		return { ...p, title: cutChars(p.title, 300 - suffix.length) + suffix };
+	});
 }
 
 function collect(ownerId: string): Note[] {
 	const out: Note[] = [];
-	const it = (text: string, checked: boolean) => ({ text: text.slice(0, 1000), checked });
+	const it = (text: string, checked: boolean) => ({ text: cutChars(text, 1000), checked });
 	for (const l of all<{ id: string; name: string }>(
 		`SELECT id, name FROM lists WHERE owner_id = ? ORDER BY sort`,
 		ownerId,

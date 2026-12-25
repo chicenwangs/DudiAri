@@ -71,7 +71,7 @@ export function search(
 export function textOf(node: unknown): string {
 	if (!node || typeof node !== 'object') return '';
 	const n = node as { text?: string; content?: unknown[]; attrs?: { title?: string; alt?: string } };
-	const own = n.text ?? n.attrs?.alt ?? '';
+	const own = [n.text, n.attrs?.alt, n.attrs?.title].filter(Boolean).join(' ');
 	return [own, ...(n.content ?? []).map(textOf)].filter(Boolean).join(' ');
 }
 

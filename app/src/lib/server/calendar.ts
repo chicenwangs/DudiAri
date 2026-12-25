@@ -6,6 +6,7 @@ import * as grantsRepo from './repo/grants';
 import { filterBlock, filterItem, type Access } from './access';
 import { bad } from './http';
 import { addDays, diffDays, isDate, localToUtc } from '$lib/time';
+import { firstInitial } from '$lib/text';
 import type { CalendarPayload } from '$lib/types';
 
 export function getCalendar(
@@ -33,7 +34,7 @@ export function getCalendar(
 			owner: {
 				id: g.ownerId,
 				name: g.name,
-				initial: g.name.slice(0, 1).toUpperCase(),
+				initial: firstInitial(g.name),
 				color: g.color,
 			},
 		};

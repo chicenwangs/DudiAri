@@ -136,8 +136,12 @@ describe('v4 card 18: callout, toggle, toc', () => {
 		expect(textOf(d.content[2])).toBe('Hidden things cardamom inside');
 	});
 
-	it('C11 textOf still reads plain text, image alt and nested lists', () => {
+	it('C11 textOf still reads plain text, image alt/title and nested lists', () => {
 		expect(textOf(doc(p('one'), bullet('two', 'three')))).toBe('one two three');
 		expect(textOf({ type: 'image', attrs: { alt: 'a cat' } })).toBe('a cat');
+		expect(textOf({ type: 'image', attrs: { title: 'sunset' } })).toBe('sunset');
+		expect(textOf({ type: 'image', attrs: { alt: 'a cat', title: 'on mat' } })).toBe('a cat on mat');
+		expect(textOf({ type: 'image', attrs: { alt: '', title: 'only title' } })).toBe('only title');
+		expect(textOf({ type: 'image', attrs: {} })).toBe('');
 	});
 });
