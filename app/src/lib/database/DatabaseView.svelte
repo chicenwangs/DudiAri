@@ -72,6 +72,7 @@
 	let online = $state(true);
 	let loadingMore = $state(false);
 	let serverOffset = 0; // #697: offset of rows loaded from the server, excluding locally added rows
+	let addSeq = 0; // guards more() from overwriting d.total with a pre-add snapshot
 	let addingRecord = false;
 	let pendingAddKey: string | null = null; // #593: reused across retries after a lost reply
 	let failedMsg = $state<string | null>(null); // #569: a failed load is a message + Retry, not an endless skeleton
@@ -130,6 +131,7 @@
 		if (!d) return;
 		loadingMore = true;
 		const cur = d;
+		const startAddSeq = addSeq;
 		try {
 			const r = await get<{ database: DatabaseDTO }>(
 				`/api/databases/${databaseId}?limit=100&offset=${serverOffset}&view=${d.viewId}`,
@@ -138,7 +140,7 @@
 			if (d !== cur) return;
 			// columns come with the rows: a choice added elsewhere must not be dropped by the next tick (#726)
 			d.props = r.database.props;
-			d.total = r.database.total;
+			if (addSeq === startAddSeq) d.total = r.database.total;
 			// #697: advance by server rows fetched and deduplicate so locally added rows never trigger each_key_duplicate
 			serverOffset += r.database.rows.length;
 			// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local lookup set, never rendered
@@ -601,6 +603,7 @@
 			} else if (d && !d.rows.some((x) => x.id === r.row.id)) {
 				d.rows.push(r.row);
 				d.total++;
+				addSeq++;
 			}
 		} catch (e) {
 			// #593: the POST may have landed with its reply lost: keep the key so retrying replays instead of duplicating

@@ -1,6 +1,6 @@
 // Blind tests for card 21 (2-hop local graph) on desktop, from its Done-when lines only:
 // C1 (Local graph in the second ⋯ menu group; offered on an archived page and on a page shared with
-// me; an unseen id stays 404), C2 (900 x 640 dialog, title, Depth 1 | 2, Open full graph, close; Back
+// me; an unseen id stays 404), C2 (900 x 640 dialog, title, Nearby | Two steps out, Open full graph, close; Back
 // closes it before the page and focus returns to ⋯), C5 (labels = icon + title, a node tap opens its
 // page and closes the dialog), C6 (tokens, both themes), C7 (no sigma "no width" console error),
 // C8 (loading, empty, error + Retry, offline), C9 (Open full graph + the full graph's Around scope),
@@ -392,7 +392,7 @@ test('C1 desktop: Local graph sits in the second menu group, is offered archived
 });
 
 // ---- C2 ----------------------------------------------------------------------------------------------------
-test('C2 desktop: a 900 x 640 dialog with title, Depth 1 | 2, Open full graph and close; Back closes it before the page and focus returns to the menu button', async () => {
+test('C2 desktop: a 900 x 640 dialog with title, Nearby | Two steps out, Open full graph and close; Back closes it before the page and focus returns to the menu button', async () => {
 	const centre = await makePage(PREFIX + 'C2 page', { icon: BOOKS });
 	const one = await makePage(PREFIX + 'C2 one hop');
 	await linkPage(centre.id, one.id);
@@ -406,7 +406,7 @@ test('C2 desktop: a 900 x 640 dialog with title, Depth 1 | 2, Open full graph an
 	expect(Math.round(box!.width)).toBe(900);
 	expect(Math.round(box!.height)).toBe(640);
 
-	// top bar: "Links around <icon><title>", a Depth 1 | 2 segmented control, Open full graph, close
+	// top bar: "Links around <icon><title>", a Nearby | Two steps out segmented control, Open full graph, close
 	const head = localDialog().getByRole('heading');
 	await expect(head).toContainText('Links around');
 	await expect(head).toContainText(centre.title);

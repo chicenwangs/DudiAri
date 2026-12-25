@@ -57,7 +57,15 @@
 	let active = $state(0); // phone: the column on screen
 	let pickedCol = false;
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- request key map, never rendered
-	const pendingAddKeys = new Map<string, string>(); // #593: reused per column across lost-reply retries
+	const pendingAddKeys = new Map<string, string>(); // #593: scoped by db.id + groupBy + column
+	let prevAddScope = '';
+	$effect(() => {
+		const scope = `${db.id}:${groupBy}`;
+		if (scope !== prevAddScope) {
+			prevAddScope = scope;
+			pendingAddKeys.clear();
+		}
+	});
 	let picked = $state<DbRow | null>(null); // phone: long-press pick up
 	let sheet = $state<DbRow | null>(null); // phone: card ⋯ sheet
 	let menu = $state<DbRow | null>(null); // desktop: card ⋯ popover
@@ -124,16 +132,17 @@
 		if (adding) return;
 		adding = true;
 		const colKey = col.option?.id ?? '__none';
-		const wasRetry = pendingAddKeys.has(colKey);
-		const key = pendingAddKeys.get(colKey) ?? uid();
-		pendingAddKeys.set(colKey, key);
+		const attemptKey = `${db.id}:${groupBy}:${colKey}`;
+		const wasRetry = pendingAddKeys.has(attemptKey);
+		const key = pendingAddKeys.get(attemptKey) ?? uid();
+		pendingAddKeys.set(attemptKey, key);
 		try {
 			const out = await post<{ row: DbRow }>(
 				`/api/databases/${db.id}/records`,
 				{ values: col.option ? { [groupBy]: col.option.id } : {} },
 				{ 'x-idempotency-key': key },
 			);
-			pendingAddKeys.delete(colKey);
+			pendingAddKeys.delete(attemptKey);
 			if (wasRetry) {
 				await onreload();
 			} else {
@@ -158,7 +167,7 @@
 			await onreload(); // #593: the POST may have landed with its reply lost: show what the server has
 			if (isNoReply(e)) showToast(NO_REPLY, { kind: 'error' });
 			else {
-				pendingAddKeys.delete(colKey);
+				pendingAddKeys.delete(attemptKey);
 				showError(e);
 			}
 		} finally {

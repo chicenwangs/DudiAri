@@ -235,6 +235,7 @@
 		overflow-y: auto;
 	}
 	.head {
+		flex: none;
 		display: flex;
 		align-items: center;
 		gap: 6px;
@@ -338,6 +339,7 @@
 		}
 	}
 	.foot {
+		flex: none;
 		display: flex;
 		flex-direction: column;
 		gap: 2px;

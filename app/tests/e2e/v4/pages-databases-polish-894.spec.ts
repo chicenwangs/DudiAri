@@ -220,6 +220,109 @@ test('#593 board and calendar: retrying add after a lost reply does not duplicat
 	}
 });
 
+test('#593 switching groupBy/dateProp after a lost reply sends a fresh idempotency key', async ({ page }) => {
+	const { database } = await apiPost<{ database: { id: string; pageId: string } }>(page, '/api/databases', {
+		title: `LostReplySwitch ${Date.now()}`,
+	});
+	const status1 = (
+		await apiPost<{ prop: { id: string } }>(page, `/api/databases/${database.id}/properties`, {
+			name: 'Status',
+			type: 'select',
+			config: { options: [{ id: 'o0', label: 'Todo', color: 'grey' }] },
+		})
+	).prop.id;
+	const status2 = (
+		await apiPost<{ prop: { id: string } }>(page, `/api/databases/${database.id}/properties`, {
+			name: 'Priority',
+			type: 'select',
+			config: { options: [{ id: 'o0', label: 'High', color: 'red' }] },
+		})
+	).prop.id;
+	const date1 = (
+		await apiPost<{ prop: { id: string } }>(page, `/api/databases/${database.id}/properties`, {
+			name: 'Due',
+			type: 'date',
+		})
+	).prop.id;
+	const date2 = (
+		await apiPost<{ prop: { id: string } }>(page, `/api/databases/${database.id}/properties`, {
+			name: 'Start',
+			type: 'date',
+		})
+	).prop.id;
+	await apiPost(page, `/api/databases/${database.id}/views`, { name: 'Board', type: 'board' });
+	await apiPost(page, `/api/databases/${database.id}/views`, { name: 'Calendar', type: 'calendar' });
+
+	const total = async () =>
+		(await apiGet<{ database: { total: number } }>(page, `/api/databases/${database.id}?limit=100`)).database
+			.total;
+
+	const seenKeys: { key: string | null; body: Record<string, unknown> }[] = [];
+	let faultNext = false;
+	await page.route(`**/api/databases/${database.id}/records`, async (route) => {
+		if (route.request().method() !== 'POST') return route.fallback();
+		const body = (route.request().postDataJSON() ?? {}) as { values?: Record<string, unknown> };
+		seenKeys.push({
+			key: route.request().headers()['x-idempotency-key'] ?? null,
+			body: body.values ?? {},
+		});
+		if (faultNext) {
+			faultNext = false;
+			await route.fetch();
+			return route.abort();
+		}
+		return route.fallback();
+	});
+
+	try {
+		await page.goto(`/pages/${database.pageId}`);
+
+		// Board: lost reply on Status=o0, switch groupBy to Priority (same option id o0!) -> fresh key, new row
+		await page.getByRole('tab', { name: /Board/ }).click();
+		faultNext = true;
+		await page.locator('[data-column="Todo"]').getByRole('button', { name: '+ New' }).click();
+		await expect(page.locator('.toast').filter({ hasText: 'No reply from the server' })).toBeVisible();
+		expect(await total()).toBe(1);
+
+		await page.getByRole('button', { name: 'View settings' }).click();
+		await page.getByLabel('Group by').selectOption(status2);
+		await expect(page.locator('[data-column="High"]')).toBeVisible();
+		await page.locator('[data-column="High"]').getByRole('button', { name: '+ New' }).click();
+		await expect.poll(total).toBe(2);
+		expect(seenKeys[0]?.key).toBeTruthy();
+		expect(seenKeys[1]?.key).toBeTruthy();
+		expect(seenKeys[1]?.key).not.toBe(seenKeys[0]?.key);
+		expect(seenKeys[0]?.body).toEqual({ [status1]: 'o0' });
+		expect(seenKeys[1]?.body).toEqual({ [status2]: 'o0' });
+
+		// Calendar: lost reply on Due=day, switch dateProp to Start -> fresh key, new row on same day
+		await page.getByRole('tab', { name: /Calendar/ }).click();
+		faultNext = true;
+		const dayCell = page.locator('.cell:not(.out)').first();
+		await dayCell.hover();
+		await dayCell.locator('button.newday').click();
+		await expect(page.locator('.toast').filter({ hasText: 'No reply from the server' })).toBeVisible();
+		expect(await total()).toBe(3);
+
+		await page.getByRole('button', { name: 'View settings' }).click();
+		await page.getByLabel('Date property').selectOption(date2);
+		await page.waitForTimeout(500);
+		await dayCell.hover();
+		await dayCell.locator('button.newday').click();
+		await expect.poll(total).toBe(4);
+		expect(seenKeys[2]?.key).toBeTruthy();
+		expect(seenKeys[3]?.key).toBeTruthy();
+		expect(seenKeys[3]?.key).not.toBe(seenKeys[2]?.key);
+		expect(Object.keys(seenKeys[2]?.body ?? {})).toEqual([date1]);
+		expect(Object.keys(seenKeys[3]?.body ?? {})).toEqual([date2]);
+	} finally {
+		await page.unroute(`**/api/databases/${database.id}/records`);
+		await page.request.delete(`/api/pages/${database.pageId}`, {
+			headers: { Origin: new URL(page.url()).origin },
+		});
+	}
+});
+
 test('#778 & #549 PAGES-15: local graph and full graph labels match visible text and Show sits outside seg', async ({
 	page,
 }) => {

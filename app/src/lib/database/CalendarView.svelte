@@ -58,7 +58,15 @@
 	let lastDay: string | null = null;
 	let lastAt = 0;
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- request key map, never rendered
-	const pendingAddKeys = new Map<string, string>(); // #593: reused per day across lost-reply retries
+	const pendingAddKeys = new Map<string, string>(); // #593: scoped by db.id + dateProp + day
+	let prevAddScope = '';
+	$effect(() => {
+		const scope = `${db.id}:${dateProp}`;
+		if (scope !== prevAddScope) {
+			prevAddScope = scope;
+			pendingAddKeys.clear();
+		}
+	});
 
 	const monthKey = $derived(`${year}-${String(month).padStart(2, '0')}`);
 	// the same dbs.get() rows the table shows: the view's filter and sort already ran on the server
@@ -99,16 +107,17 @@
 		adding = true;
 		lastDay = day;
 		lastAt = Date.now();
-		const wasRetry = pendingAddKeys.has(day);
-		const key = pendingAddKeys.get(day) ?? uid();
-		pendingAddKeys.set(day, key);
+		const attemptKey = `${db.id}:${dateProp}:${day}`;
+		const wasRetry = pendingAddKeys.has(attemptKey);
+		const key = pendingAddKeys.get(attemptKey) ?? uid();
+		pendingAddKeys.set(attemptKey, key);
 		try {
 			const out = await post<{ row: DbRow }>(
 				`/api/databases/${db.id}/records`,
 				{ values: { [dateProp]: day } },
 				{ 'x-idempotency-key': key },
 			);
-			pendingAddKeys.delete(day);
+			pendingAddKeys.delete(attemptKey);
 			if (wasRetry) {
 				await onreload();
 			} else {
@@ -132,7 +141,7 @@
 			await onreload(); // #593: the POST may have landed with its reply lost: show what the server has
 			if (isNoReply(e)) showToast(NO_REPLY, { kind: 'error' });
 			else {
-				pendingAddKeys.delete(day);
+				pendingAddKeys.delete(attemptKey);
 				showError(e);
 			}
 		} finally {
