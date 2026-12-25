@@ -939,15 +939,23 @@
 		const names = shares.map((s) => s.name || s.username);
 		return !!(await askConfirm(lostNoteMessage(names), { ok: 'Move note', danger: true }));
 	}
+	function unsavedAfterFlush(): boolean {
+		if (!dirty && saveState !== 'failed' && saveState !== 'offline') return false;
+		if (saveState !== 'failed') showToast('Save your changes before moving this note.', { kind: 'error' });
+		return true;
+	}
 	async function openPlan() {
 		if (movingOut || !id || queuedFailed || shared || start?.trashed) return;
-		await flush();
-		if (!id) return;
+		movingOut = true;
 		try {
+			await flush();
+			if (!id || unsavedAfterFlush()) return;
 			if (!(await confirmIfShared(id))) return;
 			planning = true;
 		} catch (e) {
 			showError(e);
+		} finally {
+			movingOut = false;
 		}
 	}
 	function onPlanned(r: { reminderSkipped?: boolean; undo: UndoRef }) {
@@ -971,7 +979,7 @@
 		movingOut = true;
 		try {
 			await flush();
-			if (!id) return;
+			if (!id || unsavedAfterFlush()) return;
 			if (!(await confirmIfShared(id))) return;
 			const r = await post<{ page: { id: string }; undo: UndoRef }>(`/api/keep/notes/${id}/page`);
 			deleted = true;

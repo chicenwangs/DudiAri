@@ -13,7 +13,7 @@ import * as blocks from '../../src/lib/server/repo/blocks';
 import * as shares from '../../src/lib/server/repo/shares';
 import * as reminders from '../../src/lib/server/reminders';
 import * as fts from '../../src/lib/server/search';
-import { readable, save } from '../../src/lib/server/attachments';
+import { gc, ORPHAN_GRACE_MS, readable, save } from '../../src/lib/server/attachments';
 import { todayLocal, addDays } from '../../src/lib/time';
 
 let owner: App.SafeUser;
@@ -161,12 +161,28 @@ describe('Keep -> Make page', () => {
 		const shared = keep.create(owner.id, { title: 'Shared', body: 'hello' });
 		shares.put('note', owner.id, shared.id, { username: grantee.username, permission: 'edit' });
 
-		const rGrantee = await call(grantee, 'POST /api/keep/notes/[id]/page', { params: { id: shared.id } });
-		expect([403, 404]).toContain(rGrantee.status);
+		const rEdit = await call(grantee, 'POST /api/keep/notes/[id]/page', { params: { id: shared.id } });
+		expect(rEdit.status).toBe(403);
 		expect(keep.get(owner.id, shared.id).title).toBe('Shared');
+
+		shares.put('note', owner.id, shared.id, { username: grantee.username, permission: 'view' });
+		const rView = await call(grantee, 'POST /api/keep/notes/[id]/page', { params: { id: shared.id } });
+		expect(rView.status).toBe(403);
 
 		const rStranger = await call(stranger, 'POST /api/keep/notes/[id]/page', { params: { id: shared.id } });
 		expect(rStranger.status).toBe(404);
+	});
+
+	it('refuses Undo (409) when the newly created page was edited since moving', async () => {
+		const n = keep.create(owner.id, { title: 'Draft', body: 'initial' });
+		const res = await call(owner, 'POST /api/keep/notes/[id]/page', { params: { id: n.id } });
+		expect(res.status).toBe(201);
+		const pageId = res.body.page.id as string;
+		pages.update(owner.id, pageId, { title: 'Edited since' });
+
+		const u = await call(owner, 'POST /api/undo', { body: { id: res.undo!.id } });
+		expect(u.status).toBe(409);
+		expect(pages.get(owner.id, pageId, false).title).toBe('Edited since');
 	});
 
 	it('removes grantee share access when owner moves a shared note, and Undo does not restore the share', async () => {
@@ -232,7 +248,7 @@ describe('Keep -> Plan this', () => {
 		expect(blocks.forItem(owner.id, itemId)).toHaveLength(0);
 		expect(reminders.list(owner.id, 'planner_item', itemId)).toHaveLength(1);
 
-		// Attachment ref moved to planner_item so GC won't delete it
+		// Attachment ref moved to planner_item so GC won't delete it even past orphan grace
 		const refCount = (
 			handle()
 				.sqlite.prepare(
@@ -241,13 +257,17 @@ describe('Keep -> Plan this', () => {
 				.get(img.id, itemId) as { n: number }
 		).n;
 		expect(refCount).toBe(1);
+		gc(Date.now() + ORPHAN_GRACE_MS + 60_000);
+		expect(readable(owner.id, img.id)).toBeTruthy();
 
 		// Note moved out of Keep
 		expect(() => keep.get(owner.id, n.id)).toThrow(/Not found/);
 
-		// Undo restores exact note and removes item, reminder, and planner_item ref
+		// Undo restores exact note and removes item, reminder, and planner_item ref (still GC-safe)
 		const u = await call(owner, 'POST /api/undo', { body: { id: res.undo!.id } });
 		expect(u.status).toBe(200);
+		gc(Date.now() + ORPHAN_GRACE_MS + 60_000);
+		expect(readable(owner.id, img.id)).toBeTruthy();
 		expect(() => items.mustOwn(owner.id, itemId)).toThrow(/Not found/);
 		expect(reminders.list(owner.id, 'planner_item', itemId)).toHaveLength(0);
 		const restored = keep.get(owner.id, n.id);
@@ -324,13 +344,24 @@ describe('Keep -> Plan this', () => {
 		});
 		expect(rTr.status).toBe(400);
 
-		// Non-owner share grantee refused (403)
+		// Non-owner share grantees refused (403) and strangers refused (404)
 		shares.put('note', owner.id, n.id, { username: grantee.username, permission: 'edit' });
-		const rGr = await call(grantee, 'POST /api/keep/notes/[id]/plan', {
+		const rEdit = await call(grantee, 'POST /api/keep/notes/[id]/plan', {
 			params: { id: n.id },
 			body: { date: day, showOn: 'calendar' },
 		});
-		expect([403, 404]).toContain(rGr.status);
+		expect(rEdit.status).toBe(403);
+		shares.put('note', owner.id, n.id, { username: grantee.username, permission: 'view' });
+		const rView = await call(grantee, 'POST /api/keep/notes/[id]/plan', {
+			params: { id: n.id },
+			body: { date: day, showOn: 'calendar' },
+		});
+		expect(rView.status).toBe(403);
+		const rStranger = await call(stranger, 'POST /api/keep/notes/[id]/plan', {
+			params: { id: n.id },
+			body: { date: day, showOn: 'calendar' },
+		});
+		expect(rStranger.status).toBe(404);
 		expect(keep.get(owner.id, n.id).title).toBe('Check me');
 	});
 });

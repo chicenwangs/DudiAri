@@ -141,11 +141,15 @@
 		}
 	}
 	function moved(to?: string) {
-		open = null;
-		seed = undefined;
-		pushed = false;
-		if (to) void goto(to, { replaceState: true });
-		else void refresh();
+		if (to) {
+			open = null;
+			seed = undefined;
+			pushed = false;
+			void goto(to, { replaceState: true });
+		} else {
+			hide();
+			void refresh();
+		}
 	}
 	function parseShared(u: URL): Seed | undefined {
 		const [title, text, url] = ['title', 'text', 'url'].map((k) => u.searchParams.get(k));
