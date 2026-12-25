@@ -16,16 +16,33 @@ export const init: ServerInit = async () => {
 	migrateDb(h);
 	setHandle(h);
 	purgeAll();
-	setInterval(() => purgeAll(), 3_600_000).unref();
+	const purgeTimer = setInterval(() => {
+		try {
+			purgeAll();
+		} catch (err) {
+			console.error('[purge]', err instanceof Error ? err.message : String(err));
+		}
+	}, 3_600_000);
+	purgeTimer.unref();
 	jobs.start(); // reminders (DESIGN §13)
 	// adapter-node emits this after SIGTERM/SIGINT once in-flight requests finish: close SQLite cleanly (WAL checkpoint)
-	process.once('sveltekit:shutdown' as NodeJS.Signals, () => {
-		jobs.stop(); // before the DB closes
+	process.once('sveltekit:shutdown' as NodeJS.Signals, async () => {
+		clearInterval(purgeTimer);
+		try {
+			await jobs.stop(); // wait for in-flight tick before the DB closes
+		} catch (err) {
+			console.error('[shutdown] jobs stop failed:', err instanceof Error ? err.message : String(err));
+		}
+		try {
+			h.sqlite.pragma('wal_checkpoint(PASSIVE)');
+		} catch (err) {
+			console.error('[shutdown] wal checkpoint failed:', err instanceof Error ? err.message : String(err));
+		}
 		try {
 			h.sqlite.close();
 			console.log('[shutdown] db closed');
-		} catch {
-			/* already closed */
+		} catch (err) {
+			console.error('[shutdown] db close failed:', err instanceof Error ? err.message : String(err));
 		}
 	});
 	console.log(
@@ -52,7 +69,12 @@ export const handle: Handle = async ({ event, resolve }) => {
 	// 1 proxy: behind tunnel, header must exist (fail closed). /healthz exempt: the container's own
 	// HEALTHCHECK calls 127.0.0.1 without the tunnel header, and it returns nothing private.
 	// value must be one IP literal (a forged list or junk would become a rate-limit key)
-	if (e.ADDRESS_HEADER && path !== '/healthz' && !isIP(event.request.headers.get(e.ADDRESS_HEADER) ?? '')) {
+	if (
+		e.ADDRESS_HEADER &&
+		path !== '/healthz' &&
+		path !== '/healthz/' &&
+		!isIP(event.request.headers.get(e.ADDRESS_HEADER) ?? '')
+	) {
 		return new Response('Bad request', { status: 400 });
 	}
 
@@ -77,7 +99,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 		return jsonOr(api, 411, 'length_required', 'Length required');
 
 	// 3 session (+ sliding)
-	const s = path === '/healthz' ? null : loadSession(event.cookies);
+	const s = path === '/healthz' || path === '/healthz/' ? null : loadSession(event.cookies);
 	event.locals.user = s?.user ?? null;
 	event.locals.session = s?.session ?? null;
 

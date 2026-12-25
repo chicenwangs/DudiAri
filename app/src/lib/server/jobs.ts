@@ -137,25 +137,50 @@ type Claimed = { id: string; owner_id: string; source_type: Source; source_id: s
  * so /api/native can still set the Android alarm and the next tick retries. `send` is injectable for the tests.
  */
 export async function runDigests(now = Date.now(), send: typeof pushTo = pushTo): Promise<number> {
+	return runDigestsInternal(now, send, stopSeq);
+}
+
+async function runDigestsInternal(now: number, send: typeof pushTo, myStop: number): Promise<number> {
 	let sent = 0;
 	const disabled = new Set(usersRepo.disabledIds());
 	for (const u of usersRepo.list()) {
-		const date = disabled.has(u.id) ? null : digestDue(u, now);
-		if (!date) continue;
-		const text = digestText(u, date) as string;
-		const res = await send(u.id, { title: text, route: '/today' }); // no body, no reminder row, no undo
-		if (res.sent >= 1) {
-			meta.set(digestKey(u.id, date), nowUtcIso(now));
-			sent++;
-		} else if (res.failed) {
-			console.error(`[job] digest push failed (retried next tick): ${res.error ?? 'push service error'}`);
+		if (stopSeq !== myStop) break;
+		try {
+			const date = disabled.has(u.id) ? null : digestDue(u, now);
+			if (!date) continue;
+			const text = digestText(u, date) as string;
+			const res = await send(u.id, { title: text, route: '/today' }); // no body, no reminder row, no undo
+			if (res.sent >= 1) {
+				meta.set(digestKey(u.id, date), nowUtcIso(now));
+				sent++;
+			} else if (res.failed) {
+				console.error(`[job] digest push failed (retried next tick): ${res.error ?? 'push service error'}`);
+			}
+		} catch (err) {
+			console.error(`[job] digest failed for user ${u.id}: ${(err as Error).message}`);
 		}
 	}
-	purgeDigest(now);
+	if (stopSeq === myStop) purgeDigest(now);
 	return sent;
 }
 
 export async function tick(now = Date.now()): Promise<number> {
+	const p = runTick(now, stopSeq);
+	const tracked = p.then(
+		() => undefined,
+		() => undefined,
+	);
+	const prev = inFlight;
+	const cur = prev ? prev.then(() => tracked) : tracked;
+	inFlight = cur;
+	try {
+		return await p;
+	} finally {
+		if (inFlight === cur) inFlight = null;
+	}
+}
+
+async function runTick(now: number, myStop: number): Promise<number> {
 	const t = nowUtcIso(now);
 	// stuck = the process died mid-send. Count it as a try, so a send that kills the process can't loop forever.
 	db()
@@ -165,60 +190,90 @@ export async function tick(now = Date.now()): Promise<number> {
 		.run(MAX_ATTEMPTS, nowUtcIso(now - STUCK_MS));
 	const claimed = db()
 		.transaction(() => db().prepare(`UPDATE reminders SET status = 'processing', claimed_at = ? WHERE id IN (SELECT id FROM reminders WHERE status = 'scheduled' AND due_at <= ? AND owner_id NOT IN (SELECT id FROM users WHERE password_hash IS NULL) ORDER BY due_at LIMIT 50) RETURNING *`).all(t, t) as Claimed[])(); // prettier-ignore
-	for (const r of claimed) {
-		const info = sourceInfo(r.owner_id, r.source_type, r.source_id);
-		const set = (status: string, extra = '') => db().prepare(`UPDATE reminders SET status = ?, sent_at = ?, updated_at = ? ${extra} WHERE id = ?`).run(status, t, t, r.id); // prettier-ignore
-		if (!info || !info.live) {
-			set('cancelled');
-			continue;
+	for (let idx = 0; idx < claimed.length; idx++) {
+		if (stopSeq !== myStop) {
+			const release = db().prepare(
+				`UPDATE reminders SET status = 'scheduled', claimed_at = NULL WHERE id = ? AND status = 'processing'`,
+			);
+			for (const pending of claimed.slice(idx)) release.run(pending.id);
+			break;
 		}
-		// re-check: a relative reminder follows its source; if it moved later, wait for the new time
-		if (r.rule_kind === 'relative' && info.ref && r.rel_value && r.rel_unit) {
-			const ms =
-				{ minute: 60_000, hour: 3_600_000, day: 86_400_000, week: 604_800_000 }[r.rel_unit as 'minute'] *
-				r.rel_value;
-			const due = isoPlus(info.ref, -ms);
-			if (Date.parse(due) > now) {
-				db().prepare(`UPDATE reminders SET status = 'scheduled', due_at = ? WHERE id = ?`).run(due, r.id);
+		const r = claimed[idx];
+		if (!r) continue;
+		try {
+			const info = sourceInfo(r.owner_id, r.source_type, r.source_id);
+			const set = (status: string, extra = '') => db().prepare(`UPDATE reminders SET status = ?, sent_at = ?, updated_at = ? ${extra} WHERE id = ?`).run(status, t, t, r.id); // prettier-ignore
+			if (!info || !info.live) {
+				set('cancelled');
 				continue;
 			}
+			// re-check: a relative reminder follows its source; if it moved later, wait for the new time
+			if (r.rule_kind === 'relative' && info.ref && r.rel_value && r.rel_unit) {
+				const ms =
+					{ minute: 60_000, hour: 3_600_000, day: 86_400_000, week: 604_800_000 }[r.rel_unit as 'minute'] *
+					r.rel_value;
+				const due = isoPlus(info.ref, -ms);
+				if (Date.parse(due) > now) {
+					db().prepare(`UPDATE reminders SET status = 'scheduled', due_at = ? WHERE id = ?`).run(due, r.id);
+					continue;
+				}
+			}
+			const prefs = db().prepare(`SELECT notify_planner, notify_keep, notify_pages FROM users WHERE id = ?`).get(r.owner_id) as { notify_planner: number; notify_keep: number; notify_pages: number }; // prettier-ignore
+			const on = { planner: prefs.notify_planner, keep: prefs.notify_keep, pages: prefs.notify_pages }[
+				info.kind
+			];
+			if (!on) {
+				set('cancelled', ", last_error = 'kind turned off'");
+				continue;
+			}
+			const late = now - Date.parse(r.due_at) > LATE_MS;
+			const res = await pushTo(r.owner_id, {
+				title: info.title,
+				body: late ? 'Missed reminder' : 'Reminder',
+				route: r.source_type === 'planner_item' ? `/today?item=${r.source_id}` : info.route,
+				reminderId: r.id,
+				sourceType: r.source_type,
+				sourceId: r.source_id,
+			});
+			if (res.failed && !res.sent && r.attempts + 1 < MAX_ATTEMPTS) {
+				// all devices failed: back off and retry (2, 4, 8, 16 min)
+				db().prepare(`UPDATE reminders SET status = 'scheduled', attempts = attempts + 1, due_at = ?, last_error = 'push failed' WHERE id = ?`).run(isoPlus(t, 2 ** (r.attempts + 1) * 60_000), r.id); // prettier-ignore
+				continue;
+			}
+			// in-app always gets it (inbox); "sent" = handed to the push service, never "delivered"
+			set(
+				late ? 'missed' : 'sent',
+				res.failed && !res.sent ? ", last_error = 'push failed, in-app only'" : '',
+			);
+			advanceRepeating(r.id, r.owner_id, now);
+		} catch (err) {
+			console.error(`[job] reminder ${r.id} failed: ${(err as Error).message}`);
+			try {
+				db()
+					.prepare(
+						`UPDATE reminders SET attempts = attempts + 1, status = CASE WHEN attempts + 1 >= ? THEN 'missed' ELSE 'scheduled' END, last_error = 'error', updated_at = ? WHERE id = ?`,
+					)
+					.run(MAX_ATTEMPTS, t, r.id);
+			} catch (dbErr) {
+				console.error(`[job] reminder ${r.id} update failed: ${(dbErr as Error).message}`);
+			}
 		}
-		const prefs = db().prepare(`SELECT notify_planner, notify_keep, notify_pages FROM users WHERE id = ?`).get(r.owner_id) as { notify_planner: number; notify_keep: number; notify_pages: number }; // prettier-ignore
-		const on = { planner: prefs.notify_planner, keep: prefs.notify_keep, pages: prefs.notify_pages }[
-			info.kind
-		];
-		if (!on) {
-			set('cancelled', ", last_error = 'kind turned off'");
-			continue;
-		}
-		const late = now - Date.parse(r.due_at) > LATE_MS;
-		const res = await pushTo(r.owner_id, {
-			title: info.title,
-			body: late ? 'Missed reminder' : 'Reminder',
-			route: r.source_type === 'planner_item' ? `/today?item=${r.source_id}` : info.route,
-			reminderId: r.id,
-			sourceType: r.source_type,
-			sourceId: r.source_id,
-		});
-		if (res.failed && !res.sent && r.attempts + 1 < MAX_ATTEMPTS) {
-			// all devices failed: back off and retry (2, 4, 8, 16 min)
-			db().prepare(`UPDATE reminders SET status = 'scheduled', attempts = attempts + 1, due_at = ?, last_error = 'push failed' WHERE id = ?`).run(isoPlus(t, 2 ** (r.attempts + 1) * 60_000), r.id); // prettier-ignore
-			continue;
-		}
-		// in-app always gets it (inbox); "sent" = handed to the push service, never "delivered"
-		set(late ? 'missed' : 'sent', res.failed && !res.sent ? ", last_error = 'push failed, in-app only'" : '');
-		advanceRepeating(r.id, r.owner_id, now);
 	}
-	await runDigests(now);
+	if (stopSeq === myStop) await runDigestsInternal(now, pushTo, myStop);
 	return claimed.length;
 }
 
+const STOP_WAIT_MS = 10_000;
 let timer: ReturnType<typeof setInterval> | null = null;
 let running = false;
+let stopped = false;
+let stopSeq = 0;
+let inFlight: Promise<void> | null = null;
 export function start(): void {
 	if (timer || env().JOBS_ENABLED !== 'true') return;
+	stopped = false;
 	timer = setInterval(async () => {
-		if (running) return;
+		if (running || stopped) return;
 		running = true;
 		try {
 			await tick();
@@ -230,8 +285,21 @@ export function start(): void {
 	}, env().REMINDER_POLL_INTERVAL_MS);
 	timer.unref();
 }
-export function stop(): void {
+export async function stop(): Promise<void> {
+	stopped = true;
+	stopSeq++;
 	if (timer) clearInterval(timer);
 	timer = null;
+	const pending = inFlight;
+	if (!pending) return;
+	let t: ReturnType<typeof setTimeout> | undefined;
+	await Promise.race([
+		pending,
+		new Promise<void>((resolve) => {
+			t = setTimeout(resolve, STOP_WAIT_MS);
+			t.unref();
+		}),
+	]);
+	if (t) clearTimeout(t);
 }
 export const jobsRunning = () => !!timer;

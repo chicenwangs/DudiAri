@@ -47,6 +47,14 @@ export interface SourceInfo {
 	kind: 'planner' | 'keep' | 'pages';
 }
 
+function safeParseJson(s: string): unknown {
+	try {
+		return JSON.parse(s);
+	} catch {
+		return null;
+	}
+}
+
 /** walk a stored block JSON for a task item's id; null = the to-do is gone */
 function findTodo(n: unknown, id: string): { text: string; checked: boolean } | null {
 	if (!n || typeof n !== 'object') return null;
@@ -81,16 +89,21 @@ export function sourceInfo(ownerId: string, type: Source, rawId: string): Source
 		const p = db().prepare(`SELECT deleted_at FROM pages WHERE id = ? AND owner_id = ?`).get(pageId, ownerId) as { deleted_at: string | null } | undefined; // prettier-ignore
 		if (!p) return undefined;
 		// shortcut: one narrowed JSON1 query for the task item; use a page_todo table if this ever gets hot
-		const found = db()
-			.prepare(
-				`SELECT b.content_json AS json FROM page_blocks b, json_tree(b.content_json) t
-				 WHERE b.page_id = ? AND t.type = 'object'
-				   AND json_extract(t.value, '$.type') = 'taskItem'
-				   AND json_extract(t.value, '$.attrs.id') = ?
-				 LIMIT 1`,
-			)
-			.get(pageId, nodeId) as { json: string } | undefined;
-		const hit = found ? findTodo(JSON.parse(found.json), nodeId) : null;
+		let hit: { text: string; checked: boolean } | null;
+		try {
+			const found = db()
+				.prepare(
+					`SELECT b.content_json AS json FROM page_blocks b, json_tree(b.content_json) t
+					 WHERE b.page_id = ? AND t.type = 'object'
+					   AND json_extract(t.value, '$.type') = 'taskItem'
+					   AND json_extract(t.value, '$.attrs.id') = ?
+					 LIMIT 1`,
+				)
+				.get(pageId, nodeId) as { json: string } | undefined;
+			hit = found ? findTodo(safeParseJson(found.json), nodeId) : null;
+		} catch {
+			hit = null;
+		}
 		// a deleted block is gone for reminders; a ticked one is cancelled by the save diff, not by its source
 		if (!hit && !p.deleted_at) return undefined;
 		return {
@@ -159,8 +172,9 @@ export function sourceInfo(ownerId: string, type: Source, rawId: string): Source
 	const r = db().prepare(`SELECT r.page_id, d.page_id AS db_page FROM database_records r JOIN page_databases d ON d.id = r.database_id WHERE r.id = ? AND d.owner_id = ?`).get(id, ownerId) as { page_id: string | null; db_page: string } | undefined; // prettier-ignore
 	if (!r) return undefined;
 	const t = db().prepare(`SELECT v.value_json FROM database_values v JOIN database_properties p ON p.id = v.property_id WHERE v.record_id = ? AND p.property_type = 'title'`).get(id) as { value_json: string } | undefined; // prettier-ignore
+	const parsedTitle = t ? safeParseJson(t.value_json) : null;
 	return {
-		title: t ? (JSON.parse(t.value_json) as string) : 'Record',
+		title: typeof parsedTitle === 'string' ? parsedTitle : 'Record',
 		ref: null,
 		live: true,
 		route: `/pages/${r.page_id ?? r.db_page}`,
