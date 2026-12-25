@@ -1,0 +1,66 @@
+name: Bug report
+description: Report something broken or behaving unexpectedly.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include personal data, tokens, private server URLs, or security exploit details here.
+        For security vulnerabilities, see [SECURITY.md](https://github.com/chicenwangs/DudiAri/blob/main/SECURITY.md).
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      description: How bad is the impact?
+      options:
+        - S1 — data loss, privacy leak, or app/main screen does not start
+        - S2 — feature broken with no workaround, or crash on a common path
+        - S3 — works with a workaround, or breaks a UI/a11y/speed rule
+        - S4 — visual polish only
+    validations:
+      required: true
+  - type: checkboxes
+    id: platform
+    attributes:
+      label: Where does it happen?
+      options:
+        - label: Desktop web
+        - label: Phone web (< 700 px)
+        - label: Android app
+        - label: Docker / Server
+  - type: input
+    id: version
+    attributes:
+      label: Version and device
+      description: Release tag or commit SHA, plus browser/OS or phone model.
+      placeholder: "v4.1.1 — Firefox 133 on Linux / Pixel 7 Android 15"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Minimal numbered steps from a clean state.
+      placeholder: |
+        1. Open ...
+        2. Click or tap ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should happen
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots, logs, or extra context
+      description: Remove any private data before pasting.
