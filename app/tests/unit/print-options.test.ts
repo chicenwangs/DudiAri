@@ -114,7 +114,9 @@ describe('print options: URL parsing and serialization', () => {
 			layout: 'portrait',
 		});
 		const url = printUrl(opts);
-		expect(url).toBe('/print?from=2026-12-14&to=2026-12-20&desc=0&pages=0&done=1&allDay=0&paper=letter&layout=portrait');
+		expect(url).toBe(
+			'/print?from=2026-12-14&to=2026-12-20&desc=0&pages=0&done=1&allDay=0&paper=letter&layout=portrait',
+		);
 		expect(parsePrintOptions(new URLSearchParams(url.split('?')[1]), '2026-12-16', 1)).toEqual(opts);
 	});
 });
