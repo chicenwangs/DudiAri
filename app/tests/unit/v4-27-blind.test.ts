@@ -472,6 +472,7 @@ describe('card 27 Markdown import, blind', () => {
 			empty: true,
 			pages: [],
 			links: { connect: 0, text: 0 },
+			rootExists: false,
 		});
 
 		const r = await posted(fileForm('Empty.md', '  \n\n\t ', 'import'));
