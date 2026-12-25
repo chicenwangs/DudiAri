@@ -31,6 +31,7 @@ import java.util.ArrayList;
 public class Speech extends Plugin {
     private SpeechRecognizer recognizer;
     private PluginCall pending;
+    private PluginCall permCall;
     private String heard = "";
 
     @PluginMethod
@@ -52,20 +53,46 @@ public class Speech extends Plugin {
         }
         if (getPermissionState("microphone") != PermissionState.GRANTED) {
             // Android's own dialog; the app's rationale sheet came before this (card 13 C6)
+            permCall = call;
             requestPermissionForAlias("microphone", call, "onMicPermission");
             return;
         }
         begin(call, preferOffline);
     }
 
+    /** C5: idempotent stop — cancels pending permission or recognition without starting one. */
+    @PluginMethod
+    public void stop(PluginCall call) {
+        if (getActivity() == null) {
+            call.resolve();
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            if (permCall != null) {
+                PluginCall cancelled = permCall;
+                permCall = null;
+                resolveText(cancelled, "");
+            }
+            if (pending != null) finish(heard);
+            call.resolve();
+        });
+    }
+
     @PermissionCallback
     private void onMicPermission(PluginCall call) {
+        if (getActivity() == null) return;
+        getActivity().runOnUiThread(() -> handleMicPermission(call));
+    }
+
+    private void handleMicPermission(PluginCall call) {
+        if (call != permCall) return; // cancelled by stop() while the permission dialog was open
+        permCall = null;
         if (getPermissionState("microphone") != PermissionState.GRANTED) {
             call.reject("Microphone is off for Life Tracker. Turn it on in Android settings.", "permission");
             return;
         }
         boolean preferOffline = Boolean.TRUE.equals(call.getBoolean("preferOffline", false));
-        getActivity().runOnUiThread(() -> begin(call, preferOffline));
+        begin(call, preferOffline);
     }
 
     private void begin(PluginCall call, boolean preferOffline) {
@@ -165,6 +192,11 @@ public class Speech extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        if (permCall != null) {
+            PluginCall cancelled = permCall;
+            permCall = null;
+            resolveText(cancelled, "");
+        }
         if (pending != null) finish(heard);
         else stopRecognizer();
     }

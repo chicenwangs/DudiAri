@@ -21,7 +21,7 @@ public class SessionPlugin extends Plugin {
         SharedPreferences.Editor e = c.getSharedPreferences(Native.PREFS, 0).edit().remove("sync").putBoolean("signedOut", true);
         if (!keepQueue) e.remove("remQueue"); // only ids and "done"/"snooze"; the server drops another account's
         e.apply();
-        OfflineStorePlugin.wipe(c);
+        if (!keepQueue) OfflineStorePlugin.wipe(c);
         Widgets.updateAll(c);
     }
 
