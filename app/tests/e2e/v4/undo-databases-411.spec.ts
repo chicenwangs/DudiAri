@@ -387,3 +387,62 @@ test('a row renamed, its page opened and written in: two Ctrl+Z bring back the n
 	await page.goto(recordPage);
 	await expect(page.getByRole('textbox', { name: 'Page title' })).toHaveValue('Row1');
 });
+
+test('after leaving a database page and coming back (SPA nav), Ctrl+Z still undoes the last cell edit', async ({
+	page,
+}) => {
+	const t = await seeded(page);
+	await page.goto(`/pages/${t.db.pageId}`);
+	await pick(page, 'Status of Row1', 'o2');
+	await page.getByRole('button', { name: 'Open Row1 as page' }).click();
+	await expect(page.getByRole('textbox', { name: 'Page title' })).toHaveValue('Row1');
+	await page.goBack();
+	await expect(page.getByLabel('Status of Row1')).toHaveValue('o2');
+	await blur(page);
+	await appUndo(page);
+	await expect(page.getByLabel('Status of Row1')).toHaveValue('o1');
+	expect((await values(page, t.rec))[t.statusId]).toBe('o1');
+});
+
+test('after leaving a database page via full reload and coming back, Ctrl+Z still undoes the last cell edit', async ({
+	page,
+}) => {
+	const t = await seeded(page);
+	await page.goto(`/pages/${t.db.pageId}`);
+	await pick(page, 'Status of Row1', 'o2');
+	await page.goto('/today');
+	await page.goto(`/pages/${t.db.pageId}`);
+	await expect(page.getByLabel('Status of Row1')).toHaveValue('o2');
+	await blur(page);
+	await appUndo(page);
+	await expect(page.getByLabel('Status of Row1')).toHaveValue('o1');
+	expect((await values(page, t.rec))[t.statusId]).toBe('o1');
+});
+
+test('a refused Undo of an unrelated change keeps the newest database step for the next Ctrl+Z', async ({
+	page,
+}) => {
+	const t = await seeded(page);
+	await page.goto(`/pages/${t.db.pageId}`);
+	await pick(page, 'Status of Row1', 'o2');
+	// make an unrelated page change, then alter the page so undoing it is refused (409)
+	const pg = ((await api(page, 'POST', '/api/pages', { title: `Other ${stamp()}` })).j as { page: { id: string; revision: number } }).page;
+	createdPages.push(pg.id);
+	const icon = await api(page, 'PATCH', `/api/pages/${pg.id}`, { icon: '🔥', revision: pg.revision });
+	expect(icon.s).toBe(200);
+	const iconRev = (icon.j as { page: { revision: number } }).page.revision;
+	const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'changed' }] }] };
+	expect((await api(page, 'PATCH', `/api/pages/${pg.id}`, { doc, revision: iconRev })).s).toBe(200);
+	// first Ctrl+Z refuses the icon edit (409), second Ctrl+Z MUST still undo the database cell
+	await blur(page);
+	const refusedRes = sent(page, 'POST', '/api/undo');
+	await page.keyboard.press('Control+z');
+	const refused = await refusedRes;
+	expect(refused.status()).toBe(409);
+	const refusedBody = (await refused.json()) as { error?: { id?: string } };
+	expect(refusedBody.error?.id).toBe((icon.j as { undo: { id: string } }).undo.id);
+	await expect(page.locator('.toast', { hasText: "Can't undo safely" })).toBeVisible();
+	await appUndo(page);
+	await expect(page.getByLabel('Status of Row1')).toHaveValue('o1');
+	expect((await values(page, t.rec))[t.statusId]).toBe('o1');
+});

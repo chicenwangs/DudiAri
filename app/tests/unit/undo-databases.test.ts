@@ -289,6 +289,62 @@ describe('a title cell goes back on a page its entry does not hold', () => {
 		await ok(undo(r.undo!.id));
 		expect([value(t.rec, t.name), title(pg)]).toEqual(['Bench', 'Mine']);
 	});
+
+	it('a row renamed back by Undo (titlesFollow) bumps the page revision so a stale tab gets 409', async () => {
+		const t = table();
+		const r = await ok(cell(t.rec, { [t.name]: 'Deadlift' }));
+		const pg = dbs.recordPage(me, t.rec);
+		const staleRev = pages.get(me, pg, false).revision;
+		await ok(undo(r.undo!.id));
+		expect(pages.get(me, pg, false).revision).toBeGreaterThan(staleRev);
+		const stale = await on('PATCH /api/pages/[id]', pg, { title: 'Deadlift', revision: staleRev });
+		expect(stale.status).toBe(409);
+		expect([value(t.rec, t.name), title(pg)]).toEqual(['Bench', 'Bench']);
+	});
+
+	it('a row renamed back by Undo (existing page) bumps the page revision so a stale tab gets 409', async () => {
+		const t = table();
+		const pg = dbs.recordPage(me, t.rec);
+		const r = await ok(cell(t.rec, { [t.name]: 'Deadlift' }));
+		const staleRev = pages.get(me, pg, false).revision;
+		await ok(undo(r.undo!.id));
+		expect(pages.get(me, pg, false).revision).toBeGreaterThan(staleRev);
+		const stale = await on('PATCH /api/pages/[id]', pg, { title: 'Deadlift', revision: staleRev });
+		expect(stale.status).toBe(409);
+		expect([value(t.rec, t.name), title(pg)]).toEqual(['Bench', 'Bench']);
+	});
+
+	it('a row renamed back by Undo (existing page) rebases older page undo entries', async () => {
+		const t = table();
+		const pg = dbs.recordPage(me, t.rec);
+		const icon = await ok(
+			on('PATCH /api/pages/[id]', pg, { icon: '🏋', revision: pages.get(me, pg, false).revision }),
+		);
+		const r = await ok(cell(t.rec, { [t.name]: 'Deadlift' }));
+		await ok(undo(r.undo!.id));
+		await ok(undo(icon.undo!.id));
+		expect(pages.get(me, pg, false).icon).toBeNull();
+		expect([value(t.rec, t.name), title(pg)]).toEqual(['Bench', 'Bench']);
+	});
+});
+
+describe('refused Undo returns the refused entry id', () => {
+	it('a refused Undo returns error.id matching the retired entry', async () => {
+		const t = table();
+		const pg = pages.create(me, { parentId: null, title: 'Note' });
+		const icon = await ok(
+			on('PATCH /api/pages/[id]', pg.id, { icon: '🔥', revision: pages.get(me, pg.id, false).revision }),
+		);
+		// change the page so undoing the icon is refused with 409
+		pages.update(me, pg.id, { doc: { type: 'doc', content: [{ type: 'paragraph' }] } });
+		const r = await undo();
+		expect(r.status).toBe(409);
+		expect((r.body as { error?: { code?: string; id?: string } }).error).toMatchObject({
+			code: 'cant_undo',
+			id: icon.undo!.id,
+		});
+		expect(t.rec).toBeTruthy();
+	});
 });
 
 describe('the browser: Undo waits for every change on its way', () => {
@@ -385,6 +441,46 @@ describe('the browser: Undo waits for every change on its way', () => {
 		open.at(-1)!.reply({ undo: { id: 'und_3', label: 'x' } });
 		await late;
 		expect(api.dbSteps.size).toBe(0);
+	});
+
+	it('a refused Undo of something else drops only the refused id, keeping the newest database step', async () => {
+		const p = api.patch('/api/database-records/a', {});
+		open.at(-1)!.reply({ undo: { id: 'und_db', label: 'Edit row' } });
+		await p;
+		expect([...api.dbSteps]).toEqual(['und_db']);
+
+		// unrelated entry refused with 409 carrying its own id
+		vi.stubGlobal('fetch', () =>
+			Promise.resolve(
+				Response.json(
+					{ error: { code: 'cant_undo', message: "Can't undo safely", id: 'und_other' } },
+					{ status: 409 },
+				),
+			),
+		);
+		expect(await undoLast()).toBe(false);
+		expect([...api.dbSteps]).toEqual(['und_db']);
+
+		// 409 without an id and no explicit id must not guess and drop the newest database step
+		vi.stubGlobal('fetch', () =>
+			Promise.resolve(
+				Response.json({ error: { code: 'cant_undo', message: "Can't undo safely" } }, { status: 409 }),
+			),
+		);
+		expect(await undoLast()).toBe(false);
+		expect([...api.dbSteps]).toEqual(['und_db']);
+
+		// when the database step itself is refused, its id IS dropped
+		vi.stubGlobal('fetch', () =>
+			Promise.resolve(
+				Response.json(
+					{ error: { code: 'cant_undo', message: "Can't undo safely", id: 'und_db' } },
+					{ status: 409 },
+				),
+			),
+		);
+		expect(await undoLast()).toBe(false);
+		expect([...api.dbSteps]).toEqual([]);
 	});
 });
 
