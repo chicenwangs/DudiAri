@@ -163,7 +163,7 @@ function parseDt(p: Prop, tz: string): Dt {
 }
 
 /** plain-words reason for a rule parseRRule refused (C5) */
-function ruleReason(parts: string[]): string {
+function ruleReason(parts: string[], dayShift = 0): string {
 	const keys = parts.map((p) => p.slice(0, Math.max(0, p.indexOf('='))).toUpperCase());
 	const val = (k: string) => {
 		const hit = parts.find((p) => p.slice(0, p.indexOf('=')).toUpperCase() === k);
@@ -192,6 +192,10 @@ function ruleReason(parts: string[]): string {
 		(!Number.isInteger(n('BYMONTHDAY')) || n('BYMONTHDAY') < 1 || n('BYMONTHDAY') > 31)
 	)
 		return 'repeat day out of range';
+	if (keys.includes('BYMONTHDAY') && keys.includes('BYDAY'))
+		return dayShift && freq === 'MONTHLY'
+			? 'repeat rule shifts across midnight, not supported'
+			: 'repeat rule not supported';
 	if (keys.includes('BYDAY')) return 'repeat weekdays not understood';
 	if (keys.includes('UNTIL')) return 'repeat end not understood';
 	return 'repeat rule not supported';
@@ -250,7 +254,7 @@ function ruleOf(raw: string, tz: string, dayShift = 0): { rrule: string | null; 
 		prepared.push(`${k}=${v}`);
 	}
 	const parsed = parseRRule(prepared.join(';'));
-	if (!parsed) return { rrule: null, reason: ruleReason(parts) };
+	if (!parsed) return { rrule: null, reason: ruleReason(parts, dayShift) };
 	if (dayShift) {
 		const shifted = shiftRRule(parsed, dayShift);
 		if ('reason' in shifted) return { rrule: null, reason: shifted.reason };
