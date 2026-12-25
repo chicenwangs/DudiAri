@@ -20,9 +20,6 @@
 	import { openItem } from '$lib/client/peek.svelte';
 	import { removeItem } from '$lib/client/remove';
 	import { cycleRow } from '$lib/client/rowOps';
-	import { lookState, themeState } from '$lib/client/prefs.svelte';
-	import Duck from '$lib/components/Duck.svelte';
-	import SpeechBubble from '$lib/components/SpeechBubble.svelte';
 
 	let { data } = $props();
 	let planner: DayPlanner | undefined = $state();
@@ -38,19 +35,6 @@
 		shown(data.planner.blocks).map((b) =>
 			statusOver[b.id] ? { ...b, status: statusOver[b.id] as Status } : b,
 		),
-	);
-
-	// #265 duck perch: what is left today (items + today's planner blocks not done), from data already loaded
-	const left = $derived(
-		monthItems.filter((i) => i.date === data.today && i.status !== 'done').length +
-			(data.day === data.today ? plannerBlocks.filter((b) => b.status !== 'done').length : 0),
-	);
-	const perch = $derived(
-		left === 0
-			? { mood: 'cheer' as const, text: 'All done! Quack quack' }
-			: themeState.value === 'dark'
-				? { mood: 'sleepy' as const, text: `Zzz… ${left} left, no rush` }
-				: { mood: 'happy' as const, text: `Quack! ${left} left today` },
 	);
 
 	// serialise: a refresh asked for while one is in flight runs again after it (a load that started
@@ -145,11 +129,8 @@
 
 <svelte:head><title>Home · Life Tracker</title></svelte:head>
 
-<main class="home" class:duck={lookState.value === 'duck'}>
+<main class="home">
 	<div class="left">
-		{#if lookState.value === 'duck'}
-			<div class="perch"><SpeechBubble text={perch.text} /><Duck size={104} flip mood={perch.mood} /></div>
-		{/if}
 		<MonthCalendar
 			items={monthItems}
 			year={data.year}
@@ -203,27 +184,6 @@
 		flex: 2 1 640px;
 		min-width: 0;
 		position: relative;
-	}
-	.perch {
-		position: absolute;
-		right: 20px;
-		top: -62px;
-		z-index: 2;
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		pointer-events: none;
-	}
-	.home.duck {
-		padding-top: 64px;
-	}
-	@media (max-width: 999px) {
-		.perch {
-			display: none;
-		}
-		.home.duck {
-			padding-top: 28px;
-		}
 	}
 	.right {
 		flex: 1 1 340px;

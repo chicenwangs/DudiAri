@@ -1,8 +1,6 @@
 <script lang="ts">
 	import { closeToast, pauseToast, resumeToast, toast } from '$lib/client/toast.svelte';
 	import { undid } from '$lib/client/undo.svelte';
-	import { lookState } from '$lib/client/prefs.svelte';
-	import Duck from './Duck.svelte';
 	const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
 	// swipe sideways to dismiss (#111, M3 snackbar); × stays the tap path
@@ -77,10 +75,6 @@
 						aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v6M12 16.5v.5" /></svg
 					>
 				{/if}
-				{#if lookState.value === 'duck'}<Duck
-						size={30}
-						mood={t.kind === 'error' ? 'worried' : 'happy'}
-					/>{/if}
 				{#if t.onclick}
 					<button
 						class="open"
