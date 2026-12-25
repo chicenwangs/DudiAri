@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { freshDb } from './helpers';
+import { handle } from '../../src/lib/server/db';
+import { ApiFail } from '../../src/lib/server/http';
 import * as usersRepo from '../../src/lib/server/repo/users';
 import * as keep from '../../src/lib/server/repo/keep';
 import { readable, save } from '../../src/lib/server/attachments';
@@ -221,5 +223,144 @@ describe('Keep', () => {
 			}),
 		).toThrow(/changed somewhere else/i);
 		expect(keep.get(me, n.id).body).toBe('v2 from tab B');
+	});
+
+	it('binders reject duplicate and case-variant names per owner (#7)', () => {
+		const work = keep.createBinder(me, 'Work');
+		const personal = keep.createBinder(me, 'Personal');
+		for (const dup of ['Work', 'work', 'WORK']) {
+			let err: unknown;
+			try {
+				keep.createBinder(me, dup);
+			} catch (e) {
+				err = e;
+			}
+			expect(err).toBeInstanceOf(ApiFail);
+			expect((err as ApiFail).status).toBe(400);
+			expect((err as ApiFail).message).toBe('You already have that binder.');
+		}
+		// renaming a different binder to a case-variant collides
+		let renameErr: unknown;
+		try {
+			keep.renameBinder(me, personal.id, 'work');
+		} catch (e) {
+			renameErr = e;
+		}
+		expect(renameErr).toBeInstanceOf(ApiFail);
+		expect((renameErr as ApiFail).status).toBe(400);
+		expect((renameErr as ApiFail).message).toBe('You already have that binder.');
+		// renaming a binder to its own name or case change succeeds
+		expect(() => keep.renameBinder(me, work.id, 'work')).not.toThrow();
+		expect(keep.binders(me).find((b) => b.id === work.id)?.name).toBe('work');
+		expect(() => keep.renameBinder(me, work.id, 'work')).not.toThrow();
+		// missing / foreign binder still throws 404
+		expect(() => keep.renameBinder(other, work.id, 'OtherWork')).toThrow(/Not found/);
+		// another user may use the same binder name
+		expect(keep.createBinder(other, 'Work').name).toBe('Work');
+	});
+
+	it('move rebalances on float64 collision without losing order or bumping sibling revisions (#9)', () => {
+		const bottom = note({ title: 'bottom' });
+		const m1 = note({ title: 'm1' });
+		const m2 = note({ title: 'm2' });
+		const top = note({ title: 'top' });
+		const sqlite = handle().sqlite;
+		const setPos = sqlite.prepare(`UPDATE keep_notes SET position = ? WHERE id = ?`);
+		setPos.run(1, bottom.id);
+		setPos.run(2, m1.id);
+		setPos.run(3, m2.id);
+		setPos.run(4, top.id);
+		const topRevBefore = keep.get(me, top.id).revision;
+		const bottomRevBefore = keep.get(me, bottom.id).revision;
+
+		// Alternating m2 and m1 just above `bottom` halves the gap each time (collides at step 53)
+		let order = [top.id, m2.id, m1.id, bottom.id];
+		for (let i = 0; i < 60; i++) {
+			const mover = i % 2 === 0 ? m2.id : m1.id;
+			keep.move(me, mover, bottom.id);
+			order = order.filter((id) => id !== mover);
+			order.splice(order.indexOf(bottom.id), 0, mover);
+			expect(ids(keep.list(me))).toEqual(order);
+		}
+		const positions = sqlite
+			.prepare(`SELECT id, position FROM keep_notes WHERE owner_id = ? ORDER BY position DESC`)
+			.all(me) as { id: string; position: number }[];
+		expect(positions.map((r) => r.id)).toEqual(order);
+		expect(new Set(positions.map((r) => r.position)).size).toBe(4);
+		expect(keep.get(me, top.id).revision).toBe(topRevBefore);
+		expect(keep.get(me, bottom.id).revision).toBe(bottomRevBefore);
+	});
+
+	it('move rejects non-member binder notes with 404 and rebalances inside binders (#9)', () => {
+		const bd = keep.createBinder(me, 'Box');
+		const a = note({ binders: [bd.id] });
+		const b = note({ binders: [bd.id] });
+		const c = note({ binders: [bd.id] });
+		const outsider = note();
+
+		// non-member moving relative to member -> 404
+		let err: unknown;
+		try {
+			keep.move(me, outsider.id, b.id, bd.id);
+		} catch (e) {
+			err = e;
+		}
+		expect(err).toBeInstanceOf(ApiFail);
+		expect((err as ApiFail).status).toBe(404);
+		expect(keep.get(me, outsider.id).binders).toEqual([]);
+
+		// non-member self-move -> 404
+		expect(() => keep.move(me, outsider.id, outsider.id, bd.id)).toThrow(/Not found/);
+		// member moving relative to non-member -> 404
+		expect(() => keep.move(me, a.id, outsider.id, bd.id)).toThrow(/Not found/);
+		// member self-move -> no-op
+		const beforeOrder = ids(keep.list(me, { binder: bd.id }));
+		keep.move(me, a.id, a.id, bd.id);
+		expect(ids(keep.list(me, { binder: bd.id }))).toEqual(beforeOrder);
+
+		// 60 consecutive bisections inside the binder keep exact order
+		let order = [c.id, b.id, a.id];
+		for (let i = 0; i < 60; i++) {
+			const mover = i % 2 === 0 ? c.id : b.id;
+			keep.move(me, mover, a.id, bd.id);
+			order = order.filter((id) => id !== mover);
+			order.splice(order.indexOf(a.id), 0, mover);
+			expect(ids(keep.list(me, { binder: bd.id }))).toEqual(order);
+		}
+	});
+
+	it('move ignores trashed and archived note extreme positions for active list (#9)', () => {
+		const bottom = note({ title: 'bottom' });
+		const mid = note({ title: 'mid' });
+		const top = note({ title: 'top' });
+		const trashed = note({ title: 'trashed' });
+		const archived = note({ title: 'archived' });
+		keep.update(me, trashed.id, { trashed: true });
+		keep.update(me, archived.id, { archived: true });
+		const sqlite = handle().sqlite;
+		const setPos = sqlite.prepare(`UPDATE keep_notes SET position = ? WHERE id = ?`);
+		const posOf = (id: string) =>
+			(sqlite.prepare(`SELECT position AS p FROM keep_notes WHERE id = ?`).get(id) as { p: number }).p;
+		setPos.run(1, bottom.id);
+		setPos.run(2, mid.id);
+		setPos.run(3, top.id);
+		// Extreme positions in trash/archive must not affect active position math
+		setPos.run(-1e12, trashed.id);
+		setPos.run(1e12, archived.id);
+
+		keep.move(me, top.id, null);
+		expect(posOf(top.id)).toBe(0);
+		expect(ids(keep.list(me))).toEqual([mid.id, bottom.id, top.id]);
+
+		setPos.run(2.5, trashed.id);
+		setPos.run(2.1, archived.id);
+		keep.move(me, top.id, bottom.id);
+		// above bottom (1) among active notes is mid (2), so midpoint is 1.5 (not influenced by 2.1 or 2.5)
+		expect(posOf(top.id)).toBe(1.5);
+		expect(ids(keep.list(me))).toEqual([mid.id, top.id, bottom.id]);
+
+		// Moving relative to a trashed or archived note in active list fails with 404
+		expect(() => keep.move(me, mid.id, trashed.id)).toThrow(/Not found/);
+		expect(() => keep.move(me, archived.id, bottom.id)).toThrow(/Not found/);
 	});
 });
