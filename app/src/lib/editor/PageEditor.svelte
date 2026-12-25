@@ -10,6 +10,8 @@
 	import ActionSheet from '$lib/components/ActionSheet.svelte';
 	import BottomSheet from '$lib/components/BottomSheet.svelte';
 	import Reminders from '$lib/components/Reminders.svelte';
+	import ImageLightbox from '$lib/components/ImageLightbox.svelte';
+	import { attachmentUrl } from '$lib/attachments';
 	import { undoLast } from '$lib/client/undo.svelte';
 	import { onMount } from 'svelte';
 	import { Editor, type Content } from '@tiptap/core';
@@ -668,6 +670,25 @@
 	// ---------- uploads ----------
 	let fileInput: HTMLInputElement | undefined = $state();
 	let fileKind: 'image' | 'file' = 'image';
+	let viewing = $state<{ src: string; alt: string } | null>(null);
+	async function openAttachment(url: string, alt: string) {
+		try {
+			const r = await fetch(url, { method: 'HEAD', credentials: 'same-origin' });
+			if (!r.ok) {
+				showToast("Couldn't open file.", { kind: 'error' });
+				return;
+			}
+			if (/^\s*inline\b/i.test(r.headers.get('content-disposition') ?? '')) {
+				viewing = { src: url, alt };
+				return;
+			}
+			location.href = url;
+		} catch (e) {
+			showToast(e instanceof TypeError ? "Couldn't open file: no connection." : "Couldn't open file.", {
+				kind: 'error',
+			});
+		}
+	}
 	function pickFile(k: 'image' | 'file') {
 		fileKind = k;
 		if (fileInput) {
@@ -793,13 +814,23 @@
 				if (e.isEditable) requestAnimationFrame(measure);
 			},
 		}); // prettier-ignore
-		// internal links open in the app
+		// internal page links and attachment links open where expected
 		ed.view.dom.addEventListener('click', (ev) => {
-			const a = (ev.target as HTMLElement).closest('a.pl[href]') as HTMLAnchorElement | null;
-			if (a) {
+			const target = ev.target as HTMLElement;
+			const pl = target.closest('a.pl[href]') as HTMLAnchorElement | null;
+			if (pl) {
 				ev.preventDefault();
-				location.href = a.href;
+				location.href = pl.href;
+				return;
 			}
+			if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+			const a = target.closest('a[href]') as HTMLAnchorElement | null;
+			if (!a) return;
+			const url = attachmentUrl(a.href, location.origin);
+			if (!url) return;
+			ev.preventDefault();
+			const label = a.textContent?.trim().replace(/^📎\s*/, '') || 'Image';
+			void openAttachment(url, label);
 		});
 		editor = ed;
 		// card 29: the app's phone rule (width < 700 OR coarse + ≤ 500 tall), live, so a resize moves the
@@ -1187,6 +1218,9 @@
 		actions={CALLOUT_TONES.map((t) => ({ label: t.label, run: run(() => setTone(t.value)) }))}
 		onclose={() => (colourMenu = false)}
 	/>
+{/if}
+{#if viewing}
+	<ImageLightbox src={viewing.src} alt={viewing.alt} onclose={() => (viewing = null)} />
 {/if}
 
 <style>

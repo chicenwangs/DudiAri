@@ -28,11 +28,7 @@ async function uploadAttachment(
 	);
 }
 
-async function createPage(
-	page: Page,
-	title: string,
-	content: Record<string, unknown>[],
-): Promise<string> {
+async function createPage(page: Page, title: string, content: Record<string, unknown>[]): Promise<string> {
 	return page.evaluate(
 		async ({ title, content }) => {
 			const r = await fetch('/api/pages', {
@@ -172,10 +168,7 @@ test.describe('PR 892 · desktop', () => {
 		const link = page.locator(`.ProseMirror a[href="${att.url}"]`);
 		await expect(link).toBeVisible();
 
-		const [download] = await Promise.all([
-			page.waitForEvent('download', { timeout: 8000 }),
-			link.click(),
-		]);
+		const [download] = await Promise.all([page.waitForEvent('download', { timeout: 8000 }), link.click()]);
 		expect(download.suggestedFilename()).toContain('notes-892.txt');
 		expect(new URL(page.url()).pathname).toBe(`/pages/${pid}`);
 	});

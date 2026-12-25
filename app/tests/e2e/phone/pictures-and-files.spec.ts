@@ -125,12 +125,7 @@ test.describe('PR 892 · phone', () => {
 
 	test('#686 tapping a file link on a page downloads it and keeps the user on the page', async () => {
 		const info = test.info();
-		const att = await uploadAttachment(
-			page,
-			`phone-${info.project.name}.txt`,
-			'text/plain',
-			'hello phone\n',
-		);
+		const att = await uploadAttachment(page, `phone-${info.project.name}.txt`, 'text/plain', 'hello phone\n');
 		const pid = await page.evaluate(
 			async ({ t, name, url }) => {
 				const r = await fetch('/api/pages', {
@@ -171,10 +166,7 @@ test.describe('PR 892 · phone', () => {
 		const link = page.locator(`.ProseMirror a[href="${att.url}"]`);
 		await expect(link).toBeVisible();
 
-		const [download] = await Promise.all([
-			page.waitForEvent('download', { timeout: 8000 }),
-			link.click(),
-		]);
+		const [download] = await Promise.all([page.waitForEvent('download', { timeout: 8000 }), link.click()]);
 		expect(download.suggestedFilename()).toContain(att.name);
 		expect(new URL(page.url()).pathname).toBe(`/pages/${pid}`);
 	});
