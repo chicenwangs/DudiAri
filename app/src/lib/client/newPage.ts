@@ -3,7 +3,7 @@
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
 import { STARTERS, type StarterKind } from '$lib/starters';
-import { del, post } from './api';
+import { del, post, apiFetch, NO_UNDO } from './api';
 import { invalidateAll } from './refresh';
 import { showError, showToast } from './toast.svelte';
 
@@ -82,7 +82,7 @@ export async function createFromTemplate(
 		showToast('Created from template', {
 			undo: async () => {
 				try {
-					await del(`/api/pages/${r.page.id}`);
+					await apiFetch('DELETE', `/api/pages/${r.page.id}`, undefined, NO_UNDO);
 					// the copy is in Trash now: leave its own route before the refresh or the load 404s
 					// ("Page not found" where the toast Undo was clicked, card 22 review; same rule as trash())
 					if (page.url.pathname === `/pages/${r.page.id}`) await goto('/pages');

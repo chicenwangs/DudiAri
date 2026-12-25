@@ -5,14 +5,14 @@
 	import { formEnhance } from '$lib/client/enhance';
 	import { showToast } from '$lib/client/toast.svelte';
 	import { colorsFor } from '$lib/colors';
-	import { prettyDate, utcToLocal } from '$lib/time';
+	import { prettyDate, prettyTime, utcToLocal } from '$lib/time';
 	import { typeName, typesState } from '$lib/client/itemtypes.svelte';
 	let { data, form } = $props();
 
 	const tz = $derived(data.user?.timezone ?? 'Asia/Kuala_Lumpur');
 	const when = (z: string) => {
 		const l = utcToLocal(z, tz);
-		return `${prettyDate(l.date).split(' ').slice(0, 3).join(' ')} ${l.time}`;
+		return `${prettyDate(l.date).split(' ').slice(0, 3).join(' ')} ${prettyTime(l.time, data.user?.region === 'us')}`;
 	};
 	// every type of mine (custom ones too), then No type + Planner blocks. Ticked = the type's "share by default".
 	const KINDS = $derived([
@@ -337,5 +337,14 @@
 		display: flex;
 		flex-direction: column;
 		margin-right: auto;
+	}
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.person {
+			flex-wrap: wrap;
+		}
+		.who {
+			flex: 1 1 8em;
+			min-width: 0;
+		}
 	}
 </style>

@@ -4,6 +4,7 @@
 	import { dragStarted, dragStopped, duplicate } from '$lib/client/altdrag';
 	import { onMount, type Snippet } from 'svelte';
 	import StatusSquare from './StatusSquare.svelte';
+	import BlockBody from './BlockBody.svelte';
 	import DraftBlock from './DraftBlock.svelte';
 	import RollHandle from './RollHandle.svelte';
 	import { page } from '$app/state';
@@ -33,7 +34,6 @@
 	import type { BlockDTO } from '$lib/types';
 	import { without } from '$lib/client/obj';
 	import { blockScope, removeBlock } from '$lib/client/remove';
-	import { formatRRule, parseRRule, presetsForDate } from '$lib/rrule';
 
 	let {
 		date,
@@ -55,7 +55,8 @@
 		onnav: (date: string) => void;
 		onchanged: () => void;
 		oncycle: (id: string) => void;
-		onopenitem: (itemId: string) => void;
+		/** a tap or Enter on an own block */
+		onopenitem: (itemId: string, blockId: string) => void;
 		top?: Snippet;
 		/** item view: new drag-created blocks link to this item (label = item title, no prompt) */
 		linkItemId?: string;
@@ -90,38 +91,6 @@
 		return { ...out, ...over };
 	});
 	let draft = $state<{ start: number; end: number; naming: boolean; label: string } | null>(null);
-	let menuFor = $state<string | null>(null);
-	let menuLabel = $state('');
-	// Start / End fields in the block menu: move + resize without dragging (WCAG 2.5.7)
-	let menuStart = $state('');
-	let menuEnd = $state('');
-	// owner timetable: Repeat + Repeat ends in the block menu (a 14-week class = weekly, after 14 times)
-	let menuRule = $state('');
-	let menuEnds = $state<'never' | 'count' | 'until'>('never');
-	let menuCount = $state(14);
-	let menuUntil = $state('');
-	function openMenu(b: { id: string; label: string; startAt: string; endAt: string; rrule?: string | null }) {
-		menuFor = b.id;
-		menuLabel = b.label;
-		menuStart = utcToLocal(b.startAt, tz).time;
-		menuEnd = utcToLocal(b.endAt, tz).time;
-		const r = parseRRule(b.rrule ?? '');
-		menuRule = r ? formatRRule({ ...r, count: undefined, until: undefined }) : '';
-		menuEnds = r?.count ? 'count' : r?.until ? 'until' : 'never';
-		menuCount = r?.count ?? 14;
-		menuUntil = r?.until ?? addDays(utcToLocal(b.startAt, tz).date, 7 * 13);
-	}
-	/** the menu's rule with its end; null = does not repeat */
-	function menuRRule(): string | null {
-		const r = parseRRule(menuRule);
-		if (!r) return null;
-		return formatRRule({
-			...r,
-			count: menuEnds === 'count' ? Math.max(1, Math.min(999, Math.round(menuCount) || 1)) : undefined,
-			until: menuEnds === 'until' && menuUntil ? menuUntil : undefined,
-		});
-	}
-
 	// typed day/time in the drag box moves the box live (same day only)
 	let draftParse = $state<QAParse | null>(null);
 	const draftView = $derived.by(() => {
@@ -207,12 +176,20 @@
 	export async function createLinked(itemId: string, startMin: number) {
 		const s = localToUtc(date, startMin, tz);
 		try {
-			await post('/api/blocks', { itemId, startAt: s, endAt: isoPlus(s, blockMin * 60_000) });
-			showToast(`Blocked ${clock(startMin, h12)}–${clock(startMin + blockMin, h12)}`);
+			const end = isoPlus(s, blockMin * 60_000);
+			await post('/api/blocks', { itemId, startAt: s, endAt: end });
+			showToast(`Blocked ${clock(startMin, h12)}–${clock(utcToLocal(end, tz).minutes, h12)}`);
 			onchanged();
 		} catch (e) {
 			showError(e);
 		}
+	}
+
+	/** wall-clock minutes of `date` -> instant range; a clock change can't leave it empty or backwards */
+	function wallRange(start: number, end: number) {
+		const startAt = localToUtc(date, start, tz);
+		const endAt = localToUtc(date, end, tz);
+		return { startAt, endAt: endAt > startAt ? endAt : isoPlus(startAt, 15 * 60_000) };
 	}
 
 	// ---------- pointer: create ----------
@@ -229,8 +206,7 @@
 	} | null = null;
 
 	function onGridDown(e: PointerEvent) {
-		if (e.button !== 0 || (e.target as HTMLElement).closest('.blk, .draft, .menu, .bx, .lt-slotcmd')) return;
-		menuFor = null;
+		if (e.button !== 0 || (e.target as HTMLElement).closest('.blk, .draft, .bx, .lt-slotcmd')) return;
 		const m = snap15(yToMin(e.clientY));
 		gesture = { kind: 'create', startY: e.clientY, anchor: m, moved: false };
 		draft = { start: m, end: m + 15, naming: false, label: '' };
@@ -270,13 +246,21 @@
 		if (g.kind === 'move') {
 			const newTop = snap15(g.origTop + deltaRaw);
 			const d = newTop - g.origTop;
-			over[g.id] = { startAt: isoPlus(g.origStart, d * 60_000), endAt: isoPlus(g.origEnd, d * 60_000) };
+			// move on the wall clock (where the box is drawn), keep the real length
+			const from = utcToLocal(g.origStart, tz);
+			const startAt = d ? localToUtc(from.date, from.minutes + d, tz) : g.origStart;
+			const length = Date.parse(g.origEnd) - Date.parse(g.origStart);
+			over[g.id] = { startAt, endAt: isoPlus(startAt, length) };
 		} else if (g.kind === 'top') {
 			const newTop = Math.min(snap15(g.origTop + deltaRaw), g.origBottom - 15);
-			over[g.id] = { startAt: localToUtc(date, Math.max(0, newTop), tz), endAt: g.origEnd };
+			const startAt = localToUtc(date, Math.max(0, newTop), tz);
+			const latest = isoPlus(g.origEnd, -15 * 60_000);
+			over[g.id] = { startAt: startAt < latest ? startAt : latest, endAt: g.origEnd };
 		} else {
 			const newBot = Math.max(snap15(g.origBottom + deltaRaw), g.origTop + 15);
-			over[g.id] = { startAt: g.origStart, endAt: localToUtc(date, Math.min(DAY_MIN, newBot), tz) };
+			const endAt = localToUtc(date, Math.min(DAY_MIN, newBot), tz);
+			const earliest = isoPlus(g.origStart, 15 * 60_000);
+			over[g.id] = { startAt: g.origStart, endAt: endAt > earliest ? endAt : earliest };
 		}
 	}
 
@@ -297,8 +281,7 @@
 				try {
 					await post('/api/blocks', {
 						itemId: linkItemId,
-						startAt: localToUtc(date, d.start, tz),
-						endAt: localToUtc(date, d.end, tz),
+						...wallRange(d.start, d.end),
 					});
 					onchanged();
 				} catch (e) {
@@ -313,7 +296,7 @@
 		if (!g.id) return;
 		if (!g.moved) {
 			const b = blocks.find((x) => x.id === g.id);
-			if (b) openMenu(b);
+			if (b) openBlock(b);
 			return;
 		}
 		const o = over[g.id];
@@ -349,54 +332,19 @@
 		}
 	}
 
-	async function renameBlock(id: string) {
-		const l = menuLabel.trim();
-		menuFor = null;
-		const b = blocks.find((x) => x.id === id);
-		if (!l || !b) return;
-		// start keeps the block's own day; an end at or before the start = next day (overnight)
-		const d0 = utcToLocal(b.startAt, tz).date;
-		const startAt = localToUtc(d0, menuStart, tz);
-		let endAt = localToUtc(d0, menuEnd, tz);
-		if (endAt <= startAt) endAt = localToUtc(addDays(d0, 1), menuEnd, tz);
-		const p: Record<string, string | null> = {};
-		if (l !== b.label) p.label = l;
-		if (startAt !== b.startAt) p.startAt = startAt;
-		if (endAt !== b.endAt) p.endAt = endAt;
-		const rule = menuRRule();
-		if (rule !== (b.rrule ?? null)) p.rrule = rule;
-		if (!Object.keys(p).length) return;
-		// a new repeat rule is about the whole series; a label or time change of one date asks
-		const onlyRule = Object.keys(p).length === 1 && 'rrule' in p;
-		const scope = onlyRule ? 'all' : await blockScope(id, `Edit repeating block "${b.label}"?`, 'Save');
-		if (scope === null) return;
-		const path = `/api/blocks/${encodeURIComponent(id)}`;
-		const body = { ...p, ...(scope ? { scope } : {}) };
-		try {
-			await apiPatch(path, body);
-			onchanged();
-		} catch (e) {
-			if (isOffline(e)) {
-				enqueueAction({ key: path, method: 'PATCH', path, payload: body });
-				showToast(`Updated "${l}" · Waiting to sync`);
-			} else {
-				showError(e);
-			}
-		}
-	}
+	const openBlock = (b: BlockDTO) => b.itemId && onopenitem(b.itemId, b.id);
 
 	async function deleteBlock(id: string) {
-		menuFor = null;
 		const b = blocks.find((x) => x.id === id);
 		await removeBlock(id, b?.label ?? 'block', onchanged);
 	}
 
 	// ---------- keyboard (focus block: arrows move 15, shift+arrows resize) ----------
 	async function onBlockKey(e: KeyboardEvent, p: Piece) {
-		if (!p.b.editable || e.target !== e.currentTarget) return; // keys typed in the menu/rename stay there
+		if (!p.b.editable || e.target !== e.currentTarget) return; // keys on the block's own buttons stay there
 		if (e.key === 'Enter') {
-			openMenu(p.b);
 			e.preventDefault();
+			if (!e.repeat) openBlock(p.b);
 			return;
 		}
 		if (e.key === 'Delete') {
@@ -450,8 +398,9 @@
 	}
 
 	const fmt = (p: Piece) => {
+		// the end comes from the instant: across the repeated hour the box's bottom is not the clock
 		const s = p.clippedStart ? '…' : clock(p.top, h12);
-		const en = p.clippedEnd ? '…' : clock(p.bottom, h12);
+		const en = p.clippedEnd ? '…' : clock(utcToLocal(p.b.endAt, tz).minutes, h12);
 		return `${s} – ${en}`;
 	};
 </script>
@@ -520,7 +469,7 @@
 		>
 			{#each hourList as h (h)}
 				<div class="hr" style:top="{(h * 60 - S) * PX_MIN}px">
-					<span>{h12 ? clock(h * 60, true) : `${String(h).padStart(2, '0')}:00`}</span>
+					<span>{clock(h * 60, h12)}</span>
 				</div>
 			{/each}
 
@@ -555,7 +504,7 @@
 						</div>
 					</div>
 				{:else}
-					<!-- a focusable group, not a button: it holds its own buttons (status, delete); keys move/resize it -->
+					<!-- a focusable group, not a button: it holds its own buttons (status, delete); keys move/resize/open it -->
 					<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 					<div
 						class="blk"
@@ -575,7 +524,7 @@
 						role="group"
 						aria-roledescription="planner block"
 						tabindex="0"
-						aria-label="{p.b.label}, {fmt(p)}. Arrows move 15 min, Shift+arrows resize, Enter edit"
+						aria-label="{p.b.label}, {fmt(p)}. Arrows move 15 min, Shift+arrows resize, Enter opens"
 						onpointerdown={(e) => onBlockDown(e, p, 'move')}
 						onkeydown={(e) => onBlockKey(e, p)}
 					>
@@ -584,13 +533,13 @@
 							<div class="h top" onpointerdown={(e) => onBlockDown(e, p, 'top')}></div>
 						{/if}
 						<StatusSquare status={p.b.status} size={20} ink={c.ink} oncycle={() => oncycle(p.b.id)} />
-						<div class="txt">
-							<span class="lbl"
-								>{#if p.b.rrule}<span class="rep" title="Repeats" aria-label="Repeats">↻ </span>{/if}{p.b
-									.label}</span
-							>
-							{#if (p.vb - p.vt) * PX_MIN >= 34}<span class="tm">{fmt(p)}</span>{/if}
-						</div>
+						<BlockBody
+							b={p.b}
+							time={fmt(p)}
+							minutes={p.vb - p.vt}
+							height={Math.max(18, (p.vb - p.vt) * PX_MIN)}
+							beside={p.cols > 1}
+						/>
 						{#if !p.clippedEnd && !p.cutBot && p.b.editable}
 							<!-- svelte-ignore a11y_no_static_element_interactions -->
 							<div class="h bot" onpointerdown={(e) => onBlockDown(e, p, 'bottom')}></div>
@@ -624,82 +573,6 @@
 							>
 						{/if}
 					</div>
-					{#if menuFor === p.b.id}
-						<div class="menu" style:top="{(p.vb - S) * PX_MIN + 4}px">
-							<label class="sr-only" for="bl-{p.b.id}">Block label</label>
-							<!-- svelte-ignore a11y_autofocus -->
-							<input
-								id="bl-{p.b.id}"
-								class="input sm"
-								bind:value={menuLabel}
-								autofocus
-								onkeydown={(e) => {
-									if (e.key === 'Enter') renameBlock(p.b.id);
-									if (e.key === 'Escape') menuFor = null;
-								}}
-							/>
-							<div class="row times">
-								<label>Start <input type="time" step="900" bind:value={menuStart} /></label>
-								<label>End <input type="time" step="900" bind:value={menuEnd} /></label>
-							</div>
-							<div class="row times">
-								<label
-									>Repeat
-									<select bind:value={menuRule}>
-										{#each presetsForDate(utcToLocal(p.b.startAt, tz).date) as o (o.value)}
-											<option value={o.value}>{o.label}</option>
-										{/each}
-										{#if menuRule && !presetsForDate(utcToLocal(p.b.startAt, tz).date).some((o) => o.value === menuRule)}
-											<option value={menuRule}>Custom</option>
-										{/if}
-									</select></label
-								>
-								{#if menuRule}
-									<label
-										>Ends
-										<select bind:value={menuEnds}>
-											<option value="never">Never</option>
-											<option value="count">After N times</option>
-											<option value="until">On date</option>
-										</select></label
-									>
-									{#if menuEnds === 'count'}
-										<label
-											>Times <input
-												type="number"
-												min="1"
-												max="999"
-												aria-label="Repeat times"
-												bind:value={menuCount}
-											/></label
-										>
-									{:else if menuEnds === 'until'}
-										<label>Last <input type="date" aria-label="Repeat until" bind:value={menuUntil} /></label>
-									{/if}
-								{/if}
-							</div>
-							<span class="hint">Or focus the block: ↑↓ move 15 min, Shift+↑↓ change the end.</span>
-							<div class="row">
-								<button class="btn sm primary" type="button" onclick={() => renameBlock(p.b.id)}>Save</button>
-								<button
-									class="btn sm"
-									type="button"
-									onclick={() => {
-										menuFor = null;
-										void duplicate('block', p.b.id, { startAt: isoPlus(p.b.startAt, 3_600_000) });
-									}}>Duplicate</button
-								>
-								{#if p.b.itemId}
-									<button class="btn sm" type="button" onclick={() => p.b.itemId && onopenitem(p.b.itemId)}
-										>Open item</button
-									>
-								{/if}
-								<button class="btn sm danger" type="button" onclick={() => deleteBlock(p.b.id)}>Delete</button
-								>
-								<button class="btn sm ghost" type="button" onclick={() => (menuFor = null)}>Close</button>
-							</div>
-						</div>
-					{/if}
 				{/if}
 			{/each}
 
@@ -739,13 +612,6 @@
 </div>
 
 <style>
-	.menu .times {
-		gap: 8px;
-		font-size: 12px;
-	}
-	.menu .times input {
-		width: 92px;
-	}
 	.planner {
 		overflow: hidden;
 		display: flex;
@@ -903,26 +769,8 @@
 	.bx:hover svg path {
 		stroke: var(--card);
 	}
-	.blk.done .lbl {
+	.blk.done :global(.lbl) {
 		text-decoration: line-through;
-	}
-	.txt {
-		flex: 1;
-		min-width: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 1px;
-	}
-	.lbl {
-		font-size: 13px;
-		font-weight: 600;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.tm {
-		font-size: max(var(--fs-min), 11px);
-		white-space: nowrap;
 	}
 	.h {
 		position: absolute;
@@ -937,26 +785,6 @@
 	}
 	.h.bot {
 		bottom: 0;
-	}
-	.menu {
-		position: absolute;
-		left: 56px;
-		right: 14px;
-		z-index: 9;
-		background: var(--card);
-		border-radius: 10px;
-		padding: 8px;
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
-		cursor: default;
-		border: 1.5px solid var(--card-edge);
-		box-shadow: var(--shadow-card);
-	}
-	.row {
-		display: flex;
-		gap: 6px;
-		flex-wrap: wrap;
 	}
 	.empty {
 		margin: 0;
@@ -986,11 +814,6 @@
 	.round:active {
 		transform: translate(-2px, 2px);
 		box-shadow: 0 0 0 var(--accent);
-	}
-
-	.menu {
-		animation: lt-pop 160ms var(--ease) both;
-		transform-origin: top center;
 	}
 
 	.blk {

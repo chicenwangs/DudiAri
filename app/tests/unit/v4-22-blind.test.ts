@@ -53,14 +53,20 @@ interface Reply {
 }
 const user = (id: string) =>
 	({ id, username: id, displayName: id, role: 'member' }) as unknown as App.SafeUser;
-function event(userId: string, id: string, body?: unknown, url = 'http://localhost/api/x'): RequestEvent {
+function event(
+	userId: string,
+	id: string,
+	body?: unknown,
+	url = 'http://localhost/api/x',
+	extra: Record<string, string> = {},
+): RequestEvent {
 	return {
 		locals: { user: user(userId) },
 		params: { id },
 		url: new URL(url),
 		request: new Request(url, {
 			method: 'POST',
-			headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+			headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...extra },
 			body: body === undefined ? undefined : JSON.stringify(body),
 		}),
 	} as unknown as RequestEvent;
@@ -74,7 +80,8 @@ async function fromTemplate(userId: string, id: string, body: unknown) {
 	return { status: res.status, json: (await res.json()) as Reply };
 }
 async function delPage(userId: string, id: string) {
-	const res = await pageDelete(event(userId, id));
+	// the toast Undo's own delete sends x-no-undo: no journal row (D-V4-23)
+	const res = await pageDelete(event(userId, id, undefined, undefined, { 'x-no-undo': '1' }));
 	return { status: res.status, json: (await res.json()) as { batch?: string } };
 }
 async function undo(userId: string, id?: string) {
@@ -448,7 +455,7 @@ describe('C9 undo', () => {
 		expect(flagOf(p.id)).toBe(1); // cleared
 	});
 
-	it('C9 from-template writes no journal row and its Undo is a plain DELETE to Trash', async () => {
+	it('C9 from-template with a database is one journal row and its Undo removes the copy', async () => {
 		const { tpl } = templateWithDb('Blind22 C9 template');
 		pages.setTemplate(me, tpl.id, true);
 		const before = undoCount();
@@ -456,11 +463,9 @@ describe('C9 undo', () => {
 		const r = await fromTemplate(me, tpl.id, { parentId: null });
 		expect(r.status).toBe(201);
 		const copy = r.json.page!;
-		expect(undoCount()).toBe(before); // no undo_actions row for the copy
+		expect(undoCount()).toBe(before + 1);
 
-		expect((await delPage(me, copy.id)).status).toBe(200);
-		expect(undoCount()).toBe(before); // the toast Undo path is journal-free too
+		expect((await undo(me, r.json.undo!.id)).status).toBe(200);
 		expect(() => pages.get(me, copy.id, false)).toThrow();
-		expect(rows<{ id: string }>('SELECT id FROM pages WHERE id = ? AND deleted_at IS NOT NULL', copy.id)).toHaveLength(1); // prettier-ignore
 	});
 });

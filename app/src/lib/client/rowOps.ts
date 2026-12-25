@@ -1,5 +1,6 @@
 // Row actions shared by phone lists (#96): done, delete, move. Each one shows a toast with Undo.
-import { isoPlus } from '$lib/time';
+import { page } from '$app/state';
+import { isoPlus, prettyTime } from '$lib/time';
 import { nextStatus, type BlockDTO, type ItemDTO, type Status } from '$lib/types';
 import { patch, post } from './api';
 import { buzz } from './haptics';
@@ -58,7 +59,7 @@ export async function change(
 		if (isOffline(e)) {
 			Object.assign(x, body);
 			enqueueAction({ key: path(x), method: 'PATCH', path: path(x), payload: body });
-			showToast(`${text} · Waiting to sync`);
+			showToast(text === 'Saved' ? 'Waiting to sync' : `${text} · Waiting to sync`);
 			return;
 		}
 		showError(e);
@@ -162,5 +163,10 @@ export async function moveRow(x: Row, by: { minutes?: number; days?: number }, r
 	if (by.minutes && x.time) {
 		body.time = hhmm(Math.min(1439, Math.max(0, mins(x.time) + by.minutes)));
 	}
-	return change(x, body, `Moved "${x.title}"${body.time ? ` to ${body.time}` : ''}`, refresh);
+	return change(
+		x,
+		body,
+		`Moved "${x.title}"${body.time ? ` to ${prettyTime(String(body.time), page.data.user?.region === 'us')}` : ''}`,
+		refresh,
+	);
 }

@@ -5,11 +5,12 @@ import { handle, txImmediate } from '../db';
 import { newId } from '../crypto';
 import { ApiFail, bad, notFound } from '../http';
 import * as pages from './pages';
-import { needDb } from './shares';
+import { accessOf, needDb } from './shares';
 import type { Target } from '../undo';
 import {
 	checkValue,
 	compare,
+	isValidFilter,
 	matches,
 	NO_VALUE_OPS,
 	OPS,
@@ -17,6 +18,7 @@ import {
 	type PropConfig,
 	type PropType,
 	type ViewConfig,
+	uniqueOptions,
 } from '$lib/dbvalues';
 import { nowUtcIso } from '$lib/time';
 import type { DatabaseDTO, DbProp, DbRow, DbView } from '$lib/types';
@@ -53,6 +55,58 @@ const props = (dbId: string): DbProp[] =>
 const views = (dbId: string): DbView[] =>
 	(db().prepare(`SELECT * FROM database_views WHERE database_id = ? ORDER BY position`).all(dbId) as { id: string; name: string; view_type: DbView['type']; config_json: string }[]).map((v) => ({ id: v.id, name: v.name, type: v.view_type, config: JSON.parse(v.config_json) as ViewConfig })); // prettier-ignore
 const maxPos = (sql: string, a: string) => ((db().prepare(sql).get(a) as { m: number | null }).m ?? 0) + 1;
+
+// ---------- undo targets ----------
+const found = (t: Target['t'], sql: string, ...args: string[]): Target[] =>
+	(
+		db()
+			.prepare(sql)
+			.all(...args) as { id: string }[]
+	).map((r) => ({ t, id: r.id }));
+
+export const createdTargets = (dbId: string): Target[] => [
+	{ t: 'page_databases', id: dbId },
+	...found('database_properties', `SELECT id FROM database_properties WHERE database_id = ?`, dbId),
+	...found('database_views', `SELECT id FROM database_views WHERE database_id = ?`, dbId),
+];
+export const databasesOn = (pageId: string): Target[] =>
+	found('page_databases', `SELECT id FROM page_databases WHERE page_id = ?`, pageId).flatMap((x) => createdTargets(x.id)); // prettier-ignore
+
+/** a column, its values and the views whose settings name it */
+export function propTargets(ownerId: string, propId: string): Target[] {
+	const p = propOf(ownerId, propId);
+	return [
+		{ t: 'database_properties', id: propId },
+		...found('database_values', `SELECT record_id || ':' || property_id AS id FROM database_values WHERE property_id = ?`, propId), // prettier-ignore
+		...found('database_views', `SELECT id FROM database_views WHERE database_id = ? AND instr(config_json, ?) > 0`, p.database_id, propId), // prettier-ignore
+	];
+}
+
+const titlePropId = (dbId: string) =>
+	(db().prepare(`SELECT id FROM database_properties WHERE database_id = ? AND property_type = 'title'`).get(dbId) as { id: string } | undefined)?.id; // prettier-ignore
+
+/** the cells a save names, plus the record page's title when the title cell is one of them */
+export function valueTargets(ownerId: string, recordId: string, propIds: string[]): Target[] {
+	const r = recordOf(ownerId, recordId);
+	const out: Target[] = propIds.map((p) => ({ t: 'database_values', id: `${recordId}:${p}` }));
+	const title = titlePropId(r.database_id);
+	if (
+		r.page_id &&
+		title &&
+		propIds.includes(title) &&
+		db().prepare(`SELECT 1 FROM pages WHERE id = ? AND deleted_at IS NULL`).get(r.page_id)
+	)
+		// prettier-ignore
+		out.push({ t: 'pages', id: r.page_id, cols: ['title'] });
+	return out;
+}
+
+/** a page rename also writes the record's title cell: journal it too, if `userId` may edit the database */
+export function titleTargets(userId: string, pageId: string): Target[] {
+	const r = db().prepare(`SELECT id, database_id FROM database_records WHERE page_id = ?`).get(pageId) as { id: string; database_id: string } | undefined; // prettier-ignore
+	if (!r || !['owner', 'edit'].includes(accessOf('page', userId, pageId) ?? '')) return [];
+	return [{ t: 'database_values', id: `${r.id}:${titlePropId(r.database_id)}` }];
+}
 
 // ---------- create ----------
 /** new database on a page I own (an inline block), or on a new page of its own (pageId = null). Title prop + table view. */
@@ -190,8 +244,38 @@ export function get(
 }
 
 // ---------- schema: properties ----------
-export const propCreateSchema = z.object({ name: z.string().trim().min(1).max(100), type: z.enum(PROP_TYPES), config: z.object({ options: z.array(z.object({ id: z.string().max(40), label: z.string().trim().min(1).max(100), color: z.string().regex(/^[a-z0-9-]{1,20}$/, 'bad colour') }).strict()).max(100).optional() }).strict().default({}) }).strict(); // prettier-ignore
-export const propPatchSchema = z.object({ name: z.string().trim().min(1).max(100), type: z.enum(PROP_TYPES), config: propCreateSchema.shape.config, position: z.number(), confirm: z.boolean() }).partial().strict(); // prettier-ignore
+const zOption = z
+	.object({
+		id: z.string().min(1).max(40),
+		label: z.string().trim().min(1).max(100),
+		color: z.string().regex(/^[a-z0-9-]{1,20}$/, 'bad colour'),
+	})
+	.strict();
+const zOptions = z
+	.array(zOption)
+	.max(100)
+	.refine((opts) => new Set(opts.map((o) => o.id)).size === opts.length, {
+		message: 'Option ids must be unique.',
+	});
+const zPropConfig = z.object({ options: zOptions.optional() }).strict();
+export const propCreateSchema = z
+	.object({
+		name: z.string().trim().min(1).max(100),
+		type: z.enum(PROP_TYPES),
+		config: zPropConfig.default({}),
+	})
+	.strict();
+export const propPatchSchema = z
+	.object({
+		name: z.string().trim().min(1).max(100),
+		type: z.enum(PROP_TYPES),
+		// no default: zod applies it through .partial(), and a rename would then store {} over the choices
+		config: zPropConfig,
+		position: z.number(),
+		confirm: z.boolean(),
+	})
+	.partial()
+	.strict();
 
 export function addProp(ownerId: string, dbId: string, p: z.infer<typeof propCreateSchema>): DbProp {
 	own(ownerId, dbId);
@@ -204,15 +288,26 @@ export function addProp(ownerId: string, dbId: string, p: z.infer<typeof propCre
 	return { id, name: p.name, type: p.type, config: p.config };
 }
 
-/** how many stored values would not fit `type` (D-19 warning) */
-function misfits(propId: string, type: PropType, config: PropConfig): number {
-	const vs = db().prepare(`SELECT value_json FROM database_values WHERE property_id = ?`).all(propId) as {
-		value_json: string;
-	}[];
-	return vs.filter((v) => !checkValue(type, JSON.parse(v.value_json), config).ok).length;
+const storedValues = (propId: string): unknown[] =>
+	(db().prepare(`SELECT value_json FROM database_values WHERE property_id = ?`).all(propId) as { value_json: string }[]).map((v) => JSON.parse(v.value_json)); // prettier-ignore
+
+/** the question to ask when choices some record uses get a new name (#725), or '' */
+function renameQuestion(old: PropConfig, next: PropConfig, values: unknown[]): string {
+	const usedBy = (v: unknown, id: string) => (Array.isArray(v) ? v.includes(id) : v === id);
+	const renamed = uniqueOptions(old.options).flatMap((o) => {
+		const to = next.options?.find((x) => x.id === o.id)?.label;
+		return to !== undefined && to !== o.label && values.some((v) => usedBy(v, o.id))
+			? [{ id: o.id, from: o.label, to }]
+			: [];
+	});
+	if (!renamed.length) return '';
+	const n = values.filter((v) => renamed.some((r) => usedBy(v, r.id))).length;
+	const pairs = renamed.map((r) => `"${r.from}" to "${r.to}"`).join(' and ');
+	return `Rename ${pairs}? ${n} record${n === 1 ? ' uses' : 's use'} ${renamed.length === 1 ? 'it' : 'them'} and will show the new name${renamed.length === 1 ? '' : 's'}.`;
 }
 
-/** rename, reorder, edit options, change type. A type change that leaves values not fitting needs confirm (409 first). */
+/** rename, reorder, edit options, change type. A type change that leaves values not fitting, or a new name for a
+ *  choice in use, needs confirm (409 first). */
 export function patchProp(ownerId: string, propId: string, p: z.infer<typeof propPatchSchema>): DbProp {
 	return txImmediate(() => {
 		const cur = propOf(ownerId, propId);
@@ -221,8 +316,17 @@ export function patchProp(ownerId: string, propId: string, p: z.infer<typeof pro
 		if (p.type && p.type !== cur.property_type && (cur.property_type === 'title' || p.type === 'title'))
 			bad("The title property's type can't change.");
 		if ((p.type || p.config) && !p.confirm) {
-			const n = misfits(propId, type, config);
-			if (n) throw new ApiFail(409, 'values_lost', `${n} value${n === 1 ? '' : 's'} won't fit. They stay as they are, marked ⚠, until you edit them.`); // prettier-ignore
+			const values = storedValues(propId);
+			const old = JSON.parse(cur.config_json) as PropConfig;
+			const rename = p.config ? renameQuestion(old, config, values) : '';
+			const n = values.filter((v) => !checkValue(type, v, config).ok).length;
+			const lost = n ? `${n} value${n === 1 ? '' : 's'} won't fit. They stay as they are, marked ⚠, until you edit them.` : ''; // prettier-ignore
+			if (rename) {
+				// one question: a pure rename says nothing about values that were already stale
+				const removed = old.options?.some((o) => !config.options?.some((x) => x.id === o.id));
+				throw new ApiFail(409, 'choices_renamed', removed && lost ? `${rename}\n\n${lost}` : rename);
+			}
+			if (lost) throw new ApiFail(409, 'values_lost', lost);
 		}
 		db().prepare(`UPDATE database_properties SET name = ?, property_type = ?, config_json = ?, position = ?, updated_at = ? WHERE id = ?`)
 			.run(p.name ?? cur.name, type, JSON.stringify(config), p.position ?? cur.position, now(), propId); // prettier-ignore
@@ -278,6 +382,7 @@ export function setValues(
 	recordId: string,
 	values: Record<string, unknown>,
 	expectedRevision?: number,
+	titleWas?: string | null,
 ): Record<string, unknown> {
 	return txImmediate(() => {
 		const r = recordOf(ownerId, recordId);
@@ -306,7 +411,14 @@ export function setValues(
 					return JSON.stringify(cur) === JSON.stringify(v);
 				});
 			if (same) return Object.fromEntries(checked.map(([p, v]) => [p.id, v]));
-			throw new ApiFail(409, 'conflict', 'Changed elsewhere');
+			// a rename alone is held to the name its writer saw, not to what happened to the other cells
+			const [only, ...rest] = checked;
+			const renameOnly =
+				titleWas !== undefined &&
+				!rest.length &&
+				only?.[0].type === 'title' &&
+				(stored.get(only[0].id) ?? null) === titleWas;
+			if (!renameOnly) throw new ApiFail(409, 'conflict', 'Changed elsewhere');
 		}
 		const t = now();
 		const out: Record<string, unknown> = {};
@@ -314,7 +426,10 @@ export function setValues(
 			if (v === null) db().prepare(`DELETE FROM database_values WHERE record_id = ? AND property_id = ?`).run(recordId, p.id);
 			else db().prepare(`INSERT INTO database_values (record_id, property_id, value_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (record_id, property_id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`).run(recordId, p.id, JSON.stringify(v), t); // prettier-ignore
 			out[p.id] = v;
-			if (p.type === 'title' && r.page_id) db().prepare(`UPDATE pages SET title = ?, updated_at = ? WHERE id = ?`).run((v as string | null) ?? '', t, r.page_id); // prettier-ignore
+			if (p.type === 'title' && r.page_id) {
+				db().prepare(`UPDATE pages SET title = ?, updated_at = ? WHERE id = ?`).run((v as string | null) ?? '', t, r.page_id); // prettier-ignore
+				pages.reindex(ownerId, r.page_id);
+			}
 		}
 		db()
 			.prepare(`UPDATE database_records SET updated_at = ?, revision = revision + 1 WHERE id = ?`)
@@ -367,12 +482,28 @@ export function deleteRecord(ownerId: string, recordId: string): void {
 	});
 }
 
+/** a record page rename is held to the title its writer saw: the table writes it too, without a new page
+ *  revision. false = not a record page, the page's revision is its only check */
+export function checkTitleSeen(pageId: string, was: string, next: string): boolean {
+	const p = db().prepare(`SELECT p.title FROM pages p JOIN database_records r ON r.page_id = p.id WHERE p.id = ?`).get(pageId) as { title: string } | undefined; // prettier-ignore
+	if (!p) return false;
+	if (p.title !== was && p.title !== next)
+		throw new ApiFail(409, 'conflict', 'This title changed somewhere else. Copy your text, then reload.');
+	return true;
+}
+
 /** record page title edited on the page itself -> the title value follows */
 export function syncTitleFromPage(pageId: string, title: string): void {
 	const r = db().prepare(`SELECT r.id, r.database_id FROM database_records r WHERE r.page_id = ?`).get(pageId) as { id: string; database_id: string } | undefined; // prettier-ignore
 	if (!r) return;
 	const tp = db().prepare(`SELECT id FROM database_properties WHERE database_id = ? AND property_type = 'title'`).get(r.database_id) as { id: string } | undefined; // prettier-ignore
 	if (!tp) return;
+	const was = db().prepare(`SELECT value_json FROM database_values WHERE record_id = ? AND property_id = ?`).get(r.id, tp.id) as { value_json: string } | undefined; // prettier-ignore
+	if (was?.value_json === (title.trim() ? JSON.stringify(title.trim()) : undefined)) return;
+	// a table that has not seen the new title must not save its old one over it
+	db()
+		.prepare(`UPDATE database_records SET revision = revision + 1, updated_at = ? WHERE id = ?`)
+		.run(now(), r.id);
 	if (!title.trim()) db().prepare(`DELETE FROM database_values WHERE record_id = ? AND property_id = ?`).run(r.id, tp.id);
 	else db().prepare(`INSERT INTO database_values (record_id, property_id, value_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (record_id, property_id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`).run(r.id, tp.id, JSON.stringify(title.trim()), now()); // prettier-ignore
 }
@@ -424,17 +555,47 @@ export function addView(ownerId: string, dbId: string, name: string, type: DbVie
 		.run(id, dbId, name, type, maxPos(`SELECT max(position) AS m FROM database_views WHERE database_id = ?`, dbId)); // prettier-ignore
 	return { id, name, type, config: {} };
 }
+/** drop stale property references left in a saved view config after columns were deleted or retyped (#633, #752).
+ *  Only cleans keys omitted from the incoming patch, so explicitly sent invalid ids still fail checkConfig with 400. */
+function pruneStaleViewConfig(merged: Record<string, unknown>, incoming: ViewConfig, ps: DbProp[]): void {
+	const has = (id: unknown) => typeof id === 'string' && ps.some((p) => p.id === id);
+	if (incoming.dateProp === undefined && typeof merged.dateProp === 'string') {
+		const dp = ps.find((x) => x.id === merged.dateProp);
+		if (!dp || dp.type !== 'date') delete merged.dateProp;
+	}
+	if (incoming.groupBy === undefined && typeof merged.groupBy === 'string') {
+		const gp = ps.find((x) => x.id === merged.groupBy);
+		if (!gp || gp.type !== 'select') delete merged.groupBy;
+	}
+	if (incoming.sort === undefined && merged.sort && typeof merged.sort === 'object') {
+		const sp = (merged.sort as { prop?: unknown }).prop;
+		if (!has(sp)) delete merged.sort;
+	}
+	if (incoming.filters === undefined && Array.isArray(merged.filters)) {
+		merged.filters = (merged.filters as { prop: string; op: string; value?: unknown }[]).filter((f) =>
+			isValidFilter(f, ps),
+		);
+	}
+	if (incoming.cardProps === undefined && Array.isArray(merged.cardProps)) {
+		merged.cardProps = (merged.cardProps as unknown[]).filter(has);
+	}
+	if (incoming.hidden === undefined && Array.isArray(merged.hidden)) {
+		merged.hidden = (merged.hidden as unknown[]).filter(has);
+	}
+	if (incoming.order === undefined && Array.isArray(merged.order)) {
+		merged.order = (merged.order as unknown[]).filter(has);
+	}
+}
+
 export function patchView(ownerId: string, viewId: string, p: z.infer<typeof viewPatchSchema>): void {
 	const v = db().prepare(`SELECT v.* FROM database_views v JOIN page_databases d ON d.id = v.database_id WHERE v.id = ? AND d.owner_id = ?`).get(viewId, ownerId) as { database_id: string; name: string; config_json: string; view_type: DbView['type'] } | undefined; // prettier-ignore
 	if (!v) return notFound();
 	const prev = JSON.parse(v.config_json || '{}') as Record<string, unknown>;
 	const merged = p.config ? { ...prev, ...p.config } : prev;
-	// #633 / C11: an unrelated filter/sort save must not fail on a stale dateProp left in prev after retyping
-	if (p.config && p.config.dateProp === undefined && typeof merged.dateProp === 'string') {
-		const dp = props(v.database_id).find((x) => x.id === merged.dateProp);
-		if (!dp || dp.type !== 'date') delete merged.dateProp;
+	if (p.config) {
+		pruneStaleViewConfig(merged, p.config, props(v.database_id));
+		checkConfig(v.database_id, merged, v.view_type);
 	}
-	if (p.config) checkConfig(v.database_id, merged, v.view_type);
 	db().prepare(`UPDATE database_views SET name = ?, config_json = ? WHERE id = ?`).run(p.name ?? v.name, p.config ? JSON.stringify(merged) : v.config_json, viewId); // prettier-ignore
 }
 export function deleteView(ownerId: string, viewId: string): void {
@@ -473,5 +634,23 @@ export function getRecord(ownerId: string, recordId: string): { props: DbProp[];
 			values,
 			...(invalid.length ? { invalid } : {}),
 		},
+	};
+}
+
+/** for someone who has only the record's page: its fields and values, nothing about the database. Choices are
+ *  the ones it uses, or all of them for someone who may set them. */
+export function recordAlone(
+	ownerId: string,
+	recordId: string,
+	maySet: boolean,
+): { props: DbProp[]; row: DbRow } {
+	const { props: all, row } = getRecord(ownerId, recordId);
+	return {
+		row,
+		props: all.map(({ id, name, type, config }) => {
+			const used = [row.values[id]].flat();
+			const options = maySet ? config.options : config.options?.filter((o) => used.includes(o.id));
+			return { id, name, type, config: options ? { options } : {} };
+		}),
 	};
 }

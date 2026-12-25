@@ -2,6 +2,7 @@
      Right column (top to bottom): month heatmap with this week highlighted · Not scheduled (all-day items with
      no block; drag onto the grid to block time, drag a block here to unschedule it) · stats. -->
 <script lang="ts">
+	import { showMore } from '$lib/client/showMore';
 	import GestureHint from '$lib/components/GestureHint.svelte';
 	import CalSwitch from '$lib/components/CalSwitch.svelte';
 	import { peerSwipe } from '$lib/client/peerSwipe';
@@ -28,7 +29,16 @@
 	import { calendarBus } from '$lib/client/bus.svelte';
 	import { colorsFor } from '$lib/colors';
 	import { openItem } from '$lib/client/peek.svelte';
-	import { addDays, diffDays, hhmm, isoPlus, localToUtc, prettyDate, utcToLocal } from '$lib/time';
+	import {
+		addDays,
+		clock,
+		diffDays,
+		isoPlus,
+		localToUtc,
+		prettyDate,
+		prettyTime,
+		utcToLocal,
+	} from '$lib/time';
 
 	let { data } = $props();
 	let side: HTMLElement | undefined = $state();
@@ -42,6 +52,16 @@
 		null,
 	);
 	let slotSeq = 0;
+	const NOT_SCH_CAP = 20;
+	let showAllNotSch = $state(false);
+	// a derived, so a refresh of the same week does not collapse the list
+	const listWeek = $derived(data.from);
+	$effect(() => {
+		void listWeek;
+		showAllNotSch = false;
+	});
+	const visibleNotBlocked = $derived(showAllNotSch ? data.notBlocked : data.notBlocked.slice(0, NOT_SCH_CAP));
+	const moreNotBlocked = $derived(data.notBlocked.length - visibleNotBlocked.length);
 	const tz = $derived(data.user?.timezone ?? 'Asia/Kuala_Lumpur');
 
 	const MONTHS = [
@@ -126,10 +146,15 @@
 
 	async function moveItem(id: string, date: string, endDate: string | null) {
 		const orig = data.cal.items.find((i) => i.id === id);
-		await wrap(() => patch(`/api/items/${id}`, { date, endDate }));
+		let undo: UndoRef | undefined;
+		await wrap(
+			async () => ({ undo } = await patch<{ undo?: UndoRef }>(`/api/items/${id}`, { date, endDate })),
+		);
+		const u = undo as UndoRef | undefined; // set inside wrap, which TS cannot see
 		if (orig?.date)
+			// the journal, not a second PATCH: a moved date of a series has left `id@date` behind
 			showToast(`Moved "${orig.title}" to ${prettyDate(date)}`, {
-				undo: () => wrap(() => patch(`/api/items/${id}`, { date: orig.date, endDate: orig.endDate })),
+				undo: u ? async () => void ((await undoLast(u.id)) && (await refresh())) : undefined,
 			});
 	}
 
@@ -176,21 +201,21 @@
 		void unschedule(id);
 		return true;
 	}
-	/** linked block: drop the block (item stays, shows in the list). Plain block: becomes an all-day item. */
+	/** drop the block, keep the item (it shows in the list). An item without a date takes the block's day. */
 	async function unschedule(id: string) {
 		const b = data.cal.blocks.find((x) => x.id === id);
 		if (!b) return;
 		try {
 			// block first: if it fails nothing changed; if the item create fails, undo the block change
-			const blockDel = await del<{ batch?: string; undo?: UndoRef }>(`/api/blocks/${id}`);
+			const blockDel = await del<{ batch?: string; undo?: UndoRef }>(`/api/blocks/${id}?keep=item`);
 			let itemUndo: UndoRef | undefined;
-			if (!b.itemId) {
+			if (!b.itemDated) {
 				try {
-					const r = await post<{ item: { id: string }; undo?: UndoRef }>('/api/items', {
-						title: b.label,
-						type: b.type,
-						date: utcToLocal(b.startAt, tz).date,
-					});
+					const date = utcToLocal(b.startAt, tz).date;
+					// a repeating block's item stands for the whole series: this date gets an item of its own
+					const r = b.rrule
+						? await post<{ undo?: UndoRef }>('/api/items', { title: b.label, type: b.itemType ?? b.type, date }) // prettier-ignore
+						: await patch<{ undo?: UndoRef }>(`/api/items/${b.itemId}`, { date });
 					itemUndo = r.undo;
 				} catch (e) {
 					if (blockDel.undo) await undoLast(blockDel.undo.id);
@@ -244,10 +269,10 @@
 	const fmtSlot = (s: { date: string; start: number; end: number; thin?: boolean } | null) =>
 		!s
 			? ''
-			: `${prettyDate(s.date).split(' ').slice(0, 3).join(' ')} · ${hhmm(s.start)}` +
+			: `${prettyDate(s.date).split(' ').slice(0, 3).join(' ')} · ${clock(s.start, data.user?.region === 'us')}` +
 				(s.thin
 					? ' · calendar item'
-					: ` – ${s.end === 1440 ? '24:00' : hhmm(s.end)}${s.end > 1440 ? ' (+1 day)' : ''}`);
+					: ` – ${s.end === 1440 ? prettyTime('24:00', data.user?.region === 'us') : clock(s.end, data.user?.region === 'us')}${s.end > 1440 ? ' (+1 day)' : ''}`);
 
 	$effect(() => {
 		void calendarBus.version;
@@ -268,6 +293,7 @@
 		id="calendar"
 		text="Swipe sideways for the week before or after. Hold a plan and drag it onto another day; ⋯ moves it by tap."
 	/>
+	<OverlapToggle />
 	<div class="pbar">
 		<a class="btn sm" href="/week?w={addDays(data.from, -7)}" aria-label="Previous week">‹</a>
 		<strong>{weekLabel(data.from)}</strong>
@@ -393,7 +419,7 @@
 				{#if dragging === 'block'}Drop here to take it off the timeline{:else}Items with a date but no time
 					slot. Drag one onto the grid to give it a time.{/if}
 			</span>
-			{#each data.notBlocked as i (i.id)}
+			{#each visibleNotBlocked as i (i.id)}
 				{@const c = colorsFor(i.type)}
 				<div class="row" data-lt-item={i.id} data-title={i.title} style:border-left-color={c.edge}>
 					<a
@@ -428,6 +454,14 @@
 			{:else}
 				<span class="muted">Every all-day item this week has time blocked.</span>
 			{/each}
+			{#if moreNotBlocked > 0}
+				<button
+					class="morebtn"
+					type="button"
+					onclick={(e) => showMore(e.currentTarget, '.row', () => (showAllNotSch = true))}
+					>{moreNotBlocked} more</button
+				>
+			{/if}
 		</div>
 		<div class="card box stats">
 			<h2>This week</h2>
@@ -518,7 +552,8 @@
 		display: none;
 		padding: 8px 12px 24px;
 	}
-	.phone :global(.cs) {
+	.phone :global(.cs),
+	.phone :global(.ov) {
 		margin-bottom: 8px;
 	}
 	.pbar {
@@ -730,6 +765,22 @@
 		display: flex;
 		justify-content: space-between;
 		font-size: 13px;
+	}
+	.morebtn {
+		min-height: 28px;
+		padding: 0 10px;
+		border-radius: 8px;
+		border: 1px solid var(--border);
+		background: var(--card);
+		color: var(--ink);
+		font: inherit;
+		font-size: 12px;
+		font-weight: 600;
+		cursor: pointer;
+		align-self: flex-start;
+	}
+	.morebtn:hover {
+		background: var(--hover);
 	}
 
 	/* motion */

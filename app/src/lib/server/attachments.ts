@@ -36,15 +36,18 @@ const KINDS: Record<string, { mime: string; magic: (b: Buffer) => boolean; inlin
 }; // prettier-ignore
 export const ALLOWED_EXT = Object.keys(KINDS);
 
+const MAX_NAME = 200;
+const NAME_END = 20; // what stays of the end when a name is cut: room for the extension and a bit more
 /** strip paths, control chars and odd quotes; keep it short. Never used as a path. */
 export function cleanName(name: string): string {
 	const base = name.split(/[\\/]/).pop() ?? '';
 	const s = [...base]
 		.filter((c) => c.charCodeAt(0) >= 32 && c.charCodeAt(0) !== 127 && !'"<>|*?:'.includes(c))
 		.join('')
-		.trim()
-		.slice(0, 200);
-	return s || 'file';
+		.trim();
+	const chars = [...s]; // cut the middle, by characters
+	if (chars.length <= MAX_NAME) return s || 'file';
+	return [...chars.slice(0, MAX_NAME - NAME_END - 1), '…', ...chars.slice(-NAME_END)].join('');
 }
 const extOf = (name: string) => (/\.([a-z0-9]{1,5})$/i.exec(name)?.[1] ?? '').toLowerCase();
 /** card 31: the attachment kinds a page cover may use (the inline images) */
@@ -216,9 +219,11 @@ export function gc(now: number = Date.now()): void {
 		.prepare(
 			`SELECT id, storage_key FROM attachments a
 			 WHERE (status IN ('uploading','failed') AND created_at < ?)
-			    OR (status = 'ready' AND created_at < ? AND NOT EXISTS (SELECT 1 FROM attachment_refs r WHERE r.attachment_id = a.id))`,
+			    OR (status = 'ready' AND created_at < ? AND NOT EXISTS (SELECT 1 FROM attachment_refs r WHERE r.attachment_id = a.id)
+			      AND NOT EXISTS (SELECT 1 FROM undo_actions u, json_each(u.rows) j
+			        WHERE u.undone_at IS NULL AND u.expires_at > ? AND j.value ->> '$.before.attachment_id' = a.id))`,
 		)
-		.all(stale, orphan) as { id: string; storage_key: string }[];
+		.all(stale, orphan, nowUtcIso(now)) as { id: string; storage_key: string }[];
 	for (const d of dead) {
 		fs.rmSync(pathOf(d.storage_key), { force: true });
 		db().prepare(`DELETE FROM attachments WHERE id = ?`).run(d.id);

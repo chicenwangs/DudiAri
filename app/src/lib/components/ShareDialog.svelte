@@ -206,4 +206,21 @@
 	li > span:first-child {
 		flex: 1;
 	}
+	/* narrow screen or big text: the dialog scrolls and its rows wrap, nothing is cut */
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.dlg {
+			top: 8px;
+			max-height: calc(100dvh - 16px);
+			overflow-y: auto;
+		}
+		.row,
+		li {
+			flex-wrap: wrap;
+		}
+		.row input,
+		li > span:first-child {
+			flex: 1 1 8em;
+			min-width: 0;
+		}
+	}
 </style>

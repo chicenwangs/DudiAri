@@ -6,7 +6,7 @@ import { api, body, me, notFound } from '$lib/server/http';
 import * as keep from '$lib/server/repo/keep';
 import { level, need } from '$lib/server/repo/shares';
 import { recalcOwner } from '$lib/server/reminders';
-import { undoable, retire, type UndoRef } from '$lib/server/undo';
+import { noteReversed, noteSave, undoable, type UndoRef } from '$lib/server/undo';
 
 export const GET = api((e) => {
 	const u = me(e);
@@ -60,8 +60,10 @@ export const PATCH = api(async (e) => {
 		note = r.result;
 		undo = r.undo;
 	} else {
-		note = keep.update(owner, id, owner === u.id ? p : { title: p.title, body: p.body, type: p.type, items: p.items, revision: p.revision, editedAt: p.editedAt }); // prettier-ignore
-		if (retireId && owner === u.id) retire(u.id, retireId);
+		const save = () => keep.update(owner, id, owner === u.id ? p : { title: p.title, body: p.body, type: p.type, items: p.items, revision: p.revision, editedAt: p.editedAt }); // prettier-ignore
+		// every save is in the saver's own undo list (typing too)
+		if (!retireId) ({ result: note, undo } = noteSave(u.id, id, save, owner !== u.id));
+		else note = noteReversed(u.id, retireId, id, save);
 	}
 	recalcOwner(owner);
 	return json({

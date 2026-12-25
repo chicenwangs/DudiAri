@@ -1,10 +1,31 @@
 <!-- One phone bottom sheet (Mobile overhaul G10, #92): drag handle (tap cycles half / full), handle swipe to close,
      scrim tap, visible Close, scrolls inside, Back closes it. Desktop = the old centre panel, unchanged. -->
+<script module lang="ts">
+	// sheets open over sheets: the last one publishes its height, the last one out clears it
+	const open: HTMLElement[] = [];
+	let pageOverflow = '';
+	// O-10 / D-V4-17: the global toast lifts to 8 px above the top sheet's edge (UndoToast reads it).
+	// Publish the height: a phone sheet is flush to the viewport bottom, so top = viewport − height and
+	// a position-only animation (rise / grow) cannot leave the value stale.
+	function publish() {
+		const root = document.documentElement;
+		const top = open[open.length - 1];
+		if (!top) {
+			delete root.dataset.sheet;
+			root.style.removeProperty('--sheet-h');
+			return;
+		}
+		root.dataset.sheet = '';
+		root.style.setProperty('--sheet-h', `${top.getBoundingClientRect().height}px`);
+	}
+</script>
+
 <script lang="ts">
 	import { onMount, type Snippet } from 'svelte';
 	import { cubicOut } from 'svelte/easing';
 	import { fade } from 'svelte/transition';
-	import { backCloses } from '$lib/client/layers';
+	import { backCloses, closeInside } from '$lib/client/layers';
+	import { modal } from '$lib/client/modal';
 
 	let {
 		onclose,
@@ -37,8 +58,6 @@
 	let dragY = $state(0);
 	let startY = 0;
 	let didDrag = false;
-	// read before children mount: an autofocus input inside would otherwise be taken as the opener
-	const opener = typeof document === 'undefined' ? null : document.activeElement;
 	// a scale intro also scales the sheet's 48 dp targets while it runs (card 22 CI: a 38 px row). On a
 	// short landscape screen the sheet is already 92 dvh, so use the rise (translate only) there and keep
 	// every box at its full size; portrait keeps the grow-from-the-+ container transform (#93).
@@ -59,28 +78,23 @@
 		};
 	}
 
+	const dismiss = () => (panel ? closeInside(panel, onclose) : onclose());
+
 	onMount(() => {
-		if (!panel?.contains(document.activeElement)) panel?.focus();
-		const prev = document.body.style.overflow;
+		if (!panel) return;
+		const el = panel;
+		if (!el.contains(document.activeElement)) el.focus();
+		if (!open.length) pageOverflow = document.body.style.overflow;
 		document.body.style.overflow = 'hidden';
-		// O-10 / D-V4-17: the global toast lifts to 8 px above this sheet's top edge (UndoToast reads it).
-		// Publish the height: a phone sheet is flush to the viewport bottom, so top = viewport − height and
-		// a position-only animation (rise / grow) cannot leave the value stale.
-		const root = document.documentElement;
-		const sync = () => {
-			if (!panel) return;
-			root.dataset.sheet = '';
-			root.style.setProperty('--sheet-h', `${panel.getBoundingClientRect().height}px`);
-		};
-		sync();
-		const ro = panel ? new ResizeObserver(sync) : null;
-		if (panel) ro?.observe(panel);
+		open.push(el);
+		publish();
+		const ro = new ResizeObserver(publish);
+		ro.observe(el);
 		return () => {
-			ro?.disconnect();
-			delete root.dataset.sheet;
-			root.style.removeProperty('--sheet-h');
-			document.body.style.overflow = prev;
-			if (opener instanceof HTMLElement && document.contains(opener)) opener.focus();
+			ro.disconnect();
+			open.splice(open.indexOf(el), 1);
+			publish();
+			if (!open.length) document.body.style.overflow = pageOverflow;
 		};
 	});
 
@@ -109,7 +123,7 @@
 		if (dy < -40) height = 'full';
 		else if (dy > 140) {
 			if (height === 'full') height = 'half';
-			else onclose();
+			else dismiss();
 		}
 		const el = e.currentTarget as HTMLElement;
 		if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
@@ -118,7 +132,7 @@
 
 <div class="scrim" transition:fade={{ duration: 180 }}>
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-	<div class="hit" onclick={onclose}></div>
+	<div class="hit" onclick={dismiss}></div>
 	<div
 		class="panel"
 		class:full={height === 'full'}
@@ -131,6 +145,7 @@
 		tabindex="-1"
 		bind:this={panel}
 		use:layer={onclose}
+		use:modal={{ close: onclose, bubble: true }}
 		style:transform={dragY ? `translateY(${dragY}px)` : ''}
 		in:grow={growIn ? { duration: 220 } : { duration: 0 }}
 		out:grow={growIn ? { duration: 150 } : { duration: 0 }}
@@ -150,7 +165,7 @@
 			>
 				<span class="bar" aria-hidden="true"></span>
 			</button>
-			<button class="x" type="button" aria-label="Close" onclick={onclose}>
+			<button class="x" type="button" aria-label="Close" onclick={dismiss}>
 				<svg
 					width="20"
 					height="20"

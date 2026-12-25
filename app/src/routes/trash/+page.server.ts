@@ -2,6 +2,7 @@ import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import * as items from '$lib/server/repo/items';
 import { recalcOwner } from '$lib/server/reminders';
+import { undoable } from '$lib/server/undo';
 import { utcToLocal } from '$lib/time';
 
 export const load: PageServerLoad = ({ locals }) => {
@@ -39,7 +40,11 @@ export const load: PageServerLoad = ({ locals }) => {
 	for (const b of items.trashBlocks((locals.user as App.SafeUser).id)) {
 		if (!b.batch) continue;
 		const cur = batches.get(b.batch);
-		if (cur) continue; // part of an item's batch: restored with it
+		if (cur) {
+			// part of an item's batch: restored with it. An item without a date shows its block's day
+			cur.date ??= utcToLocal(b.startAt, (locals.user as App.SafeUser).timezone).date;
+			continue;
+		}
 		batches.set(b.batch, {
 			batch: b.batch,
 			title: b.label,
@@ -57,9 +62,11 @@ export const load: PageServerLoad = ({ locals }) => {
 export const actions: Actions = {
 	restore: async ({ request, locals }) => {
 		const batch = String((await request.formData()).get('batch') ?? '');
-		const n = items.restore((locals.user as App.SafeUser).id, batch);
-		recalcOwner((locals.user as App.SafeUser).id);
-		if (!n) return fail(404, { message: 'Not found' });
-		return { restored: n };
+		const me = (locals.user as App.SafeUser).id;
+		const targets = items.restoreTargets(me, batch);
+		if (!targets.length) return fail(404, { message: 'Not found' });
+		const r = undoable(me, 'Restore from Trash', targets, () => ({ result: items.restore(me, batch) }));
+		recalcOwner(me);
+		return { restored: r.result, undo: r.undo };
 	},
 };

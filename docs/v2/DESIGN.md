@@ -219,7 +219,7 @@ Backup = SQLite online backup + uploads tar + secrets kept separately. Restore =
 
 - Phone layout = separate Svelte components at the root of `lib/components/` (`MobileBar`, `MobileAdd`, `PhoneWeek`, `AccountSheet`, `BottomSheet`, `ActionSheet`; Today is `routes/today`; the item sheet is `ItemPeek` / `ItemView` in a sheet), picked by `PHONE_MQ` in `lib/client/phone.ts` (width < 700 px, or a coarse pointer under 500 px tall) + SSR hint; same API (`/api/calendar?from&to` for one day). No new endpoints for Today.
 
-- Shipped (ADR-009): `static/sw.js` + manifest. Shell cache (hashed build files, `/offline.html`) plus a **data cache** `lt-data-v1` of last-seen navigations, `__data.json` and GET `/api/*` (300 entries, 14 days), wiped on sign-out and on 401/403. (The first draft said "never cache authed API responses"; that changed in #105 / #205.)
+- Shipped (ADR-009): `static/sw.js` + manifest. Shell cache (hashed build files, `/offline.html`) plus a **data cache** `lt-data-v1` of last-seen navigations, `__data.json` and GET `/api/*` (300 entries, 14 days), wiped on sign-out, on 401/403; a 404 for something stored drops what can belong to it, by kind (pages, databases, records, files; or notes, files), else only itself (v4.1.1). (The first draft said "never cache authed API responses"; that changed in #105 / #205.)
 - Offline queues in **localStorage** (`lib/client/offline.ts`), not IndexedDB (ADR-009): Keep notes (409 → "(offline copy)" note, D-06) and planner adds / ticks / edits (server wins when its `updatedAt` is later than the op's `editedAt`). 403/404 dropped. Sign-out wipes them.
 - Offline Pages = later (read-only from the data cache).
 - Push/PWA feature-detected; unsupported → explain, no dead "Enable" button.

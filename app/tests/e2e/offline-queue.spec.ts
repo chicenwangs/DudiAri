@@ -244,8 +244,12 @@ test('#758: offline tick of a repeating occurrence survives reload and second ti
 	// second tick must advance to done
 	await row2.locator('button.sq').click();
 	await expect(row2.locator('button.sq')).toHaveAttribute('aria-label', /Completed/);
-	const q = await page.evaluate(() => JSON.parse(localStorage.getItem('lt_action_queue') ?? '[]'));
-	expect(q[0]?.payload?.status).toBe('done');
+	// the row shows the tick at once; it is queued only when the request has failed
+	await expect
+		.poll(() =>
+			page.evaluate(() => JSON.parse(localStorage.getItem('lt_action_queue') ?? '[]')[0]?.payload?.status),
+		)
+		.toBe('done');
 
 	await page.context().setOffline(false);
 	await expect(page.locator('.toast')).toContainText(/synced/i, { timeout: 15_000 });
@@ -336,19 +340,22 @@ test('#803: failed Markdown export shows an error toast and never downloads stal
 		return !!(await c.match(`/api/pages/${id}/export`));
 	}, pg.id);
 	expect(cachedExport).toBe(false);
-	await page.route(
-		(u) => /\/api\/pages\/[^/]+\/export/.test(u.pathname),
-		(r) => r.abort('failed'),
-	);
+	// in the page: Playwright's routes miss some requests the service worker lets through (2 of 20)
+	await page.evaluate(() => {
+		const real = window.fetch;
+		window.fetch = (url, opts) =>
+			String(url).includes('/export') ? Promise.reject(new TypeError('Failed to fetch')) : real(url, opts);
+	});
 	try {
 		const dl2P = page.waitForEvent('download', { timeout: 3000 }).catch(() => null);
 		await page.getByRole('button', { name: 'Page menu' }).click();
 		await page.getByRole('menuitem', { name: /Export/i }).click();
 		const dl2 = await dl2P;
 		expect(dl2).toBeNull();
+		await expect(page.locator('.toast[role=alert]')).toBeVisible();
 		await expect(page.locator('.toast')).not.toContainText('Exported');
 	} finally {
-		await page.unrouteAll();
+		await page.reload();
 	}
 });
 

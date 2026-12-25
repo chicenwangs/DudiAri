@@ -1,6 +1,7 @@
 // Phone "+ Add" sheet state (FEATURES §10). One sheet for the whole app, opened from the bottom bar or Today.
 // Back closes it: BottomSheet gives it a history entry (layers.ts, #91).
 // #93: `day` = the day on screen (no day typed -> that day); `from` = where the + was, the sheet grows from it.
+import { ownKey } from './api';
 import { peek } from './peek.svelte';
 
 export const PLAN_DRAFT = 'lt_add_plan_draft';
@@ -35,26 +36,27 @@ export function closeAdd() {
 	addSheet.open = false;
 }
 
-function readDraft(key: string): string {
+export function readDraft(key: string): string {
 	try {
-		return sessionStorage.getItem(key) ?? '';
+		return sessionStorage.getItem(ownKey(key)) ?? '';
 	} catch {
 		return '';
 	}
 }
 
-function writeDraft(key: string, value: string): void {
+export function writeDraft(key: string, value: string): boolean {
 	try {
-		if (value) sessionStorage.setItem(key, value);
-		else sessionStorage.removeItem(key);
+		if (value) sessionStorage.setItem(ownKey(key), value);
+		else sessionStorage.removeItem(ownKey(key));
+		return true;
 	} catch {
-		/* private mode */
+		return false; // private mode / full
 	}
 }
 
 export function clearDraft(key: string): void {
 	try {
-		sessionStorage.removeItem(key);
+		sessionStorage.removeItem(ownKey(key));
 	} catch {
 		/* private mode */
 	}

@@ -23,7 +23,7 @@
 	import { raiseShield } from '$lib/client/tapShield';
 	import { parseQuickAdd } from '$lib/quickadd';
 	import { STARTERS, type StarterKind } from '$lib/starters';
-	import { nowLocalMinutes, prettyDate, todayLocal } from '$lib/time';
+	import { nowLocalMinutes, prettyDate, prettyTime, todayLocal } from '$lib/time';
 	import type { PageNode } from '$lib/types';
 	import BottomSheet from './BottomSheet.svelte';
 	import CommandInput from './CommandInput.svelte';
@@ -104,7 +104,12 @@
 				day: addSheet.day ?? undefined,
 			});
 			buzz('success');
-			const when = [parsed.date ? prettyDate(parsed.date) : '', parsed.time].filter(Boolean).join(' · ');
+			const when = [
+				parsed.date ? prettyDate(parsed.date) : '',
+				parsed.time && prettyTime(parsed.time, page.data.user?.region === 'us'),
+			]
+				.filter(Boolean)
+				.join(' · ');
 			const undoId = r.undo?.id;
 			showToast(
 				`Added "${parsed.title}"` +
@@ -120,13 +125,15 @@
 			problem = '';
 			calendarChanged();
 		} catch (e) {
-			if (waitsForSignIn(e)) {
+			if (
+				waitsForSignIn(e) &&
 				enqueueAction({
 					key: `qa_${Date.now()}_${Math.random().toString(36).slice(2)}`,
 					method: 'POST',
 					path: '/api/quickadd',
 					payload: { text: addSheet.text, day: addSheet.day ?? undefined },
-				});
+				})
+			) {
 				buzz('success');
 				showToast(`Added "${parsed.title}" · Waiting to sync`);
 				addSheet.text = '';
@@ -145,21 +152,26 @@
 		if (busy || !note.trim()) return;
 		busy = true;
 		try {
-			await post('/api/keep/notes', { body: note });
+			const r = await post<{ undo?: { id: string } }>('/api/keep/notes', { body: note });
 			note = '';
 			clearDraft(NOTE_DRAFT);
 			buzz('success');
-			showToast('Note saved');
+			const undoId = r.undo?.id;
+			showToast('Note saved', {
+				undo: undoId ? async () => void ((await undoLast(undoId)) && (await invalidateAll())) : undefined,
+			});
 			close();
 			await invalidateAll();
 		} catch (e) {
-			if (waitsForSignIn(e)) {
-				const clientId = `kn_${uid().replaceAll('-', '').slice(0, 26)}`;
+			const clientId = `kn_${uid().replaceAll('-', '').slice(0, 26)}`;
+			if (
+				waitsForSignIn(e) &&
 				enqueue({
 					key: `new_${Date.now()}_${Math.random().toString(36).slice(2)}`,
 					noteId: null,
 					payload: { id: clientId, body: note },
-				});
+				})
+			) {
 				note = '';
 				clearDraft(NOTE_DRAFT);
 				buzz('success');

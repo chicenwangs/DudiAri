@@ -207,6 +207,8 @@ export const items = sqliteTable(
 		repeatFromCompletion: integer('repeat_from_completion', { mode: 'boolean' }).notNull().default(false),
 		/** v3.3: VEVENT UID of an imported row (source stays NULL); one live row per calendar + UID */
 		icsUid: text('ics_uid'),
+		/** 4.2: the page linked to this item */
+		pageId: text('page_id').references((): ReturnType<typeof text> => pages.id, { onDelete: 'set null' }),
 	},
 	(t) => [
 		index('items_cal_range').on(t.calendarId, t.date, sql`COALESCE(end_date, date)`),

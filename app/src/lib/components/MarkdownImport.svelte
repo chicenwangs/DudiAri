@@ -5,8 +5,8 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { ApiError, del } from '$lib/client/api';
-	import { backCloses } from '$lib/client/layers';
+	import { ApiError, del, apiRaw, onSignedOut } from '$lib/client/api';
+	import { backCloses, leave } from '$lib/client/layers';
 	import { modal } from '$lib/client/modal';
 	import { isPhone } from '$lib/client/phone';
 	import { invalidateAll } from '$lib/client/refresh';
@@ -113,6 +113,12 @@ Rules:
 		if (input) input.value = '';
 		input?.click();
 	}
+	// no offline path for this box: the tab stays rather than lose what was typed
+	onMount(() => {
+		const keep = () => !pasted.trim();
+		onSignedOut.add(keep);
+		return () => void onSignedOut.delete(keep);
+	});
 	async function send(mode: 'preview' | 'import'): Promise<Record<string, unknown>> {
 		const fd = new FormData();
 		if (file) fd.set('file', file);
@@ -120,7 +126,7 @@ Rules:
 		if (parentId) fd.set('parentId', parentId);
 		let res: Response;
 		try {
-			res = await fetch('/api/pages/import', { method: 'POST', body: fd, credentials: 'same-origin' });
+			res = await apiRaw('/api/pages/import', { method: 'POST', body: fd, credentials: 'same-origin' });
 		} catch {
 			throw new ApiError(0, 'offline', "You're offline. Not saved.");
 		}
@@ -160,6 +166,11 @@ Rules:
 			reading = false;
 		}
 	}
+	/** opened from the sidebar it would sit inside a sticky column, under the page editor */
+	function toBody(node: HTMLElement) {
+		document.body.append(node);
+		return { destroy: () => node.remove() };
+	}
 	async function doImport() {
 		if (!canImport) return;
 		busy = true;
@@ -168,6 +179,7 @@ Rules:
 			const r = (await send('import')) as { pageIds: string[]; rootId: string; count: number };
 			const ids = r.pageIds;
 			showToast(`Imported ${r.count} pages`, {
+				actions: [{ label: 'Open', run: () => goto(`/pages/${r.rootId}`) }],
 				undo: async () => {
 					try {
 						await del('/api/pages/import', { ids });
@@ -182,9 +194,12 @@ Rules:
 			onclose();
 			// C10: the Put under page (and the new root) show their children in the sidebar
 			revealTree(target, r.rootId);
-			// the Put under page opens (or reloads) with the new child tree
-			if (page.url.pathname === `/pages/${target}`) await invalidateAll();
-			else await goto(`/pages/${target}`);
+			// the Put under page opens; the tree and Recent come from the layout, which a goto alone does not reload
+			if (page.url.pathname !== `/pages/${target}`) {
+				leave(); // or the closing dialog's Back undoes the goto
+				await goto(`/pages/${target}`);
+			}
+			await invalidateAll();
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Import failed.';
 		} finally {
@@ -301,17 +316,19 @@ Rules:
 {#if phone}
 	<BottomSheet label="Import Markdown" {onclose} initialFull>{@render panel()}</BottomSheet>
 {:else}
-	<div class="scrim" role="presentation" onclick={onclose}></div>
-	<div
-		class="dlg card"
-		role="dialog"
-		aria-modal="true"
-		aria-label="Import Markdown"
-		tabindex="-1"
-		use:backCloses={onclose}
-		use:modal={onclose}
-	>
-		{@render panel()}
+	<div use:toBody>
+		<div class="scrim" role="presentation" onclick={onclose}></div>
+		<div
+			class="dlg card"
+			role="dialog"
+			aria-modal="true"
+			aria-label="Import Markdown"
+			tabindex="-1"
+			use:backCloses={onclose}
+			use:modal={onclose}
+		>
+			{@render panel()}
+		</div>
 	</div>
 {/if}
 

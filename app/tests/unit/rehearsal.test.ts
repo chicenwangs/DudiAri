@@ -79,7 +79,11 @@ it('v1.1.0 -> v2: every v1 row intact, v2 defaults right, new features work, bac
 	expect(h.sqlite.pragma('foreign_key_check')).toEqual([]);
 	for (const t of V1_TABLES) {
 		expect(cols(t), `${t}: a v1 column went missing`).toEqual(expect.arrayContaining(v1Cols[t] as string[]));
-		expect(dump(t), `${t}: rows changed`).toEqual(before[t]); // dates, instants, types, links byte-identical
+		// 4.2: the block without an item (blk_2) gets one, and its link is the one value that changes
+		let now = dump(t) as Record<string, unknown>[];
+		if (t === 'items') now = now.filter((r) => r.id !== 'itm_2blk'); // itm_2 is taken in this data
+		if (t === 'blocks') now = now.map((r) => (r.id === 'blk_2' ? { ...r, item_id: null } : r));
+		expect(now, `${t}: rows changed`).toEqual(before[t]); // dates, instants, types, links byte-identical
 	}
 
 	// v2 defaults on old accounts (DESIGN §5): look kept, no tour, 5 built-in types mapped 1:1 to v1 values

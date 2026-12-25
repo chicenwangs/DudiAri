@@ -6,7 +6,7 @@
 	import { get, isNoReply, patch, post } from '$lib/client/api';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { dropPush, syncPush } from '$lib/client/push';
-	import { isApp } from '$lib/client/native';
+	import { isApp, notify } from '$lib/client/native';
 
 	let { data } = $props();
 	const u = $derived(data.user as App.SafeUser);
@@ -28,9 +28,17 @@
 		subscribed = !!(await reg?.pushManager.getSubscription());
 	}
 	let app = $state(false);
+	/** Android's answer; null = unknown (an older app), so claim nothing about it */
+	let phone = $state<boolean | null>(null);
+	const askPhone = async () => (phone = (await notify()?.status())?.enabled ?? null);
 	onMount(() => {
 		app = isApp();
-		if (!app) void refresh().catch(showError);
+		if (!app) return void refresh().catch(showError);
+		void askPhone().catch(() => {});
+		// back from Android's settings
+		const back = () => void askPhone().catch(() => {});
+		document.addEventListener('visibilitychange', back);
+		return () => document.removeEventListener('visibilitychange', back);
 	});
 
 	async function turnOn() {
@@ -148,10 +156,25 @@
 		press the button.
 	</p>
 	{#if app}
+		{#if phone !== null}
+			<dl class="state">
+				<dt>This phone</dt>
+				<dd>{phone ? 'Allowed' : 'Blocked (Android shows no reminders)'}</dd>
+			</dl>
+		{/if}
 		<p>
 			In the Android app, reminders come as phone notifications. The app fetches the next two days of
-			reminders every 15 minutes and sets an alarm for each, so they ring on time even when the app is closed.
+			reminders every 15 minutes and sets an alarm for each{#if phone}, so they ring on time even when the app
+				is closed{:else if phone === null}. They ring when the app is closed, if Android allows notifications
+				for Life Tracker{/if}.
 		</p>
+		{#if phone === false}
+			<div class="row">
+				<button class="btn primary" type="button" onclick={() => notify()?.openSettings().catch(showError)}
+					>Open Android settings</button
+				>
+			</div>
+		{/if}
 		<p class="hint">Turn them off per kind below, or in Android's settings for Life Tracker.</p>
 	{:else}
 		<dl class="state">
@@ -332,6 +355,17 @@
 			height: auto;
 			min-height: 48px;
 			min-width: 48px;
+		}
+	}
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		dl.state {
+			grid-template-columns: fit-content(45%) minmax(0, 1fr);
+		}
+	}
+	/* the narrowest phones: the answer goes under its question */
+	@media (max-width: 359px) {
+		dl.state {
+			grid-template-columns: minmax(0, 1fr);
 		}
 	}
 </style>

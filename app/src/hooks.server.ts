@@ -8,6 +8,7 @@ import { loadSession } from '$lib/server/auth';
 import { setupOpen } from '$lib/server/setup';
 import { purgeAll } from '$lib/server/purge';
 import * as jobs from '$lib/server/jobs';
+import { requestLimit, tooBigMessage } from '$lib/page-rules';
 
 export const init: ServerInit = async () => {
 	const e = initEnv(privateEnv); // throws -> boot fails (fail fast)
@@ -38,8 +39,14 @@ const PUBLIC = [/^\/login\/?$/, /^\/signup\/?$/, /^\/setup\/?$/, /^\/healthz\/?$
 const isPublic = (p: string) => PUBLIC.some((r) => r.test(p));
 
 export const handle: Handle = async ({ event, resolve }) => {
-	const e = env();
 	const path = event.url.pathname;
+	// SvelteKit does not catch anything thrown here for an address it cannot decode, so answer at once
+	try {
+		path.split('%25').map(decodeURI);
+	} catch {
+		return new Response('Bad request', { status: 400 });
+	}
+	const e = env();
 	const api = path.startsWith('/api/');
 
 	// 1 proxy: behind tunnel, header must exist (fail closed). /healthz exempt: the container's own
@@ -54,10 +61,13 @@ export const handle: Handle = async ({ event, resolve }) => {
 		if (event.request.headers.get('origin') !== e.ORIGIN) return jsonOr(api, 403, 'bad_origin', 'Bad origin');
 	}
 
-	// 2b body size: uploads may be large (adapter BODY_SIZE_LIMIT is raised for them), every other route stays small
+	// 2b body size: uploads may be large (adapter BODY_SIZE_LIMIT is raised for them), a page save somewhat,
+	// every other route stays small
 	const len = Number(event.request.headers.get('content-length') ?? 0);
 	const upload = path === '/api/attachments' && event.request.method === 'POST';
-	if (len > 1_048_576 && !upload) return jsonOr(api, 413, 'too_large', 'Request too large');
+	const method = event.request.method;
+	if (len > requestLimit(method, path) && !upload)
+		return jsonOr(api, 413, 'too_large', tooBigMessage(method, path));
 	// a chunked body has no Content-Length, so the check above can't see it: it would reach the 26 MB adapter limit
 	if (
 		!upload &&
@@ -70,6 +80,11 @@ export const handle: Handle = async ({ event, resolve }) => {
 	const s = path === '/healthz' ? null : loadSession(event.cookies);
 	event.locals.user = s?.user ?? null;
 	event.locals.session = s?.session ?? null;
+
+	// a tab still showing another account must not read or write through this session
+	const as = event.request.headers.get('x-lt-user');
+	if (api && as && event.locals.user && as !== event.locals.user.id)
+		return jsonOr(true, 401, 'unauthorized', 'Log in first');
 
 	// 4 guard
 	if (!event.locals.user && !isPublic(path)) {

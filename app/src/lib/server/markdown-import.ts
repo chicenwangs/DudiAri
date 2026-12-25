@@ -2,14 +2,13 @@
 // dependency; no new package. One root page (file name) is always created under `Put under`, every `#` heading is
 // one child page of that root (siblings only), `##`/`###` become headings inside the child, and text before the
 // first `#` is the root's body. `[[Title]]` links resolve after every page exists; unsafe links become text.
-import { lexer, type Token, type Tokens } from 'marked';
+import { Lexer, lexer, type Token, type Tokens } from 'marked';
 import { txImmediate } from './db';
 import { bad } from './http';
 import * as pages from './repo/pages';
+import { cutTitle as cut, docBytes, SAFE_HREF } from '$lib/page-rules';
 
 export const MAX_BYTES = 1_000_000;
-const MAX_TITLE = 300;
-const SAFE_HREF = /^(https?:\/\/|mailto:|\/api\/attachments\/att_[0-9a-z]+$)/i;
 const TONES: Record<string, string> = {
 	note: 'grey',
 	tip: 'blue',
@@ -40,7 +39,6 @@ export type Preview = {
 	links: { connect: number; text: number };
 };
 
-const cut = (s: string) => Array.from(s).slice(0, MAX_TITLE).join('');
 const textNode = (text: string, marks: Mark[] = []): Node => ({
 	type: 'text',
 	text,
@@ -51,8 +49,11 @@ const para = (text: string): Node => ({ type: 'paragraph', content: [textNode(te
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 /** drop raw HTML markup, keep its text (no {@html} anywhere near the importer) */
 function stripHtml(s: string): string {
-	return s
-		.replace(/<[^>]*>/g, ' ')
+	// no tag starts after the last ">": looking for one from every "<" there would take minutes
+	const end = s.lastIndexOf('>') + 1;
+	return (
+		s.slice(0, end).replace(/<(?![a-z][a-z0-9+.-]*:\/\/|mailto:)(?=[a-z/!?])[^>]*>/gi, ' ') + s.slice(end)
+	)
 		.replace(/&(#\d+|#x[\da-f]+|[a-z]+);/gi, (m, e: string) => {
 			if (e[0] === '#') {
 				const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
@@ -189,7 +190,8 @@ function itemBlocks(it: Tokens.ListItem): Node[] {
 			out.push(n.length ? { type: 'paragraph', content: n } : { type: 'paragraph' });
 		} else out.push(...blocks([t]));
 	}
-	return out.length ? out : [{ type: 'paragraph' }];
+	// the editor wants a list item to start with a paragraph
+	return out[0]?.type === 'paragraph' ? out : [{ type: 'paragraph' }, ...out];
 }
 
 function tableNode(t: Tokens.Table): Node {
@@ -228,7 +230,8 @@ function quoteNode(t: Tokens.Blockquote): Node {
 			};
 		}
 	}
-	return { type: 'blockquote', content: blocks(t.tokens) };
+	const content = blocks(t.tokens);
+	return { type: 'blockquote', content: content.length ? content : [{ type: 'paragraph' }] };
 }
 
 /** a `<details>` open token: its summary and the raw text up to the matching `</details>` (marked may put the
@@ -240,27 +243,32 @@ function detailsParts(html: string): {
 	tail: string;
 	closed: boolean;
 } | null {
-	const m = html.match(/<details\b([^>]*)>/i);
+	const m = html.match(/<details\b([^<>]*)>/i);
 	if (!m) return null;
 	const after = html.slice((m.index ?? 0) + m[0].length);
-	const s = after.match(/<summary\b[^>]*>([\s\S]*?)<\/summary>/i);
-	const summaryRaw = s ? (s[1] ?? '') : '';
-	const rest = s ? after.slice((s.index ?? 0) + s[0].length) : after;
+	// the summary's end is looked for once, not again from every <summary>
+	const s = after.match(/<summary\b[^<>]*>/i);
+	const from = s ? after.slice((s.index ?? 0) + s[0].length) : '';
+	const end = from.match(/<\/summary>/i);
+	const summaryRaw = end ? from.slice(0, end.index ?? 0) : '';
+	const rest = end ? from.slice((end.index ?? 0) + end[0].length) : after;
 	const close = rest.match(/<\/details\s*>/i);
-	const summaryTokens = summaryRaw ? (lexer(summaryRaw) as Token[]) : [];
-	const summary = summaryTokens.flatMap((t) =>
-		t.type === 'paragraph' ? inline((t as Tokens.Paragraph).tokens) : [],
-	);
+	// one line of inline text: "1. Install" or "# 1 rule" is a title, not a list or a heading
+	const summary = inline(new Lexer().inlineTokens(summaryRaw.trim()));
 	return {
 		open: /\bopen\b/i.test(m[1] ?? ''),
-		summary: summary.length ? summary : [textNode('')],
+		summary,
 		inner: close ? rest.slice(0, close.index ?? 0) : rest,
 		tail: close ? rest.slice((close.index ?? 0) + close[0].length) : '',
 		closed: !!close,
 	};
 }
 
-function blocks(tokens: Token[]): Node[] {
+/** characters one import may still read twice */
+let reread = 0;
+
+/** `toggles` = how many toggles this is in; deeper than 20 the text stays, without a toggle of its own */
+function blocks(tokens: Token[], toggles = 0): Node[] {
 	const out: Node[] = [];
 	for (let i = 0; i < tokens.length; i++) {
 		const t = tokens[i];
@@ -289,10 +297,11 @@ function blocks(tokens: Token[]): Node[] {
 				break;
 			case 'code': {
 				const c = t as Tokens.Code;
+				const code = c.text.replace(/\n$/, '');
 				out.push({
 					type: 'codeBlock',
 					...(c.lang ? { attrs: { language: c.lang } } : {}),
-					content: c.text ? [textNode(c.text.replace(/\n$/, ''))] : [],
+					content: code ? [textNode(code)] : [],
 				});
 				break;
 			}
@@ -303,8 +312,14 @@ function blocks(tokens: Token[]): Node[] {
 				out.push(tableNode(t as Tokens.Table));
 				break;
 			case 'html': {
-				const parts = detailsParts((t as Tokens.HTML).text);
-				if (parts) {
+				let html = (t as Tokens.HTML).text;
+				for (;;) {
+					const parts = toggles < 20 ? detailsParts(html) : null;
+					if (!parts) {
+						const text = stripHtml(html);
+						if (text) out.push(para(text));
+						break;
+					}
 					const body: Token[] = [...(lexer(parts.inner) as Token[])];
 					let tail = parts.tail;
 					if (!parts.closed) {
@@ -315,6 +330,8 @@ function blocks(tokens: Token[]): Node[] {
 							const text = tk.type === 'html' ? (tk as Tokens.HTML).text : '';
 							const close = text.match(/<\/details\s*>/i);
 							if (close) {
+								const head = text.slice(0, close.index ?? 0);
+								if (head.trim()) body.push({ type: 'html', raw: head, text: head } as Token);
 								tail = text.slice((close.index ?? 0) + close[0].length);
 								break;
 							}
@@ -325,13 +342,22 @@ function blocks(tokens: Token[]): Node[] {
 					out.push({
 						type: 'toggle',
 						attrs: { open: parts.open },
-						content: [{ type: 'paragraph', content: parts.summary }, ...blocks(body)],
+						content: [
+							parts.summary.length ? { type: 'paragraph', content: parts.summary } : { type: 'paragraph' },
+							...blocks(body, toggles + 1),
+						],
 					});
 					// content after </details> in the same HTML token (marked keeps the block together until a blank line)
-					if (tail.trim()) out.push(...blocks(lexer(tail) as Token[]));
-				} else {
-					const text = stripHtml((t as Tokens.HTML).text);
-					if (text) out.push(para(text));
+					if (!tail.trim()) break;
+					html = tail;
+					if (/^\s*<details\b/i.test(tail)) continue; // the next toggle: nothing to read as Markdown first
+					// other text is read again as Markdown, toggles in it too: a file made for it would never end
+					reread -= tail.length;
+					if (reread > 0) {
+						out.push(...blocks(lexer(tail) as Token[], toggles));
+						break;
+					}
+					toggles = 20;
 				}
 				break;
 			}
@@ -382,6 +408,7 @@ export function rootTitle(fileName: string): string {
 }
 
 export function parseMarkdown(fileName: string, source: string): Parsed {
+	reread = 50_000_000;
 	const { root, sections } = split(source.replace(/^\uFEFF/, '')); // Notepad/Word exports may start with a BOM
 	const title = rootTitle(fileName);
 	const list: [ImportPage, ...ImportPage[]] = [
@@ -444,7 +471,7 @@ function checkPage(p: ImportPage): void {
 			'too_many_blocks',
 		);
 	const doc = stored(p.doc);
-	if (JSON.stringify(doc).length > pages.MAX_DOC_BYTES)
+	if (docBytes(doc) > pages.MAX_DOC_BYTES)
 		bad(
 			`The page "${p.title || 'Imported page'}" is too big to import (over 1 MB). Split the Markdown file.`,
 			'too_large',

@@ -161,6 +161,9 @@ test('C3 desktop: tapping Log opens the table selected with the five columns and
 	const today = cal.locator('.cell.today');
 	await today.locator('button.newday').click();
 	await expect(today.locator('.chip')).toHaveText(['Untitled']);
+	// the settings panel closed with a step back in history: that must not load the database from scratch
+	await page.waitForTimeout(700);
+	await expect(page.getByRole('tab', { name: /Calendar/ })).toHaveAttribute('aria-selected', 'true');
 });
 
 test('C4 desktop: tapping Board opens the Board selected, grouped by Status with the four columns and + New each, Priority and Link in the columns', async () => {

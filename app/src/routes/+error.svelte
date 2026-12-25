@@ -4,17 +4,6 @@
 	import { lookState } from '$lib/client/prefs.svelte';
 	import Duck from '$lib/components/Duck.svelte';
 	const notFound = $derived(page.status === 404);
-	$effect(() => {
-		if (!notFound || typeof caches === 'undefined') return;
-		const base = page.url.pathname.replace(/\/__data\.json$/, '') || '/';
-		const dataUrl = `${base === '/' ? '' : base}/__data.json`;
-		void caches
-			.open('lt-data-v1')
-			.then((c) =>
-				Promise.all([c.delete(base, { ignoreSearch: true }), c.delete(dataUrl, { ignoreSearch: true })]),
-			)
-			.catch(() => {});
-	});
 </script>
 
 <svelte:head><title>{page.status} · Life Tracker</title></svelte:head>
