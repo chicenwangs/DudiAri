@@ -48,13 +48,17 @@
 		suggestTimer = setTimeout(() => void loadSuggestions(username), 120);
 	}
 	function pickSuggestion(s: Suggestion) {
+		if (suggestTimer) clearTimeout(suggestTimer);
 		username = s.username;
 		showSuggest = false;
 		err = '';
 	}
 	function onUsernameKey(e: KeyboardEvent) {
 		if (!showSuggest || !suggestions.length) return;
-		if (e.key === 'ArrowDown') {
+		if (e.key === 'Escape') {
+			e.preventDefault();
+			showSuggest = false;
+		} else if (e.key === 'ArrowDown') {
 			e.preventDefault();
 			selSuggest = Math.min(suggestions.length - 1, selSuggest + 1);
 		} else if (e.key === 'ArrowUp') {
@@ -112,7 +116,7 @@
 <div class="scrim" role="presentation" onclick={onclose}></div>
 <div
 	use:backCloses={onclose}
-	use:modal={onclose}
+	use:modal={{ close: onclose, bubble: true }}
 	class="dlg card"
 	role="dialog"
 	aria-modal="true"
@@ -144,12 +148,16 @@
 				aria-expanded={showSuggest && suggestions.length > 0}
 				aria-controls="share-suggest-list"
 				aria-autocomplete="list"
+				aria-activedescendant={showSuggest && suggestions[selSuggest]
+					? `share-suggest-${selSuggest}`
+					: undefined}
 			/>
 			{#if showSuggest && suggestions.length > 0}
 				<ul id="share-suggest-list" class="suggest card" role="listbox" aria-label="Suggested people">
 					{#each suggestions as s, i (s.username)}
 						<!-- svelte-ignore a11y_click_events_have_key_events -->
 						<li
+							id="share-suggest-{i}"
 							role="option"
 							tabindex="-1"
 							aria-selected={i === selSuggest}

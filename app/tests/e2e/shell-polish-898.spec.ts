@@ -72,7 +72,9 @@ test('#558 / SHELL-24(a)(d) share dialog suggests names, requires auth, confirms
 
 	await signIn(page);
 	const u = `sugg${Date.now().toString(36).slice(-5)}`;
+	const u2 = `sugg2${Date.now().toString(36).slice(-5)}`;
 	await ensurePartner(page, u, 'Suggest Friend');
+	await ensurePartner(page, u2, 'Suggest Friend Two');
 
 	const created = await api(page, 'POST', '/api/pages', { title: 'Share suggest test' });
 	const pageId = (created.j as { page: { id: string } }).page.id;
@@ -82,10 +84,26 @@ test('#558 / SHELL-24(a)(d) share dialog suggests names, requires auth, confirms
 	const dlg = page.getByRole('dialog', { name: /Share Share suggest test/i });
 	await expect(dlg).toBeVisible();
 
-	// Suggestions show matching user and clicking fills the username input
+	// Suggestions show matching users; ArrowDown updates aria-activedescendant;
+	// Escape closes only the listbox; a second Escape closes the dialog.
 	const input = dlg.getByLabel('Username');
 	await input.fill('Suggest Friend');
-	const option = dlg.getByRole('option', { name: new RegExp(`@${u}`) });
+	const listbox = dlg.getByRole('listbox', { name: 'Suggested people' });
+	await expect(listbox).toBeVisible();
+	await expect(input).toHaveAttribute('aria-activedescendant', 'share-suggest-0');
+	await input.press('ArrowDown');
+	await expect(input).toHaveAttribute('aria-activedescendant', 'share-suggest-1');
+	await input.press('Escape');
+	await expect(listbox).toHaveCount(0);
+	await expect(dlg).toBeVisible();
+	await input.press('Escape');
+	await expect(dlg).toHaveCount(0);
+
+	// Re-open, click suggestion to fill username input
+	await page.getByRole('button', { name: 'Share', exact: true }).click();
+	await expect(dlg).toBeVisible();
+	await input.fill('Suggest Friend');
+	const option = dlg.getByRole('option', { name: new RegExp(`@${u}\\b`) });
 	await expect(option).toBeVisible();
 	await option.click();
 	await expect(input).toHaveValue(u);
