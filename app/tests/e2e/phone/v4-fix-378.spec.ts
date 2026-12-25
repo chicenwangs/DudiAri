@@ -152,35 +152,43 @@ test('C1 one note per burst · C2 no unrelated row changes · C4 one submission 
 test('C3 shield, then release: nothing under the sheet answers during the burst, ⋯ works after ~300 ms', async () => {
 	const title = `F378 shield ${P} ${Date.now()}`; // a retry must not find the row of the first try
 	const id = await make(title, '07:00'); // first row of the day: the wheel rests on it before and after the save
-	await page.goto(`/today?d=${DAY}`);
-	const more = page.getByRole('button', { name: `Actions for ${title}` });
-	await expect(more).toBeVisible();
-	const target = await centreOf(more);
-	const text = `F378 C3 ${P} ${Date.now()}`;
-	const sheet = await noteSheet();
-	await sheet.getByRole('textbox', { name: 'Note' }).fill(text);
-	const save = await centreOf(sheet.getByRole('button', { name: 'Save note' }));
-	// the page's clock stands still: on a slow machine the tap below came after the 250 ms shield
-	await page.evaluate(() => {
-		const now = Date.now();
-		Date.now = () => now;
-	});
-	await burst(save);
-	// the sheet's fade keeps the old dialog in the DOM ~190 ms after close: wait for the row to be exposed, then tap it
-	await page.waitForFunction(() => !document.querySelector('[role="dialog"]'), undefined, { polling: 'raf' });
-	await tap(target);
-	await page.waitForTimeout(100);
-	await expect(page.getByRole('dialog')).toHaveCount(0);
-	expect(new URL(page.url()).pathname).toBe('/today');
-	expect((await item(id)).status).toBe('todo');
-	// after the window: the same tap opens the row's actions
-	await page.evaluate(() => void (Date.now = () => Math.floor(performance.timeOrigin + performance.now())));
-	await page.waitForTimeout(300);
-	await tap(target);
-	const actions = page.getByRole('dialog', { name: `Actions for ${title}` });
-	await expect(actions).toBeVisible();
-	await page.goBack();
-	await expect(actions).toBeHidden();
+	try {
+		await page.goto(`/today?d=${DAY}`);
+		const more = page.getByRole('button', { name: `Actions for ${title}` });
+		await expect(more).toBeVisible();
+		await more.evaluate((n) => n.scrollIntoView({ block: 'center' }));
+		const target = await centreOf(more);
+		const text = `F378 C3 ${P} ${Date.now()}`;
+		const sheet = await noteSheet();
+		await sheet.getByRole('textbox', { name: 'Note' }).fill(text);
+		const save = await centreOf(sheet.getByRole('button', { name: 'Save note' }));
+		// the page's clock stands still: on a slow machine the tap below came after the 250 ms shield
+		await page.evaluate(() => {
+			const now = Date.now();
+			Date.now = () => now;
+		});
+		await burst(save);
+		// the sheet's fade keeps the old dialog in the DOM ~190 ms after close: wait for the row to be exposed, then tap it
+		await page.waitForFunction(() => !document.querySelector('[role="dialog"]'), undefined, {
+			polling: 'raf',
+		});
+		await tap(target);
+		await page.waitForTimeout(100);
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+		expect(new URL(page.url()).pathname).toBe('/today');
+		expect((await item(id)).status).toBe('todo');
+		// after the window: the same tap opens the row's actions
+		await page.evaluate(() => void (Date.now = () => Math.floor(performance.timeOrigin + performance.now())));
+		await page.waitForTimeout(300);
+		await tap(target);
+		const actions = page.getByRole('dialog', { name: `Actions for ${title}` });
+		await expect(actions).toBeVisible();
+		await page.goBack();
+		await expect(actions).toBeHidden();
+	} finally {
+		await page.evaluate(() => void (Date.now = () => Math.floor(performance.timeOrigin + performance.now())));
+		await page.evaluate((i) => fetch(`/api/items/${i}`, { method: 'DELETE' }), id);
+	}
 });
 
 test('C6 Undo still works on a deliberate delete after the shield', async () => {

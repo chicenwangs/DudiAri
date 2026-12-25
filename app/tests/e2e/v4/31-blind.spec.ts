@@ -674,10 +674,12 @@ test('C12 desktop: the banner sits on --card, its placeholder on --ground and th
 		seen[mode] = card;
 
 		// the placeholder first (no cover yet): --ground
+		let releaseSlow!: () => void;
+		const holdSlow = new Promise<void>((r) => (releaseSlow = r));
 		const slow = async (route: Route) => {
 			const url = new URL(route.request().url());
 			if (route.request().method() === 'GET' && url.pathname === '/api/attachments' && !url.search)
-				await new Promise((r) => setTimeout(r, 1200));
+				await holdSlow;
 			await route.continue();
 		};
 		await page.route('**/api/attachments**', slow);
@@ -686,8 +688,10 @@ test('C12 desktop: the banner sits on --card, its placeholder on --ground and th
 			const ph = page.locator('.coverph');
 			await expect(ph).toBeVisible();
 			await expect.poll(() => ph.evaluate((n) => getComputedStyle(n).backgroundColor)).toBe(ground);
+			releaseSlow();
 			await expect(coverImg()).toBeVisible({ timeout: 15_000 });
 		} finally {
+			releaseSlow();
 			await page.unroute('**/api/attachments**', slow);
 		}
 
@@ -718,9 +722,8 @@ test('C12 desktop: the banner sits on --card, its placeholder on --ground and th
 
 	// hydration is done and the stored mode is a fixed light: a DOM flip to dark cannot be overwritten
 	await theme('dark');
-	await page.waitForTimeout(600); // tokens cross-fade into the dark card
 	await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-	expect(await token('--card')).not.toBe(seen.light); // the tokens really flipped
+	await expect.poll(() => token('--card')).not.toBe(seen.light); // the tokens really flipped
 	await readMode('dark');
 
 	expect(seen.light).not.toBe(seen.dark); // the card really follows the theme

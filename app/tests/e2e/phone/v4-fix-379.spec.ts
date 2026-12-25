@@ -264,8 +264,45 @@ test('C8 other callers: a Home tick still commits once', async () => {
 	const req = watch();
 	try {
 		// the day cell clips its chip in landscape; the coordinate burst is the phone check
-		if (phone()) await burst(sq);
-		else await sq.click();
+		if (phone()) {
+			// Home can still reflow after networkidle: wait for fonts and a stable, hit-testable square box
+			await page.evaluate(() => document.fonts.ready);
+			await expect
+				.poll(async () =>
+					sq.evaluate(
+						(el) =>
+							new Promise<boolean>((resolve) => {
+								const a = el.getBoundingClientRect();
+								requestAnimationFrame(() =>
+									requestAnimationFrame(() => {
+										const b = el.getBoundingClientRect();
+										const moved =
+											Math.abs(a.x - b.x) > 0.5 ||
+											Math.abs(a.y - b.y) > 0.5 ||
+											Math.abs(a.width - b.width) > 0.5 ||
+											Math.abs(a.height - b.height) > 0.5;
+										if (moved || !b.width || !b.height) return resolve(false);
+										const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+										resolve(!!hit && (hit === el || el.contains(hit)));
+									}),
+								);
+							}),
+					),
+				)
+				.toBe(true);
+			// on a loaded machine Playwright's touchscreen.tap IPC (55-120 ms/tap) pushes tap 3 past the 250 ms shield
+			await page.evaluate(() => {
+				const now = Date.now();
+				Date.now = () => now;
+			});
+			try {
+				await burst(sq);
+			} finally {
+				await page.evaluate(
+					() => void (Date.now = () => Math.floor(performance.timeOrigin + performance.now())),
+				);
+			}
+		} else await sq.click();
 		await expect.poll(() => itemStatus(id)).toBe('doing');
 		await page.waitForTimeout(300);
 		// one transition, not done: the shield held for the whole burst, and a slow read cannot land on 'done'
@@ -273,6 +310,8 @@ test('C8 other callers: a Home tick still commits once', async () => {
 		expect(req.cycles).toEqual([`/api/items/${id}/cycle`]);
 	} finally {
 		req.off();
+		// keep DAY_HOME under FullCalendar's dayMaxEvents: 4 on retries and repeat runs
+		await page.evaluate((i) => fetch(`/api/items/${i}`, { method: 'DELETE' }), id);
 	}
 });
 

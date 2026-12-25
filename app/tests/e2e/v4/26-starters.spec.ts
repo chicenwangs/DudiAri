@@ -54,11 +54,19 @@ type DbDto = {
 	};
 };
 
+/** open the New page ▾ menu, retrying if a click landed before hydration */
+async function openNewPageMenu(page: Page) {
+	const pop = page.getByRole('menu', { name: 'New page' });
+	await expect(async () => {
+		if (!(await pop.isVisible())) await newPage(page).click({ timeout: 1000 });
+		await expect(pop).toBeVisible({ timeout: 1000 });
+	}).toPass();
+	return pop;
+}
 /** New page ▾ -> Ready-made templates ▸; returns the submenu */
 async function starters(page: Page) {
 	await page.goto('/pages');
-	await newPage(page).click();
-	const pop = page.getByRole('menu', { name: 'New page' });
+	const pop = await openNewPageMenu(page);
 	await pop.getByRole('menuitem', { name: 'Ready-made templates ▸' }).click();
 	const sub = pop.getByRole('menu', { name: 'Starter templates' });
 	await expect(sub).toBeVisible();
@@ -89,10 +97,8 @@ test('C1 New page ▾ lists Ready-made templates ▸ after My templates ▸; exa
 	page,
 }) => {
 	await page.goto('/pages');
-	await newPage(page).click();
-	const pop = page.getByRole('menu', { name: 'New page' });
-	await expect(pop).toBeVisible();
-	expect(await pop.getByRole('menuitem').allInnerTexts()).toEqual([
+	const pop = await openNewPageMenu(page);
+	await expect(pop.getByRole('menuitem')).toHaveText([
 		'Blank page',
 		'My templates ▸',
 		'Import Markdown…',

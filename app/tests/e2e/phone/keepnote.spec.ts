@@ -5,6 +5,7 @@ import { expectTargets48, expectTappable, signIn } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
 let page: Page;
+let P = '';
 let T = '';
 const note = () => page.getByRole('dialog', { name: T, exact: true });
 const visibleButtons = () =>
@@ -16,7 +17,8 @@ test.beforeAll(async ({ browser }, info) => {
 		await browser.newContext({ viewport, isMobile, hasTouch, userAgent, deviceScaleFactor })
 	).newPage();
 	await signIn(page);
-	T = `Editor ${info.project.name}`;
+	P = `${info.project.name} ${Date.now().toString(36)}`; // a retry/repeat must not meet earlier rows
+	T = `Editor ${P}`;
 	await page.evaluate(async (title) => {
 		await fetch('/api/keep/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title, body: 'hello' }) }); // prettier-ignore
 	}, T);
@@ -79,11 +81,13 @@ test('Back button closes the note', async () => {
 	await page.goBack();
 	await note().getByRole('button', { name: 'Back', exact: true }).click();
 	await expect(note()).toBeHidden();
+	// the closed note still steps back in history: a page.goto before that is aborted
+	await expect.poll(() => page.evaluate(() => history.state?.['sveltekit:states']?.keepNote)).toBeUndefined();
 });
 
 // #285: reorder / indent a checklist row by tap, not only by dragging the grip
 test('checklist row: grip is a named button; tap → Move down / Indent; Back closes the sheet', async () => {
-	const title = `Grip ${test.info().project.name}`;
+	const title = `Grip ${P}`;
 	await page.evaluate(async (t) => {
 		await fetch('/api/keep/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: t, type: 'checklist', items: ['milk', 'eggs', 'tea'].map((text) => ({ text, checked: false, parentId: null })) }) }); // prettier-ignore
 	}, title);
@@ -108,11 +112,13 @@ test('checklist row: grip is a named button; tap → Move down / Indent; Back cl
 	await dlg.getByRole('button', { name: 'Move or indent milk' }).click();
 	await sheet.getByRole('button', { name: 'Indent' }).click();
 	await expect(dlg.locator('li').nth(1)).toHaveCSS('padding-left', '22px');
+	// the closed sheet still steps back in history: a page.goto before that is aborted
+	await expect.poll(() => page.evaluate(() => history.state?.['sveltekit:states']?.layer)).toBeUndefined();
 });
 
 // #616 #617: unfocused checklist row has no hit-testable x, item text has full width, and deleting offers Undo
 test('checklist row: unfocused right side does not delete, input has room, delete offers Undo (#616 #617)', async () => {
-	const title = `Chk ${test.info().project.name}`;
+	const title = `Chk ${P}`;
 	await page.evaluate(async (t) => {
 		await fetch('/api/keep/notes', {
 			method: 'POST',
@@ -144,7 +150,7 @@ test('checklist row: unfocused right side does not delete, input has room, delet
 
 // #618: an open note menu sheet must never be covered by an active Keep toast (portrait + landscape)
 test('note menu buttons are never covered by an active toast (#618)', async () => {
-	const title = `MenuToast ${test.info().project.name}`;
+	const title = `MenuToast ${P}`;
 	await page.evaluate(async (t) => {
 		await fetch('/api/keep/notes', {
 			method: 'POST',
