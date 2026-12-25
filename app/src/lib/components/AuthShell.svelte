@@ -1,4 +1,4 @@
-<!-- Login / signup / setup frame (Login.dc.html). App mark, name and one-line purpose. -->
+<!-- Login / signup / setup frame. App mark and name. -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import AppIcon from './AppIcon.svelte';
@@ -8,9 +8,8 @@
 <main class="wrap">
 	<div class="col">
 		<div class="brand">
-			<AppIcon size={44} />
-			<h1>Life Tracker</h1>
-			<p class="sub">Your planner, notes and pages in one place.</p>
+			<AppIcon size={64} label="" />
+			<h1>Dudi Ari</h1>
 		</div>
 		<div class="card box">
 			{#if tab}
@@ -53,11 +52,6 @@
 	}
 	.brand h1 {
 		font-size: 20px;
-	}
-	.sub {
-		margin: 0;
-		color: var(--quiet);
-		font-size: 14px;
 	}
 	.box {
 		border-radius: 16px;

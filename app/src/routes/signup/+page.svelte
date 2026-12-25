@@ -31,7 +31,7 @@
 	let { data, form } = $props();
 </script>
 
-<svelte:head><title>Create account · Life Tracker</title></svelte:head>
+<svelte:head><title>Create account · Dudi Ari</title></svelte:head>
 
 <AuthShell tab="signup">
 	<form method="post" use:enhance={signedIn} class:shake>

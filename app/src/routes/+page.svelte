@@ -143,7 +143,7 @@
 	});
 </script>
 
-<svelte:head><title>Home · Life Tracker</title></svelte:head>
+<svelte:head><title>Home · Dudi Ari</title></svelte:head>
 
 <main class="home" class:duck={lookState.value === 'duck'}>
 	<div class="left">

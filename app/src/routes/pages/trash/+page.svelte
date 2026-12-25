@@ -23,7 +23,7 @@
 	}
 </script>
 
-<svelte:head><title>Pages trash · Life Tracker</title></svelte:head>
+<svelte:head><title>Pages trash · Dudi Ari</title></svelte:head>
 
 <div class="card panel">
 	<h1>Trash</h1>

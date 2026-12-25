@@ -57,7 +57,7 @@ describe('C3 dictate', () => {
 		await expect(dictate()).rejects.toMatchObject({ code: 'permission' });
 		expect(toast.current).toMatchObject({
 			kind: 'info',
-			text: 'Microphone is off for Life Tracker. Turn it on in Android settings.',
+			text: 'Microphone is off for Dudi Ari. Turn it on in Android settings.',
 		});
 
 		listen.mockRejectedValueOnce({ code: 'no_service' });
@@ -81,7 +81,7 @@ describe('C3 toastFor', () => {
 		});
 		expect(toastFor({ code: 'permission' })).toEqual({
 			kind: 'info',
-			text: 'Microphone is off for Life Tracker. Turn it on in Android settings.',
+			text: 'Microphone is off for Dudi Ari. Turn it on in Android settings.',
 		});
 	});
 

@@ -56,7 +56,7 @@
 	]; // prettier-ignore
 </script>
 
-<svelte:head><title>Help · Life Tracker</title></svelte:head>
+<svelte:head><title>Help · Dudi Ari</title></svelte:head>
 
 <section class="card panel">
 	<h1>Help</h1>

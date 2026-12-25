@@ -73,7 +73,7 @@
 	}
 </script>
 
-<svelte:head><title>Print · Life Tracker</title></svelte:head>
+<svelte:head><title>Print · Dudi Ari</title></svelte:head>
 
 <div class="pbar card" role="group" aria-label="Print range">
 	<h1>Print the planner</h1>
@@ -92,6 +92,16 @@
 	<section class="sheet" aria-label="Sheet {si + 1}">
 		<header>
 			<b>{prettyDate(days[0] ?? '')} – {prettyDate(days[days.length - 1] ?? '')}</b>
+			<span class="pbrand">
+				<svg width="16" height="16" viewBox="0 0 96 96" fill="none" aria-hidden="true">
+					<path
+						fill="#00003D"
+						d="M21.75 32A33 33 0 0 1 74.25 32zM16.55 42A33 33 0 0 1 18.61 37H77.39A33 33 0 0 1 79.45 42zM15.0 52A33 33 0 0 1 15.380000000000003 47H80.62A33 33 0 0 1 81.0 52z"
+					/>
+					<path stroke="#00003D" stroke-width="6" stroke-linecap="round" d="M18 61.5h60M29 74.5h38" />
+				</svg>
+				Dudi Ari
+			</span>
 		</header>
 		<div class="grid" style:--n={days.length}>
 			<div class="corner"></div>
@@ -190,6 +200,18 @@
 	header {
 		font-size: 14px;
 		margin: 0 0 8px;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+	}
+	.pbrand {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		font-size: 12px;
+		font-weight: 700;
+		color: #00003d;
 	}
 	.grid {
 		display: grid;

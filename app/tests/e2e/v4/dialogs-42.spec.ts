@@ -337,7 +337,7 @@ test('#279 the delete-type dialog takes the focus and keeps it', async () => {
 async function tour() {
 	await api('PATCH', '/api/me/prefs', { tourState: 'new' });
 	await page.goto('/');
-	const card = page.getByRole('dialog', { name: 'Welcome to Life Tracker' });
+	const card = page.getByRole('dialog', { name: 'Welcome to Dudi Ari' });
 	await expect(card).toBeVisible();
 	await page.waitForTimeout(300);
 	return card;

@@ -17,7 +17,7 @@
 	];
 </script>
 
-<svelte:head><title>More · Life Tracker</title></svelte:head>
+<svelte:head><title>More · Dudi Ari</title></svelte:head>
 
 {#snippet rows(list: { href: string; label: string; value: string }[])}
 	<div class="list card">

@@ -42,7 +42,7 @@ test('fresh DB -> /setup -> admin; /setup then 404', async () => {
 	await page.click('button[type=submit]');
 	await expect(page).toHaveURL(/\/$/);
 	// ONB-001/002/004: the tour opens on first sign-in, Skip is saved, it never comes back by itself
-	const tour = page.getByRole('dialog', { name: 'Welcome to Life Tracker' });
+	const tour = page.getByRole('dialog', { name: 'Welcome to Dudi Ari' });
 	await expect(tour).toBeVisible();
 	await tour.getByRole('button', { name: 'Skip tour' }).click();
 	await expect(tour).toHaveCount(0);
@@ -1295,7 +1295,7 @@ test('v2 P8: phone Week/Month/More, PWA manifest, offline badge + Keep queue, He
 	// ONB-005/006: Help restarts the tour; a resize mid-tour keeps it usable; Finish is saved
 	await d.goto('/settings/help');
 	await d.getByRole('button', { name: 'Restart the tour' }).click();
-	await expect(d.getByRole('dialog', { name: 'Welcome to Life Tracker' })).toBeVisible();
+	await expect(d.getByRole('dialog', { name: 'Welcome to Dudi Ari' })).toBeVisible();
 	await d.locator('.tcard').getByRole('button', { name: 'Next', exact: true }).click();
 	await d.setViewportSize({ width: 380, height: 780 });
 	for (

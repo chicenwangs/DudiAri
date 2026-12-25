@@ -104,7 +104,7 @@
 	const heads = $derived(cells.slice(0, 7).map((c) => new Date(c.date + 'T12:00:00Z').toLocaleDateString('en', { weekday: 'narrow', timeZone: 'UTC' }))); // prettier-ignore
 </script>
 
-<svelte:head><title>Month · Life Tracker</title></svelte:head>
+<svelte:head><title>Month · Dudi Ari</title></svelte:head>
 
 <main class="pm">
 	<CalSwitch

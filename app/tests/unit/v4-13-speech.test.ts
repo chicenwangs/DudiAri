@@ -55,7 +55,7 @@ describe('toastFor', () => {
 	it('C3/C7 a denied microphone says how to turn it on', () => {
 		expect(toastFor({ code: 'permission' })).toEqual({
 			kind: 'info',
-			text: 'Microphone is off for Life Tracker. Turn it on in Android settings.',
+			text: 'Microphone is off for Dudi Ari. Turn it on in Android settings.',
 		});
 	});
 	it('C3 anything else is an error', () => {

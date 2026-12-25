@@ -10,7 +10,7 @@
 	const day = (z: string) => prettyDate(utcToLocal(z, data.user?.timezone ?? 'Asia/Kuala_Lumpur').date);
 </script>
 
-<svelte:head><title>Users · Life Tracker</title></svelte:head>
+<svelte:head><title>Users · Dudi Ari</title></svelte:head>
 
 <div class="card panel">
 	<h1>Users</h1>

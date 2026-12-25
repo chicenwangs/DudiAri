@@ -8,7 +8,7 @@
     <LinearLayout android:id="@+id/content" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/wripple" android:gravity="center_vertical" android:orientation="horizontal" android:paddingStart="22dp" android:paddingTop="10dp" android:paddingEnd="16dp" android:paddingBottom="16dp">
         <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_gravity="top" android:layout_weight="3" android:orientation="vertical">
             <TextView android:id="@+id/nowLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:letterSpacing="0.08" android:text="NOW" android:textSize="11sp" android:textStyle="bold" />
-            <TextView android:id="@+id/nowTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:text="Life Tracker" android:textSize="17sp" android:textStyle="bold" />
+            <TextView android:id="@+id/nowTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:text="Dudi Ari" android:textSize="17sp" android:textStyle="bold" />
             <TextView android:id="@+id/nowTime" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:textSize="12sp" />
             <ProgressBar android:id="@+id/prog" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="match_parent" android:layout_height="6dp" android:layout_marginTop="6dp" android:max="100" android:progressDrawable="@drawable/wprogress" />
         </LinearLayout>

@@ -6,7 +6,7 @@
 	let { data } = $props();
 </script>
 
-<svelte:head><title>{data.view.item.title} · Life Tracker</title></svelte:head>
+<svelte:head><title>{data.view.item.title} · Dudi Ari</title></svelte:head>
 
 <main class="wrap card">
 	{#key data.view.item.id}

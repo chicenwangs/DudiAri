@@ -59,8 +59,8 @@ final class Widgets {
 
     /** "" = fine, else what to say instead of content */
     private static String status(Context c, JSONObject j) {
-        if (c.getSharedPreferences(Native.PREFS, 0).getBoolean("signedOut", false)) return "Open Life Tracker and sign in.";
-        if (!j.has("day")) return "Open Life Tracker once to load.";
+        if (c.getSharedPreferences(Native.PREFS, 0).getBoolean("signedOut", false)) return "Open Dudi Ari and sign in.";
+        if (!j.has("day")) return "Open Dudi Ari once to load.";
         return "";
     }
 
@@ -324,7 +324,7 @@ final class Widgets {
             all.add(v);
         }
         String msg = status(c, j);
-        if (msg.isEmpty()) msg = "Open Life Tracker to load your week.";
+        if (msg.isEmpty()) msg = "Open Dudi Ari to load your week.";
         RemoteViews v = frame(c, t, "Week ahead", j.optString("label", ""), "", "/week", "/today?add", msg, 70);
         list(c, v, widgetId, b, all);
         return v;
@@ -361,7 +361,7 @@ final class Widgets {
                 ok = Native.patch(c, path, new JSONObject().put("status", next));
             } catch (Exception ignored) {
             }
-            if (!ok) new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(c, "Couldn't save. Open Life Tracker and try again.", Toast.LENGTH_LONG).show());
+            if (!ok) new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(c, "Couldn't save. Open Dudi Ari and try again.", Toast.LENGTH_LONG).show());
             SyncWorker.now(c);
         }).start();
     }

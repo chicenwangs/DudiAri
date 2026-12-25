@@ -713,7 +713,7 @@
 	}
 </script>
 
-<svelte:head><title>{pg.title || 'Untitled'} · Pages · Life Tracker</title></svelte:head>
+<svelte:head><title>{pg.title || 'Untitled'} · Pages · Dudi Ari</title></svelte:head>
 
 {#if pg.archived && mine}
 	<div class="arch" role="status">

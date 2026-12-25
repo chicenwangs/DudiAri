@@ -27,7 +27,7 @@
 	let making = $state(false);
 </script>
 
-<svelte:head><title>Sharing · Life Tracker</title></svelte:head>
+<svelte:head><title>Sharing · Dudi Ari</title></svelte:head>
 
 <div class="stack">
 	<section class="card panel">

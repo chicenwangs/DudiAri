@@ -18,7 +18,7 @@
 	const groups = $derived([...new Set(rows.map((r) => r.group))]);
 </script>
 
-<svelte:head><title>Settings · Life Tracker</title></svelte:head>
+<svelte:head><title>Settings · Dudi Ari</title></svelte:head>
 
 <div class="list">
 	{#each groups as g, gi (g)}
