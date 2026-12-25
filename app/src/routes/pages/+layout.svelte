@@ -8,6 +8,8 @@
 	import { createPage } from '$lib/client/newPage';
 	import { treeReveal } from '$lib/client/tree.svelte';
 	import NewPageMenu from '$lib/components/NewPageMenu.svelte';
+	import FeatureOffBanner from '$lib/components/FeatureOffBanner.svelte';
+	import { resolveFeatures } from '$lib/features';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import type { PageNode } from '$lib/types';
 
@@ -74,14 +76,23 @@
 			.slice(1, 3)
 			.join(' ');
 	const pinned = $derived(new Set(((page.data.pins ?? []) as { id: string }[]).map((p) => p.id)));
-	const tools = [
-		{ href: '/pages/graph', label: 'Knowledge graph', tip: 'Every page and its links' },
-		{ href: '/pages/shared', label: 'Shared with me', tip: 'Pages from other people' },
-		{ href: '/pages/archive', label: 'Archive', tip: 'Hidden but kept' },
-		{ href: '/pages/trash', label: 'Trash', tip: 'Deleted, restorable for 30 days' },
-	];
+	const features = $derived(resolveFeatures(page.data.user?.features));
+	const tools = $derived(
+		[
+			{
+				href: '/pages/graph',
+				label: 'Knowledge graph',
+				tip: 'Every page and its links',
+				show: features.graph,
+			},
+			{ href: '/pages/shared', label: 'Shared with me', tip: 'Pages from other people', show: true },
+			{ href: '/pages/archive', label: 'Archive', tip: 'Hidden but kept', show: true },
+			{ href: '/pages/trash', label: 'Trash', tip: 'Deleted, restorable for 30 days', show: true },
+		].filter((t) => t.show),
+	);
 </script>
 
+{#if page.url.pathname !== '/pages/graph'}<FeatureOffBanner feature="pages" />{/if}
 <div class="wrap" class:index={onIndex}>
 	{#if onIndex}
 		<section class="phonehead" aria-labelledby="all-h">

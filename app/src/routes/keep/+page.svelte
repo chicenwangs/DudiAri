@@ -15,6 +15,7 @@
 	import { keepFocus } from '$lib/client/modal';
 	import { undoLast } from '$lib/client/undo.svelte';
 	import KeepNote from '$lib/components/KeepNote.svelte';
+	import FeatureOffBanner from '$lib/components/FeatureOffBanner.svelte';
 	import type { ChecklistItem, NoteDTO, UndoRef } from '$lib/types';
 
 	let { data } = $props();
@@ -365,6 +366,7 @@
 
 <svelte:head><title>{title} · Keep · Life Tracker</title></svelte:head>
 
+<FeatureOffBanner feature="notes" />
 <main class="keep">
 	<div class="top">
 		<h1>{title}</h1>

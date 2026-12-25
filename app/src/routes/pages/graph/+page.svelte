@@ -4,6 +4,7 @@
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import GraphView from '$lib/components/GraphView.svelte';
+	import FeatureOffBanner from '$lib/components/FeatureOffBanner.svelte';
 	import type { GraphDTO } from '$lib/types';
 
 	let { data } = $props();
@@ -53,6 +54,7 @@
 
 <svelte:head><title>Graph · Pages · Life Tracker</title></svelte:head>
 
+<FeatureOffBanner feature="graph" />
 <section class="card panel gv">
 	<div class="top">
 		<h1>Knowledge graph</h1>

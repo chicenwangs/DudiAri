@@ -54,7 +54,10 @@ test('turning Notes and Pages off removes them from bottom bar and + Add, direct
 	await page.goto('/settings/features');
 	await page.getByRole('switch', { name: 'Notes' }).click();
 	await page.getByRole('switch', { name: 'Pages' }).click();
-	await page.getByRole('alertdialog', { name: 'Hide Pages?' }).getByRole('button', { name: 'Hide Pages' }).click();
+	await page
+		.getByRole('alertdialog', { name: 'Hide Pages?' })
+		.getByRole('button', { name: 'Hide Pages' })
+		.click();
 
 	const mbar = page.getByRole('navigation', { name: 'Phone navigation' });
 	await expect(mbar.getByRole('link', { name: 'Today' })).toBeVisible();

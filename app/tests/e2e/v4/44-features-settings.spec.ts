@@ -36,7 +36,8 @@ test.beforeAll(async ({ browser }) => {
 	}
 	await expect(page).not.toHaveURL(/\/(setup|login)/);
 	const skip = page.getByRole('button', { name: 'Skip tour' });
-	if (await skip.isVisible({ timeout: 1000 }).catch(() => false)) await skip.click();
+	await skip.waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
+	if (await skip.isVisible().catch(() => false)) await skip.click();
 });
 
 test.afterAll(async () => {
@@ -109,7 +110,10 @@ test('switching Pages OFF confirms with count, hides Pages & Graph from nav/sear
 
 	// Confirm Hide Pages turns both Pages and Graph off
 	await sw('Pages').click();
-	await page.getByRole('alertdialog', { name: 'Hide Pages?' }).getByRole('button', { name: 'Hide Pages' }).click();
+	await page
+		.getByRole('alertdialog', { name: 'Hide Pages?' })
+		.getByRole('button', { name: 'Hide Pages' })
+		.click();
 	await expect(sw('Pages')).toHaveAttribute('aria-checked', 'false');
 	await expect(sw('Graph')).toHaveAttribute('aria-checked', 'false');
 	await expect(sw('Graph')).toBeDisabled();
@@ -140,10 +144,15 @@ test('last remaining primary feature switch is disabled with explanation', async
 	await sw('Notes').click();
 	await expect(sw('Notes')).toHaveAttribute('aria-checked', 'false');
 	await sw('Pages').click();
-	await page.getByRole('alertdialog', { name: 'Hide Pages?' }).getByRole('button', { name: 'Hide Pages' }).click();
+	await page
+		.getByRole('alertdialog', { name: 'Hide Pages?' })
+		.getByRole('button', { name: 'Hide Pages' })
+		.click();
 	await expect(sw('Pages')).toHaveAttribute('aria-checked', 'false');
 
 	await expect(sw('Calendar and Today')).toHaveAttribute('aria-checked', 'true');
 	await expect(sw('Calendar and Today')).toBeDisabled();
-	await expect(page.getByText(/At least one of Calendar and Today, Notes, or Pages must stay on/i)).toBeVisible();
+	await expect(
+		page.getByText(/At least one of Calendar and Today, Notes, or Pages must stay on/i),
+	).toBeVisible();
 });

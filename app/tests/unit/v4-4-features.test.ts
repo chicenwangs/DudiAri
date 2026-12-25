@@ -32,7 +32,10 @@ function folderUpTo(name: string, count: number): string {
 	return f;
 }
 
-async function patchPrefs(userId: string, body: unknown): Promise<{ status: number; json: Record<string, unknown> }> {
+async function patchPrefs(
+	userId: string,
+	body: unknown,
+): Promise<{ status: number; json: Record<string, unknown> }> {
 	const row = usersRepo.byId(userId);
 	if (!row) throw new Error('missing user');
 	const url = 'http://localhost/api/me/prefs';
@@ -82,9 +85,15 @@ describe('features helpers', () => {
 	});
 
 	it('identifies the last remaining enabled primary feature', () => {
-		expect(isLastPrimaryOn({ calendar: true, notes: false, pages: false, graph: false }, 'calendar')).toBe(true);
-		expect(isLastPrimaryOn({ calendar: true, notes: false, pages: false, graph: false }, 'notes')).toBe(false);
-		expect(isLastPrimaryOn({ calendar: true, notes: true, pages: false, graph: false }, 'calendar')).toBe(false);
+		expect(isLastPrimaryOn({ calendar: true, notes: false, pages: false, graph: false }, 'calendar')).toBe(
+			true,
+		);
+		expect(isLastPrimaryOn({ calendar: true, notes: false, pages: false, graph: false }, 'notes')).toBe(
+			false,
+		);
+		expect(isLastPrimaryOn({ calendar: true, notes: true, pages: false, graph: false }, 'calendar')).toBe(
+			false,
+		);
 		expect(isLastPrimaryOn({ calendar: false, notes: false, pages: true, graph: true }, 'pages')).toBe(true);
 		expect(isLastPrimaryOn({ calendar: false, notes: false, pages: true, graph: true }, 'graph')).toBe(false);
 	});
@@ -109,14 +118,13 @@ describe('migration 0014_v44_features', () => {
 
 			// COLLATE NOCASE preserved on users.username
 			const nocase = h.sqlite.prepare(`SELECT id FROM users WHERE username = 'jeremy'`).get() as
-				| { id: string }
-				| undefined;
+				{ id: string } | undefined;
 			expect(nocase?.id).toBe('usr_old');
 
 			// Existing row stays all ON
-			const raw = h.sqlite
-				.prepare(`SELECT features_json FROM users WHERE id = 'usr_old'`)
-				.get() as { features_json: string | null };
+			const raw = h.sqlite.prepare(`SELECT features_json FROM users WHERE id = 'usr_old'`).get() as {
+				features_json: string | null;
+			};
 			expect(raw.features_json).toBeNull();
 			expect(resolveFeatures(raw.features_json)).toEqual({
 				calendar: true,

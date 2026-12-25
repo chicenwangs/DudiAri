@@ -8,6 +8,7 @@ import { MAX_TYPES } from '$lib/itemtypes';
 import { OFFSETS } from '$lib/remind';
 import { zTime } from '$lib/server/validate';
 import { recalcOwner } from '$lib/server/reminders';
+import { validateFeatures } from '$lib/features';
 
 const isZone = (tz: string) => {
 	try {
@@ -45,13 +46,25 @@ const schema = z
 		notifyPages: z.boolean(),
 		/** card 12: daily digest time, null = off (the client sends 07:30 on the first On) */
 		digestTime: zTime.nullable(),
+		/** 4.4 Settings › Features visibility toggles */
+		features: z
+			.object({
+				calendar: z.boolean(),
+				notes: z.boolean(),
+				pages: z.boolean(),
+				graph: z.boolean(),
+			})
+			.partial()
+			.strict(),
 	})
 	.partial()
 	.strict();
 
 export const PATCH = api(async (e) => {
 	const u = me(e);
-	const p: users.Prefs = await body(e, schema);
+	const raw = await body(e, schema);
+	const { features: rawFeatures, ...rest } = raw;
+	const p: users.Prefs = { ...rest };
 	// fixed header choice also moves the mode (leaves Auto)
 	if (p.theme && !p.themeMode) p.themeMode = p.theme;
 	if (p.themeMode && p.themeMode !== 'auto') p.theme = p.themeMode;
@@ -61,6 +74,16 @@ export const PATCH = api(async (e) => {
 	if (p.visibleHours) {
 		const r = parseHours(p.visibleHours);
 		p.visibleHours = `${r.start}-${r.end}`;
+	}
+	if (rawFeatures) {
+		const merged = { ...u.features, ...rawFeatures };
+		if (rawFeatures.pages === false) merged.graph = false;
+		if (rawFeatures.graph === true && !merged.pages) {
+			bad('Switch Pages on to use Graph.', 'graph_needs_pages');
+		}
+		const checked = validateFeatures(merged);
+		if (!checked.ok) bad(checked.message, checked.code);
+		else p.featuresJson = JSON.stringify(checked.value);
 	}
 	if (Object.keys(p).length) users.setPrefs(u.id, p);
 	// #189: relative reminders follow the new zone's clock

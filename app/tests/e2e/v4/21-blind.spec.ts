@@ -94,6 +94,7 @@ async function signIn(p: Page) {
 	const skip = p.getByRole('button', { name: 'Skip tour' });
 	await skip.waitFor({ state: 'visible', timeout: 1000 }).catch(() => {});
 	if (await skip.isVisible().catch(() => false)) await skip.click();
+	await api(p, 'PATCH', '/api/me/prefs', { features: { graph: true } });
 }
 
 function dbRows<T>(sql: string): T[] {

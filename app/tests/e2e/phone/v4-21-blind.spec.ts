@@ -221,6 +221,7 @@ test.beforeAll(async ({ browser }, info) => {
 		await browser.newContext({ viewport, isMobile, hasTouch, userAgent, deviceScaleFactor })
 	).newPage();
 	await signIn(page);
+	await api('PATCH', '/api/me/prefs', { features: { graph: true } });
 	centreId = await makePage(`${PREFIX}${project} centre`, BOOKS);
 	oneId = await makePage(`${PREFIX}${project} one hop`);
 	twoId = await makePage(`${PREFIX}${project} two hops`);

@@ -10,37 +10,51 @@
 	import { buzz } from '$lib/client/haptics';
 	import { showError } from '$lib/client/toast.svelte';
 	import { invalidateAll } from '$lib/client/refresh';
+	import { defaultAddTab, resolveFeatures } from '$lib/features';
 
-	const TABS = [
-		// icons = wireframe MBar
-		{
-			href: '/today',
-			label: 'Today',
-			icon: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 7.5V12l3 2',
-			match: (p: string) => p.startsWith('/today'),
-		},
-		{
-			href: '/week',
-			label: 'Calendar',
-			icon: 'M5 4.5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-12a2 2 0 0 1 2-2zM3 9.5h18M9 9.5v11M15 9.5v11',
-			match: (p: string) => p.startsWith('/week') || p.startsWith('/month'),
-		},
-		null,
-		{
-			href: '/keep',
-			label: 'Keep',
-			icon: 'M5 3h10l4 4v14H5zM9 12h6M9 16h4',
-			match: (p: string) => p.startsWith('/keep'),
-		},
-		{
-			href: '/pages',
-			label: 'Pages',
-			icon: 'M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 8h7M8 12h7M8 16h4',
-			match: (p: string) => p.startsWith('/pages'),
-		},
-	];
+	const features = $derived(resolveFeatures(page.data.user?.features));
+	const TABS = $derived(
+		[
+			// icons = wireframe MBar
+			features.calendar
+				? {
+						href: '/today',
+						label: 'Today',
+						icon: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 7.5V12l3 2',
+						match: (p: string) => p.startsWith('/today'),
+					}
+				: null,
+			features.calendar
+				? {
+						href: '/week',
+						label: 'Calendar',
+						icon: 'M5 4.5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-12a2 2 0 0 1 2-2zM3 9.5h18M9 9.5v11M15 9.5v11',
+						match: (p: string) => p.startsWith('/week') || p.startsWith('/month'),
+					}
+				: null,
+			'add' as const,
+			features.notes
+				? {
+						href: '/keep',
+						label: 'Keep',
+						icon: 'M5 3h10l4 4v14H5zM9 12h6M9 16h4',
+						match: (p: string) => p.startsWith('/keep'),
+					}
+				: null,
+			features.pages
+				? {
+						href: '/pages',
+						label: 'Pages',
+						icon: 'M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 8h7M8 12h7M8 16h4',
+						match: (p: string) => p.startsWith('/pages'),
+					}
+				: null,
+		].filter((x) => x !== null),
+	);
 	let last = $state('/today');
-	const current = $derived(TABS.find((t) => t?.match(page.url.pathname))?.href);
+	const current = $derived(
+		TABS.find((t): t is Exclude<typeof t, 'add'> => t !== 'add' && t.match(page.url.pathname))?.href,
+	);
 	$effect(() => {
 		if (current) last = current;
 	});
@@ -104,12 +118,12 @@
 		const from = { x: r.x + r.width / 2, y: r.y + r.height / 2 };
 		buzz('tick');
 		const p = page.url.pathname;
-		if (p.startsWith('/keep')) {
+		if (p.startsWith('/keep') && features.notes) {
 			const u = new URL(page.url);
 			u.searchParams.set('new', '');
 			return goto(u, { noScroll: true, keepFocus: true });
 		}
-		if (p.startsWith('/pages')) {
+		if (p.startsWith('/pages') && features.pages) {
 			try {
 				const made = await post<{ page: { id: string } }>('/api/pages', { parentId: null });
 				return goto(`/pages/${made.page.id}`);
@@ -123,19 +137,23 @@
 			: p.startsWith('/week') && d.from && d.today && !(d.today >= d.from && d.today < (d.to ?? ''))
 				? d.from
 				: undefined;
-		openAdd('', 'plan', { day, from });
+		openAdd('', defaultAddTab(features), { day, from });
 	}
 	// warm app: every tab's code ready before the first tap
 	onMount(() => {
-		const warm = () => TABS.forEach((t) => t && preloadCode(t.href));
+		const warm = () => TABS.forEach((t) => t !== 'add' && preloadCode(t.href));
 		if ('requestIdleCallback' in window) requestIdleCallback(warm);
 		else setTimeout(warm, 1500);
 	});
 </script>
 
-<nav class="mbar" aria-label="Phone navigation">
+<nav
+	class="mbar"
+	aria-label="Phone navigation"
+	style:grid-template-columns="repeat({TABS.length}, minmax(0, 1fr))"
+>
 	{#each TABS as t, i (i)}
-		{#if t}
+		{#if t !== 'add'}
 			<a
 				href={lastUrl[t.href] ?? t.href}
 				class:on={on(t.href)}

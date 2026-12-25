@@ -22,6 +22,7 @@ async function signIn(page: Page) {
 	const skip = page.getByRole('button', { name: 'Skip tour' });
 	await skip.waitFor({ state: 'visible', timeout: 1000 }).catch(() => {});
 	if (await skip.isVisible().catch(() => false)) await skip.click();
+	await api(page, 'PATCH', '/api/me/prefs', { features: { graph: true } });
 }
 
 const api = (page: Page, m: string, p: string, b?: unknown) =>

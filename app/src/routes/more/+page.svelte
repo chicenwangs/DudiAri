@@ -1,16 +1,21 @@
 <!-- Phone "More" (FEATURES §10, wireframe MMore): everything not in the bottom bar. Pinned pages · Browse · App. -->
 <script lang="ts">
+	import { resolveFeatures } from '$lib/features';
+
 	let { data } = $props();
+	const features = $derived(resolveFeatures(data.user?.features));
 	// svelte-ignore state_referenced_locally
 	const month = new Date().toLocaleString('en', { month: 'long', timeZone: data.user?.timezone });
-	const BROWSE = [
-		{ href: '/pages', label: 'All pages', value: '' },
-		{ href: '/pages/shared', label: 'Shared with me', value: '' },
-		{ href: '/week', label: 'Week', value: '' },
-		{ href: '/month', label: 'Month', value: month },
-		{ href: '/keep?scope=archive', label: 'Keep archive', value: '' },
-		{ href: '/trash', label: 'Trash', value: '30 days' },
-	];
+	const BROWSE = $derived(
+		[
+			{ href: '/pages', label: 'All pages', value: '', show: features.pages },
+			{ href: '/pages/shared', label: 'Shared with me', value: '', show: features.pages },
+			{ href: '/week', label: 'Week', value: '', show: features.calendar },
+			{ href: '/month', label: 'Month', value: month, show: features.calendar },
+			{ href: '/keep?scope=archive', label: 'Keep archive', value: '', show: features.notes },
+			{ href: '/trash', label: 'Trash', value: '30 days', show: true },
+		].filter((l) => l.show),
+	);
 	const APP = [
 		{ href: '/settings/preferences', label: 'Settings', value: '' },
 		{ href: '/settings/help', label: 'Help + tour', value: '' },
@@ -30,7 +35,7 @@
 <main class="more">
 	<h1>More</h1>
 	<nav aria-label="More">
-		{#if data.pins?.length}
+		{#if features.pages && data.pins?.length}
 			<p class="lbl">PINNED PAGES</p>
 			{@render rows(
 				data.pins.map((p) => ({ href: `/pages/${p.id}`, label: p.title || 'Untitled', value: '' })),

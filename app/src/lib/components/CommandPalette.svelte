@@ -9,8 +9,11 @@
 	import { tick } from 'svelte';
 	import { prettyDate } from '$lib/time';
 	import { isPhone, finePointer } from '$lib/client/phone';
+	import { page } from '$app/state';
+	import { resolveFeatures } from '$lib/features';
 
 	let { onquickadd }: { onquickadd?: () => void } = $props();
+	const features = $derived(resolveFeatures(page.data.user?.features));
 
 	interface Row {
 		group: 'Actions' | 'Pages' | 'Notes' | 'Planner' | 'Recent';
@@ -26,18 +29,20 @@
 	let results = $state<Row[]>([]);
 	let input: HTMLInputElement | undefined = $state();
 
-	const ACTIONS: Row[] = [
-		{ group: 'Actions', label: 'Quick add', sub: 'N', run: () => onquickadd?.() },
-		{ group: 'Actions', label: 'New note', run: () => goto('/keep?new=1') },
-		{ group: 'Actions', label: 'New page', run: async () => { const r = await post<{ page: { id: string } }>('/api/pages', { parentId: null }); await goto(`/pages/${r.page.id}`); } },
-		{ group: 'Actions', label: 'Go to Home', run: () => goto('/') },
-		{ group: 'Actions', label: 'Go to Week', run: () => goto('/week') },
-		{ group: 'Actions', label: 'Go to Keep', run: () => goto('/keep') },
-		{ group: 'Actions', label: 'Go to Pages', run: () => goto('/pages') },
-		{ group: 'Actions', label: 'Pages archive', run: () => goto('/pages/archive') },
-		{ group: 'Actions', label: 'Knowledge graph', run: () => goto('/pages/graph') },
-		{ group: 'Actions', label: 'Settings', run: () => goto('/settings/preferences') },
-	]; // prettier-ignore
+	const ACTIONS = $derived(
+		[
+			{ group: 'Actions' as const, label: 'Quick add', sub: 'N', show: features.calendar, run: () => onquickadd?.() },
+			{ group: 'Actions' as const, label: 'New note', show: features.notes, run: () => goto('/keep?new=1') },
+			{ group: 'Actions' as const, label: 'New page', show: features.pages, run: async () => { const r = await post<{ page: { id: string } }>('/api/pages', { parentId: null }); await goto(`/pages/${r.page.id}`); } },
+			{ group: 'Actions' as const, label: 'Go to Home', show: features.calendar, run: () => goto('/') },
+			{ group: 'Actions' as const, label: 'Go to Week', show: features.calendar, run: () => goto('/week') },
+			{ group: 'Actions' as const, label: 'Go to Keep', show: features.notes, run: () => goto('/keep') },
+			{ group: 'Actions' as const, label: 'Go to Pages', show: features.pages, run: () => goto('/pages') },
+			{ group: 'Actions' as const, label: 'Pages archive', show: features.pages, run: () => goto('/pages/archive') },
+			{ group: 'Actions' as const, label: 'Knowledge graph', show: features.pages && features.graph, run: () => goto('/pages/graph') },
+			{ group: 'Actions' as const, label: 'Settings', show: true, run: () => goto('/settings/preferences') },
+		].filter((a) => a.show),
+	); // prettier-ignore
 
 	// phone (#99): full screen, no desktop actions or key hints; empty box = recent results, then
 	// Planner · Keep · Pages
@@ -92,34 +97,40 @@
 				`/api/search?q=${encodeURIComponent(term)}${includeArchived ? '&archived=1' : ''}`,
 			); // prettier-ignore
 			if (n !== seq) return;
-			const pages = r.hits
-				.filter((h) => h.kind === 'page')
-				.map((h): Row =>
-					revive({
-						group: 'Pages',
-						label: h.title || 'Untitled',
-						sub: (h.archived ? 'archived · ' : '') + h.snippet,
-						go: { to: `/pages/${h.id}` },
-					}),
-				);
-			const notes = r.hits
-				.filter((h) => h.kind === 'note')
-				.map((h): Row =>
-					revive({
-						group: 'Notes',
-						label: h.title || h.snippet || 'Note',
-						sub: h.archived ? 'archived' : h.title ? h.snippet : '',
-						go: { to: `/keep?${h.archived ? 'scope=archive&' : ''}note=${h.id}` },
-					}),
-				);
-			const plan = r.items.map((i): Row =>
-				revive({
-					group: 'Planner',
-					label: i.title,
-					sub: i.date ? prettyDate(i.date) : 'no date',
-					go: { item: i.id },
-				}),
-			);
+			const pages = features.pages
+				? r.hits
+						.filter((h) => h.kind === 'page')
+						.map((h): Row =>
+							revive({
+								group: 'Pages',
+								label: h.title || 'Untitled',
+								sub: (h.archived ? 'archived · ' : '') + h.snippet,
+								go: { to: `/pages/${h.id}` },
+							}),
+						)
+				: [];
+			const notes = features.notes
+				? r.hits
+						.filter((h) => h.kind === 'note')
+						.map((h): Row =>
+							revive({
+								group: 'Notes',
+								label: h.title || h.snippet || 'Note',
+								sub: h.archived ? 'archived' : h.title ? h.snippet : '',
+								go: { to: `/keep?${h.archived ? 'scope=archive&' : ''}note=${h.id}` },
+							}),
+						)
+				: [];
+			const plan = features.calendar
+				? r.items.map((i): Row =>
+						revive({
+							group: 'Planner',
+							label: i.title,
+							sub: i.date ? prettyDate(i.date) : 'no date',
+							go: { item: i.id },
+						}),
+					)
+				: [];
 			results = phone ? [...plan, ...notes, ...pages] : [...acts, ...pages, ...notes, ...plan];
 		} catch (e) {
 			showError(e);

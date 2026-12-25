@@ -22,6 +22,7 @@
 	import { openItem } from '$lib/client/peek.svelte';
 	import { peerSwipe } from '$lib/client/peerSwipe';
 	import CalSwitch from '$lib/components/CalSwitch.svelte';
+	import FeatureOffBanner from '$lib/components/FeatureOffBanner.svelte';
 	import ActionSheet from '$lib/components/ActionSheet.svelte';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { deleteRow, toggleDone } from '$lib/client/rowOps';
@@ -106,6 +107,7 @@
 
 <svelte:head><title>Month · Life Tracker</title></svelte:head>
 
+<FeatureOffBanner feature="calendar" />
 <main class="pm">
 	<CalSwitch
 		on="month"

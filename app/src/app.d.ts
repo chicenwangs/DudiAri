@@ -1,4 +1,6 @@
 // See https://svelte.dev/docs/kit/types#app.d.ts
+import type { Features } from '$lib/features';
+
 declare global {
 	namespace App {
 		interface SafeUser {
@@ -28,6 +30,8 @@ declare global {
 			notifyPages: boolean;
 			/** daily digest local HH:MM (card 12); null = off */
 			digestTime: string | null;
+			/** 4.4 Settings › Features per-account visibility toggles */
+			features: Features;
 		}
 		interface SessionInfo {
 			id: string;
