@@ -9,7 +9,10 @@ test('phone: Dudi Ari header mark, title, and one-time rename notice (>=48 dp OK
 	await expect(mark).toBeVisible();
 	const svg = mark.locator('svg');
 	await expect(svg).toHaveAttribute('viewBox', '0 0 16 16');
-	const rectFill = await svg.locator('rect').first().evaluate((el) => getComputedStyle(el).fill);
+	const rectFill = await svg
+		.locator('rect')
+		.first()
+		.evaluate((el) => getComputedStyle(el).fill);
 	expect(rectFill).toBe('rgb(0, 0, 61)'); // #00003D
 
 	const notice = page.getByRole('region', { name: 'Life Tracker is now Dudi Ari' });

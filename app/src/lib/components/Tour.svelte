@@ -10,7 +10,7 @@
 	let { onend }: { onend: (state: 'done' | 'skipped') => void } = $props();
 	type Step = { title: string; text: string; at?: string[] };
 	const DESK: Step[] = [
-		{ title: 'Welcome to Life Tracker', text: 'A quick look around: 7 short steps. Skip any time; restart it from Settings › Help.' },
+		{ title: 'Welcome to Dudi Ari', text: 'A quick look around: 7 short steps. Skip any time; restart it from Settings › Help.' },
 		{ title: 'Home', text: 'Your month on the left, the day planner on the right. Click a day to plan it.', at: ['.hdr nav a[href="/"]', '.mbar a[href="/today"]'] },
 		{ title: 'Planner blocks', text: 'Drag on empty time to block it, then type a title. Every drag also has a button.', at: ['aside[aria-label="Daily planner"]', '.wheel'] },
 		{ title: 'Quick add', text: 'Press N anywhere (or +) and type "dentist fri 3pm". It reads dates, times, /type and /remind.', at: ['.mbar .add', '.hdr .opener'] },
@@ -20,7 +20,7 @@
 	]; // prettier-ignore
 	// phone (#83): its own walk through the tab bar, in touch words; every gesture named with its tap path
 	const PHONE: Step[] = [
-		{ title: 'Welcome to Life Tracker', text: 'A quick look around: 8 short steps. Skip any time; restart it from Settings › Help.' },
+		{ title: 'Welcome to Dudi Ari', text: 'A quick look around: 8 short steps. Skip any time; restart it from Settings › Help.' },
 		{ title: 'Today', text: 'Your day. Swipe sideways for other days, or tap a day in the week strip.', at: ['.mbar a[href="/today"]'] },
 		{ title: 'Add', text: 'Adds the right thing for the tab: a plan here, a note in Keep, a page in Pages. Try "dentist fri 3pm".', at: ['.mbar .add'] },
 		{ title: 'Your plans', text: 'Swipe a plan right = done, left = delete (Undo is on the toast). Hold it to move it. ⋯ on a plan does all of it by tap.' },

@@ -1392,7 +1392,7 @@
 {:else if sheet === 'speak'}
 	<BottomSheet label="Use the microphone?" onclose={() => (sheet = null)}>
 		<h2 class="sh">Use the microphone?</h2>
-		<p class="micnote">Life Tracker only listens while this button is on.</p>
+		<p class="micnote">Dudi Ari only listens while this button is on.</p>
 		<p class="micnote">Speech is turned into text by Android's speech service, on your phone when it can.</p>
 		<div class="microw">
 			<button class="btn ghost" type="button" onclick={() => (sheet = null)}>Not now</button>

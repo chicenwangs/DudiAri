@@ -25,7 +25,7 @@
 	const remember = $derived(form ? form.remember : true);
 </script>
 
-<svelte:head><title>Sign in · Life Tracker</title></svelte:head>
+<svelte:head><title>Sign in · Dudi Ari</title></svelte:head>
 
 <AuthShell tab="login">
 	<form method="post" use:enhance={signedIn} class:shake>

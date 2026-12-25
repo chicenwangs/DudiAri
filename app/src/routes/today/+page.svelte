@@ -270,7 +270,7 @@
 	});
 </script>
 
-<svelte:head><title>Today · Life Tracker</title></svelte:head>
+<svelte:head><title>Today · Dudi Ari</title></svelte:head>
 
 <main class="today">
 	<SlippedList items={data.slipped.items} total={data.slipped.total} refresh={invalidateAll} />

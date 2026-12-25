@@ -5,7 +5,7 @@
 	const create = () => createPage(null);
 </script>
 
-<svelte:head><title>Pages · Life Tracker</title></svelte:head>
+<svelte:head><title>Pages · Dudi Ari</title></svelte:head>
 
 <div class="card panel empty" class:has={data.tree.length}>
 	<h1>Pages</h1>

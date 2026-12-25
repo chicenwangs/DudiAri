@@ -7,7 +7,7 @@
 	);
 </script>
 
-<svelte:head><title>Shared with me · Pages · Life Tracker</title></svelte:head>
+<svelte:head><title>Shared with me · Pages · Dudi Ari</title></svelte:head>
 
 <section class="card panel">
 	<h1>Shared with me</h1>

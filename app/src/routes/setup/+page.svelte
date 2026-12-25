@@ -15,7 +15,7 @@
 	let { form } = $props();
 </script>
 
-<svelte:head><title>Setup · Life Tracker</title></svelte:head>
+<svelte:head><title>Setup · Dudi Ari</title></svelte:head>
 
 <AuthShell>
 	<div>

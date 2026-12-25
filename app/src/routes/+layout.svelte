@@ -25,6 +25,7 @@
 	import { invalidateAll } from '$lib/client/refresh';
 	import { leavingPage } from '$lib/client/layers';
 	import Tour from '$lib/components/Tour.svelte';
+	import RenameNotice from '$lib/components/RenameNotice.svelte';
 	import { patch, setTabUser, getTabUser, leaveForOtherAccount } from '$lib/client/api';
 	import {
 		claimQueue,
@@ -346,6 +347,7 @@
 <Dialog />
 {#if badge}<div class="offline" role="status">{badge}</div>{/if}
 {#if tourOn && data.user}<Tour onend={endTour} />{/if}
+{#if data.user && !tourOn}<RenameNotice />{/if}
 <svelte:window onkeydown={(e) => data.user && onUndoKey(e)} />
 
 <style>

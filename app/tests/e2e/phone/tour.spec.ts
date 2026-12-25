@@ -33,14 +33,14 @@ test('restart from Help: phone steps, no desktop words, Finish ends it', async (
 		}
 		await dlg.getByRole('button', { name: 'Next' }).click();
 	}
-	expect(seen).toEqual(['Welcome to Life Tracker', 'Today', 'Add', 'Your plans', 'Calendar', 'Keep', 'Pages', "You're set"]); // prettier-ignore
+	expect(seen).toEqual(['Welcome to Dudi Ari', 'Today', 'Add', 'Your plans', 'Calendar', 'Keep', 'Pages', "You're set"]); // prettier-ignore
 	await expect(page.getByRole('button', { name: 'Skip tour' })).toHaveCount(0);
 });
 
 test('Back closes the tour and leaves the page behind it alone (#300)', async () => {
 	await page.goto('/settings/help');
 	await page.getByRole('button', { name: 'Restart the tour' }).click();
-	const tour = page.getByRole('dialog', { name: 'Welcome to Life Tracker' });
+	const tour = page.getByRole('dialog', { name: 'Welcome to Dudi Ari' });
 	await expect(tour).toBeVisible();
 	const url = page.url();
 	await page.goBack();

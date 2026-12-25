@@ -43,7 +43,7 @@
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
                     android:maxLines="1"
-                    android:text="Life Tracker"
+                    android:text="Dudi Ari"
                     android:textColor="#FF00003D"
                     android:textSize="16sp"
                     android:textStyle="bold" />

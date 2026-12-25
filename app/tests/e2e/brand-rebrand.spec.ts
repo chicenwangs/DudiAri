@@ -16,7 +16,13 @@ async function ensureSignedIn(page: Page) {
 	}
 	await expect(page).not.toHaveURL(/\/(setup|login)/);
 	const skip = page.getByRole('button', { name: 'Skip tour' });
-	if (await skip.isVisible({ timeout: 1500 }).catch(() => false)) await skip.click();
+	if (
+		await skip.waitFor({ state: 'visible', timeout: 5000 }).then(
+			() => true,
+			() => false,
+		)
+	)
+		await skip.click();
 }
 
 test('auth, offline, and manifest present Dudi Ari brand cleanly', async ({ page }) => {
@@ -66,7 +72,10 @@ test('header wordmark, favicon SVG colors, titles, print header, and one-time re
 	await expect(mark).toContainText('Dudi Ari');
 	const svg = mark.locator('svg');
 	await expect(svg).toHaveAttribute('viewBox', '0 0 16 16');
-	const rectFill = await svg.locator('rect').first().evaluate((el) => getComputedStyle(el).fill);
+	const rectFill = await svg
+		.locator('rect')
+		.first()
+		.evaluate((el) => getComputedStyle(el).fill);
 	expect(rectFill).toBe('rgb(0, 0, 61)'); // #00003D
 
 	// Key routes have Dudi Ari titles and no stray "Life Tracker"

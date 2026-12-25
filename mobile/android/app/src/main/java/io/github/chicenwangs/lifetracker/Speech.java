@@ -61,7 +61,7 @@ public class Speech extends Plugin {
     @PermissionCallback
     private void onMicPermission(PluginCall call) {
         if (getPermissionState("microphone") != PermissionState.GRANTED) {
-            call.reject("Microphone is off for Life Tracker. Turn it on in Android settings.", "permission");
+            call.reject("Microphone is off for Dudi Ari. Turn it on in Android settings.", "permission");
             return;
         }
         boolean preferOffline = Boolean.TRUE.equals(call.getBoolean("preferOffline", false));
@@ -149,7 +149,7 @@ public class Speech extends Plugin {
             if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
                 finish(""); // nothing heard: the note stays as it was (C8)
             else if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
-                fail("Microphone is off for Life Tracker. Turn it on in Android settings.", "permission");
+                fail("Microphone is off for Dudi Ari. Turn it on in Android settings.", "permission");
             else fail("Speech failed. Try again.", "recognizer_error");
         }
 

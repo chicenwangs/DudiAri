@@ -8,9 +8,9 @@ import { HINTS, expectTargets48, noDesktopHints, setHints } from './helpers';
 
 const PW = 'good pass phrase';
 const RESET_PW = 'reset pass phrase 1'; // a desktop run resets jeremy's password
-const RATIONALE = 'Life Tracker only listens while this button is on.';
+const RATIONALE = 'Dudi Ari only listens while this button is on.';
 const O7 = "Speech is turned into text by Android's speech service, on your phone when it can.";
-const PERMISSION = 'Microphone is off for Life Tracker. Turn it on in Android settings.';
+const PERMISSION = 'Microphone is off for Dudi Ari. Turn it on in Android settings.';
 
 /** C3's bridge, injected before the app loads: isNativePlatform + Plugins.Speech.listen(opts) -> { text } */
 async function installFakeSpeech(context: BrowserContext) {

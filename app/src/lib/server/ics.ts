@@ -4,7 +4,7 @@ import { addDays, diffDays, localToUtc, makeDate, todayLocal, toIsoZ } from '$li
 import { expandRRule, parseRRule, type ParsedRRule } from '$lib/rrule';
 import type { ItemDTO } from '$lib/types';
 
-const PRODID = '-//Life Tracker//Calendar feed//EN';
+const PRODID = '-//Dudi Ari//Calendar feed//EN';
 /** D-V4-08: a timed item without a linked planner block runs 60 minutes */
 export const DEFAULT_MIN = 60;
 

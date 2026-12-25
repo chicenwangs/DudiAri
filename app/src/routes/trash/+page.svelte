@@ -16,7 +16,7 @@
 	});
 </script>
 
-<svelte:head><title>Trash · Life Tracker</title></svelte:head>
+<svelte:head><title>Trash · Dudi Ari</title></svelte:head>
 
 <main class="wrap">
 	<div class="card panel">

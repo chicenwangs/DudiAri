@@ -14,7 +14,7 @@ export function toastFor(err: unknown): { kind: 'info' | 'error'; text: string }
 	const code = (err as SpeechError | null)?.code;
 	if (code === 'no_service') return { kind: 'info', text: "Speech isn't available on this phone." };
 	if (code === 'permission')
-		return { kind: 'info', text: 'Microphone is off for Life Tracker. Turn it on in Android settings.' };
+		return { kind: 'info', text: 'Microphone is off for Dudi Ari. Turn it on in Android settings.' };
 	return { kind: 'error', text: (err as SpeechError | null)?.message ?? 'Speech failed' };
 }
 

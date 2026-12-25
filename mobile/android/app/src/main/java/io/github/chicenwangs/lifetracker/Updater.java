@@ -72,7 +72,7 @@ final class Updater {
             a.runOnUiThread(() -> {
                 if (a.isFinishing()) return;
                 new AlertDialog.Builder(a)
-                        .setTitle("Update Life Tracker")
+                        .setTitle("Update Dudi Ari")
                         .setMessage("Version " + r[0] + " is out (you have " + BuildConfig.VERSION_NAME + "). Update now?")
                         .setPositiveButton("Update", (d, w) -> install(a, r))
                         .setNegativeButton("Later", null)
@@ -84,7 +84,7 @@ final class Updater {
     /** download the APK, then hand it to Android's installer (it asks the user to confirm) */
     static void install(Activity a, String[] r) {
         if (Build.VERSION.SDK_INT >= 26 && !a.getPackageManager().canRequestPackageInstalls()) {
-            Toast.makeText(a, "Allow Life Tracker to install updates, then tap Update again.", Toast.LENGTH_LONG).show();
+            Toast.makeText(a, "Allow Dudi Ari to install updates, then tap Update again.", Toast.LENGTH_LONG).show();
             a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.getPackageName())));
             return;
         }

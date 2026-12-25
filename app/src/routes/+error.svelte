@@ -6,7 +6,7 @@
 	const notFound = $derived(page.status === 404);
 </script>
 
-<svelte:head><title>{page.status} · Life Tracker</title></svelte:head>
+<svelte:head><title>{page.status} · Dudi Ari</title></svelte:head>
 
 <main class="err">
 	<section class="card">

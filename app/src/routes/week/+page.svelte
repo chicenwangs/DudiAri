@@ -284,7 +284,7 @@
 	});
 </script>
 
-<svelte:head><title>Week · Life Tracker</title></svelte:head>
+<svelte:head><title>Week · Dudi Ari</title></svelte:head>
 
 <!-- phone (< 700 px): read-first agenda; the grid below is for the PC -->
 <main class="phone" aria-label="Week agenda">

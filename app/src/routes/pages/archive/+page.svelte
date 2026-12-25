@@ -55,7 +55,7 @@
 		z ? prettyDay(z, page.data.user?.timezone ?? 'Asia/Kuala_Lumpur') : 'never';
 </script>
 
-<svelte:head><title>Pages archive · Life Tracker</title></svelte:head>
+<svelte:head><title>Pages archive · Dudi Ari</title></svelte:head>
 
 {#if data.suggestions.length && !dismissed}
 	<section class="card panel sugg" aria-labelledby="sg-h">

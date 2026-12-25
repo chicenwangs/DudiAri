@@ -17,7 +17,7 @@
 	};
 </script>
 
-<svelte:head><title>Account · Life Tracker</title></svelte:head>
+<svelte:head><title>Account · Dudi Ari</title></svelte:head>
 
 <form class="card panel" method="post" action="?/profile" use:enhance={formEnhance((b) => (busy = b))}>
 	<h1>Account</h1>
