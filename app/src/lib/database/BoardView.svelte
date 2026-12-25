@@ -9,6 +9,7 @@
 	import { del, post, ApiError, isNoReply, NO_REPLY } from '$lib/client/api';
 	import { isPhone } from '$lib/client/phone';
 	import { showError, showToast } from '$lib/client/toast.svelte';
+	import { uid } from '$lib/client/uid';
 	import { undoLast } from '$lib/client/undo.svelte';
 	import ActionSheet from '$lib/components/ActionSheet.svelte';
 	import { asText, cardText, groupRows, uniqueOptions, type BoardColumn } from '$lib/dbvalues';
@@ -54,6 +55,9 @@
 	let phone = $state(false);
 	let online = $state(true);
 	let active = $state(0); // phone: the column on screen
+	let pickedCol = false;
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- request key map, never rendered
+	const pendingAddKeys = new Map<string, string>(); // #593: reused per column across lost-reply retries
 	let picked = $state<DbRow | null>(null); // phone: long-press pick up
 	let sheet = $state<DbRow | null>(null); // phone: card ⋯ sheet
 	let menu = $state<DbRow | null>(null); // desktop: card ⋯ popover
@@ -107,17 +111,38 @@
 			if (moving.get(r.id) === value) moving.delete(r.id);
 		}
 	}
+	// #550 DB-16: on phone, open on the first non-empty column when the first column is empty
+	$effect(() => {
+		if (!phone || pickedCol || !db.rows.length) return;
+		pickedCol = true;
+		if ((columns[0]?.rows.length ?? 0) === 0) {
+			const first = columns.findIndex((c) => c.rows.length > 0);
+			if (first > 0) active = first;
+		}
+	});
 	async function add(col: BoardColumn<DbRow>) {
 		if (adding) return;
 		adding = true;
+		const colKey = col.option?.id ?? '__none';
+		const wasRetry = pendingAddKeys.has(colKey);
+		const key = pendingAddKeys.get(colKey) ?? uid();
+		pendingAddKeys.set(colKey, key);
 		try {
-			const out = await post<{ row: DbRow }>(`/api/databases/${db.id}/records`, {
-				values: col.option ? { [groupBy]: col.option.id } : {},
-			});
-			// a concurrent load may already hold it: never push the same key twice
-			if (!db.rows.some((x) => x.id === out.row.id)) {
-				db.rows.push(out.row);
-				db.total++;
+			const out = await post<{ row: DbRow }>(
+				`/api/databases/${db.id}/records`,
+				{ values: col.option ? { [groupBy]: col.option.id } : {} },
+				{ 'x-idempotency-key': key },
+			);
+			pendingAddKeys.delete(colKey);
+			if (wasRetry) {
+				await onreload();
+			} else {
+				// a concurrent load may already hold it: never push the same key twice
+				if (!db.rows.some((x) => x.id === out.row.id)) {
+					db.rows.push(out.row);
+					db.total++;
+				}
+				if (filtered) await onreload();
 			}
 			showToast('Item added', {
 				undo: async () => {
@@ -129,11 +154,13 @@
 					}
 				},
 			});
-			if (filtered) await onreload();
 		} catch (e) {
 			await onreload(); // #593: the POST may have landed with its reply lost: show what the server has
 			if (isNoReply(e)) showToast(NO_REPLY, { kind: 'error' });
-			else showError(e);
+			else {
+				pendingAddKeys.delete(colKey);
+				showError(e);
+			}
 		} finally {
 			adding = false;
 		}
@@ -182,6 +209,7 @@
 		onopen(r);
 	}
 	function choose(i: number) {
+		pickedCol = true;
 		active = i;
 		if (picked) void move(picked, columns[i]?.option?.id ?? null);
 	}

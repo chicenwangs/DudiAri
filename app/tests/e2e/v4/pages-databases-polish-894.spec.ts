@@ -50,10 +50,12 @@ test('#697 table at 500-row cap: + New then Load more shows every record once wi
 	const { database } = await apiPost<{ database: { id: string; pageId: string } }>(page, '/api/databases', {
 		title: `Cap500 ${Date.now()}`,
 	});
-	const dto = (await apiGet<{ database: { props: { id: string; type: string }[] } }>(
-		page,
-		`/api/databases/${database.id}`,
-	)).database;
+	const dto = (
+		await apiGet<{ database: { props: { id: string; type: string }[] } }>(
+			page,
+			`/api/databases/${database.id}`,
+		)
+	).database;
 	const tp = dto.props.find((x) => x.type === 'title')!;
 
 	// Seed 501 records fast in-page
@@ -256,7 +258,7 @@ test('#778 & #549 PAGES-15: local graph and full graph labels match visible text
 
 		// Full graph: Pages select accessible name matches visible label "Pages" (not "Scope")
 		await page.goto('/pages/graph');
-		await expect(page.getByLabel('Pages')).toBeVisible();
+		await expect(page.getByRole('combobox', { name: 'Pages', exact: true })).toBeVisible();
 		await expect(page.getByLabel('Scope')).toHaveCount(0);
 	} finally {
 		await page.request.delete(`/api/pages/${p1}`, {
@@ -269,10 +271,12 @@ test('#549 PAGES-6 & PAGES-28, #550 DB-7/DB-11/DB-13/DB-14, #555 DB-19 desktop p
 	const { database } = await apiPost<{ database: { id: string; pageId: string } }>(page, '/api/databases', {
 		title: `PolishDB ${Date.now()}`,
 	});
-	const dto = (await apiGet<{ database: { props: { id: string; type: string }[] } }>(
-		page,
-		`/api/databases/${database.id}`,
-	)).database;
+	const dto = (
+		await apiGet<{ database: { props: { id: string; type: string }[] } }>(
+			page,
+			`/api/databases/${database.id}`,
+		)
+	).database;
 	const tp = dto.props.find((x) => x.type === 'title')!;
 	await apiPost(page, `/api/databases/${database.id}/records`, { values: { [tp.id]: 'Alpha' } });
 	await apiPost(page, `/api/databases/${database.id}/records`, { values: { [tp.id]: 'Beta' } });
@@ -291,7 +295,7 @@ test('#549 PAGES-6 & PAGES-28, #550 DB-7/DB-11/DB-13/DB-14, #555 DB-19 desktop p
 
 		// PAGES-28: Ready-made template description on its own line
 		await page.goto(`/pages/${database.pageId}`);
-		await page.getByRole('button', { name: /New page/ }).click();
+		await page.getByRole('button', { name: 'New page ▾' }).click();
 		await page.getByRole('menuitem', { name: /Ready-made templates/ }).click();
 		const descDisplay = await page
 			.getByRole('menu', { name: 'Starter templates' })

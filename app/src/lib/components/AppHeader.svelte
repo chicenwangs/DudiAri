@@ -22,7 +22,7 @@
 		{
 			href: '/pages',
 			label: 'Pages',
-			match: (p: string) => p === '/pages' || p.startsWith('/pages/archive') || p.startsWith('/pages/trash'),
+			match: (p: string) => p.startsWith('/pages'),
 		},
 	];
 	let menu = $state(false);

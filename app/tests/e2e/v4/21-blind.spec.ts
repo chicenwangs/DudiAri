@@ -411,8 +411,8 @@ test('C2 desktop: a 900 x 640 dialog with title, Depth 1 | 2, Open full graph an
 	await expect(head).toContainText('Links around');
 	await expect(head).toContainText(centre.title);
 	await expect(head).toContainText(BOOKS);
-	const d1 = localDialog().getByRole('button', { name: 'Depth 1' });
-	const d2 = localDialog().getByRole('button', { name: 'Depth 2' });
+	const d1 = localDialog().getByRole('button', { name: 'Nearby' });
+	const d2 = localDialog().getByRole('button', { name: 'Two steps out' });
 	await expect(d1).toBeVisible();
 	await expect(d2).toBeVisible();
 	await expect(d2).toHaveAttribute('aria-pressed', 'true'); // D-V4-33: default 2
@@ -478,10 +478,10 @@ test('C5 desktop: a node label is icon + title, depth 2 adds the second hop and 
 	await expect(twinList().locator('li').filter({ hasText: one.title })).not.toContainText(BOOKS);
 	await expect(twinList()).toContainText(two.title);
 	await expect(twinList()).not.toContainText(three.title);
-	await localDialog().getByRole('button', { name: 'Depth 1' }).click();
+	await localDialog().getByRole('button', { name: 'Nearby' }).click();
 	await expect(twinList().locator('li')).toHaveCount(2);
 	await expect(twinList()).not.toContainText(two.title);
-	await localDialog().getByRole('button', { name: 'Depth 2' }).click();
+	await localDialog().getByRole('button', { name: 'Two steps out' }).click();
 	await expect(twinList().locator('li')).toHaveCount(3);
 
 	// tapping a node: decode a screenshot of the canvas, find the round ink dots, click them.
@@ -543,7 +543,7 @@ test('C6 desktop: the dialog colours come from tokens and it renders in both the
 	const check = async () => {
 		expect(await css(':root', 'backgroundColor')).toBe(await token('--card'));
 		expect(await css('h2', 'color')).toBe(await token('--ink'));
-		expect(await css('.seg .lb', 'color')).toBe(await token('--quiet'));
+		expect(await css('.depth-row .lb', 'color')).toBe(await token('--quiet'));
 		expect(await css('.x', 'color')).toBe(await token('--ink'));
 		expect(await css('.canvas', 'borderTopColor')).toBe(await token('--rule'));
 		expect(await css('.canvas', 'backgroundColor')).toBe(await token('--card'));
@@ -711,8 +711,10 @@ test('C9 desktop: Open full graph goes to /pages/graph and closes the dialog; th
 	const selected = page.getByRole('complementary', { name: 'Selected page' });
 	await expect(selected).toBeVisible();
 	await expect(selected.locator('b')).toHaveText(z.title);
-	await expect(page.getByLabel('Scope')).toBeEnabled();
-	await page.getByLabel('Scope').selectOption({ label: `Only near ${z.title}` });
+	await expect(page.getByRole('combobox', { name: 'Pages', exact: true })).toBeEnabled();
+	await page
+		.getByRole('combobox', { name: 'Pages', exact: true })
+		.selectOption({ label: `Only near ${z.title}` });
 	await page.getByRole('button', { name: 'Show as list instead' }).click();
 	const list = page.getByRole('list', { name: 'Pages and their links' });
 	await expect(list.locator('li')).toHaveCount(2);
@@ -735,13 +737,10 @@ test('C11 desktop: opening the dialog, changing depth, panning and tapping a nod
 	await openLocalGraph();
 	await graphReady();
 
-	await localDialog().getByRole('button', { name: 'Depth 1' }).click();
-	await expect(localDialog().getByRole('button', { name: 'Depth 1' })).toHaveAttribute(
-		'aria-pressed',
-		'true',
-	);
-	await localDialog().getByRole('button', { name: 'Depth 2' }).click();
-	await expect(localDialog().getByRole('button', { name: 'Depth 2' })).toHaveAttribute(
+	await localDialog().getByRole('button', { name: 'Nearby' }).click();
+	await expect(localDialog().getByRole('button', { name: 'Nearby' })).toHaveAttribute('aria-pressed', 'true');
+	await localDialog().getByRole('button', { name: 'Two steps out' }).click();
+	await expect(localDialog().getByRole('button', { name: 'Two steps out' })).toHaveAttribute(
 		'aria-pressed',
 		'true',
 	);

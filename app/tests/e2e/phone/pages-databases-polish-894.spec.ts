@@ -35,9 +35,7 @@ test('#690 & #549 PAGES-16: phone graph shows Selected panel with Open page, 48 
 			revision: 1,
 			doc: {
 				type: 'doc',
-				content: [
-					{ type: 'paragraph', content: [{ type: 'pageLink', attrs: { pageId: p2 } }] },
-				],
+				content: [{ type: 'paragraph', content: [{ type: 'pageLink', attrs: { pageId: p2 } }] }],
 			},
 		},
 	});
@@ -153,7 +151,9 @@ test('#550 DB-10 & DB-16: phone checkbox has 48 dp hit target and board opens on
 		await page.getByRole('tab', { name: /Board/ }).tap();
 		await expect(page.getByRole('tab', { name: 'Doing 1' })).toHaveAttribute('aria-selected', 'true');
 	} finally {
-		await page.request.delete(`/api/pages/${database.pageId}`, { headers: { Origin: new URL(page.url()).origin } });
+		await page.request.delete(`/api/pages/${database.pageId}`, {
+			headers: { Origin: new URL(page.url()).origin },
+		});
 	}
 });
 

@@ -110,14 +110,12 @@
 		<h2 id="lg-t">
 			Links around {#if icon}<span aria-hidden="true">{icon} </span>{/if}{title || 'Untitled'}
 		</h2>
-		<div class="seg" role="group" aria-label="Depth">
-			<span class="lb" aria-hidden="true">Show</span>
-			<button type="button" aria-pressed={depth === 1} aria-label="Depth 1" onclick={() => (depth = 1)}
-				>Nearby</button
-			>
-			<button type="button" aria-pressed={depth === 2} aria-label="Depth 2" onclick={() => (depth = 2)}
-				>Two steps out</button
-			>
+		<div class="depth-row" role="group" aria-label="Depth">
+			<span class="lb">Show</span>
+			<div class="seg">
+				<button type="button" aria-pressed={depth === 1} onclick={() => (depth = 1)}>Nearby</button>
+				<button type="button" aria-pressed={depth === 2} onclick={() => (depth = 2)}>Two steps out</button>
+			</div>
 		</div>
 		<a class="btn sm open" href="/pages/graph" onclick={() => onclose()}>Open full graph</a>
 		<button class="x" type="button" aria-label="Close" onclick={onclose}>
@@ -154,6 +152,10 @@
 					deps={[depth]}
 				/>
 			</div>
+			<p class="hint legend">
+				<span class="sw link" aria-hidden="true"></span>Page links
+				<span class="sw par" aria-hidden="true"></span>Parent / child
+			</p>
 		{/if}
 	</div>
 	{#if mode === 'ready' && g}
@@ -207,17 +209,21 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+	.depth-row {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.depth-row .lb {
+		font-size: 12px;
+		color: var(--quiet);
+	}
 	.seg {
 		display: flex;
 		align-items: center;
 		border: 1.5px solid var(--border);
 		border-radius: 8px;
 		overflow: hidden;
-	}
-	.seg .lb {
-		padding: 0 8px;
-		font-size: 12px;
-		color: var(--quiet);
 	}
 	.seg button {
 		padding: 0 10px;
@@ -280,6 +286,27 @@
 		margin: 0;
 		font-size: 14px;
 	}
+	.legend {
+		margin: 0;
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 4px 12px;
+		font-size: 12.5px;
+	}
+	.sw {
+		display: inline-block;
+		width: 14px;
+		height: 3px;
+		vertical-align: middle;
+		margin-right: 4px;
+	}
+	.sw.link {
+		background: var(--exam-edge);
+	}
+	.sw.par {
+		background: var(--quiet);
+	}
 	.fail {
 		display: flex;
 		gap: 10px;
@@ -317,9 +344,6 @@
 			min-width: 48px;
 			min-height: 48px;
 			font-size: 15px;
-		}
-		.seg .lb {
-			padding: 0 10px;
 		}
 		.x {
 			width: 48px;

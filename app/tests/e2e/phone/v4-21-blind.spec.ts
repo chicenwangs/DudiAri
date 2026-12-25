@@ -258,15 +258,15 @@ test('C10 phone: a full-screen sheet with 48 dp close, Depth 1 / Depth 2 and Ope
 
 	// the four named controls are 48 dp
 	const close = await localDialog().getByRole('button', { name: 'Close' }).boundingBox();
-	const d1 = await localDialog().getByRole('button', { name: 'Depth 1' }).boundingBox();
-	const d2 = await localDialog().getByRole('button', { name: 'Depth 2' }).boundingBox();
+	const d1 = await localDialog().getByRole('button', { name: 'Nearby' }).boundingBox();
+	const d2 = await localDialog().getByRole('button', { name: 'Two steps out' }).boundingBox();
 	const open = await localDialog().getByRole('link', { name: 'Open full graph' }).boundingBox();
-	for (const [name, b] of Object.entries({ close, 'Depth 1': d1, 'Depth 2': d2, open })) {
+	for (const [name, b] of Object.entries({ close, Nearby: d1, 'Two steps out': d2, open })) {
 		expect(b, name).not.toBeNull();
 		expect(Math.round(b!.width), `${name} width`).toBeGreaterThanOrEqual(48);
 		expect(Math.round(b!.height), `${name} height`).toBeGreaterThanOrEqual(48);
 	}
-	await expect(localDialog().getByRole('button', { name: 'Depth 2' })).toHaveAttribute(
+	await expect(localDialog().getByRole('button', { name: 'Two steps out' })).toHaveAttribute(
 		'aria-pressed',
 		'true',
 	);
