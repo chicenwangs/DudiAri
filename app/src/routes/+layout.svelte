@@ -276,6 +276,21 @@
 			if (f && (f.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName)))
 				f.scrollIntoView({ block: 'nearest' });
 		};
+		const CHUNK_RELOAD_KEY = 'lt_chunk_reload_at';
+		const CHUNK_RELOAD_TTL_MS = 20_000;
+		const onPreloadError = (e: Event) => {
+			if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+			try {
+				const last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0);
+				if (last && Date.now() - last < CHUNK_RELOAD_TTL_MS) return;
+				sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+			} catch {
+				return;
+			}
+			e.preventDefault();
+			location.reload();
+		};
+		addEventListener('vite:preloadError', onPreloadError);
 		visualViewport?.addEventListener('resize', keep);
 		addEventListener('offline', off);
 		addEventListener('online', on);
@@ -291,6 +306,7 @@
 			stopRetry();
 			clearInterval(probeTimer);
 			navigator.serviceWorker?.removeEventListener('message', onSwMsg);
+			removeEventListener('vite:preloadError', onPreloadError);
 			visualViewport?.removeEventListener('resize', keep);
 			removeEventListener('storage', elsewhere);
 			removeEventListener('submit', otherTab, true);
