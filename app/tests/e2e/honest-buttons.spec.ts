@@ -572,3 +572,84 @@ test('#580 #630 Account password double-click sends one POST with busy label; of
 		await member.ctx.close();
 	}
 });
+
+test('Pass 3: lost-reply sync on theme, calendar-feed create, item type switch, and focus restore on error', async ({
+	browser,
+	page,
+}) => {
+	await signIn(page);
+	const member = await makePartner(browser, page, 'p3');
+	try {
+		// 1. saveTheme uncommitted lost reply reverts themeState from refreshed server user (#860)
+		await member.page.goto('/settings/preferences');
+		const lightRadio = member.page.locator('input[name=theme][value=light]');
+		const darkRadio = member.page.locator('input[name=theme][value=dark]');
+		if (!(await lightRadio.isChecked())) {
+			await lightRadio.check();
+			await expect(member.page.locator('.toast').first()).toContainText('Saved: theme');
+		}
+		await member.page.route('**/api/me/prefs', (route) =>
+			route.request().method() === 'PATCH' ? route.abort('failed') : route.continue(),
+		);
+		await darkRadio.check();
+		await expect(member.page.locator('.toast').first()).toContainText(/No reply from the server/i);
+		await expect(lightRadio).toBeChecked();
+		await expect(darkRadio).not.toBeChecked();
+		await member.page.unroute('**/api/me/prefs');
+
+		// 2. calendar-feed committed lost reply on ?/create clears alert and dead Retry button (#862)
+		await member.page.goto('/settings/calendar-feed');
+		let abortedCreate = false;
+		await member.page.route('**/settings/calendar-feed?/create', async (route) => {
+			if (!abortedCreate) {
+				abortedCreate = true;
+				await route.fetch();
+				await route.abort('failed');
+				return;
+			}
+			await route.continue();
+		});
+		await member.page.getByRole('button', { name: 'Create feed link' }).click();
+		await expect(member.page.getByText(/Feed is on\./)).toBeVisible();
+		await expect(member.page.locator('.alert')).toHaveCount(0);
+		await expect(member.page.getByRole('button', { name: 'Retry' })).toHaveCount(0);
+		await member.page.unroute('**/settings/calendar-feed?/create');
+
+		// 3. Item types uncommitted lost reply restores DOM checkbox state (#857)
+		const typeId = await member.page.evaluate(async () => {
+			const r = await fetch('/api/item-types', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ name: 'LostSwitch', slug: 'lsw', bg: '#fde68a', onCalendar: false }),
+			});
+			return ((await r.json()) as { type: { id: string } }).type.id;
+		});
+		await member.page.goto('/settings/types');
+		const sw = member.page.getByRole('switch', { name: 'Month calendar for LostSwitch' });
+		await expect(sw).not.toBeChecked();
+		await member.page.route(`**/api/item-types/${typeId}`, (route) =>
+			route.request().method() === 'PATCH' ? route.abort('failed') : route.continue(),
+		);
+		await sw.click();
+		await expect(member.page.locator('.toast').first()).toContainText(/No reply from the server/i);
+		await expect(sw).not.toBeChecked();
+		await member.page.unroute(`**/api/item-types/${typeId}`);
+		await member.page.evaluate((id) => fetch(`/api/item-types/${id}`, { method: 'DELETE' }), typeId);
+
+		// 4. enhance.ts restores focus to the submit button on offline error (#630)
+		await member.page.goto('/settings/account');
+		await member.page.waitForLoadState('networkidle');
+		const saveBtn = member.page.locator('form[action="?/profile"] button[type=submit]');
+		await saveBtn.focus();
+		await member.page.context().setOffline(true);
+		try {
+			await member.page.keyboard.press('Enter');
+			await expect(member.page.locator('.toast').first()).toContainText(/offline/i);
+			await expect(saveBtn).toBeFocused();
+		} finally {
+			await member.page.context().setOffline(false);
+		}
+	} finally {
+		await member.ctx.close();
+	}
+});

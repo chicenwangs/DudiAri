@@ -11,8 +11,13 @@
 	let makingInvite = $state(false);
 	let inviteCopied = $state(false);
 	let revoking = $state<Record<string, boolean>>({});
+	let confirming = $state<Record<string, boolean>>({});
 	let disabling = $state<Record<string, boolean>>({});
 	const setBusy = (map: Record<string, boolean>, id: string, b: boolean) => ({ ...map, [id]: b });
+	const disableHandlers: Record<string, ReturnType<typeof formEnhance>> = {};
+	function getDisableHandler(id: string) {
+		return (disableHandlers[id] ??= formEnhance((b) => (disabling = setBusy(disabling, id, b))));
+	}
 	const modeEnhance = formEnhance((b) => (savingMode = b));
 	const inviteEnhance = formEnhance((b) => (makingInvite = b), { before: () => (inviteCopied = false) });
 	async function copyInvite(code: string) {
@@ -116,16 +121,23 @@
 								method="post"
 								action="?/disable"
 								use:enhance={async (input) => {
-									if (disabling[u.id]) {
+									if (confirming[u.id] || disabling[u.id]) {
 										input.cancel();
 										return;
 									}
+									confirming = setBusy(confirming, u.id, true);
 									const msg = `Disable ${u.displayName}? They are signed out and can't log in. Their data stays.`;
-									if (!(await askConfirm(msg, { ok: 'Disable', danger: true }))) {
+									let ok: boolean;
+									try {
+										ok = await askConfirm(msg, { ok: 'Disable', danger: true });
+									} finally {
+										confirming = setBusy(confirming, u.id, false);
+									}
+									if (!ok) {
 										input.cancel();
 										return;
 									}
-									return formEnhance((b) => (disabling = setBusy(disabling, u.id, b)))(input);
+									return getDisableHandler(u.id)(input);
 								}}
 							>
 								<input type="hidden" name="id" value={u.id} />

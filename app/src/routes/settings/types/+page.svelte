@@ -25,7 +25,20 @@
 			await invalidateAll();
 		} catch (e) {
 			if (isNoReply(e)) {
+				const field = Object.keys(p)[0] as keyof ItemTypeDTO | undefined;
+				const wanted = field ? p[field] : undefined;
 				await invalidateAll().catch(() => {});
+				const fresh = types.find((x) => x.id === t.id);
+				if (fresh && field) {
+					if (el) {
+						if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = Boolean(fresh[field]);
+						else el.value = String(fresh[field] ?? '');
+					}
+					if (fresh[field] === wanted) {
+						showToast('Saved');
+						return;
+					}
+				}
 				showError(e);
 				return;
 			}

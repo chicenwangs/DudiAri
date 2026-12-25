@@ -1,5 +1,6 @@
 // Client side of user prefs. Server (users.*) = truth; cookie lt_theme only keeps the login page in the same
 // theme before anyone is signed in.
+import { page } from '$app/state';
 import { isNoReply, patch } from './api';
 import { invalidateAll } from './refresh';
 import { showError } from './toast.svelte';
@@ -101,17 +102,37 @@ export function saveTheme(
 				apply(committedTheme.value);
 			}
 		} catch (e) {
-			if (mySeq === themeSeq) {
-				if (isNoReply(e)) {
-					await invalidateAll().catch(() => {});
-					showError(e);
-				} else {
+			if (isNoReply(e)) {
+				await invalidateAll().catch(() => {});
+				const u = (page.data as { user?: App.SafeUser | null } | undefined)?.user;
+				if (u) {
+					committedTheme = {
+						value: u.theme,
+						mode: u.themeMode,
+						light: u.themeLightStart,
+						dark: u.themeDarkStart,
+						tz: u.timezone,
+					};
+				}
+				const matched =
+					!!u &&
+					(p.themeMode === undefined || u.themeMode === p.themeMode) &&
+					(p.themeLightStart === undefined || u.themeLightStart === p.themeLightStart) &&
+					(p.themeDarkStart === undefined || u.themeDarkStart === p.themeDarkStart);
+				if (mySeq === themeSeq) {
 					if (committedTheme) {
 						Object.assign(themeState, committedTheme);
 						apply(committedTheme.value);
 					}
-					showError(e);
+					if (!matched) showError(e);
 				}
+				if (matched) return;
+			} else if (mySeq === themeSeq) {
+				if (committedTheme) {
+					Object.assign(themeState, committedTheme);
+					apply(committedTheme.value);
+				}
+				showError(e);
 			}
 			throw e;
 		}

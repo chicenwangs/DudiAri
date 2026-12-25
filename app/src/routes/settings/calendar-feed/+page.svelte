@@ -11,8 +11,15 @@
 
 	type Action = 'create' | 'rotate' | 'off';
 	let copied = $state(false);
+	let hideFormUrl = $state(false);
 	let busy = $state<Action | null>(null);
 	let failed = $state<{ action: Action; msg: string } | null>(null);
+	const showUrl = $derived(!!form?.url && !hideFormUrl);
+	const canRetry = $derived.by(() => {
+		const target = failed?.action ?? 'create';
+		if (target === 'create') return !showUrl && !data.exists;
+		return showUrl || data.exists;
+	});
 
 	const enhanceWith =
 		(action: Action): SubmitFunction =>
@@ -30,13 +37,21 @@
 						if (!navigator.onLine) {
 							failed = { action, msg: "You're offline. Try again when back online." };
 						} else if (status === undefined) {
-							failed = { action, msg: LOST_REPLY_MSG };
 							await invalidateAll().catch(() => {});
+							if (action === 'create' && data.exists) {
+								failed = null;
+							} else if (action === 'off' && !data.exists) {
+								failed = null;
+								hideFormUrl = true;
+							} else {
+								failed = { action, msg: LOST_REPLY_MSG };
+							}
 						} else {
 							failed = { action, msg: result.error.message || 'Something broke. Try again.' };
 						}
 						return; // no update(): that would swap in the error page
 					}
+					hideFormUrl = false;
 					failed =
 						result.type === 'failure'
 							? {
@@ -71,12 +86,14 @@
 
 		{#if failed || form?.msg}
 			<p class="alert" role="alert">{failed?.msg ?? form?.msg}</p>
-			<button class="btn" type="submit" disabled={!!busy} form={`feed-${failed?.action ?? 'create'}`}
-				>Retry</button
-			>
+			{#if canRetry}
+				<button class="btn" type="submit" disabled={!!busy} form={`feed-${failed?.action ?? 'create'}`}
+					>Retry</button
+				>
+			{/if}
 		{/if}
 
-		{#if form?.url}
+		{#if form?.url && !hideFormUrl}
 			<div class="feed" role="status">
 				<code aria-label="Your calendar feed link">{form.url}</code>
 				<button class="btn" type="button" onclick={() => copy(form?.url)}>{copied ? 'Copied' : 'Copy'}</button

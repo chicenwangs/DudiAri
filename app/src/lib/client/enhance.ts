@@ -38,9 +38,9 @@ export function formEnhance(
 							kind: 'error',
 						});
 					}
-					return;
+				} else {
+					await update({ reset: false });
 				}
-				await update({ reset: false });
 			} finally {
 				inFlight = false;
 				busy?.(false);
