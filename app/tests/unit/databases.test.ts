@@ -4,7 +4,8 @@ import { freshDb } from './helpers';
 import * as usersRepo from '../../src/lib/server/repo/users';
 import * as pages from '../../src/lib/server/repo/pages';
 import * as dbs from '../../src/lib/server/repo/databases';
-import { checkValue, reconcileOptions, uniqueOptions } from '../../src/lib/dbvalues';
+import { checkValue, isEmptyValue, reconcileOptions, uniqueOptions } from '../../src/lib/dbvalues';
+import { handle } from '../../src/lib/server/db';
 
 let me: string;
 let other: string;
@@ -393,5 +394,96 @@ describe('Databases', () => {
 		expect(() => patchProp(p.id, { config: labels('Work', 'Doctor') })).toThrow(
 			/^Rename "Dentist" to "Doctor"\? 1 record uses it and will show the new name\.$/,
 		);
+	});
+
+	it('sort keeps empty text ("") and multi_select ([]) values last in both asc and desc', () => {
+		expect(isEmptyValue(null)).toBe(true);
+		expect(isEmptyValue(undefined)).toBe(true);
+		expect(isEmptyValue('')).toBe(true);
+		expect(isEmptyValue([])).toBe(true);
+		expect(isEmptyValue(0)).toBe(false);
+		expect(isEmptyValue(false)).toBe(false);
+		expect(isEmptyValue('a')).toBe(false);
+		expect(isEmptyValue(['o0'])).toBe(false);
+
+		const { id } = dbs.create(me, { pageId: null, title: 'SortEmpties' });
+		const d0 = dbs.get(me, id);
+		const t = d0.props[0]?.id as string;
+		const note = prop(id, 'Note', 'text');
+		const tags = prop(id, 'Tags', 'multi_select', ['a', 'b']);
+
+		const rBeta = dbs.addRecord(me, id, { [t]: 'beta', [note.id]: 'beta', [tags.id]: ['o1'] });
+		const rEmpty = dbs.addRecord(me, id, { [t]: 'empty' });
+		const rNull = dbs.addRecord(me, id, { [t]: 'unset' });
+		const rAlpha = dbs.addRecord(me, id, { [t]: 'alpha', [note.id]: 'alpha', [tags.id]: ['o0'] });
+		// write raw '' and [] directly to mirror legacy/imported empty JSON values
+		const ins = handle().sqlite.prepare(
+			`INSERT INTO database_values (record_id, property_id, value_json, updated_at) VALUES (?, ?, ?, ?)`,
+		);
+		ins.run(rEmpty.id, note.id, JSON.stringify(''), '2026-01-01T00:00:00Z');
+		ins.run(rEmpty.id, tags.id, JSON.stringify([]), '2026-01-01T00:00:00Z');
+		void rBeta;
+		void rNull;
+		void rAlpha;
+
+		dbs.patchView(me, d0.viewId, { config: { sort: { prop: note.id, dir: 'asc' } } });
+		expect(titles(dbs.get(me, id)).slice(0, 2)).toEqual(['alpha', 'beta']);
+		expect(titles(dbs.get(me, id)).slice(2).sort()).toEqual(['empty', 'unset']);
+
+		dbs.patchView(me, d0.viewId, { config: { sort: { prop: note.id, dir: 'desc' } } });
+		expect(titles(dbs.get(me, id)).slice(0, 2)).toEqual(['beta', 'alpha']);
+		expect(titles(dbs.get(me, id)).slice(2).sort()).toEqual(['empty', 'unset']);
+
+		dbs.patchView(me, d0.viewId, { config: { sort: { prop: tags.id, dir: 'asc' } } });
+		expect(titles(dbs.get(me, id)).slice(0, 2)).toEqual(['alpha', 'beta']);
+		expect(titles(dbs.get(me, id)).slice(2).sort()).toEqual(['empty', 'unset']);
+
+		dbs.patchView(me, d0.viewId, { config: { sort: { prop: tags.id, dir: 'desc' } } });
+		expect(titles(dbs.get(me, id)).slice(0, 2)).toEqual(['beta', 'alpha']);
+		expect(titles(dbs.get(me, id)).slice(2).sort()).toEqual(['empty', 'unset']);
+	});
+
+	it('checkValue("number") accepts decimal formats, normalizes -0 to 0, and rejects literals/bad commas', () => {
+		const valid: [unknown, number][] = [
+			['42', 42],
+			[' 42 ', 42],
+			['-3.5', -3.5],
+			['1,234.56', 1234.56],
+			['1,234,567', 1234567],
+			['1e5', 100000],
+			['1.5e-2', 0.015],
+			['+10', 10],
+			['0', 0],
+			['-0', 0],
+			[-0, 0],
+			[42, 42],
+		];
+		for (const [input, expected] of valid) {
+			const res = checkValue('number', input);
+			expect(res.ok, String(input)).toBe(true);
+			if (res.ok) {
+				expect(res.value).toBe(expected);
+				if (expected === 0) expect(Object.is(res.value, 0)).toBe(true);
+			}
+		}
+
+		const invalid: unknown[] = [
+			'0x10',
+			'0b10',
+			'0o10',
+			'1,2,3',
+			'1,,000',
+			'1234,567',
+			' ',
+			'1e309',
+			NaN,
+			Infinity,
+			-Infinity,
+			'.5',
+			'1.',
+		];
+		for (const input of invalid) {
+			expect(checkValue('number', input).ok, String(input)).toBe(false);
+		}
 	});
 });

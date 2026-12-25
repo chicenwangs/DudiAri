@@ -10,6 +10,7 @@ import type { Target } from '../undo';
 import {
 	checkValue,
 	compare,
+	isEmptyValue,
 	isValidFilter,
 	matches,
 	NO_VALUE_OPS,
@@ -234,8 +235,9 @@ export function get(
 		rows = [...rows].sort((a, b) => {
 			const av = a.values[sp.id] ?? null;
 			const bv = b.values[sp.id] ?? null;
-			const e = (av === null) !== (bv === null);
-			return e ? (av === null ? 1 : -1) : dir * compare(sp.type, av, bv, sp.config); // empties last both ways
+			const ae = isEmptyValue(av);
+			const be = isEmptyValue(bv);
+			return ae !== be ? (ae ? 1 : -1) : dir * compare(sp.type, av, bv, sp.config); // empties last both ways
 		});
 	}
 	const limit = Math.min(o.limit ?? 100, 500);
