@@ -29,8 +29,10 @@ export const TRASH_DAYS = 30; // D-18
 export const SUGGEST_DAYS = 90; // PG-1b
 /** card 27 (Markdown import) measures each page against the same cap a normal save enforces */
 export { MAX_DOC_BYTES };
-/** the most top-level blocks one page may hold: the same cap `patchSchema` enforces on every save */
+/** the most direct blocks under `doc` and `column` one page may hold */
 export const MAX_BLOCKS = 5000;
+/** the most total recursive nodes one page may hold (including nested blocks and inline nodes) */
+export const MAX_NODES = 25000;
 
 const db = () => handle().sqlite;
 type Row = { id: string; owner_id: string; parent_page_id: string | null; title: string; icon: string | null; cover_attachment_id: string | null; is_template: number; position: number; archived_at: string | null; archived_batch: string | null; last_opened_at: string | null; deleted_at: string | null; deleted_batch: string | null; created_at: string; updated_at: string; revision: number }; // prettier-ignore
@@ -238,13 +240,15 @@ const MARKS: Record<string, string[]> = {
 	code: [],
 	link: ['href', 'target', 'rel', 'class', 'title'],
 };
-function check(n: unknown, depth: number, parentType = '', count = { blocks: 0 }): void {
+function check(n: unknown, depth: number, parentType = '', count = { blocks: 0, nodes: 0 }): void {
 	if (depth > 40) bad('Page is nested too deep.');
 	if (!n || typeof n !== 'object' || Array.isArray(n)) bad('bad block');
 	const node = n as { type?: unknown; attrs?: Record<string, unknown>; content?: unknown; marks?: unknown; text?: unknown };
 	const allowed = typeof node.type === 'string' ? NODES[node.type] : undefined;
 	if (!allowed) bad(`unknown block type: ${String(node.type).slice(0, 30)}`);
-	if (node.type !== 'doc' && node.type !== 'text' && node.type !== 'hardBreak' && node.type !== 'pageLink') {
+	count.nodes++;
+	if (count.nodes > MAX_NODES) bad(`Too many nodes on this page (max ${MAX_NODES}).`);
+	if (parentType === 'doc' || parentType === 'column') {
 		count.blocks++;
 		if (count.blocks > MAX_BLOCKS) bad(`Too many blocks on this page (max ${MAX_BLOCKS}).`);
 	}
@@ -491,9 +495,11 @@ function save(
 				const bid = newId('pbl');
 				ins.run(bid, id, node.type, i, JSON.stringify(node), now, now, actor);
 				// projection: only links to my own live pages (never reveals or stores anyone else's ids)
-				for (const t of linksIn(node))
-					if (t !== id && row(ownerId, t) && !row(ownerId, t)?.deleted_at)
-						link.run(newId('plk'), id, t, bid, now);
+				for (const t of linksIn(node)) {
+					if (t === id) continue;
+					const tr = row(ownerId, t);
+					if (tr && !tr.deleted_at) link.run(newId('plk'), id, t, bid, now);
+				}
 			});
 			// files in the doc are referenced by the page: kept from GC, readable by whoever can read the page
 			// whoever saves adds their own files and keeps every file this page already had (#179: the owner saving

@@ -4,6 +4,8 @@ import { freshDb } from './helpers';
 import { handle } from '../../src/lib/server/db';
 import * as usersRepo from '../../src/lib/server/repo/users';
 import * as pages from '../../src/lib/server/repo/pages';
+import { docBytes, MAX_DOC_BYTES } from '../../src/lib/page-rules';
+import { ApiFail } from '../../src/lib/server/http';
 import { search } from '../../src/lib/server/search';
 import { exportPage, exportSubtree, pageToMarkdown } from '../../src/lib/server/markdown-export';
 import type { PageDTO } from '../../src/lib/types';
@@ -94,12 +96,63 @@ describe('4.3 · Page columns server validation', () => {
 	it('counts nested blocks inside columns toward MAX_BLOCKS', () => {
 		const a = page('Too many nested blocks');
 		const many = Array.from({ length: 1700 }, (_, i) => p(`b${i}`));
-		// 1 top-level columns node, 3 * 1700 = 5100 paragraphs inside -> exceeds MAX_BLOCKS (5000)
-		expect(() =>
+		// 1 top-level columns node, 3 * 1700 = 5100 direct column blocks -> exceeds MAX_BLOCKS (5000)
+		let err: unknown;
+		try {
 			pages.update(me, a.id, {
 				doc: doc(cols(col(...many), col(...many), col(...many))),
-			}),
-		).toThrow(/too many blocks/i);
+			});
+		} catch (e) {
+			err = e;
+		}
+		expect(err).toBeInstanceOf(ApiFail);
+		expect((err as ApiFail).status).toBe(400);
+		expect((err as ApiFail).message).toMatch(/too many blocks/i);
+
+		// Mixed direct doc + column blocks: exactly 5000 passes, 5001 fails with 400
+		const half = Array.from({ length: 1250 }, (_, i) => p(`c${i}`));
+		const top = Array.from({ length: 2499 }, (_, i) => p(`t${i}`));
+		const exact = doc(cols(col(...half), col(...half)), ...top);
+		expect(() => pages.update(me, a.id, { doc: exact })).not.toThrow();
+
+		let mixedErr: unknown;
+		try {
+			pages.update(me, a.id, { doc: doc(cols(col(...half), col(...half)), ...top, p('extra')) });
+		} catch (e) {
+			mixedErr = e;
+		}
+		expect(mixedErr).toBeInstanceOf(ApiFail);
+		expect((mixedErr as ApiFail).status).toBe(400);
+		expect((mixedErr as ApiFail).message).toMatch(/too many blocks/i);
+	});
+
+	it('saves a 750x3 table (1 top-level block, >5000 nested nodes) cleanly', () => {
+		const a = page('Large table');
+		const cell = { type: 'tableCell', content: [{ type: 'paragraph' }] };
+		const rows = Array.from({ length: 750 }, () => ({
+			type: 'tableRow',
+			content: [cell, cell, cell],
+		}));
+		const d = doc({ type: 'table', content: rows });
+		expect(docBytes(d)).toBeLessThan(MAX_DOC_BYTES);
+		expect(() => pages.update(me, a.id, { doc: d })).not.toThrow();
+	});
+
+	it('rejects documents exceeding MAX_NODES even when under MAX_BLOCKS and MAX_DOC_BYTES', () => {
+		const a = page('Too many nodes');
+		const breaks = Array.from({ length: pages.MAX_NODES }, () => ({ type: 'hardBreak' }));
+		const d = doc({ type: 'paragraph', content: breaks });
+		expect(d.content.length).toBe(1);
+		expect(docBytes(d)).toBeLessThan(MAX_DOC_BYTES);
+		let err: unknown;
+		try {
+			pages.update(me, a.id, { doc: d });
+		} catch (e) {
+			err = e;
+		}
+		expect(err).toBeInstanceOf(ApiFail);
+		expect((err as ApiFail).status).toBe(400);
+		expect((err as ApiFail).message).toMatch(/too many nodes/i);
 	});
 
 	it('heals an empty column on read and indexes text inside columns for search', () => {
