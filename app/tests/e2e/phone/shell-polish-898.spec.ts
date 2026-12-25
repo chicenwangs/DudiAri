@@ -1,5 +1,5 @@
 // PR #898 (milestone 4.4): #792 calendar re-redeem visible + phone #552/#558 polish (failing-first).
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page } from '@playwright/test';
 import { setHints, signIn } from './helpers';
 
 const day = () => {
@@ -12,10 +12,15 @@ const addDay = (iso: string, n: number) => {
 	return d.toISOString().slice(0, 10);
 };
 
-async function signupPartner(browser: Parameters<Parameters<typeof test>[1]>[0]['browser'], owner: Page, username: string, name: string) {
+async function signupPartner(browser: Browser, owner: Page, username: string, name: string) {
 	await owner.goto('/settings/users');
 	let code = '';
-	if (await owner.getByRole('button', { name: 'Make invite code' }).isVisible().catch(() => false)) {
+	if (
+		await owner
+			.getByRole('button', { name: 'Make invite code' })
+			.isVisible()
+			.catch(() => false)
+	) {
 		await owner.getByRole('button', { name: 'Make invite code' }).click();
 		await expect(owner.locator('.code code')).toBeVisible();
 		code = (await owner.locator('.code code').textContent())?.trim() ?? '';
@@ -65,6 +70,8 @@ test('#792 re-redeeming a fresh calendar share code after Hide + Leave shows the
 
 		const makeCode = async () => {
 			await partner.goto('/settings/sharing');
+			const examBox = partner.locator('input[name="types"][value="Exam"]');
+			if ((await examBox.count()) && !(await examBox.isChecked())) await examBox.check();
 			await partner.getByRole('button', { name: 'Make a code' }).click();
 			const code = (await partner.locator('.code code').textContent())?.trim() ?? '';
 			expect(code).toMatch(/^LT-/);
@@ -93,7 +100,9 @@ test('#792 re-redeeming a fresh calendar share code after Hide + Leave shows the
 		// Owner redeems fresh code2 -> MUST be Shown AND calendar API must return partner item
 		await page.locator('form.redeem input[name=code]').fill(code2);
 		await page.locator('form.redeem button[type=submit]').click();
-		await expect(page.locator('.ok-note')).toContainText("You can now see Partner 792's calendar on Home and Week.");
+		await expect(page.locator('.ok-note')).toContainText(
+			"You can now see Partner 792's calendar on Home and Week.",
+		);
 		await expect(row).toBeVisible();
 		await expect(row.locator('button[aria-pressed]')).toHaveText('Shown');
 		await expect(row.locator('button[aria-pressed]')).toHaveAttribute('aria-pressed', 'true');

@@ -70,13 +70,15 @@ describe('#558 / SHELL-24(a) share username suggestions', () => {
 		const page = pages.create(me.id, { parentId: null, title: 'Reading list' });
 
 		// All suggestions exclude self and disabled, never leak internal fields
-		const suggest = (shares as unknown as {
-			suggestUsers: (
-				meId: string,
-				q: string,
-				target?: { kind: shares.Kind; id: string },
-			) => { username: string; name: string }[];
-		}).suggestUsers;
+		const suggest = (
+			shares as unknown as {
+				suggestUsers: (
+					meId: string,
+					q: string,
+					target?: { kind: shares.Kind; id: string },
+				) => { username: string; name: string }[];
+			}
+		).suggestUsers;
 		expect(typeof suggest).toBe('function');
 
 		const all = suggest(me.id, '', { kind: 'page', id: page.id });

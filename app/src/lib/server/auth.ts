@@ -36,11 +36,25 @@ const COMMON = new Set(
 		.filter((l) => l && !l.startsWith('#')),
 );
 
+function isWeakPassword(raw: string): boolean {
+	const low = raw.toLowerCase();
+	if (COMMON.has(low)) return true;
+	// all one repeated character (e.g. "aaaaaaaaaa", "1111111111")
+	if (/^(.)\1+$/.test(low)) return true;
+	// simple sequential digit string (e.g. "1234567890")
+	if (/^\d+$/.test(low) && ('01234567890123456789'.includes(low) || '98765432109876543210'.includes(low)))
+		return true;
+	// common word plus trailing digits / punctuation (e.g. "password1234", "Password2026!")
+	const stem = low.replace(/[\d!@#$%^&*._-]+$/, '');
+	if (stem.length >= 4 && stem !== low && COMMON.has(stem)) return true;
+	return false;
+}
+
 export const passwordSchema = z
 	.string()
 	.min(10, 'Password needs 10+ characters.')
 	.max(128, 'Password max 128 characters.')
-	.refine((p) => !COMMON.has(p.toLowerCase()), 'That password is too common. Pick another.');
+	.refine((p) => !isWeakPassword(p), 'That password is too common. Pick another.');
 
 export function hashPassword(p: string): Promise<string> {
 	return argonHash(p, ARGON);

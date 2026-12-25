@@ -62,8 +62,11 @@ it('C1 size limit: 1 000 000 bytes is the cap, the preview action refuses a 1 00
 	const event = (e: unknown) => preview({ locals: { user: me }, request: e });
 	const req = (size: number) => {
 		const fd = new FormData();
+		const head = new TextEncoder().encode('BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n');
+		const bytes = new Uint8Array(size);
+		bytes.set(head.subarray(0, Math.min(head.length, size)));
 		fd.set('ics', 'preview');
-		fd.set('file', new File([new Uint8Array(size)], 'blind.ics', { type: 'text/calendar' }));
+		fd.set('file', new File([bytes], 'blind.ics', { type: 'text/calendar' }));
 		return new Request('http://localhost:5173/settings/import', {
 			method: 'POST',
 			body: fd,

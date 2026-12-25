@@ -35,15 +35,22 @@ const api = (page: Page, m: string, p: string, b?: unknown) =>
 	);
 
 async function ensurePartner(page: Page, username: string, displayName: string) {
-	const openRes = await page.request.get('/signup');
+	await page.goto('/settings/users');
 	let code = '';
-	if ((await openRes.text()).includes('Invite code')) {
-		await page.goto('/settings/users');
+	if (
+		await page
+			.getByRole('button', { name: 'Make invite code' })
+			.isVisible()
+			.catch(() => false)
+	) {
 		await page.getByRole('button', { name: 'Make invite code' }).click();
 		await expect(page.locator('.code code')).toBeVisible();
 		code = (await page.locator('.code code').textContent())?.trim() ?? '';
 	}
-	const ctx = await page.context().browser()!.newContext({ baseURL: new URL(page.url()).origin });
+	const ctx = await page
+		.context()
+		.browser()!
+		.newContext({ baseURL: new URL(page.url()).origin });
 	const p = await ctx.newPage();
 	await p.goto('/signup');
 	if (code) await p.fill('#code', code);
@@ -52,6 +59,7 @@ async function ensurePartner(page: Page, username: string, displayName: string) 
 	await p.fill('#np', 'partner pass phrase 898');
 	await p.fill('#cp', 'partner pass phrase 898');
 	await p.getByRole('button', { name: 'Create account' }).click();
+	await expect(p).not.toHaveURL(/\/signup/);
 	await ctx.close();
 }
 
@@ -169,7 +177,7 @@ test('#552 SHELL-21 Ctrl+K Quick add shortcut N sits on the same line, right-ali
 	const lb = await opt.locator('.l').boundingBox();
 	const sb = await opt.locator('.s').boundingBox();
 	expect(lb && sb).toBeTruthy();
-	expect(Math.abs((lb!.y + lb!.height / 2) - (sb!.y + sb!.height / 2))).toBeLessThan(8);
+	expect(Math.abs(lb!.y + lb!.height / 2 - (sb!.y + sb!.height / 2))).toBeLessThan(8);
 	expect(sb!.x).toBeGreaterThan(lb!.x + lb!.width);
 });
 
