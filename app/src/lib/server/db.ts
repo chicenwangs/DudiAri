@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
-import { chmodSync, mkdirSync, readFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import * as schema from './schema';
 
@@ -63,22 +63,30 @@ export function backupBeforeMigrate(h: Handle, folder: string, now = new Date())
 	const dir = resolve(dirname(resolve(path)), 'pre-migrate');
 	const stamp = now.toISOString().replace(/[:.]/g, '-');
 	const out = resolve(dir, `pre-migrate-${String(appliedMigrations(h)).padStart(4, '0')}-${stamp}.db`);
+	const tmp = `${out}.tmp`;
 	try {
 		mkdirSync(dir, { recursive: true });
-		h.sqlite.prepare('VACUUM INTO ?').run(out);
+		if (existsSync(tmp)) unlinkSync(tmp);
+		h.sqlite.prepare('VACUUM INTO ?').run(tmp);
 		try {
-			chmodSync(out, 0o600);
+			chmodSync(tmp, 0o600);
 		} catch {
 			/* not ours to chmod: leave it */
 		}
-		const check = new Database(out, { readonly: true });
+		const check = new Database(tmp, { readonly: true });
 		try {
 			const ok = check.pragma('quick_check', { simple: true });
 			if (ok !== 'ok') throw new Error(`backup check said ${String(ok)}`);
 		} finally {
 			check.close();
 		}
+		renameSync(tmp, out);
 	} catch (e) {
+		try {
+			if (existsSync(tmp)) unlinkSync(tmp);
+		} catch {
+			/* best effort cleanup */
+		}
 		throw new Error(
 			`Refusing to migrate: could not write a backup to ${out} (${e instanceof Error ? e.message : String(e)}). ` +
 				'Free some disk space or fix the data folder permissions, then start again. Nothing was changed.',
