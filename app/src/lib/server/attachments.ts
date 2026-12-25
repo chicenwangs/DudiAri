@@ -125,6 +125,8 @@ export async function save(
 			done(null, chunk);
 		},
 	});
+	const dest = pathOf(key);
+	let moved = false;
 	try {
 		await pipeline(Readable.fromWeb(body as never), meter, fs.createWriteStream(tmp, { flags: 'wx', mode: 0o600 }));
 		if (!bytes || !kind.magic(head)) throw new ApiFail(400, 'bad_content', "The file's content doesn't match its type.");
@@ -135,12 +137,22 @@ export async function save(
 			db().prepare(`UPDATE attachments SET byte_size = ? WHERE id = ?`).run(bytes, id);
 		}).immediate();
 		await fs.promises.mkdir(join(dir, key.slice(0, 2)), { recursive: true });
-		await moveInto(tmp, pathOf(key));
-		db().prepare(`UPDATE attachments SET status = 'ready', byte_size = ?, sha256 = ? WHERE id = ?`).run(bytes, hash.digest('hex'), id);
+		await moveInto(tmp, dest);
+		moved = true;
+		const res = db().prepare(`UPDATE attachments SET status = 'ready', byte_size = ?, sha256 = ? WHERE id = ?`).run(bytes, hash.digest('hex'), id);
+		if (!res.changes) throw new ApiFail(409, 'upload_expired', 'Upload expired. Try again.');
 		return toDTO(db().prepare(`SELECT * FROM attachments WHERE id = ?`).get(id) as Row);
 	} catch (e) {
-		await fs.promises.rm(tmp, { force: true }); // over limit, abort, bad content: no leftovers
-		db().prepare(`UPDATE attachments SET status = 'failed' WHERE id = ?`).run(id);
+		try {
+			await fs.promises.rm(moved ? dest : tmp, { force: true }); // over limit, abort, bad content, expired: no leftovers
+		} catch (rmErr) {
+			console.error(`[attachments] cleanup failed for ${id}: ${(rmErr as Error).message}`);
+		}
+		try {
+			db().prepare(`UPDATE attachments SET status = 'failed' WHERE id = ?`).run(id);
+		} catch {
+			/* preserve the original error */
+		}
 		throw e;
 	}
 } // prettier-ignore
@@ -225,8 +237,12 @@ export function gc(now: number = Date.now()): void {
 		)
 		.all(stale, orphan, nowUtcIso(now)) as { id: string; storage_key: string }[];
 	for (const d of dead) {
-		fs.rmSync(pathOf(d.storage_key), { force: true });
 		db().prepare(`DELETE FROM attachments WHERE id = ?`).run(d.id);
+		try {
+			fs.rmSync(pathOf(d.storage_key), { force: true });
+		} catch (e) {
+			console.error(`[gc] unlink failed for ${d.id}: ${(e as Error).message}`);
+		}
 	}
 	try {
 		for (const f of fs.readdirSync(join(dir, '.tmp'))) {
