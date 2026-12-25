@@ -58,6 +58,9 @@ describe('Dudi Ari rebrand and logo (4.4)', () => {
 		expect(offline).toContain('<title>Offline · Dudi Ari</title>');
 		expect(offline).toContain('Dudi Ari');
 		expect(offline).not.toMatch(/Life Tracker/i);
+
+		const sw = readFileSync(join(STATIC_DIR, 'sw.js'), 'utf8');
+		expect(sw).toContain("const CACHE = 'lt-shell-v3';");
 	});
 
 	it('has zero stray "Life Tracker" strings in app/src outside RenameNotice.svelte', () => {
@@ -108,6 +111,26 @@ describe('Dudi Ari rebrand and logo (4.4)', () => {
 		expect(src).toContain("Same app, same data, new name. You don't need to do anything.");
 		expect(src).toContain('OK');
 		expect(src).toContain('lt-rebrand-dudi-ari-seen');
+		expect(src).toContain("import { page } from '$app/state';");
+		expect(src).toContain('print');
+	});
+
+	it('updates Capacitor shell fallback files while preserving appId', () => {
+		const cap = JSON.parse(readFileSync(join(REPO_ROOT, 'mobile/capacitor.config.json'), 'utf8')) as {
+			appId: string;
+			appName: string;
+		};
+		expect(cap.appName).toBe('Dudi Ari');
+		expect(cap.appId).toBe('io.github.chicenwangs.lifetracker');
+
+		const mobileOffline = readFileSync(join(REPO_ROOT, 'mobile/www/offline.html'), 'utf8');
+		expect(mobileOffline).toContain('<title>Offline · Dudi Ari</title>');
+		expect(mobileOffline).toContain("<h1>Can't reach Dudi Ari</h1>");
+		expect(mobileOffline).not.toMatch(/Life Tracker/i);
+
+		const mobileIndex = readFileSync(join(REPO_ROOT, 'mobile/www/index.html'), 'utf8');
+		expect(mobileIndex).toContain('<title>Dudi Ari</title>');
+		expect(mobileIndex).not.toMatch(/Life Tracker/i);
 	});
 
 	it('preserves critical invariants: Android package/applicationId, ICS UID domain, cookies', () => {

@@ -1,12 +1,14 @@
 <!-- One-time non-blocking notice after the 4.4 rebrand from Life Tracker to Dudi Ari. -->
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
 
 	const KEY = 'lt-rebrand-dudi-ari-seen';
+	const HIDDEN_ON = /^\/(login|setup|signup|print)(\/|$)/;
 	let show = $state(false);
+	const hidden = $derived(HIDDEN_ON.test(page.url.pathname));
 
 	onMount(() => {
-		if (/^\/(login|setup|signup)/.test(location.pathname)) return;
 		try {
 			if (!localStorage.getItem(KEY)) show = true;
 		} catch {
@@ -24,7 +26,7 @@
 	}
 </script>
 
-{#if show}
+{#if show && !hidden}
 	<aside class="notice card" role="region" aria-label="Life Tracker is now Dudi Ari" aria-live="polite">
 		<div class="copy">
 			<h2>Life Tracker is now Dudi Ari</h2>
@@ -71,7 +73,7 @@
 		.notice {
 			left: 12px;
 			right: 12px;
-			bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+			bottom: calc(80px + env(safe-area-inset-bottom, 0px));
 			width: auto;
 		}
 	}

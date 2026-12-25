@@ -58,6 +58,15 @@ test('header wordmark, favicon SVG colors, titles, print header, and one-time re
 	const notice = page.getByRole('region', { name: 'Life Tracker is now Dudi Ari' });
 	await expect(notice).toBeVisible();
 	await expect(notice).toContainText("Same app, same data, new name. You don't need to do anything.");
+
+	// Notice must stay hidden on /print even before it is dismissed
+	await page.goto('/print');
+	await expect(page).toHaveTitle(/Print · Dudi Ari/);
+	await expect(page.getByRole('region', { name: 'Life Tracker is now Dudi Ari' })).toHaveCount(0);
+
+	// Returning home shows it until dismissed
+	await page.goto('/');
+	await expect(notice).toBeVisible();
 	await notice.getByRole('button', { name: 'OK' }).click();
 	await expect(notice).toHaveCount(0);
 	expect(await page.evaluate(() => localStorage.getItem('lt-rebrand-dudi-ari-seen'))).toBe('1');
