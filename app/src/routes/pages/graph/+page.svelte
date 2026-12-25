@@ -16,6 +16,18 @@
 	let selected = $state<string | null>(null);
 	const archivedCount = $derived(g0.nodes.filter((n) => n.archived).length);
 	const byId = $derived(new Map(g0.nodes.map((n) => [n.id, n])));
+	const counts = $derived.by(() => {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- built fresh inside $derived, never mutated after
+		const out = new Map<string, number>();
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- built fresh inside $derived, never mutated after
+		const inn = new Map<string, number>();
+		for (const e of g0.edges) {
+			if (e.relation !== 'link') continue;
+			out.set(e.source, (out.get(e.source) ?? 0) + 1);
+			inn.set(e.target, (inn.get(e.target) ?? 0) + 1);
+		}
+		return { out, inn };
+	});
 	const title = (id: string) => byId.get(id)?.title || 'Untitled';
 	const near = $derived.by(() => {
 		if (!around || !selected) return null;
@@ -116,8 +128,8 @@
 			{#if list}
 				<ul class="list" aria-label="Pages and their links">
 					{#each g0.nodes.filter((n) => visible(n.id)) as n (n.id)}
-						{@const out = g0.edges.filter((e) => e.source === n.id && e.relation === 'link').length}
-						{@const inn = g0.edges.filter((e) => e.target === n.id && e.relation === 'link').length}
+						{@const out = counts.out.get(n.id) ?? 0}
+						{@const inn = counts.inn.get(n.id) ?? 0}
 						<li>
 							<a href="/pages/{n.id}" class:arch={n.archived}
 								>{(n.icon ? `${n.icon} ` : '') + (n.title || 'Untitled')}</a
