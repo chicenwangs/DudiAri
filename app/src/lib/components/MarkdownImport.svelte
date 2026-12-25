@@ -5,13 +5,14 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { ApiError, del, apiRaw, onSignedOut } from '$lib/client/api';
+	import { ApiError, del, apiRaw, isNoReply, onSignedOut } from '$lib/client/api';
 	import { backCloses, leave } from '$lib/client/layers';
 	import { modal } from '$lib/client/modal';
 	import { isPhone } from '$lib/client/phone';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { revealTree } from '$lib/client/tree.svelte';
+	import { uid } from '$lib/client/uid';
 	import type { PageNode } from '$lib/types';
 	import BottomSheet from './BottomSheet.svelte';
 
@@ -33,7 +34,9 @@
 		empty: boolean;
 		pages: { title: string; depth: number }[];
 		links: { connect: number; text: number };
+		rootExists?: boolean;
 	};
+	type ImportResult = { pageIds: string[]; rootId: string; count: number };
 	let file = $state<File | null>(null);
 	let preview = $state<Preview | null>(null);
 	// svelte-ignore state_referenced_locally
@@ -41,6 +44,10 @@
 	let reading = $state(false);
 	let busy = $state(false);
 	let error = $state('');
+	let retryImport = $state(false);
+	let importKey = '';
+	let previewSeq = 0;
+	let previewAbort: AbortController | null = null;
 	let online = $state(true);
 	let input: HTMLInputElement | undefined = $state();
 	// owner review: paste Markdown (from another app or an AI chat) as well as picking a file
@@ -93,37 +100,74 @@ Rules:
 		walk(null, 0);
 		return out;
 	});
-	const canImport = $derived(!!file && !!preview && !preview.empty && online && !busy);
-	// D-V4-43: a second import of the same root title makes a second tree; the preview says so
+	const canImport = $derived(!!file && !!preview && !preview.empty && online && !busy && !reading);
+	// D-V4-43: a second import of the same root title makes a second tree; the server checks live, archived & template pages (#808)
 	const again = $derived.by(() => {
 		const root = preview?.pages[0];
-		return !!root && tree.some((n) => n.title === root.title);
+		return !!root && (preview?.rootExists ?? tree.some((n) => n.title === root.title));
 	});
 
+	function resetPreviewState() {
+		previewSeq++;
+		previewAbort?.abort();
+		previewAbort = null;
+		error = '';
+		retryImport = false;
+		importKey = '';
+		preview = null;
+		reading = false;
+	}
 	function chooseAnother() {
 		file = null;
-		preview = null;
-		error = '';
-		reading = false;
+		resetPreviewState();
 		// a same-named file picked again must fire change: reset the input's value first
 		if (input) input.value = '';
 		input?.click();
+	}
+	function close() {
+		if (busy) return;
+		onclose();
 	}
 	// no offline path for this box: the tab stays rather than lose what was typed
 	onMount(() => {
 		const keep = () => !pasted.trim();
 		onSignedOut.add(keep);
-		return () => void onSignedOut.delete(keep);
+		return () => {
+			previewSeq++;
+			previewAbort?.abort();
+			previewAbort = null;
+			onSignedOut.delete(keep);
+		};
 	});
-	async function send(mode: 'preview' | 'import'): Promise<Record<string, unknown>> {
+	async function send(
+		mode: 'preview' | 'import',
+		opts: { signal?: AbortSignal; idempotencyKey?: string } = {},
+	): Promise<Record<string, unknown>> {
 		const fd = new FormData();
 		if (file) fd.set('file', file);
 		fd.set('mode', mode);
 		if (parentId) fd.set('parentId', parentId);
+		const headers = opts.idempotencyKey ? { 'x-idempotency-key': opts.idempotencyKey } : undefined;
 		let res: Response;
 		try {
-			res = await apiRaw('/api/pages/import', { method: 'POST', body: fd, credentials: 'same-origin' });
-		} catch {
+			res = await apiRaw('/api/pages/import', {
+				method: 'POST',
+				body: fd,
+				headers,
+				signal: opts.signal,
+				credentials: 'same-origin',
+			});
+		} catch (e) {
+			if (opts.signal?.aborted) throw e;
+			if (navigator.onLine) {
+				throw new ApiError(
+					0,
+					'no_reply',
+					mode === 'preview'
+						? 'No reply from the server. Could not read that file — try again.'
+						: 'No reply from the server. The import may have saved — check your pages or try again.',
+				);
+			}
 			throw new ApiError(0, 'offline', "You're offline. Not saved.");
 		}
 		const data = (await res.json().catch(() => ({}))) as {
@@ -137,13 +181,27 @@ Rules:
 			);
 		return data;
 	}
+	async function verifyImport(key: string): Promise<ImportResult | null> {
+		try {
+			const res = await apiRaw(`/api/pages/import?key=${encodeURIComponent(key)}`, {
+				method: 'GET',
+				cache: 'no-store',
+				credentials: 'same-origin',
+			});
+			if (!res.ok) return null;
+			const data = (await res.json().catch(() => null)) as { result?: ImportResult | null } | null;
+			return data?.result && Array.isArray(data.result.pageIds) ? data.result : null;
+		} catch {
+			return null;
+		}
+	}
 	async function choose(e: Event) {
 		const f = (e.currentTarget as HTMLInputElement).files?.[0] ?? null;
 		if (f) await useFile(f);
 	}
 	async function useFile(f: File) {
-		error = '';
-		preview = null;
+		resetPreviewState();
+		const seq = previewSeq;
 		// the client refuses an over-limit file before any upload (the server re-checks)
 		if (f.size > MAX) {
 			file = null;
@@ -152,14 +210,21 @@ Rules:
 		}
 		file = f;
 		reading = true;
+		const ac = new AbortController();
+		previewAbort = ac;
 		try {
-			const r = await send('preview');
+			const r = await send('preview', { signal: ac.signal });
+			if (seq !== previewSeq) return;
 			preview = r.preview as Preview;
 		} catch (err) {
+			if (seq !== previewSeq || ac.signal.aborted) return;
 			error = err instanceof Error ? err.message : 'Could not read that file.';
 			file = null;
 		} finally {
-			reading = false;
+			if (seq === previewSeq) {
+				previewAbort = null;
+				reading = false;
+			}
 		}
 	}
 	/** opened from the sidebar it would sit inside a sticky column, under the page editor */
@@ -167,37 +232,56 @@ Rules:
 		document.body.append(node);
 		return { destroy: () => node.remove() };
 	}
+	async function finishImport(r: ImportResult) {
+		importKey = '';
+		retryImport = false;
+		const ids = r.pageIds;
+		showToast(`Imported ${r.count} pages`, {
+			actions: [{ label: 'Open', run: () => goto(`/pages/${r.rootId}`) }],
+			undo: async () => {
+				try {
+					await del('/api/pages/import', { ids });
+					if (ids.some((id) => page.url.pathname === `/pages/${id}`)) await goto('/pages');
+					await invalidateAll();
+				} catch (e) {
+					showError(e);
+				}
+			},
+		});
+		const target = parentId || r.rootId;
+		onclose();
+		// C10: the Put under page (and the new root) show their children in the sidebar
+		revealTree(target, r.rootId);
+		// the Put under page opens; the tree and Recent come from the layout, which a goto alone does not reload
+		if (page.url.pathname !== `/pages/${target}`) {
+			leave(); // or the closing dialog's Back undoes the goto
+			await goto(`/pages/${target}`);
+		}
+		await invalidateAll();
+	}
 	async function doImport() {
 		if (!canImport) return;
 		busy = true;
 		error = '';
+		retryImport = false;
+		if (!importKey) importKey = `imp_${uid()}`;
+		const key = importKey;
 		try {
-			const r = (await send('import')) as { pageIds: string[]; rootId: string; count: number };
-			const ids = r.pageIds;
-			showToast(`Imported ${r.count} pages`, {
-				actions: [{ label: 'Open', run: () => goto(`/pages/${r.rootId}`) }],
-				undo: async () => {
-					try {
-						await del('/api/pages/import', { ids });
-						if (ids.some((id) => page.url.pathname === `/pages/${id}`)) await goto('/pages');
-						await invalidateAll();
-					} catch (e) {
-						showError(e);
-					}
-				},
-			});
-			const target = parentId || r.rootId;
-			onclose();
-			// C10: the Put under page (and the new root) show their children in the sidebar
-			revealTree(target, r.rootId);
-			// the Put under page opens; the tree and Recent come from the layout, which a goto alone does not reload
-			if (page.url.pathname !== `/pages/${target}`) {
-				leave(); // or the closing dialog's Back undoes the goto
-				await goto(`/pages/${target}`);
-			}
-			await invalidateAll();
+			const r = (await send('import', { idempotencyKey: key })) as ImportResult;
+			await finishImport(r);
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Import failed.';
+			if (isNoReply(e)) {
+				const found = await verifyImport(key);
+				if (found) {
+					await finishImport(found);
+					return;
+				}
+				retryImport = true;
+				error = 'No reply from the server. The import may have saved — check your pages or try again.';
+			} else {
+				importKey = '';
+				error = e instanceof Error ? e.message : 'Import failed.';
+			}
 		} finally {
 			busy = false;
 		}
@@ -221,8 +305,16 @@ Rules:
 		</label>
 		{#if error}
 			<p class="alert" role="alert">{error}</p>
-			<button class="btn" type="button" disabled={!online} onclick={chooseAnother}>Choose another file</button
-			>
+			<div class="row">
+				<button class="btn" type="button" disabled={!online || busy} onclick={chooseAnother}
+					>Choose another file</button
+				>
+				{#if retryImport && preview && !preview.empty}
+					<button class="btn primary" type="button" disabled={!canImport} aria-busy={busy} onclick={doImport}
+						>{busy ? 'Importing…' : 'Retry import'}</button
+					>
+				{/if}
+			</div>
 		{:else if reading}
 			<p class="hint" role="status">Reading file…</p>
 		{:else if preview?.empty}
@@ -243,7 +335,7 @@ Rules:
 			</div>
 			<label class="put"
 				>Put under
-				<select bind:value={parentId} disabled={!online || busy}>
+				<select bind:value={parentId} disabled={!online || busy} onchange={() => (importKey = '')}>
 					<option value="">Top level</option>
 					{#each flat as f (f.n.id)}
 						<option value={f.n.id}>{'\u00a0'.repeat(f.d * 2)}{f.n.title || 'Untitled'}</option>
@@ -260,9 +352,9 @@ Rules:
 				</p>
 			{/if}
 			<div class="row">
-				<button class="btn" type="button" onclick={onclose}>Cancel</button>
-				<button class="btn primary" type="button" disabled={!canImport} onclick={doImport}
-					>Import {preview.count} pages</button
+				<button class="btn" type="button" disabled={busy} onclick={close}>Cancel</button>
+				<button class="btn primary" type="button" disabled={!canImport} aria-busy={busy} onclick={doImport}
+					>{busy ? 'Importing…' : `Import ${preview.count} pages`}</button
 				>
 			</div>
 		{:else}
@@ -276,7 +368,7 @@ Rules:
 					bind:value={pasted}></textarea>
 			</label>
 			<div class="row">
-				<button class="btn" type="button" disabled={!online || !pasted.trim()} onclick={usePasted}
+				<button class="btn" type="button" disabled={!online || !pasted.trim() || busy} onclick={usePasted}
 					>Preview pasted text</button
 				>
 			</div>
@@ -310,18 +402,18 @@ Rules:
 {/snippet}
 
 {#if phone}
-	<BottomSheet label="Import Markdown" {onclose} initialFull>{@render panel()}</BottomSheet>
+	<BottomSheet label="Import Markdown" onclose={close} initialFull>{@render panel()}</BottomSheet>
 {:else}
 	<div use:toBody>
-		<div class="scrim" role="presentation" onclick={onclose}></div>
+		<div class="scrim" role="presentation" onclick={close}></div>
 		<div
 			class="dlg card"
 			role="dialog"
 			aria-modal="true"
 			aria-label="Import Markdown"
 			tabindex="-1"
-			use:backCloses={onclose}
-			use:modal={onclose}
+			use:backCloses={close}
+			use:modal={close}
 		>
 			{@render panel()}
 		</div>
@@ -489,8 +581,7 @@ Rules:
 		}
 		.pick input,
 		.put select,
-		.row .btn,
-		.mdi > .btn {
+		.row .btn {
 			min-height: 48px;
 		}
 		.big {

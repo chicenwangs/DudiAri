@@ -276,15 +276,16 @@ test.describe('states', () => {
 		await expect(dialog(page).getByText('Will create 3 pages')).toBeVisible();
 		let release!: () => void;
 		const gate = new Promise<void>((r) => (release = r));
-		let doneFulfill: Promise<void> | null = null;
+		const pending: Promise<void>[] = [];
 		await page.route('**/api/pages/import', async (route) => {
 			if (route.request().method() === 'POST') {
-				doneFulfill = (async () => {
+				const p = (async () => {
 					const resp = await route.fetch();
 					await gate;
 					await route.fulfill({ response: resp });
 				})();
-				await doneFulfill;
+				pending.push(p);
+				await p;
 				return;
 			}
 			await route.continue();
@@ -298,7 +299,7 @@ test.describe('states', () => {
 			await expect(dialog(page).getByRole('button', { name: 'Cancel' })).toBeDisabled();
 		} finally {
 			release();
-			await doneFulfill?.catch(() => {});
+			await Promise.allSettled(pending);
 			await page.unroute('**/api/pages/import');
 		}
 		await expect(page.getByRole('status').filter({ hasText: 'Imported 3 pages' })).toBeVisible();
@@ -467,7 +468,9 @@ test.describe('states', () => {
 		await expect(dialog(page).getByRole('alert')).toContainText('No reply from the server');
 		await expect(dialog(page).getByRole('alert')).not.toContainText("You're offline. Not saved.");
 		// retry must replay the committed import rather than create a second copy
-		await dialog(page).getByRole('button', { name: /Retry|Import 2 pages/ }).click();
+		await dialog(page)
+			.getByRole('button', { name: /Retry|Import 2 pages/ })
+			.click();
 		const toast = page.getByRole('status').filter({ hasText: 'Imported 2 pages' });
 		await expect(toast).toBeVisible();
 		await expect(toast.getByRole('button', { name: 'Undo' })).toBeVisible();

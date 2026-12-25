@@ -100,9 +100,7 @@ test('C12 offline disables the file input and Import with the helper, nothing is
 test('#801 phone lost reply while online verifies committed import and shows Undo without offline message', async () => {
 	const childTitle = `Phone lost ${stamp()}`;
 	await openImport();
-	await dialog()
-		.getByLabel('Markdown text')
-		.fill(`Phone lost root body\n\n# ${childTitle}\nchild body`);
+	await dialog().getByLabel('Markdown text').fill(`Phone lost root body\n\n# ${childTitle}\nchild body`);
 	await dialog().getByRole('button', { name: 'Preview pasted text' }).click();
 	await expect(dialog().getByText('Will create 2 pages')).toBeVisible();
 

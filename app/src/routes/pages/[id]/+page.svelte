@@ -8,10 +8,21 @@
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { askConfirm } from '$lib/client/dialog.svelte';
 	import { invalidateAll, refreshing } from '$lib/client/refresh';
-	import { del, get, patch, post, apiFetch, ApiError, NO_UNDO, onSignedOut, apiRaw } from '$lib/client/api';
+	import {
+		del,
+		get,
+		patch,
+		post,
+		apiFetch,
+		ApiError,
+		isNoReply,
+		NO_UNDO,
+		onSignedOut,
+		apiRaw,
+	} from '$lib/client/api';
 	import { dropPageDraft, pageDraft } from '$lib/client/offline';
 	import { takeFocusTitle, takeStarterHint } from '$lib/client/newPage';
-	import { showError, showToast } from '$lib/client/toast.svelte';
+	import { closeToast, showError, showToast, toast } from '$lib/client/toast.svelte';
 	import { openEditors, undoLast } from '$lib/client/undo.svelte';
 	import { saveLine, type SaveLine } from '$lib/client/page-saves';
 	import PageEditor from '$lib/editor/PageEditor.svelte';
@@ -368,6 +379,9 @@
 		if (exporting || !online) return;
 		exporting = true;
 		menu = false;
+		// #800: keep visible progress even after the menu / phone Page actions sheet closes
+		showToast('Exporting…', { ms: 60_000 });
+		const busyId = toast.current?.id;
 		try {
 			const res = await apiRaw(`/api/pages/${pg.id}/export${hasChildren ? '?tree=1' : ''}`, {
 				credentials: 'same-origin',
@@ -384,6 +398,7 @@
 			}
 			const body = await res.text();
 			if (phone) {
+				if (toast.current?.id === busyId) closeToast();
 				mdExport = body; // the phone shows it in a BottomSheet with Copy
 				return;
 			}
@@ -401,9 +416,13 @@
 			a.remove();
 			setTimeout(() => URL.revokeObjectURL(url), 1000);
 		} catch (e) {
-			showError(!navigator.onLine ? new ApiError(0, 'offline', "You're offline. Not saved.") : e);
+			if (!navigator.onLine) showError(new ApiError(0, 'offline', "You're offline. Could not export."));
+			else if (e instanceof TypeError || isNoReply(e))
+				showError(new ApiError(0, 'no_reply', 'No reply from the server. Could not export — try again.'));
+			else showError(e);
 		} finally {
 			exporting = false;
+			if (toast.current?.id === busyId) closeToast();
 		}
 	}
 
@@ -847,8 +866,17 @@
 				>
 				<!-- card 28 (DESIGN §2.6 line 100): its own group, offered on a view-only share and archived pages -->
 				<div class="rule" role="separator"></div>
-				<button role="menuitem" type="button" disabled={exporting || !online} onclick={() => exportMarkdown()}
-					>{hasChildren ? 'Export with sub-pages (.md)' : 'Export Markdown'}</button
+				<button
+					role="menuitem"
+					type="button"
+					disabled={exporting || !online}
+					aria-busy={exporting}
+					onclick={() => exportMarkdown()}
+					>{exporting
+						? 'Exporting…'
+						: hasChildren
+							? 'Export with sub-pages (.md)'
+							: 'Export Markdown'}</button
 				>
 				{#if mine && !rec}
 					<!-- card 27 (DESIGN §2.6 line 109): its own last group, before the archive/trash rows -->

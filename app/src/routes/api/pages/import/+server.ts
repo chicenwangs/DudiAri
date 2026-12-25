@@ -3,10 +3,20 @@
 import { json } from '@sveltejs/kit';
 import { z } from 'zod';
 import { ApiFail, api, body, me } from '$lib/server/http';
+import { lookupIdempotency } from '$lib/server/idempotency';
 import { importMarkdown, MAX_BYTES, previewMarkdown } from '$lib/server/markdown-import';
 import * as pages from '$lib/server/repo/pages';
 
 const undoSchema = z.object({ ids: z.array(z.string().max(40)).min(1).max(500) }).strict();
+
+/** Verify whether a POST /api/pages/import with X-Idempotency-Key already committed after a lost reply. */
+export const GET = api(async (e) => {
+	const u = me(e);
+	const key = e.url.searchParams.get('key');
+	const hit = await lookupIdempotency(u.id, 'POST', '/api/pages/import', key);
+	const result = hit ? (JSON.parse(hit.body) as Record<string, unknown>) : null;
+	return json({ result }, { headers: { 'cache-control': 'no-store' } });
+});
 
 export const POST = api(async (e) => {
 	const u = me(e);
