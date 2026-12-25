@@ -429,6 +429,73 @@ export const Toggle = Node.create({
 	},
 });
 
+/** top-level doc allowing normal blocks OR top-level `columns` (keeps columns out of toggles/quotes/lists/columns) */
+export const PageDoc = Node.create({
+	name: 'doc',
+	topNode: true,
+	content: '(block | columns)+',
+});
+
+/** side-by-side columns container (4.3, max 3): top-level only, 2–3 `column` children */
+export const Columns = Node.create({
+	name: 'columns',
+	content: 'column{2,3}',
+	defining: true,
+	isolating: true,
+	draggable: false,
+	parseHTML: () => [{ tag: 'div[data-columns]' }],
+	renderHTML: ({ node, HTMLAttributes }) => [
+		'div',
+		{
+			...HTMLAttributes,
+			'data-columns': '',
+			'data-count': String(node.childCount),
+			class: 'cols',
+			style: `--cols: ${node.childCount}`,
+		},
+		0,
+	],
+});
+
+/** single column inside `columns` (4.3): holds any standard block content, never nested `columns` */
+export const Column = Node.create({
+	name: 'column',
+	content: 'block+',
+	defining: true,
+	isolating: true,
+	draggable: false,
+	parseHTML: () => [{ tag: 'div[data-column]' }],
+	renderHTML: ({ HTMLAttributes }) => ['div', { ...HTMLAttributes, 'data-column': '', class: 'col' }, 0],
+});
+
+/** position/index info when the caret sits inside a block within a top-level `columns` node */
+export function columnContext(state: EditorState): {
+	topIndex: number;
+	colsPos: number;
+	colsNode: PMNode;
+	colIdx: number;
+	colCount: number;
+	blockIdx: number;
+	blockNode: PMNode;
+} | null {
+	const from = state.selection.$from;
+	if (from.depth < 3 || from.node(1).type.name !== 'columns' || from.node(2).type.name !== 'column')
+		return null;
+	const colsNode = from.node(1);
+	const colNode = from.node(2);
+	const colIdx = from.index(1);
+	const blockIdx = from.index(2);
+	return {
+		topIndex: from.index(0),
+		colsPos: from.before(1),
+		colsNode,
+		colIdx,
+		colCount: colsNode.childCount,
+		blockIdx,
+		blockNode: colNode.child(blockIdx),
+	};
+}
+
 /** table of contents (DESIGN §2.3): read-only live list of the page's H1–H3, click scrolls */
 export const TableOfContents = Node.create({
 	name: 'toc',
@@ -552,7 +619,7 @@ export const BlockSelection = Extension.create({
 const ID_TYPES = [
 	'paragraph', 'heading', 'bulletList', 'orderedList', 'listItem', 'taskList', 'taskItem',
 	'horizontalRule', 'blockquote', 'codeBlock', 'image', 'pageLink', 'database', 'callout',
-	'toggle', 'toc', 'table', 'tableRow', 'tableCell', 'tableHeader',
+	'toggle', 'columns', 'toc', 'table', 'tableRow', 'tableCell', 'tableHeader',
 ]; // prettier-ignore
 
 /** a cheap pre-check: only pay for the full fill when a top-level block or the caret's to-do lacks/duplicates an id */
@@ -910,7 +977,7 @@ export const blockOps = {
 	turnInto(view: EditorView, index: number, kind: TurnKind) {
 		const doc = view.state.doc;
 		const node = doc.child(index);
-		if (!node) return;
+		if (!node || node.type.name === 'columns') return;
 		const plan = turnPlan(kind, '');
 		if (node.type.name === plan.node && node.attrs.level === plan.level) return;
 		const from = topStart(doc, index);
@@ -927,9 +994,125 @@ export const blockOps = {
 		const tr = view.state.tr.setNodeMarkup(topStart(doc, index), undefined, { ...node.attrs, tone });
 		send(view, tr);
 	},
+	/** 4.3: insert 2–3 empty columns at top level only (no-op when nested inside a column/toggle/box) */
+	insertColumns(editor: Editor, range: { from: number; to: number }, count: 2 | 3 = 2) {
+		const from = editor.state.selection.$from;
+		if (from.depth !== 1) return;
+		const { columns, column, paragraph } = editor.state.schema.nodes;
+		if (!columns || !column || !paragraph) return;
+		const colsNode = columns.create(
+			null,
+			Array.from({ length: count }, () => column.create(null, [paragraph.create()])),
+		);
+		const tr = editor.state.tr.delete(range.from, range.to);
+		const topIndex = from.index(0);
+		const blockStart = topStart(tr.doc, topIndex);
+		const curNode = tr.doc.child(topIndex);
+		if (curNode.isTextblock && curNode.content.size === 0) {
+			tr.replaceWith(blockStart, blockStart + curNode.nodeSize, colsNode);
+			tr.setSelection(TextSelection.near(tr.doc.resolve(blockStart + 3)));
+		} else {
+			const at = blockStart + curNode.nodeSize;
+			tr.insert(at, colsNode);
+			tr.setSelection(TextSelection.near(tr.doc.resolve(at + 3)));
+		}
+		send(editor.view, tr);
+		editor.commands.focus();
+	},
+	/** 4.3: split a top-level block into 2 or 3 columns, or resize an existing columns node between 2 and 3 */
+	splitIntoColumns(view: EditorView, index: number, count: 2 | 3) {
+		const { doc, schema } = view.state;
+		const { columns, column, paragraph } = schema.nodes;
+		if (!columns || !column || !paragraph) return;
+		const node = doc.child(index);
+		if (!node) return;
+		const from = topStart(doc, index);
+		let next: PMNode;
+		if (node.type.name === 'columns') {
+			const existing = children(node);
+			if (existing.length === count) return;
+			if (count === 3 && existing.length === 2) {
+				next = columns.create(node.attrs, [...existing, column.create(null, [paragraph.create()])]);
+			} else if (count === 2 && existing.length === 3) {
+				const [col0, col1, col2] = existing;
+				if (!col0 || !col1 || !col2) return;
+				const c1 = children(col1);
+				const c2 = children(col2);
+				const c1Empty = c1.length === 1 && c1[0]?.type.name === 'paragraph' && c1[0].content.size === 0;
+				const merged = c1Empty ? c2 : [...c1, ...c2];
+				next = columns.create(node.attrs, [col0, column.create(null, merged)]);
+			} else {
+				return;
+			}
+		} else {
+			next = columns.create(null, [
+				column.create(null, [node]),
+				...Array.from({ length: count - 1 }, () => column.create(null, [paragraph.create()])),
+			]);
+		}
+		const tr = view.state.tr.replaceWith(from, from + node.nodeSize, next);
+		tr.setSelection(TextSelection.near(tr.doc.resolve(from + 3)));
+		send(view, tr);
+	},
+	/** 4.3: flatten a `columns` node back to top-level blocks in reading order (col 1, then 2, then 3) */
+	removeColumns(view: EditorView, index: number) {
+		const doc = view.state.doc;
+		const node = doc.child(index);
+		if (!node || node.type.name !== 'columns') return;
+		const flat = children(node).flatMap((col) => children(col));
+		if (!flat.length) return;
+		const from = topStart(doc, index);
+		const tr = view.state.tr.replaceWith(from, from + node.nodeSize, flat);
+		tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(from + 1, tr.doc.content.size))));
+		send(view, tr);
+	},
+	/** 4.3: move the current block inside a column to the adjacent left (-1) or right (+1) column */
+	moveBetweenColumns(view: EditorView, dir: -1 | 1): boolean {
+		const ctx = columnContext(view.state);
+		if (!ctx) return false;
+		const targetIdx = ctx.colIdx + dir;
+		if (targetIdx < 0 || targetIdx >= ctx.colCount) return true; // boundary: safe no-op
+		const { columns, column, paragraph } = view.state.schema.nodes;
+		if (!columns || !column || !paragraph) return false;
+		const cols = children(ctx.colsNode);
+		let targetBlockIdx = 0;
+		const newCols = cols.map((col, ci) => {
+			const items = children(col);
+			if (ci === ctx.colIdx) {
+				const rest = items.filter((_, bi) => bi !== ctx.blockIdx);
+				return column.create(col.attrs, rest.length ? rest : [paragraph.create()]);
+			}
+			if (ci === targetIdx) {
+				const onlyEmpty =
+					items.length === 1 && items[0]?.type.name === 'paragraph' && items[0].content.size === 0;
+				const nextItems = onlyEmpty ? [ctx.blockNode] : [...items, ctx.blockNode];
+				targetBlockIdx = onlyEmpty ? 0 : items.length;
+				return column.create(col.attrs, nextItems);
+			}
+			return col;
+		});
+		const nextCols = columns.create(ctx.colsNode.attrs, newCols);
+		const tr = view.state.tr.replaceWith(ctx.colsPos, ctx.colsPos + ctx.colsNode.nodeSize, nextCols);
+		let offset = 1;
+		for (let i = 0; i < newCols.length; i++) {
+			const c = newCols[i];
+			if (!c) continue;
+			if (i === targetIdx) {
+				offset += 1;
+				for (let j = 0; j < targetBlockIdx; j++) offset += c.child(j).nodeSize;
+				break;
+			}
+			offset += c.nodeSize;
+		}
+		tr.setSelection(
+			TextSelection.near(tr.doc.resolve(Math.min(ctx.colsPos + offset + 1, tr.doc.content.size))),
+		);
+		send(view, tr);
+		return true;
+	},
 };
 
-/** Alt+↑ / Alt+↓ move the current block (or the whole selection) — the keyboard path for reorder */
+/** Alt+↑ / Alt+↓ move the current block (or the whole selection); Alt+Shift+← / → move between columns */
 export const BlockKeys = Extension.create({
 	name: 'blockKeys',
 	addKeyboardShortcuts() {
@@ -946,6 +1129,8 @@ export const BlockKeys = Extension.create({
 				else blockOps.move(this.editor.view, 1);
 				return true;
 			},
+			'Alt-Shift-ArrowLeft': () => blockOps.moveBetweenColumns(this.editor.view, -1),
+			'Alt-Shift-ArrowRight': () => blockOps.moveBetweenColumns(this.editor.view, 1),
 		};
 	},
 });
@@ -957,12 +1142,14 @@ export interface SlashItem {
 	keys?: string;
 	/** text, not a block: it may stay on a toggle's title line */
 	inline?: boolean;
+	/** only offered when the caret is at the top level of the page (e.g. Columns) */
+	topLevelOnly?: boolean;
 	run: (editor: import('@tiptap/core').Editor, range: { from: number; to: number }) => void;
 }
 
 /** "/" menu (PG-SLASH). Esc / cancel leaves "/text" as plain text. Not inside code. */
 export const SLASH_KEY = new PluginKey('slashMenu');
-export const Slash = Extension.create<{ items: (q: string) => SlashItem[] }>({
+export const Slash = Extension.create<{ items: (q: string, state?: EditorState) => SlashItem[] }>({
 	name: 'slash',
 	// the menu owns Enter while it is open: run before the toggle's Enter keymap (priority 1000)
 	priority: 2000,
@@ -976,7 +1163,7 @@ export const Slash = Extension.create<{ items: (q: string) => SlashItem[] }>({
 				char: '/',
 				pluginKey: SLASH_KEY,
 				allow: ({ state, range }) => !state.doc.resolve(range.from).parent.type.spec.code,
-				items: ({ query }) => items(query),
+				items: ({ query, editor }) => items(query, editor.state),
 				command: ({ editor, range, props }) => {
 					props.run(editor, openToggles(editor, range, props.inline));
 				},

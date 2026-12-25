@@ -39,9 +39,7 @@ describe('4.3 · Page columns server validation', () => {
 		expect(pages.get(me, a.id).doc).toEqual(d2);
 
 		const b = page('Three cols');
-		const d3 = doc(
-			cols(col(p('Col 1')), col(p('Col 2')), col(p('Col 3'))),
-		);
+		const d3 = doc(cols(col(p('Col 1')), col(p('Col 2')), col(p('Col 3'))));
 		pages.update(me, b.id, { doc: d3 });
 		expect(pages.get(me, b.id).doc).toEqual(d3);
 	});
@@ -70,9 +68,7 @@ describe('4.3 · Page columns server validation', () => {
 	it('rejects nested columns inside columns, toggles, callouts, blockquotes, and lists', () => {
 		const a = page('No nesting');
 		const inner = cols(col(p('x')), col(p('y')));
-		expect(() => pages.update(me, a.id, { doc: doc(cols(col(inner), col(p('z')))) })).toThrow(
-			/top level/i,
-		);
+		expect(() => pages.update(me, a.id, { doc: doc(cols(col(inner), col(p('z')))) })).toThrow(/top level/i);
 		expect(() =>
 			pages.update(me, a.id, {
 				doc: doc({ type: 'toggle', attrs: { open: true }, content: [p('Summary'), inner] }),
@@ -113,9 +109,18 @@ describe('4.3 · Page columns server validation', () => {
 			.sqlite.prepare(
 				`INSERT INTO page_blocks (id, page_id, block_type, position, content_json, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			)
-			.run('pbl_emptycoltest1', a.id, 'columns', 0, JSON.stringify(cols(col(), col(p('lentils')))), now, now, me);
+			.run(
+				'pbl_emptycoltest1',
+				a.id,
+				'columns',
+				0,
+				JSON.stringify(cols(col(), col(p('lentils')))),
+				now,
+				now,
+				me,
+			);
 		const loaded = pages.get(me, a.id);
-		const firstCol = ((loaded.doc.content[0] as { content: { content?: unknown[] }[] }).content)[0];
+		const firstCol = (loaded.doc.content[0] as { content: { content?: unknown[] }[] }).content[0];
 		expect(firstCol?.content).toEqual([{ type: 'paragraph' }]);
 
 		const b = page('Indexed cols');

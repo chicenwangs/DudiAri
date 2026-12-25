@@ -30,7 +30,11 @@
 		blockSelection,
 		setBlockSel,
 		Callout,
+		Column,
+		Columns,
+		columnContext,
 		DatabaseBlock,
+		PageDoc,
 		PageLink,
 		PageMention,
 		Slash,
@@ -80,6 +84,8 @@
 	let marks = $state<Record<string, boolean>>({});
 	// card 18: the current block is a callout (its Colour control shows only then), and its tone
 	let inCallout = $state(false);
+	// 4.3: column context when the caret sits inside a top-level `columns` block
+	let colInfo = $state<{ topIndex: number; colIdx: number; colCount: number } | null>(null);
 	// read once: the page remounts the editor on another access, and keeps this one while it holds unsaved text
 	const canEdit = untrack(() => page.access !== 'view');
 
@@ -92,7 +98,7 @@
 		i: number;
 		x: number;
 		y: number;
-		sub: null | 'turn' | 'colour';
+		sub: null | 'turn' | 'colour' | 'columns';
 		todo: { id: string; text: string } | null;
 	} | null>(null);
 	let sel = $state<BlockSel | null>(null);
@@ -228,6 +234,18 @@
 		if (editor) blockOps.setToneAt(editor.view, i, tone);
 		afterOp();
 	}
+	function splitCols(i: number, count: 2 | 3) {
+		if (editor) blockOps.splitIntoColumns(editor.view, i, count);
+		afterOp();
+	}
+	function removeCols(i: number) {
+		if (editor) blockOps.removeColumns(editor.view, i);
+		afterOp();
+	}
+	function moveCol(dir: -1 | 1) {
+		if (editor) blockOps.moveBetweenColumns(editor.view, dir);
+		afterOp();
+	}
 	function deleteSelection() {
 		if (!editor || !sel) return;
 		blockOps.deleteSelection(editor.view, sel.indices);
@@ -249,7 +267,7 @@
 	$effect(() => {
 		if (picker && pickerEl) pickerEl.focus({ preventScroll: true });
 	});
-	function setSub(sub: 'turn' | 'colour' | null) {
+	function setSub(sub: 'turn' | 'colour' | 'columns' | null) {
 		if (menu) menu.sub = sub;
 	}
 	const menuCallout = $derived.by(() => {
@@ -262,6 +280,12 @@
 		const e = editor;
 		const m = menu;
 		return !!e && !!m && e.state.doc.child(m.i)?.type.name === 'database';
+	});
+	const menuColumns = $derived.by(() => {
+		const e = editor;
+		const m = menu;
+		const node = e && m ? e.state.doc.child(m.i) : null;
+		return node?.type.name === 'columns' ? node.childCount : 0;
 	});
 
 	/** card 30: the to-do a block menu / phone sheet acts on — the caret's item, else the first unchecked one */
@@ -529,6 +553,7 @@
 		{ title: 'Quote', run: (e, r) => e.chain().focus().deleteRange(r).toggleBlockquote().run() },
 		{ title: 'Callout', hint: 'Highlight a note', run: (e, r) => e.chain().focus().deleteRange(r).insertContent({ type: 'callout', attrs: { emoji: '💡', tone: 'yellow' }, content: [{ type: 'paragraph' }] }).run() },
 		{ title: 'Toggle', hint: 'Hide details under a line', run: (e, r) => e.chain().focus().deleteRange(r).insertContent({ type: 'toggle', attrs: { open: false }, content: [{ type: 'paragraph' }, { type: 'paragraph' }] }).run() },
+		{ title: 'Columns', hint: '2 side-by-side columns', keys: 'col split', topLevelOnly: true, run: (e, r) => blockOps.insertColumns(e, r, 2) },
 		{ title: 'Table of contents', hint: "List this page's headings", keys: 'toc', run: (e, r) => e.chain().focus().deleteRange(r).insertContent({ type: 'toc' }).run() },
 		{ title: 'Code', run: (e, r) => e.chain().focus().deleteRange(r).toggleCodeBlock().run() },
 		{ title: 'Database', hint: 'A table you can filter, or view as board or calendar', run: (e, r) => { e.chain().focus().deleteRange(r).run(); void addDatabase(); } },
@@ -536,11 +561,12 @@
 		{ title: 'Image', hint: 'Upload a picture', run: (e, r) => { e.chain().focus().deleteRange(r).run(); pickFile('image'); } },
 		{ title: 'File', hint: 'Upload a file', run: (e, r) => { e.chain().focus().deleteRange(r).run(); pickFile('file'); } },
 	]; // prettier-ignore
-	const items = (q: string) =>
-		ITEMS.filter((i) => `${i.title} ${i.keys ?? ''}`.toLowerCase().includes(q.toLowerCase())).slice(
-			0,
-			ITEMS.length,
-		);
+	const items = (q: string, state?: EditorState) =>
+		ITEMS.filter(
+			(i) =>
+				(!i.topLevelOnly || !state || state.selection.$from.depth <= 1) &&
+				`${i.title} ${i.keys ?? ''}`.toLowerCase().includes(q.toLowerCase()),
+		).slice(0, ITEMS.length);
 
 	async function addDatabase() {
 		try {
@@ -800,7 +826,8 @@
 		const ed = new Editor({
 			element: el,
 			extensions: [
-				StarterKit.configure({ heading: { levels: HEADING_LEVELS as (1 | 2 | 3)[] }, link: { openOnClick: false, autolink: true, protocols: ['http', 'https', 'mailto'], HTMLAttributes: { rel: 'noopener noreferrer nofollow', target: '_blank' } } }),
+				PageDoc,
+				StarterKit.configure({ document: false, heading: { levels: HEADING_LEVELS as (1 | 2 | 3)[] }, link: { openOnClick: false, autolink: true, protocols: ['http', 'https', 'mailto'], HTMLAttributes: { rel: 'noopener noreferrer nofollow', target: '_blank' } } }),
 				TableKit.configure({ table: { resizable: false } }),
 				TaskList,
 				TaskItem.configure({ nested: true }),
@@ -817,6 +844,8 @@
 				}),
 				Callout,
 				Toggle,
+				Columns,
+				Column,
 				TableOfContents,
 				BlockSelection,
 				BlockKeys,
@@ -840,6 +869,8 @@
 			onTransaction: ({ editor: e }) => {
 				inTable = e.isActive('table');
 				inCallout = e.isActive('callout');
+				const ctx = columnContext(e.state);
+				colInfo = ctx ? { topIndex: ctx.topIndex, colIdx: ctx.colIdx, colCount: ctx.colCount } : null;
 				marks = { bold: e.isActive('bold'), italic: e.isActive('italic'), underline: e.isActive('underline'), strike: e.isActive('strike'), code: e.isActive('code'), link: e.isActive('link') };
 				// card 29: the bar follows the plugin's selection; the gutter follows the rendered block heights
 				sel = blockSelection(e.state);
@@ -1153,7 +1184,7 @@
 		{#if menuTodo}
 			<button role="menuitem" type="button" onclick={() => openTodoFromMenu(i)}>Remind me…</button>
 		{/if}
-		{#if !menuDatabase}
+		{#if !menuDatabase && !menuColumns}
 			<button
 				role="menuitem"
 				type="button"
@@ -1166,6 +1197,47 @@
 					{#each TURN_KINDS as k (k.kind)}
 						<button role="menuitem" type="button" onclick={() => turn(i, k.kind)}>{k.label}</button>
 					{/each}
+				</div>
+			{/if}
+		{/if}
+		{#if !menuDatabase}
+			<button
+				role="menuitem"
+				type="button"
+				aria-haspopup="menu"
+				aria-expanded={m.sub === 'columns'}
+				onclick={() => setSub(m.sub === 'columns' ? null : 'columns')}>Columns ▸</button
+			>
+			{#if m.sub === 'columns'}
+				<div class="bhsub" role="menu" aria-label="Columns">
+					{#if menuColumns}
+						{#if colInfo && colInfo.topIndex === i && colInfo.colIdx > 0}
+							<button role="menuitem" type="button" onclick={() => moveCol(-1)}
+								>Move to column on the left</button
+							>
+						{/if}
+						{#if colInfo && colInfo.topIndex === i && colInfo.colIdx < colInfo.colCount - 1}
+							<button role="menuitem" type="button" onclick={() => moveCol(1)}
+								>Move to column on the right</button
+							>
+						{/if}
+						{#if menuColumns === 2}
+							<button role="menuitem" type="button" onclick={() => splitCols(i, 3)}
+								>Split into 3 columns</button
+							>
+						{:else if menuColumns === 3}
+							<button role="menuitem" type="button" onclick={() => splitCols(i, 2)}
+								>Split into 2 columns</button
+							>
+						{/if}
+						<button role="menuitem" type="button" onclick={() => removeCols(i)}>Remove columns (stack)</button
+						>
+					{:else}
+						<button role="menuitem" type="button" onclick={() => splitCols(i, 2)}>Split into 2 columns</button
+						>
+						<button role="menuitem" type="button" onclick={() => splitCols(i, 3)}>Split into 3 columns</button
+						>
+					{/if}
 				</div>
 			{/if}
 		{/if}
@@ -1251,6 +1323,35 @@
 				: []),
 			// card 18: the phone path for a callout's tone, only while it can be written
 			...(inCallout && editor.isEditable ? [{ label: 'Colour', run: () => (colourMenu = true) }] : []),
+			// 4.3: column actions on phone
+			...(editor.isEditable
+				? colInfo
+					? [
+							...(colInfo.colIdx > 0
+								? [{ label: 'Move to column on the left', run: run(() => moveCol(-1)) }]
+								: []),
+							...(colInfo.colIdx < colInfo.colCount - 1
+								? [{ label: 'Move to column on the right', run: run(() => moveCol(1)) }]
+								: []),
+							{
+								label: 'Remove columns (stack)',
+								run: run(() => colInfo && removeCols(colInfo.topIndex)),
+							},
+						]
+					: editor.state.selection.$from.depth === 1 &&
+						  editor.state.doc.child(editor.state.selection.$from.index(0))?.type.name !== 'database'
+						? [
+								{
+									label: 'Split into 2 columns',
+									run: run(() => editor && splitCols(editor.state.selection.$from.index(0), 2)),
+								},
+								{
+									label: 'Split into 3 columns',
+									run: run(() => editor && splitCols(editor.state.selection.$from.index(0), 3)),
+								},
+							]
+						: []
+				: []),
 			{ label: 'Move up', run: run(() => editor && blockOps.move(editor.view, -1)) },
 			{ label: 'Move down', run: run(() => editor && blockOps.move(editor.view, 1)) },
 			{ label: 'Duplicate', run: run(() => op('duplicate')) },
@@ -1788,6 +1889,37 @@
 	.doc :global(.tog-empty) {
 		color: var(--quiet);
 		pointer-events: none;
+	}
+	/* 4.3: side-by-side columns (max 3), stacked vertically under 700 px */
+	.doc :global(.cols) {
+		display: grid;
+		grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr));
+		gap: 14px;
+		margin: 8px 0;
+		min-width: 0;
+	}
+	.doc :global(.cols[data-count='3']) {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+	.doc :global(.col) {
+		min-width: 0;
+		overflow-wrap: anywhere;
+		border: 1.5px dashed var(--rule);
+		border-radius: 8px;
+		padding: 10px 12px;
+	}
+	.doc :global(.col > :first-child) {
+		margin-top: 0;
+	}
+	.doc :global(.col > :last-child) {
+		margin-bottom: 0;
+	}
+	@media (max-width: 699px) {
+		.doc :global(.cols),
+		.doc :global(.cols[data-count='3']) {
+			grid-template-columns: 1fr;
+			gap: 10px;
+		}
 	}
 	.doc :global(.toc) {
 		background: var(--ground);

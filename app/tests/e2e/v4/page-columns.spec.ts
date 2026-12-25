@@ -217,7 +217,7 @@ test('Markdown export returns reading order and desktop toast mentions columns',
 	expect(exp.body.indexOf('FirstColItem')).toBeLessThan(exp.body.indexOf('SecondColItem'));
 	expect(exp.body.indexOf('SecondColItem')).toBeLessThan(exp.body.indexOf('ThirdColItem'));
 
-	await page.getByRole('button', { name: 'Page actions' }).click();
+	await page.getByRole('button', { name: 'Page menu' }).click();
 	await page.getByRole('menuitem', { name: 'Export Markdown' }).click();
-	await expect(page.getByRole('status')).toContainText(/reading order/i);
+	await expect(page.locator('.toast')).toContainText(/reading order/i);
 });

@@ -114,7 +114,7 @@ export function exportDescendants(ownerId: string, id: string, viewer: string): 
 
 // ---------- read ----------
 type Stored = { type?: string; text?: string; attrs?: Record<string, unknown>; marks?: unknown[]; content?: Stored[] }; // prettier-ignore
-const NEEDS_BLOCK = ['blockquote', 'callout', 'tableCell', 'tableHeader'];
+const NEEDS_BLOCK = ['blockquote', 'callout', 'column', 'tableCell', 'tableHeader'];
 const NEEDS_PARAGRAPH_FIRST = ['listItem', 'taskItem', 'toggle'];
 /** #775 #839: older versions stored empty texts, empty containers and headings under H3, which the editor cannot hold */
 function heal(n: Stored): Stored {
@@ -225,6 +225,8 @@ const NODES: Record<string, string[]> = {
 	database: ['databaseId'],
 	callout: ['emoji', 'tone'],
 	toggle: ['open'],
+	columns: [],
+	column: [],
 	toc: [],
 	text: [],
 };
@@ -236,12 +238,16 @@ const MARKS: Record<string, string[]> = {
 	code: [],
 	link: ['href', 'target', 'rel', 'class', 'title'],
 };
-function check(n: unknown, depth: number): void {
+function check(n: unknown, depth: number, parentType = '', count = { blocks: 0 }): void {
 	if (depth > 40) bad('Page is nested too deep.');
 	if (!n || typeof n !== 'object' || Array.isArray(n)) bad('bad block');
 	const node = n as { type?: unknown; attrs?: Record<string, unknown>; content?: unknown; marks?: unknown; text?: unknown };
 	const allowed = typeof node.type === 'string' ? NODES[node.type] : undefined;
 	if (!allowed) bad(`unknown block type: ${String(node.type).slice(0, 30)}`);
+	if (node.type !== 'doc' && node.type !== 'text' && node.type !== 'hardBreak' && node.type !== 'pageLink') {
+		count.blocks++;
+		if (count.blocks > MAX_BLOCKS) bad(`Too many blocks on this page (max ${MAX_BLOCKS}).`);
+	}
 	for (const [k, v] of Object.entries(node.attrs ?? {})) {
 		// card 30 (D-V4-46): a compact block id on any block (top-level and task items); page TODO ids fit max 40
 		if (k === 'id') {
@@ -269,6 +275,16 @@ function check(n: unknown, depth: number): void {
 		if (tone !== undefined && !['grey', 'blue', 'yellow', 'red'].includes(String(tone))) bad('bad callout');
 	}
 	if (node.type === 'toggle' && node.attrs && 'open' in node.attrs && typeof node.attrs.open !== 'boolean') bad('bad toggle');
+	if (node.type === 'columns') {
+		if (depth !== 1 || parentType !== 'doc') bad('Columns can only be at the top level of a page.');
+		if (!Array.isArray(node.content) || node.content.length < 2 || node.content.length > 3)
+			bad('Columns must have 2 or 3 columns.');
+		for (const c of node.content as unknown[]) {
+			if (!c || typeof c !== 'object' || Array.isArray(c) || (c as { type?: unknown }).type !== 'column')
+				bad('Columns may only contain column blocks.');
+		}
+	}
+	if (node.type === 'column' && parentType !== 'columns') bad('Column must be inside columns.');
 	if (node.type === 'text' && typeof node.text !== 'string') bad('bad text');
 	if (node.marks !== undefined) {
 		if (!Array.isArray(node.marks)) bad('bad marks');
@@ -286,7 +302,7 @@ function check(n: unknown, depth: number): void {
 	}
 	if (node.content !== undefined) {
 		if (!Array.isArray(node.content)) bad('bad content');
-		for (const c of node.content as unknown[]) check(c, depth + 1);
+		for (const c of node.content as unknown[]) check(c, depth + 1, String(node.type), count);
 	}
 } // prettier-ignore
 

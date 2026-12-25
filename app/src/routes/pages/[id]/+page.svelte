@@ -66,6 +66,7 @@
 	let copied = $state(false);
 	let online = $state(true);
 	let mdExport = $state<string | null>(null);
+	let mdExportCols = $state(false);
 	let duping = $state(false);
 	let templating = $state(false);
 	let iconBtn: HTMLButtonElement | undefined = $state();
@@ -382,8 +383,10 @@
 					data.error?.message ?? `Request failed (${res.status})`,
 				);
 			}
+			const hasCols = res.headers.get('x-export-columns') === '1';
 			const body = await res.text();
 			if (phone) {
+				mdExportCols = hasCols;
 				mdExport = body; // the phone shows it in a BottomSheet with Copy
 				return;
 			}
@@ -391,7 +394,11 @@
 			const star = /filename\*=UTF-8''([^;]+)/i.exec(disp);
 			const plain = /filename="([^"]+)"/i.exec(disp);
 			const name = star ? decodeURIComponent(star[1] ?? '') : (plain?.[1] ?? `${pg.title || 'Untitled'}.md`);
-			showToast(`Exported "${name}"`);
+			showToast(
+				hasCols
+					? `Exported "${name}" — columns exported in reading order (import cannot rebuild them)`
+					: `Exported "${name}"`,
+			);
 			const url = URL.createObjectURL(new Blob([body], { type: 'text/markdown;charset=utf-8' }));
 			const a = document.createElement('a');
 			a.href = url;
@@ -1020,6 +1027,9 @@
 			<!-- card 28 C9 (D-V4-44): the phone shows the Markdown with Copy; Back closes the sheet first -->
 			<BottomSheet label="Markdown" onclose={() => (mdExport = null)}>
 				<div class="mdsheet">
+					{#if mdExportCols}
+						<p class="hint">Columns exported in reading order (import cannot rebuild them).</p>
+					{/if}
 					<pre class="mdtext">{mdExport}</pre>
 					<button
 						class="btn primary"
