@@ -7,6 +7,7 @@
 	import ActionSheet from '$lib/components/ActionSheet.svelte';
 	import SlippedList from '$lib/components/SlippedList.svelte';
 	import { askDate, askText } from '$lib/client/dialog.svelte';
+	import { showToast } from '$lib/client/toast.svelte';
 	import { cycleRow, deleteRow, moveRow, toggleDone } from '$lib/client/rowOps';
 	import {
 		isOccurrence,
@@ -21,6 +22,7 @@
 	import { peerSwipe } from '$lib/client/peerSwipe';
 	import { buzz } from '$lib/client/haptics';
 	import { afterNavigate, goto, replaceState } from '$app/navigation';
+	import { page } from '$app/state';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { onMount, tick } from 'svelte';
 	import { pendingPatch } from '$lib/client/offline';
@@ -33,7 +35,18 @@
 	import { openAdd } from '$lib/client/mobile.svelte';
 	import StatusSquare from '$lib/components/StatusSquare.svelte';
 	import TodayWords from '$lib/components/TodayWords.svelte';
-	import { addDays, clock, isDate, nowLocalMinutes, prettyDate, utcToLocal } from '$lib/time';
+	import {
+		addDays,
+		clock,
+		dayBoundsMs,
+		hhmm,
+		isDate,
+		localToUtc,
+		prettyDate,
+		todayLocal,
+		toIsoZ,
+		utcToLocal,
+	} from '$lib/time';
 	import { get } from '$lib/client/api';
 	import { baseItemId } from '$lib/rrule';
 	import { nextStatus, type BlockDTO, type ItemDTO, type Status } from '$lib/types';
@@ -52,7 +65,17 @@
 		});
 	});
 	onMount(() => {
-		const tick = () => (now = Date.now());
+		let rolling = false;
+		const tick = () => {
+			const ts = Date.now();
+			now = ts;
+			if (rolling || document.visibilityState === 'hidden') return;
+			const pinned = page.url.searchParams.get('d');
+			if (pinned && isDate(pinned)) return;
+			if (todayLocal(tz, ts) === data.today) return;
+			rolling = true;
+			void invalidateAll().finally(() => (rolling = false));
+		};
 		const t = setInterval(tick, 30_000);
 		document.addEventListener('visibilitychange', tick); // back to the front: Now jumps to the real time (#113)
 		return () => {
@@ -61,12 +84,13 @@
 		};
 	});
 	const isToday = $derived(data.day === data.today);
-	const nowMin = $derived(nowLocalMinutes(tz, now));
 
 	interface Entry {
 		key: string;
 		start: number; // minutes from the day's 00:00 (can be < 0 / > 1440 for overnight pieces)
 		end: number;
+		startMs: number;
+		endMs: number;
 		label: string;
 		block?: BlockDTO;
 		item?: ItemDTO;
@@ -77,6 +101,7 @@
 	};
 	const entries = $derived<Entry[]>(
 		(() => {
+			const { ds, de } = dayBoundsMs(data.day, tz);
 			const its = shown(data.cal.items).filter((i: ItemDTO) => i.time && i.date === data.day);
 			// #622: a repeating /both entry lists its item occurrence too; hide the linked block row for the
 			// same day AND time (a block at another hour is a real row). Skip this one lives on the item row.
@@ -86,14 +111,32 @@
 				(b: BlockDTO) => !(b.rrule && b.itemId && slots.has(`${b.itemId}@${mins(b.startAt)}`)),
 			);
 			return [
-				...bls.map((b: BlockDTO) => ({ key: b.id, start: mins(b.startAt), end: mins(b.endAt), label: b.label, block: b })),
+				...bls.map((b: BlockDTO) => ({
+					key: b.id,
+					start: mins(b.startAt),
+					end: mins(b.endAt),
+					startMs: Date.parse(b.startAt),
+					endMs: Date.parse(b.endAt),
+					label: b.label,
+					block: b,
+				})),
 				...its.map((i: ItemDTO) => {
 					const s = Number(i.time?.slice(0, 2)) * 60 + Number(i.time?.slice(3, 5));
-					return { key: i.id, start: s, end: s + 60, label: i.title, item: i }; // timed items count as 60 min (plan-ahead rule)
+					const startMs = Date.parse(localToUtc(data.day, s, tz));
+					const endMs = startMs + 60 * 60_000;
+					return {
+						key: i.id,
+						start: s,
+						end: mins(toIsoZ(endMs)),
+						startMs,
+						endMs,
+						label: i.title,
+						item: i,
+					}; // timed items count as 60 min (plan-ahead rule)
 				}),
 			]
-				.filter((e) => e.end > 0 && e.start < 1440)
-				.sort((a, b) => a.start - b.start);
+				.filter((e) => e.endMs > ds && e.startMs < de)
+				.sort((a, b) => a.startMs - b.startMs);
 		})(),
 	); // prettier-ignore
 
@@ -102,20 +145,18 @@
 	// the Now card says who is busy: one row a person, mine and each partner's
 	const running = $derived.by(() => {
 		if (!isToday) return [];
-		const all = entries.filter((e) => e.start <= nowMin && nowMin < e.end);
+		const all = entries.filter((e) => e.startMs <= now && now < e.endMs);
 		const who = (e: Entry) => (rowData(e).theirs ? (rowData(e).owner?.name ?? '') : '');
 		return all.filter((e, i) => all.findIndex((o) => who(o) === who(e)) === i);
 	});
 	const current = $derived(running[0]);
 	/** "Free until" counts only my own */
 	const ownRunning = $derived(running.some((e) => !rowData(e).theirs));
-	const mineNext = $derived(
-		isToday ? entries.find((e) => e.start > nowMin && !rowData(e).theirs) : undefined,
-	);
-	const next = $derived(isToday ? entries.find((e) => e.start > nowMin) : undefined);
+	const mineNext = $derived(isToday ? entries.find((e) => e.startMs > now && !rowData(e).theirs) : undefined);
+	const next = $derived(isToday ? entries.find((e) => e.startMs > now) : undefined);
 	const fmt = (m: number) => clock(((m % 1440) + 1440) % 1440, h12);
 	const left = (m: number) =>
-		m >= 60 ? `${Math.floor(m / 60)} h ${m % 60 ? `${m % 60} min` : ''}` : `${m} min`;
+		m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}` : `${m} min`;
 
 	// ---------- status (optimistic + offline queue #105) ----------
 	let over = $state<Record<string, Status>>({});
@@ -171,10 +212,16 @@
 	}
 	async function moveByTime(e: Entry, r: NonNullable<ReturnType<typeof rowOf>>) {
 		if (e.item && !e.block) return openItem(e.item.id); // the item sheet edits day and time
-		const t = await askText('New start time (HH:MM)', { value: fmt(e.start), ok: 'Move' });
-		const m = t && /^(\d{1,2}):(\d{2})$/.exec(t);
-		if (!m) return;
-		return moveRow(r, { minutes: Number(m[1]) * 60 + Number(m[2]) - e.start }, refreshDay);
+		const t = await askText('New start time (HH:MM)', { value: hhmm(e.start), ok: 'Move' });
+		if (t === null) return;
+		const m = /^(\d{1,2}):(\d{2})$/.exec(t);
+		const h = m ? Number(m[1]) : -1;
+		const min = m ? Number(m[2]) : -1;
+		if (!m || h > 23 || min > 59) {
+			return showToast('Enter a valid time as HH:MM (00:00–23:59).', { kind: 'error' });
+		}
+		const base = ((e.start % 1440) + 1440) % 1440;
+		return moveRow(r, { minutes: h * 60 + min - base }, refreshDay);
 	}
 	const actionsFor = (e: Entry) => {
 		const r = rowOf(e);
@@ -338,7 +385,9 @@
 							>{#if x.theirs && x.owner}<PartnerBadge owner={x.owner} />
 							{/if}{r.label}</b
 						>
-						<span>{fmt(r.start)} – {fmt(r.end)} · {left(r.end - nowMin)} left</span>
+						<span
+							>{fmt(r.start)} – {fmt(r.end)} · {left(Math.max(1, Math.round((r.endMs - now) / 60_000)))} left</span
+						>
 					</div>
 				{/each}
 				{#if !ownRunning}
@@ -357,7 +406,7 @@
 					{#each visibleEntries as e (e.key)}
 						{@const x = e.block ?? (e.item as ItemDTO)}
 						{@const c = entryColors(x)}
-						{@const past = isToday && e.end <= nowMin}
+						{@const past = isToday && e.endMs <= now}
 						<div
 							class="ent"
 							class:past
@@ -396,7 +445,7 @@
 								<TodayWords
 									label={e.label}
 									block={x.theirs ? undefined : e.block}
-									minutes={e.end - e.start}
+									minutes={Math.round((e.endMs - e.startMs) / 60_000)}
 									disabled={!!x.theirs || (!!e.block && !e.block.itemId)}
 									onopen={() =>
 										e.item ? openItem(e.item.id) : e.block?.itemId && openItem(e.block.itemId, e.block.id)}
