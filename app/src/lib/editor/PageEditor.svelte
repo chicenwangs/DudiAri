@@ -5,17 +5,11 @@
 	import { askConfirm, askText } from '$lib/client/dialog.svelte';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { finePointer, PHONE_MQ } from '$lib/client/phone';
-	import { backCloses } from '$lib/client/layers';
 	import { buzz } from '$lib/client/haptics';
-	import ActionSheet from '$lib/components/ActionSheet.svelte';
-	import BottomSheet from '$lib/components/BottomSheet.svelte';
-	import Reminders from '$lib/components/Reminders.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
 	import { onMount, untrack } from 'svelte';
 	import { Editor, Extension, type Content } from '@tiptap/core';
 	import { editGuard } from './edit-guard';
-	import type { Node as PMNode } from '@tiptap/pm/model';
-	import type { EditorState } from '@tiptap/pm/state';
 	import StarterKit from '@tiptap/starter-kit';
 	import { TableKit } from '@tiptap/extension-table';
 	import { TaskItem, TaskList } from '@tiptap/extension-list';
@@ -38,18 +32,37 @@
 		SafeLinks,
 		Toggle,
 		TodoChips,
-		CALLOUT_TONES,
 		blockOps,
 		type BlockSel,
 		type MentionItem,
-		type SlashItem,
 	} from './extensions.svelte';
-	import { TURN_KINDS, extendSelection, selectRange, toggleBlock, type TurnKind } from './block-select';
+	import { extendSelection, selectRange, toggleBlock, type TurnKind } from './block-select';
 	import { page as appPage } from '$app/state';
-	import { todoSourceId } from '$lib/block-ids';
 	import { HEADING_LEVELS, ownImageSrc } from '$lib/page-rules';
 	import type { SaveLine } from '$lib/client/page-saves';
 	import type { PageDTO, ReminderDTO, UndoRef } from '$lib/types';
+	import EditorToolbar from './EditorToolbar.svelte';
+	import BlockGutter from './BlockGutter.svelte';
+	import BlockHandleMenu from './BlockHandleMenu.svelte';
+	import EditorSheets from './EditorSheets.svelte';
+	import {
+		blockIndexAt,
+		buildSlashItems,
+		clampPopoverPos,
+		dropGapAt,
+		filterSlashItems,
+		isAllowedLinkHref,
+		measureBlocks,
+		stripLinks,
+		todoAtBlock,
+		todoTextById,
+		validateUploadFile,
+		type BlockMenuState,
+		type MeasuredBlock,
+		type PickerState,
+		type TodoRef,
+		type UploadLimits,
+	} from './pageEditorHelpers';
 
 	let {
 		page,
@@ -86,15 +99,9 @@
 	// ---------- card 29 (D-V4-45): gutter handles, block selection, drag, menu ----------
 	let wrap: HTMLDivElement | undefined = $state();
 	let menuEl: HTMLDivElement | undefined = $state();
-	let blocks = $state<{ i: number; top: number; h: number; label: string }[]>([]);
+	let blocks = $state<MeasuredBlock[]>([]);
 	let hover = $state<number | null>(null);
-	let menu = $state<{
-		i: number;
-		x: number;
-		y: number;
-		sub: null | 'turn' | 'colour';
-		todo: { id: string; text: string } | null;
-	} | null>(null);
+	let menu = $state<BlockMenuState | null>(null);
 	let sel = $state<BlockSel | null>(null);
 	let drag = $state<number | null>(null);
 	let drop = $state<number | null>(null);
@@ -107,44 +114,16 @@
 	// ---------- card 30 (D-V4-46): reminders on page to-dos ----------
 	// svelte-ignore state_referenced_locally
 	let todos = $state<Record<string, ReminderDTO[]>>({ ...todoReminders });
-	let picker = $state<{ nodeId: string; text: string; x: number; y: number } | null>(null);
-	let pickerEl: HTMLDivElement | undefined = $state();
+	let picker = $state<PickerState | null>(null);
+	let sheetTodo = $state<TodoRef | null>(null);
 
-	/** the measured top-level blocks: gutter button top/height and its accessible label */
 	function measure() {
 		if (!editor || !wrap) return;
-		const doc = editor.state.doc;
-		const blank =
-			doc.childCount === 1 && doc.child(0).type.name === 'paragraph' && doc.child(0).content.size === 0;
-		if (!editor.isEditable || blank) {
-			blocks = [];
-			return;
-		}
-		const base = wrap.getBoundingClientRect();
-		const out: { i: number; top: number; h: number; label: string }[] = [];
-		let pos = 0;
-		for (let i = 0; i < doc.childCount; i++) {
-			const n = doc.child(i);
-			const dom = editor.view.nodeDOM(pos);
-			pos += n.nodeSize;
-			// TrailingNode appends a blank paragraph after a non-paragraph last block: not a movable block
-			if (i === doc.childCount - 1 && n.type.name === 'paragraph' && n.content.size === 0) continue;
-			if (!(dom instanceof HTMLElement)) continue;
-			const r = dom.getBoundingClientRect();
-			const text = (n.textContent || '').trim().replace(/\s+/g, ' ');
-			out.push({ i, top: r.top - base.top, h: r.height, label: text.slice(0, 40) || 'block' });
-		}
-		blocks = out;
+		blocks = measureBlocks(editor, wrap);
 	}
-	const blockIndexAt = (x: number, y: number): number | null => {
-		if (!editor) return null;
-		const c = editor.view.posAtCoords({ left: x, top: y });
-		if (!c) return null;
-		return editor.state.doc.resolve(c.pos).index(0);
-	};
 	function hoverAt(e: MouseEvent) {
 		if (!editor || !editor.isEditable) return;
-		const i = blockIndexAt(e.clientX, e.clientY);
+		const i = blockIndexAt(editor, e.clientX, e.clientY);
 		if (i !== null && blocks.some((b) => b.i === i)) hover = i;
 	}
 	/** leaving the text keeps the handle while the pointer is on the gutter, and vice versa */
@@ -165,7 +144,7 @@
 			x: Math.max(8, Math.min(r.left, innerWidth - 230)),
 			y: r.bottom + 4,
 			sub: null,
-			todo: page.access === 'owner' ? todoAt(i) : null,
+			todo: page.access === 'owner' && editor ? todoAtBlock(editor.state, i) : null,
 		};
 	}
 	function closeMenu(focusHandle = true) {
@@ -242,13 +221,6 @@
 		editor.commands.focus();
 		requestAnimationFrame(measure);
 	}
-	$effect(() => {
-		if (menu && menuEl)
-			menuEl.querySelector<HTMLButtonElement>('button[role="menuitem"]')?.focus({ preventScroll: true });
-	});
-	$effect(() => {
-		if (picker && pickerEl) pickerEl.focus({ preventScroll: true });
-	});
 	function setSub(sub: 'turn' | 'colour' | null) {
 		if (menu) menu.sub = sub;
 	}
@@ -264,47 +236,9 @@
 		return !!e && !!m && e.state.doc.child(m.i)?.type.name === 'database';
 	});
 
-	/** card 30: the to-do a block menu / phone sheet acts on — the caret's item, else the first unchecked one */
-	function todoAt(
-		i: number,
-		state: EditorState | undefined = editor?.state,
-	): { id: string; text: string } | null {
-		if (!state || i < 0 || i >= state.doc.childCount) return null;
-		const block = state.doc.child(i);
-		if (!block || block.type.name !== 'taskList') return null;
-		let hit: { id: string; text: string } | null = null;
-		const take = (n: PMNode) => {
-			if (hit || n.type.name !== 'taskItem' || n.attrs.checked) return;
-			const id = typeof n.attrs.id === 'string' ? n.attrs.id : '';
-			if (id) hit = { id, text: (n.textContent || '').trim().slice(0, 120) || 'To-do' };
-		};
-		const sel = state.selection.$from;
-		if (sel.index(0) === i) {
-			for (let d = sel.depth; d > 0; d--) {
-				const n = sel.node(d);
-				if (n.type.name === 'taskItem') {
-					take(n);
-					break;
-				}
-			}
-		}
-		if (!hit) block.descendants((n) => take(n));
-		return hit;
-	}
-	/** the chip only knows its node id: find the live to-do (a ticked one has no picker) */
-	function todoText(nodeId: string): string | null {
-		const e = editor;
-		if (!e) return null;
-		let out: string | null = null;
-		e.state.doc.descendants((n) => {
-			if (out || n.type.name !== 'taskItem' || n.attrs.id !== nodeId) return;
-			out = (n.textContent || '').trim().slice(0, 120) || 'To-do';
-		});
-		return out;
-	}
 	async function openTodoPicker(nodeId: string, rect?: { left: number; bottom: number }) {
-		if (page.access !== 'owner') return;
-		const text = todoText(nodeId);
+		if (page.access !== 'owner' || !editor) return;
+		const text = todoTextById(editor.state.doc, nodeId);
 		if (!text) return;
 		// the id must be on the server before the reminder API can resolve the to-do (a lazy id or a new block);
 		// an id already in the loaded doc is saved, so only then is no write needed
@@ -312,13 +246,19 @@
 			pending = true;
 			if (!(await flush())) return;
 		}
-		const x = Math.max(8, Math.min(rect?.left ?? 120, innerWidth - 340));
-		const y = Math.max(8, Math.min((rect?.bottom ?? 120) + 6, innerHeight - 360));
+		const { x, y } = clampPopoverPos(
+			rect?.left ?? 120,
+			rect?.bottom ?? 120,
+			340,
+			360,
+			innerWidth,
+			innerHeight,
+		);
 		closeMenu(false);
 		picker = { nodeId, text, x, y };
 	}
 	function openTodoFromMenu(i: number) {
-		const t = menu?.todo ?? todoAt(i);
+		const t = menu?.todo ?? (editor ? todoAtBlock(editor.state, i) : null);
 		if (!t) return;
 		const m = menu;
 		void openTodoPicker(t.id, m ? { left: m.x + 20, bottom: m.y + 20 } : undefined);
@@ -351,12 +291,11 @@
 			});
 	}
 	const menuTodo = $derived(page.access === 'owner' ? (menu?.todo ?? null) : null);
-	let sheetTodo = $state<{ id: string; text: string } | null>(null);
 	function onDocMouseDown(e: MouseEvent) {
 		if (!editor || !editor.isEditable || !e.shiftKey) return;
 		const t = e.target as HTMLElement;
 		if (t.closest('button, input, select, textarea, a[href]')) return;
-		const i = blockIndexAt(e.clientX, e.clientY);
+		const i = blockIndexAt(editor, e.clientX, e.clientY);
 		if (i === null) return;
 		e.preventDefault();
 		e.stopPropagation();
@@ -380,15 +319,7 @@
 		e.preventDefault();
 		e.stopPropagation();
 		if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-		const y = e.clientY - wrap.getBoundingClientRect().top;
-		let gap = blocks.length;
-		for (const b of blocks) {
-			if (y < b.top + b.h / 2) {
-				gap = b.i;
-				break;
-			}
-		}
-		drop = gap;
+		drop = dropGapAt(blocks, e.clientY - wrap.getBoundingClientRect().top);
 	}
 	function dragDrop(e: DragEvent) {
 		// only a gutter block drag is ours: every other drop (e.g. a board card) must reach its own handler
@@ -399,17 +330,11 @@
 		dragEnd();
 		requestAnimationFrame(measure);
 	}
-	const dropTop = (gap: number) => {
-		const b = blocks.find((x) => x.i === gap);
-		if (b) return Math.max(0, b.top - 1);
-		const last = blocks[blocks.length - 1];
-		return last ? last.top + last.h - 1 : 0;
-	};
 	function pressDown(e: PointerEvent) {
 		if (!editor || !editor.isEditable || e.pointerType === 'mouse') return;
 		// #592: long-pressing a database board card must not also start page block-selection (keep database block header long-press working)
 		if ((e.target as HTMLElement | null)?.closest('.board .card')) return;
-		const i = blockIndexAt(e.clientX, e.clientY);
+		const i = blockIndexAt(editor, e.clientX, e.clientY);
 		if (i === null) return;
 		const ed = editor;
 		x0 = e.clientX;
@@ -437,7 +362,7 @@
 		if (!s) return;
 		const t = e.target as HTMLElement;
 		if (t.closest('button, input, select, textarea, a[href]')) return;
-		const i = blockIndexAt(e.clientX, e.clientY);
+		const i = blockIndexAt(editor, e.clientX, e.clientY);
 		if (i === null) return;
 		e.preventDefault();
 		e.stopPropagation();
@@ -447,22 +372,6 @@
 		}
 		const next = toggleBlock(s.indices, i);
 		setBlockSel(editor.view, next.length ? { anchor: next[0] as number, indices: next } : null);
-	}
-	function menuKeys(e: KeyboardEvent) {
-		if (!menuEl) return;
-		const items = [...menuEl.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')];
-		if (e.key === 'Escape') {
-			e.preventDefault();
-			e.stopPropagation();
-			closeMenu();
-			return;
-		}
-		if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-		e.preventDefault();
-		e.stopPropagation();
-		const at = items.indexOf(document.activeElement as HTMLButtonElement);
-		const next = (at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-		items[next]?.focus();
 	}
 	function blockKeys(e: KeyboardEvent) {
 		if (!editor || !editor.isEditable) return;
@@ -516,31 +425,8 @@
 	}
 
 	// ---------- "/" menu ----------
-	const ITEMS: SlashItem[] = [
-		{ title: 'Text', run: (e, r) => e.chain().focus().deleteRange(r).setParagraph().run() },
-		{ title: 'Heading 1', hint: 'Big heading', run: (e, r) => e.chain().focus().deleteRange(r).setNode('heading', { level: 1 }).run() },
-		{ title: 'Heading 2', hint: 'Medium heading', run: (e, r) => e.chain().focus().deleteRange(r).setNode('heading', { level: 2 }).run() },
-		{ title: 'Heading 3', hint: 'Small heading', run: (e, r) => e.chain().focus().deleteRange(r).setNode('heading', { level: 3 }).run() },
-		{ title: 'Bullet list', hint: 'Simple list', run: (e, r) => e.chain().focus().deleteRange(r).toggleBulletList().run() },
-		{ title: 'Numbered list', hint: 'Steps in order', run: (e, r) => e.chain().focus().deleteRange(r).toggleOrderedList().run() },
-		{ title: 'To-do list', hint: 'Checkboxes', run: (e, r) => e.chain().focus().deleteRange(r).toggleTaskList().run() },
-		{ title: 'Divider', hint: 'A line between parts', run: (e, r) => e.chain().focus().deleteRange(r).setHorizontalRule().run() },
-		{ title: 'Table', run: (e, r) => e.chain().focus().deleteRange(r).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
-		{ title: 'Quote', run: (e, r) => e.chain().focus().deleteRange(r).toggleBlockquote().run() },
-		{ title: 'Callout', hint: 'Highlight a note', run: (e, r) => e.chain().focus().deleteRange(r).insertContent({ type: 'callout', attrs: { emoji: '💡', tone: 'yellow' }, content: [{ type: 'paragraph' }] }).run() },
-		{ title: 'Toggle', hint: 'Hide details under a line', run: (e, r) => e.chain().focus().deleteRange(r).insertContent({ type: 'toggle', attrs: { open: false }, content: [{ type: 'paragraph' }, { type: 'paragraph' }] }).run() },
-		{ title: 'Table of contents', hint: "List this page's headings", keys: 'toc', run: (e, r) => e.chain().focus().deleteRange(r).insertContent({ type: 'toc' }).run() },
-		{ title: 'Code', run: (e, r) => e.chain().focus().deleteRange(r).toggleCodeBlock().run() },
-		{ title: 'Database', hint: 'A table you can filter, or view as board or calendar', run: (e, r) => { e.chain().focus().deleteRange(r).run(); void addDatabase(); } },
-		{ title: 'Link to page', hint: 'Link another page', inline: true, run: (e, r) => e.chain().focus().deleteRange(r).insertContent('[[').run() },
-		{ title: 'Image', hint: 'Upload a picture', run: (e, r) => { e.chain().focus().deleteRange(r).run(); pickFile('image'); } },
-		{ title: 'File', hint: 'Upload a file', run: (e, r) => { e.chain().focus().deleteRange(r).run(); pickFile('file'); } },
-	]; // prettier-ignore
-	const items = (q: string) =>
-		ITEMS.filter((i) => `${i.title} ${i.keys ?? ''}`.toLowerCase().includes(q.toLowerCase())).slice(
-			0,
-			ITEMS.length,
-		);
+	const ITEMS = buildSlashItems({ addDatabase: () => void addDatabase(), pickFile });
+	const items = (q: string) => filterSlashItems(ITEMS, q);
 
 	async function addDatabase() {
 		try {
@@ -584,22 +470,6 @@
 			if (n.type.name === 'pageLink' && n.attrs.pageId === id) hit.push({ from: pos, to: pos + n.nodeSize });
 		});
 		if (hit[0]) e.chain().focus().deleteRange(hit[0]).run();
-	}
-	/** this target's link nodes removed from a doc, or `changed: false` */
-	function stripLinks(nodes: unknown[], id: string): { content: unknown[]; changed: boolean } {
-		let changed = false;
-		const content = nodes.flatMap((n) => {
-			const o = n as { type?: string; attrs?: { pageId?: string }; content?: unknown[] };
-			if (o.type === 'pageLink' && o.attrs?.pageId === id) {
-				changed = true;
-				return [];
-			}
-			const inner = Array.isArray(o.content) ? stripLinks(o.content, id) : null;
-			if (!inner?.changed) return [n];
-			changed = true;
-			return [{ ...o, content: inner.content }];
-		});
-		return { content, changed };
 	}
 	/** the editor is gone (the user navigated away): drop this target's link nodes from the saved source page,
 	 * so Undo never leaves a chip that later reads "Unavailable page" (D-V4-31). One retry on a 409. */
@@ -701,12 +571,9 @@
 		}
 	}
 	async function upload(f: File) {
-		const lim = await apiRaw('/api/attachments').then((r) => r.json());
-		if (f.size > lim.maxBytes) return showToast(`${f.name} is too big (max ${Math.round(lim.maxBytes / 1048576)} MB).`, { kind: 'error' });
-		const ext = (/\.([a-z0-9]+)$/i.exec(f.name)?.[1] ?? '').toLowerCase();
-		// #851: the file dialog's filter can be switched off
-		if (fileKind === 'image' && !lim.inlineTypes.includes(ext)) return showToast(`${f.name}: pictures only (PNG, JPG, GIF or WebP).`, { kind: 'error' });
-		if (!lim.types.includes(ext)) return showToast(`${f.name}: this file type isn't allowed.`, { kind: 'error' });
+		const lim: UploadLimits = await apiRaw('/api/attachments').then((r) => r.json());
+		const err = validateUploadFile(f, fileKind, lim);
+		if (err) return showToast(err, { kind: 'error' });
 		const r = await apiRaw(`/api/attachments?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { 'content-type': f.type || 'application/octet-stream' }, body: f });
 		const j = await r.json();
 		if (!r.ok) throw new Error(j?.error?.message ?? 'Upload failed');
@@ -845,7 +712,7 @@
 				sel = blockSelection(e.state);
 				// card 30: the phone Block sheet's reminder row follows the caret (a derived would cache the selection)
 				sheetTodo =
-					page.access === 'owner' ? todoAt(e.state.selection.$from.index(0), e.state) : null;
+					page.access === 'owner' ? todoAtBlock(e.state, e.state.selection.$from.index(0)) : null;
 				if (e.isEditable) requestAnimationFrame(measure);
 			},
 		}); // prettier-ignore
@@ -937,7 +804,7 @@
 		if (editor.isActive('link')) return cmd((c) => c.unsetLink());
 		const href = await askText('Link address (https://…)', { ok: 'Add link' });
 		if (!href) return;
-		if (!/^(https?:\/\/|mailto:)/i.test(href))
+		if (!isAllowedLinkHref(href))
 			return showToast('Links must start with https://, http:// or mailto:', { kind: 'error' });
 		cmd((c) => c.extendMarkRange('link').setLink({ href }));
 	}
@@ -951,25 +818,6 @@
 	let typing = $state(false);
 	let blockMenu = $state(false);
 	let colourMenu = $state(false);
-	let toolsEl: HTMLDivElement | undefined = $state();
-	let toolsLeft = $state(false);
-	let toolsRight = $state(false);
-	function syncToolsScroll() {
-		if (!toolsEl) return;
-		toolsLeft = toolsEl.scrollLeft > 2;
-		toolsRight = toolsEl.scrollLeft + toolsEl.clientWidth < toolsEl.scrollWidth - 2;
-	}
-	$effect(() => {
-		if (!typing || !toolsEl) {
-			toolsLeft = false;
-			toolsRight = false;
-			return;
-		}
-		syncToolsScroll();
-		const ro = new ResizeObserver(syncToolsScroll);
-		ro.observe(toolsEl);
-		return () => ro.disconnect();
-	});
 	onMount(() => {
 		const dom = el?.querySelector('.pm');
 		const on = () => (typing = true);
@@ -987,77 +835,15 @@
 	});
 </script>
 
-<!-- mousedown kept off the buttons so the text keeps focus + selection (Ctrl+Z still undoes in the page) -->
 {#if canEdit}
-	<div
-		class="tools"
-		class:typing
-		class:fade-l={toolsLeft}
-		class:fade-r={toolsRight}
-		bind:this={toolsEl}
-		onscroll={syncToolsScroll}
-		role="toolbar"
-		tabindex="-1"
-		aria-label="Formatting and block tools"
-		onmousedown={(e) => (e.target as HTMLElement).closest('button') && e.preventDefault()}
-	>
-		<button
-			type="button"
-			class="t"
-			aria-pressed={marks.bold}
-			aria-label="Bold"
-			title={$finePointer ? 'Bold (Ctrl+B)' : undefined}
-			onclick={() => cmd((c) => c.toggleBold())}><b>B</b></button
-		>
-		<button
-			type="button"
-			class="t"
-			aria-pressed={marks.italic}
-			aria-label="Italic"
-			title={$finePointer ? 'Italic (Ctrl+I)' : undefined}
-			onclick={() => cmd((c) => c.toggleItalic())}><i>I</i></button
-		>
-		<button
-			type="button"
-			class="t"
-			aria-pressed={marks.underline}
-			aria-label="Underline"
-			title={$finePointer ? 'Underline (Ctrl+U)' : undefined}
-			onclick={() => cmd((c) => c.toggleUnderline())}><u>U</u></button
-		>
-		<button
-			type="button"
-			class="t"
-			aria-pressed={marks.strike}
-			title="Strikethrough"
-			aria-label="Strikethrough"
-			onclick={() => cmd((c) => c.toggleStrike())}><s>S</s></button
-		>
-		<button
-			type="button"
-			class="t"
-			aria-pressed={marks.code}
-			title="Inline code"
-			aria-label="Inline code"
-			onclick={() => cmd((c) => c.toggleCode())}>&lt;/&gt;</button
-		>
-		<button type="button" class="t" aria-pressed={marks.link} title="Link" aria-label="Link" onclick={setLink}
-			>Link</button
-		>
-		<span class="sep"></span>
-		<!-- card 29: desktop block actions live on the ⋮⋮ handle; the phone keeps its ⋯ sheet -->
-		<button type="button" class="t ph" aria-label="Block actions" onclick={() => (blockMenu = true)}>⋯</button
-		>
-		{#if inTable}
-			<span class="sep"></span>
-			<button type="button" class="t" onclick={() => cmd((c) => c.addRowAfter())}>+ Row</button>
-			<button type="button" class="t" onclick={() => cmd((c) => c.addColumnAfter())}>+ Col</button>
-			<button type="button" class="t" onclick={() => cmd((c) => c.deleteRow())}>− Row</button>
-			<button type="button" class="t" onclick={() => cmd((c) => c.deleteColumn())}>− Col</button>
-		{:else}
-			<span class="hint desk">Type / for blocks · [[ to link a page</span>
-		{/if}
-	</div>
+	<EditorToolbar
+		{marks}
+		{inTable}
+		{typing}
+		oncmd={cmd}
+		onsetlink={setLink}
+		onblockmenu={() => (blockMenu = true)}
+	/>
 {/if}
 <div class="docwrap" bind:this={wrap}>
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -1071,46 +857,22 @@
 		onpointerup={pressUp}
 		onpointercancel={pressUp}
 	></div>
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	{#if canEdit && !phoneEnv && blocks.length}
-		<div class="gutter" onmouseleave={leaveGutter}>
-			{#each blocks as b (b.i)}
-				<button
-					type="button"
-					class="bh"
-					class:on={hover === b.i}
-					data-i={b.i}
-					style:top="{b.top}px"
-					aria-label="Move or edit {b.label}"
-					title="Drag to move · click for options"
-					draggable={true}
-					ondragstart={(e) => dragStart(e, b.i)}
-					ondragend={dragEnd}
-					onmouseenter={() => (hover = b.i)}
-					onclick={(e) => openMenu(b.i, e)}>⋮⋮</button
-				>
-			{/each}
-		</div>
-	{/if}
-	{#if drop !== null}
-		<div class="bhdrop" style:top="{dropTop(drop)}px"></div>
-	{/if}
-	{#if sel && sel.indices.length && canEdit}
-		{@const n = sel.indices.length}
-		<div
-			class="bhbar card"
-			role="toolbar"
-			aria-label="{n} {n === 1 ? 'block' : 'blocks'} selected"
-			use:backCloses={clearSel}
-		>
-			<b>{n} {n === 1 ? 'block' : 'blocks'}</b>
-			<button type="button" class="btn sm" onclick={deleteSelection}>Delete</button>
-			<button type="button" class="btn sm" onclick={duplicateSelection}>Duplicate</button>
-			{#if !$finePointer}
-				<button type="button" class="btn sm" onclick={clearSel}>Done</button>
-			{/if}
-		</div>
-	{/if}
+	<BlockGutter
+		{canEdit}
+		{phoneEnv}
+		{blocks}
+		{hover}
+		{drop}
+		{sel}
+		onhover={(i) => (hover = i)}
+		onleavegutter={leaveGutter}
+		ondragstart={dragStart}
+		ondragend={dragEnd}
+		onopenmenu={openMenu}
+		ondeletesel={deleteSelection}
+		onduplicatesel={duplicateSelection}
+		onclearsel={clearSel}
+	/>
 </div>
 <input
 	class="sr-only"
@@ -1126,255 +888,54 @@
 />
 
 {#if menu && editor}
-	{@const m = menu}
-	{@const i = m.i}
-	<div
-		class="bhmenu card"
-		role="menu"
-		aria-label="Block actions"
-		tabindex="-1"
-		bind:this={menuEl}
-		style:left="{m.x}px"
-		style:top="{m.y}px"
-		onkeydown={menuKeys}
-		use:backCloses={() => closeMenu()}
-	>
-		{#if i > 0}
-			<button role="menuitem" type="button" onclick={() => moveBlock(i, -1)}
-				>Move up <span class="hint">Alt+↑</span></button
-			>
-		{/if}
-		{#if i < editor.state.doc.childCount - 1}
-			<button role="menuitem" type="button" onclick={() => moveBlock(i, 1)}
-				>Move down <span class="hint">Alt+↓</span></button
-			>
-		{/if}
-		<button role="menuitem" type="button" onclick={() => duplicateBlock(i)}>Duplicate</button>
-		{#if menuTodo}
-			<button role="menuitem" type="button" onclick={() => openTodoFromMenu(i)}>Remind me…</button>
-		{/if}
-		{#if !menuDatabase}
-			<button
-				role="menuitem"
-				type="button"
-				aria-haspopup="menu"
-				aria-expanded={m.sub === 'turn'}
-				onclick={() => setSub(m.sub === 'turn' ? null : 'turn')}>Turn into ▸</button
-			>
-			{#if m.sub === 'turn'}
-				<div class="bhsub" role="menu" aria-label="Turn into">
-					{#each TURN_KINDS as k (k.kind)}
-						<button role="menuitem" type="button" onclick={() => turn(i, k.kind)}>{k.label}</button>
-					{/each}
-				</div>
-			{/if}
-		{/if}
-		{#if menuCallout}
-			<button
-				role="menuitem"
-				type="button"
-				aria-haspopup="menu"
-				aria-expanded={m.sub === 'colour'}
-				onclick={() => setSub(m.sub === 'colour' ? null : 'colour')}>Colour ▸</button
-			>
-			{#if m.sub === 'colour'}
-				<div class="bhsub" role="menu" aria-label="Colour">
-					{#each CALLOUT_TONES as t (t.value)}
-						<button role="menuitem" type="button" onclick={() => colour(i, t.value)}>{t.label}</button>
-					{/each}
-				</div>
-			{/if}
-		{/if}
-		<button role="menuitem" type="button" onclick={() => deleteBlock(i)}>Delete</button>
-	</div>
-{/if}
-
-{#if picker && page.access === 'owner'}
-	{@const p = picker}
-	{#if $finePointer}
-		<div
-			class="rempop card"
-			role="dialog"
-			aria-label="Reminders"
-			tabindex="-1"
-			bind:this={pickerEl}
-			style:left="{p.x}px"
-			style:top="{p.y}px"
-			use:backCloses={() => (picker = null)}
-			onkeydown={(e) => {
-				if (e.key !== 'Escape') return;
-				e.preventDefault();
-				e.stopPropagation();
-				picker = null;
-			}}
-		>
-			<button class="remclose" type="button" aria-label="Close reminders" onclick={() => (picker = null)}
-				>×</button
-			>
-			<Reminders
-				source="page_todo"
-				sourceId={todoSourceId(page.id, p.nodeId)}
-				{tz}
-				relative={false}
-				onchange={(list) => setTodoList(p.nodeId, list)}
-			/>
-		</div>
-	{:else}
-		<BottomSheet label="Reminders" onclose={() => (picker = null)}>
-			<Reminders
-				source="page_todo"
-				sourceId={todoSourceId(page.id, p.nodeId)}
-				{tz}
-				relative={false}
-				onchange={(list) => setTodoList(p.nodeId, list)}
-			/>
-		</BottomSheet>
-	{/if}
-{/if}
-
-{#if blockMenu && editor}
-	{@const run = (f: () => unknown) => () => (f(), editor?.commands.focus())}
-	<ActionSheet
-		title="Block"
-		actions={[
-			// card 30: reminders are owner-only, on a to-do block with the caret in one of its items
-			...(sheetTodo
-				? [
-						{
-							label: 'Remind me…',
-							run: () => {
-								const t = sheetTodo;
-								if (t) void openTodoPicker(t.id, { left: innerWidth / 2, bottom: innerHeight / 2 });
-							},
-						},
-					]
-				: []),
-			// card 18: the phone path for a callout's tone, only while it can be written
-			...(inCallout && editor.isEditable ? [{ label: 'Colour', run: () => (colourMenu = true) }] : []),
-			{ label: 'Move up', run: run(() => editor && blockOps.move(editor.view, -1)) },
-			{ label: 'Move down', run: run(() => editor && blockOps.move(editor.view, 1)) },
-			{ label: 'Duplicate', run: run(() => op('duplicate')) },
-			{ label: 'Delete block', danger: true, run: run(() => deletedWithUndo(() => op('remove'))) },
-		]}
-		onclose={() => (blockMenu = false)}
+	<BlockHandleMenu
+		{menu}
+		bind:menuEl
+		childCount={editor.state.doc.childCount}
+		{menuTodo}
+		{menuDatabase}
+		{menuCallout}
+		onclose={closeMenu}
+		onmove={moveBlock}
+		onduplicate={duplicateBlock}
+		onopentodo={openTodoFromMenu}
+		onsetsub={setSub}
+		onturn={turn}
+		oncolour={colour}
+		ondelete={deleteBlock}
 	/>
 {/if}
-{#if colourMenu}
-	{@const run = (f: () => unknown) => () => (f(), editor?.commands.focus())}
-	<ActionSheet
-		title="Colour"
-		actions={CALLOUT_TONES.map((t) => ({ label: t.label, run: run(() => setTone(t.value)) }))}
-		onclose={() => (colourMenu = false)}
-	/>
-{/if}
+
+<EditorSheets
+	pageId={page.id}
+	isOwner={page.access === 'owner'}
+	{tz}
+	{picker}
+	blockMenuOpen={blockMenu && !!editor}
+	colourMenuOpen={colourMenu}
+	isEditable={!!editor?.isEditable}
+	{inCallout}
+	{sheetTodo}
+	onclosepicker={() => (picker = null)}
+	oncloseblockmenu={() => (blockMenu = false)}
+	onclosecolourmenu={() => (colourMenu = false)}
+	onopencolourmenu={() => (colourMenu = true)}
+	onopentodo={(id, rect) => void openTodoPicker(id, rect)}
+	ontodolist={setTodoList}
+	onmoveblock={(dir) => editor && blockOps.move(editor.view, dir)}
+	onduplicateblock={() => op('duplicate')}
+	ondeleteblock={() => deletedWithUndo(() => op('remove'))}
+	onsettone={setTone}
+	onfocuseditor={() => editor?.commands.focus()}
+/>
 
 <style>
-	.tools {
-		position: sticky;
-		top: 64px;
-		z-index: 5;
-		display: flex;
-		flex-wrap: wrap;
-		gap: 2px;
-		align-items: center;
-		margin: 0 -8px 12px;
-		padding: 4px;
-		border-radius: 10px;
-		background: var(--ground);
-	}
-	/* card 29 (DESIGN §2.8): the left gutter, the 2 px drop line, the block menu and the floating bar */
 	.docwrap {
 		position: relative;
-	}
-	.gutter {
-		position: absolute;
-		top: 0;
-		left: -30px;
-		width: 24px;
-		z-index: 4;
-	}
-	.bh {
-		position: absolute;
-		left: 0;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 24px;
-		height: 24px;
-		padding: 0;
-		border: 0;
-		border-radius: 6px;
-		background: transparent;
-		color: var(--faint);
-		font: inherit;
-		font-size: 13px;
-		line-height: 1;
-		letter-spacing: -1px;
-		cursor: grab;
-		opacity: 0;
-		transition: opacity 80ms;
-	}
-	.bh.on,
-	.bh:focus {
-		opacity: 1;
-	}
-	.bh:hover,
-	.bh:focus {
-		color: var(--ink);
-	}
-	.bh:hover {
-		background: var(--ground);
-	}
-	.bhdrop {
-		position: absolute;
-		left: 0;
-		right: 0;
-		height: 2px;
-		z-index: 6;
-		background: var(--accent);
-		border-radius: 1px;
-		pointer-events: none;
 	}
 	.doc :global(.pm > .bhsel) {
 		background: var(--pill-card);
 		border-radius: 4px;
-	}
-	.bhmenu {
-		position: fixed;
-		z-index: 90;
-		width: 210px;
-		padding: 4px;
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-	}
-	.bhmenu button {
-		font: inherit;
-		font-size: 13px;
-		text-align: left;
-		min-height: 24px;
-		padding: 2px 8px;
-		border: 0;
-		border-radius: 6px;
-		background: none;
-		color: var(--ink);
-		cursor: pointer;
-	}
-	.bhmenu button:hover,
-	.bhmenu button:focus-visible {
-		background: var(--pill-card);
-		color: var(--pill-ink);
-	}
-	.bhmenu .hint {
-		float: right;
-	}
-	.bhsub {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		margin-left: 10px;
-		padding-left: 6px;
-		border-left: 1.5px solid var(--rule);
 	}
 	/* card 30 (DESIGN §2.9): the 🔔 chip after a to-do's text, and the desktop reminder picker */
 	.doc :global(.todo-chip) {
@@ -1397,140 +958,10 @@
 		text-decoration: line-through;
 		color: var(--quiet);
 	}
-	.rempop {
-		position: fixed;
-		z-index: 95;
-		width: 320px;
-		max-width: calc(100vw - 16px);
-		max-height: calc(100vh - 16px);
-		overflow: auto;
-		padding: 10px 12px 12px;
-	}
-	.remclose {
-		position: absolute;
-		top: 4px;
-		right: 4px;
-		min-width: 24px;
-		min-height: 24px;
-		border: 0;
-		border-radius: 6px;
-		background: none;
-		color: var(--ink);
-		font: inherit;
-		font-size: 18px;
-		line-height: 1;
-		cursor: pointer;
-	}
-	.bhbar {
-		/* card 29: sits at the editor's bottom (sticky in the page column), never floating over a short page */
-		position: sticky;
-		z-index: 85;
-		bottom: 24px;
-		width: max-content;
-		max-width: 100%;
-		margin: 8px auto 0;
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		padding: 6px 10px;
-		border: 1.5px solid var(--ink);
-		box-shadow: -4px 4px 0 var(--accent);
-	}
-	.bhbar b {
-		font-size: 13px;
-		color: var(--ink);
-	}
 	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
-		.gutter,
-		.bhdrop,
-		.bhmenu {
-			display: none !important; /* never on phone: no handle, no drag, no menu */
-		}
-		.bhbar {
-			position: fixed;
-			left: 8px;
-			right: 8px;
-			bottom: calc(64px + env(safe-area-inset-bottom));
-			width: auto;
-			max-width: none;
-			margin: 0;
-			translate: none;
-			justify-content: space-between;
-			padding: 6px 8px;
-		}
-		.bhbar .btn {
-			min-height: 48px;
-		}
 		.doc :global(.todo-chip) {
 			min-height: 48px;
 			padding: 0 12px;
-		}
-	}
-	.t {
-		min-width: 28px;
-		min-height: 28px;
-		padding: 0 8px;
-		border: 0;
-		border-radius: 6px;
-		background: transparent;
-		color: var(--ink);
-		font: inherit;
-		font-size: 12.5px;
-		cursor: pointer;
-	}
-	.ph {
-		display: none;
-	}
-	/* phone (#98): 48 dp, one scrolling row docked to the bottom of the (keyboard-shrunk, #118) screen while
-	   typing, over the tab bar; gone otherwise */
-	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
-		.t {
-			min-width: 48px;
-			min-height: 48px;
-			padding: 0 6px;
-			flex: none;
-		}
-		.desk {
-			display: none !important;
-		}
-		.ph {
-			display: inline-block;
-		}
-		.tools {
-			display: none;
-		}
-		.tools.typing {
-			display: flex;
-			position: fixed;
-			left: 0;
-			right: 0;
-			bottom: 0;
-			top: auto;
-			z-index: 60;
-			margin: 0;
-			padding: 0 calc(16px + env(safe-area-inset-right)) env(safe-area-inset-bottom)
-				calc(4px + env(safe-area-inset-left));
-			border-radius: 0;
-			flex-wrap: nowrap;
-			overflow-x: auto;
-			scrollbar-width: none;
-			background: var(--card);
-			border-top: 1.5px solid var(--rule);
-		}
-		/* #634: dynamic edge shadows show only when more toolbar buttons exist in that scroll direction */
-		.tools.typing.fade-l {
-			box-shadow: inset 16px 0 12px -12px color-mix(in srgb, var(--ink) 32%, transparent);
-		}
-		.tools.typing.fade-r {
-			box-shadow: inset -16px 0 12px -12px color-mix(in srgb, var(--ink) 32%, transparent);
-		}
-		.tools.typing.fade-l.fade-r {
-			box-shadow:
-				inset 16px 0 12px -12px color-mix(in srgb, var(--ink) 32%, transparent),
-				inset -16px 0 12px -12px color-mix(in srgb, var(--ink) 32%, transparent);
-		}
-		.tools.typing::-webkit-scrollbar {
-			display: none;
 		}
 		.doc {
 			padding-bottom: 64px; /* last line clears the docked toolbar */
@@ -1548,23 +979,6 @@
 			width: 22px;
 			height: 22px;
 		}
-	}
-	.t:hover {
-		background: var(--card);
-	}
-	.t[aria-pressed='true'] {
-		background: var(--ink);
-		color: var(--card);
-	}
-	.sep {
-		width: 1px;
-		height: 18px;
-		background: var(--rule);
-		margin: 0 4px;
-	}
-	.tools .hint {
-		margin-left: auto;
-		padding-right: 6px;
 	}
 	.doc :global(.pm) {
 		outline: none;
