@@ -24,7 +24,11 @@ export const setTabUser = (id: string | null) => {
 	const changed = id !== tabUser;
 	tabUser = id;
 	stale = false;
-	if (changed) loadDbSteps();
+	if (changed) {
+		dbSteps.clear();
+		database.changed = false;
+		loadDbSteps();
+	}
 };
 export const getTabUser = () => tabUser;
 /** where `user`'s own copy of a sessionStorage draft lives: a tab can outlive its account */
@@ -95,8 +99,13 @@ function loadDbSteps() {
 		if (!raw) return;
 		const ids = JSON.parse(raw) as unknown;
 		if (!Array.isArray(ids)) return;
-		for (const x of ids) if (typeof x === 'string') dbSteps.add(x);
-		if (ids.length) database.changed = true;
+		let added = false;
+		for (const x of ids)
+			if (typeof x === 'string') {
+				dbSteps.add(x);
+				added = true;
+			}
+		if (added) database.changed = true;
 	} catch {
 		// ignore corrupt storage
 	}
