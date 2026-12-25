@@ -96,3 +96,38 @@ test('C12 offline disables the file input and Import with the helper, nothing is
 	await page.context().setOffline(false);
 	await expect(dialog().getByRole('button', { name: 'Import 2 pages' })).toBeEnabled();
 });
+
+test('#801 phone lost reply while online verifies committed import and shows Undo without offline message', async () => {
+	const childTitle = `Phone lost ${stamp()}`;
+	await openImport();
+	await dialog()
+		.getByLabel('Markdown text')
+		.fill(`Phone lost root body\n\n# ${childTitle}\nchild body`);
+	await dialog().getByRole('button', { name: 'Preview pasted text' }).click();
+	await expect(dialog().getByText('Will create 2 pages')).toBeVisible();
+
+	await page.evaluate(() => {
+		const real = window.fetch.bind(window);
+		let dropped = false;
+		window.fetch = async (input, init) => {
+			const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+			if (!dropped && init?.method === 'POST' && url.includes('/api/pages/import')) {
+				const fd = init.body as FormData | undefined;
+				if (fd?.get && fd.get('mode') === 'import') {
+					dropped = true;
+					await real(input, init);
+					throw new TypeError('Failed to fetch');
+				}
+			}
+			return real(input, init);
+		};
+	});
+
+	await dialog().getByRole('button', { name: 'Import 2 pages' }).click();
+	await expect(page.getByText("You're offline. Not saved.")).toHaveCount(0);
+	const toast = page.getByRole('status').filter({ hasText: 'Imported 2 pages' });
+	await expect(toast).toBeVisible();
+	await expect(toast.getByRole('button', { name: 'Undo' })).toBeVisible();
+	const all = ((await api(page, 'GET', '/api/pages')).j as { tree: { title: string }[] }).tree;
+	expect(all.filter((t) => t.title === childTitle)).toHaveLength(1);
+});
