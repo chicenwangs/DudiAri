@@ -693,21 +693,23 @@ export function trashed(ownerId: string) {
 }
 export function purgeTrash(now: number = Date.now()): void {
 	const cut = nowUtcIso(now - TRASH_DAYS * 86_400_000);
-	const ids = db()
-		.prepare(`SELECT id FROM pages WHERE deleted_at IS NOT NULL AND deleted_at < ?`)
-		.all(cut) as { id: string }[];
-	for (const r of ids) {
-		fts.unindex('page', r.id);
-		attachments.dropRefs('page_block', r.id);
-		attachments.dropRefs('page_cover', r.id);
-	}
-	db().prepare(`DELETE FROM pages WHERE deleted_at IS NOT NULL AND deleted_at < ?`).run(cut);
+	txImmediate(() => {
+		const ids = db()
+			.prepare(`SELECT id FROM pages WHERE deleted_at IS NOT NULL AND deleted_at < ?`)
+			.all(cut) as { id: string }[];
+		for (const r of ids) {
+			fts.unindex('page', r.id);
+			attachments.dropRefs('page_block', r.id);
+			attachments.dropRefs('page_cover', r.id);
+		}
+		db().prepare(`DELETE FROM pages WHERE deleted_at IS NOT NULL AND deleted_at < ?`).run(cut);
+	});
 }
 
 /** Archive view: every archived page + "was in" path + link count; suggestions = live pages not opened in 90+ days */
 export function archived(ownerId: string) {
 	const rows = db()
-		.prepare(`SELECT p.id, p.title, p.archived_at AS archivedAt, p.last_opened_at AS lastOpenedAt, p.parent_page_id AS parentId, (SELECT count(*) FROM page_links l WHERE l.target_page_id = p.id) AS links FROM pages p WHERE p.owner_id = ? AND p.deleted_at IS NULL AND p.archived_at IS NOT NULL ORDER BY p.archived_at DESC`)
+		.prepare(`SELECT p.id, p.title, p.archived_at AS archivedAt, p.last_opened_at AS lastOpenedAt, p.parent_page_id AS parentId, (SELECT count(DISTINCT l.source_page_id) FROM page_links l JOIN pages s ON s.id = l.source_page_id WHERE l.target_page_id = p.id AND s.owner_id = p.owner_id AND s.deleted_at IS NULL) AS links FROM pages p WHERE p.owner_id = ? AND p.deleted_at IS NULL AND p.archived_at IS NOT NULL ORDER BY p.archived_at DESC`)
 		.all(ownerId) as { id: string; title: string; archivedAt: string; lastOpenedAt: string | null; parentId: string | null; links: number }[]; // prettier-ignore
 	return rows.map((r) => ({ ...r, wasIn: r.parentId ? (row(ownerId, r.parentId)?.title ?? '') : '' }));
 }

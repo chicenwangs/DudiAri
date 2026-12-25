@@ -38,6 +38,12 @@ export const ALLOWED_EXT = Object.keys(KINDS);
 
 const MAX_NAME = 200;
 const NAME_END = 20; // what stays of the end when a name is cut: room for the extension and a bit more
+const GRAPHEME_SEG =
+	typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+		? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+		: null;
+const graphemesOf = (s: string): string[] =>
+	GRAPHEME_SEG ? Array.from(GRAPHEME_SEG.segment(s), (x) => x.segment) : [...s];
 /** strip paths, control chars and odd quotes; keep it short. Never used as a path. */
 export function cleanName(name: string): string {
 	const base = name.split(/[\\/]/).pop() ?? '';
@@ -45,9 +51,35 @@ export function cleanName(name: string): string {
 		.filter((c) => c.charCodeAt(0) >= 32 && c.charCodeAt(0) !== 127 && !'"<>|*?:'.includes(c))
 		.join('')
 		.trim();
-	const chars = [...s]; // cut the middle, by characters
+	const chars = [...s]; // cut the middle, on grapheme boundaries within the code-point cap
 	if (chars.length <= MAX_NAME) return s || 'file';
-	return [...chars.slice(0, MAX_NAME - NAME_END - 1), '…', ...chars.slice(-NAME_END)].join('');
+	const segs = graphemesOf(s);
+	const headMax = MAX_NAME - NAME_END - 1;
+	const head: string[] = [];
+	let headLen = 0;
+	let i = 0;
+	for (; i < segs.length; i++) {
+		const g = segs[i];
+		if (g === undefined) break;
+		const len = [...g].length;
+		if (headLen + len > headMax) break;
+		head.push(g);
+		headLen += len;
+	}
+	const tail: string[] = [];
+	let tailLen = 0;
+	for (let j = segs.length - 1; j >= i; j--) {
+		const g = segs[j];
+		if (g === undefined) break;
+		const len = [...g].length;
+		if (tailLen + len > NAME_END) break;
+		tail.unshift(g);
+		tailLen += len;
+	}
+	if (!head.length && !tail.length) {
+		return [...chars.slice(0, headMax), '…', ...chars.slice(-NAME_END)].join('');
+	}
+	return `${head.join('')}…${tail.join('')}`;
 }
 const extOf = (name: string) => (/\.([a-z0-9]{1,5})$/i.exec(name)?.[1] ?? '').toLowerCase();
 /** card 31: the attachment kinds a page cover may use (the inline images) */

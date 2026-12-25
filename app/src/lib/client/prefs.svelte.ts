@@ -52,6 +52,12 @@ function apply(t: Theme) {
 }
 const recalc = () => apply(resolveTheme(themeState.mode, themeState.light, themeState.dark, themeState.tz));
 
+/** update timezone and immediately recalculate Auto theme */
+export function setTimezone(tz: string) {
+	themeState.tz = tz;
+	recalc();
+}
+
 export function initTheme(u: Pick<App.SafeUser, 'theme' | 'themeMode' | 'themeLightStart' | 'themeDarkStart' | 'timezone'>) {
 	Object.assign(themeState, { value: u.theme, mode: u.themeMode, light: u.themeLightStart, dark: u.themeDarkStart, tz: u.timezone });
 	// Auto: re-check every minute so the switch happens without a reload. Never changes view or date.
