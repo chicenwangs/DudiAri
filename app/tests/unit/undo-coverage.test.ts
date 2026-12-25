@@ -292,7 +292,10 @@ const TABLE: Record<string, Scenario | string> = {
 	'POST /api/keep/notes/[id]/page': needed(() => {
 		const l = keep.createLabel(me, 'home').id;
 		const b = keep.createBinder(me, 'Box').id;
-		return on('POST /api/keep/notes/[id]/page', note({ labels: [l], binders: [b], color: keep.NOTE_COLORS[0] }).id);
+		return on(
+			'POST /api/keep/notes/[id]/page',
+			note({ labels: [l], binders: [b], color: keep.NOTE_COLORS[0] }).id,
+		);
 	}),
 	'POST /api/keep/notes/[id]/plan': needed(() => {
 		const l = keep.createLabel(me, 'home').id;

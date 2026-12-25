@@ -393,6 +393,10 @@ function mayUndo(userId: string, r: Snap, ref: Row | undefined, rows: Snap[]): v
 			if (ref && others) need('note', userId, r.id, 'edit');
 			return;
 		case 'attachment_refs': {
+			if (ref?.source_type === 'planner_item') {
+				if (ref.owner_id !== userId) notFound();
+				return;
+			}
 			const kind = ref?.source_type === 'keep_note' ? 'note' : 'page';
 			const holder = get(kind === 'note' ? 'keep_notes' : 'pages', String(ref?.source_id));
 			if (holder && holder.owner_id !== userId) need(kind, userId, String(ref?.source_id), 'edit');

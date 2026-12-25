@@ -10,8 +10,10 @@
 
 <script lang="ts">
 	const OFFLINE = "Offline: will save when you're back"; // one line: tests match it whole
+	import { goto } from '$app/navigation';
 	import { askConfirm } from '$lib/client/dialog.svelte';
 	import { modal } from '$lib/client/modal';
+	import KeepPlanSheet from './KeepPlanSheet.svelte';
 	import Reminders from './Reminders.svelte';
 	import ShareDialog from './ShareDialog.svelte';
 	import ActionSheet from './ActionSheet.svelte';
@@ -44,6 +46,7 @@
 		colors,
 		onclose,
 		onchanged,
+		onmoved,
 		shared,
 		queuedKey,
 		queuedExisting,
@@ -57,6 +60,8 @@
 		colors: readonly string[];
 		onclose: () => void;
 		onchanged: () => void;
+		/** called after moving the note out of Keep (avoids history.back() racing with goto) */
+		onmoved?: (to?: string) => void;
 		/** someone else's note shared with me: edit = text + checklist only; view = read only */
 		shared?: 'view' | 'edit';
 		/** #547: queue key when editing an offline-created note or existing note with queued edit */
@@ -65,6 +70,8 @@
 		queuedExisting?: boolean;
 	} = $props();
 	let sharing = $state(false);
+	let planning = $state(false);
+	let movingOut = $state(false);
 	// phone (#107): top bar Back · Pin · bell · ⋮, bottom + · colour; the rest in sheets
 	let sheet = $state<'add' | 'more' | 'colour' | 'labels' | 'remind' | 'speak' | null>(null);
 	let fileInput: HTMLInputElement | undefined = $state();
@@ -919,6 +926,77 @@
 			showError(e);
 		}
 	}
+	function lostNoteMessage(names: string[]): string {
+		if (names.length === 1) return `${names[0]} will lose this note.`;
+		if (names.length === 2) return `${names[0]} and ${names[1]} will lose this note.`;
+		return `${names[0]}, ${names[1]} and ${names.length - 2} other${names.length - 2 === 1 ? '' : 's'} will lose this note.`;
+	}
+	async function confirmIfShared(noteId: string): Promise<boolean> {
+		const { shares } = await get<{ shares: { name: string; username: string }[] }>(
+			`/api/shares/note/${noteId}`,
+		);
+		if (!shares.length) return true;
+		const names = shares.map((s) => s.name || s.username);
+		return !!(await askConfirm(lostNoteMessage(names), { ok: 'Move note', danger: true }));
+	}
+	async function openPlan() {
+		if (movingOut || !id || queuedFailed || shared || start?.trashed) return;
+		await flush();
+		if (!id) return;
+		try {
+			if (!(await confirmIfShared(id))) return;
+			planning = true;
+		} catch (e) {
+			showError(e);
+		}
+	}
+	function onPlanned(r: { reminderSkipped?: boolean; undo: UndoRef }) {
+		deleted = true;
+		dirty = false;
+		planning = false;
+		const msg = r.reminderSkipped ? 'Moved out of Keep · reminder time already passed' : 'Moved out of Keep';
+		showToast(msg, {
+			undo: async () => {
+				if (await undoLast(r.undo.id)) onchanged();
+			},
+		});
+		if (onmoved) onmoved();
+		else {
+			onchanged();
+			onclose();
+		}
+	}
+	async function makePage() {
+		if (movingOut || !id || queuedFailed || shared || start?.trashed) return;
+		movingOut = true;
+		try {
+			await flush();
+			if (!id) return;
+			if (!(await confirmIfShared(id))) return;
+			const r = await post<{ page: { id: string }; undo: UndoRef }>(`/api/keep/notes/${id}/page`);
+			deleted = true;
+			dirty = false;
+			const target = `/pages/${r.page.id}`;
+			showToast('Note is now a page', {
+				undo: async () => {
+					if (await undoLast(r.undo.id)) {
+						if (typeof location !== 'undefined' && location.pathname === target) void goto('/keep');
+						else onchanged();
+					}
+				},
+			});
+			if (onmoved) onmoved(target);
+			else {
+				onchanged();
+				onclose();
+				void goto(target);
+			}
+		} catch (e) {
+			showError(e);
+		} finally {
+			movingOut = false;
+		}
+	}
 </script>
 
 {#snippet tags()}
@@ -1186,6 +1264,24 @@
 		</div>
 	{/if}
 
+	{#if !shared && start && !start.trashed}
+		<div class="move-row">
+			<button
+				class="btn primary move-btn"
+				type="button"
+				disabled={!id || queuedFailed || movingOut}
+				title={!id || queuedFailed ? unsyncedLabel : undefined}
+				onclick={openPlan}>Plan this</button
+			>
+			<button
+				class="btn move-btn"
+				type="button"
+				disabled={!id || queuedFailed || movingOut}
+				title={!id || queuedFailed ? unsyncedLabel : undefined}
+				onclick={makePage}>Make page</button
+			>
+		</div>
+	{/if}
 	{#if !shared}<div class="desk">{@render tags()}</div>{/if}
 	<div class="bar">
 		{#if !shared}
@@ -1310,6 +1406,15 @@
 		</div>
 	{/if}
 </div>
+{#if planning && id}
+	<KeepPlanSheet
+		noteId={id}
+		{title}
+		tz={page.data.user?.timezone ?? 'Asia/Kuala_Lumpur'}
+		onclose={() => (planning = false)}
+		onmoved={onPlanned}
+	/>
+{/if}
 {#if moving}
 	<ActionSheet
 		title={items.find((x) => x.id === moving)?.text || 'item'}
@@ -1330,6 +1435,22 @@
 	<ActionSheet
 		title={title || 'Note'}
 		actions={[
+			...(start && !start.trashed && !shared
+				? [
+						{
+							label: 'Plan this',
+							disabled: !id || queuedFailed || movingOut,
+							hint: !id || queuedFailed ? unsyncedLabel : undefined,
+							run: openPlan,
+						},
+						{
+							label: 'Make page',
+							disabled: !id || queuedFailed || movingOut,
+							hint: !id || queuedFailed ? unsyncedLabel : undefined,
+							run: makePage,
+						},
+					]
+				: []),
 			{ label: 'Labels and binders', run: () => (sheet = 'labels') },
 			...(start
 				? [
@@ -1835,8 +1956,23 @@
 			margin-top: auto;
 		}
 	}
+	.move-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		align-items: center;
+	}
+	.move-btn {
+		min-height: 40px;
+		padding: 0 16px;
+		font-weight: 600;
+	}
 	/* labels and binders: 48 dp (#285) */
 	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.move-btn {
+			min-height: 48px;
+			flex: 1 1 0;
+		}
 		.chip,
 		.newl {
 			min-height: 48px;

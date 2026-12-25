@@ -73,9 +73,7 @@ describe('Keep -> Make page', () => {
 		expect(() => keep.get(owner.id, n.id)).toThrow(/Not found/);
 		expect(keep.list(owner.id, { scope: 'active' })).toHaveLength(0);
 		expect(keep.list(owner.id, { scope: 'trash' })).toHaveLength(0);
-		expect(fts.search(owner.id, 'petrol')).toEqual([
-			expect.objectContaining({ kind: 'page', id: pageId }),
-		]);
+		expect(fts.search(owner.id, 'petrol')).toEqual([expect.objectContaining({ kind: 'page', id: pageId })]);
 		expect(readable(owner.id, img.id)).toBeTruthy();
 
 		// Note's open reminder is cancelled when moved
@@ -95,9 +93,7 @@ describe('Keep -> Make page', () => {
 		expect(restored.binders).toEqual([bdr.id]);
 		expect(restored.images.map((i) => i.id)).toEqual([img.id]);
 		expect(reminders.list(owner.id, 'keep_note', n.id).map((r) => r.id)).toEqual([rem.id]);
-		expect(fts.search(owner.id, 'petrol')).toEqual([
-			expect.objectContaining({ kind: 'note', id: n.id }),
-		]);
+		expect(fts.search(owner.id, 'petrol')).toEqual([expect.objectContaining({ kind: 'note', id: n.id })]);
 	});
 
 	it('converts checklist (including nested items) into a Tiptap taskList', async () => {
@@ -119,7 +115,10 @@ describe('Keep -> Make page', () => {
 			content: Array<{
 				type: string;
 				attrs: { checked: boolean };
-				content: Array<{ type: string; content?: Array<{ type: string; text?: string; attrs?: { checked: boolean } }> }>;
+				content: Array<{
+					type: string;
+					content?: Array<{ type: string; text?: string; attrs?: { checked: boolean } }>;
+				}>;
 			}>;
 		};
 		expect(list).toBeTruthy();
@@ -129,7 +128,7 @@ describe('Keep -> Make page', () => {
 		// Nested taskList inside Fruit
 		const nested = list.content[0]?.content.find((c) => c.type === 'taskList');
 		expect(nested).toBeTruthy();
-		expect(nested?.content?.[0]?.attrs.checked).toBe(true);
+		expect(nested?.content?.[0]?.attrs?.checked).toBe(true);
 		expect(list.content[1]?.attrs.checked).toBe(false);
 		expect(list.content[1]?.content[0]?.content?.[0]?.text).toBe('Milk');
 	});

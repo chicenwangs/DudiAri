@@ -78,7 +78,9 @@ test('Make page moves note to a top-level page and Undo restores it', async ({ p
 	expect(restored.j.note.color).toBe('#FAEDB8');
 });
 
-test('Plan this opens sheet, moves note with checklist tick boxes, and Undo restores it', async ({ page }) => {
+test('Plan this opens sheet, moves note with checklist tick boxes, and Undo restores it', async ({
+	page,
+}) => {
 	await signIn(page);
 	const title = `Plan note ${Date.now()}`;
 	const made = await api(page, 'POST', '/api/keep/notes', {
@@ -101,7 +103,7 @@ test('Plan this opens sheet, moves note with checklist tick boxes, and Undo rest
 	await expect(sheet).toBeVisible();
 	await expect(sheet.getByText("The note's text becomes the item's notes.")).toBeVisible();
 	await sheet.getByRole('button', { name: 'Tomorrow', exact: true }).click();
-	await sheet.getByRole('radio', { name: 'Both' }).click();
+	await sheet.locator('label.sopt', { hasText: 'Both' }).click();
 	await sheet.getByRole('button', { name: /^Move to / }).click();
 
 	const toast = page.locator('.toast');

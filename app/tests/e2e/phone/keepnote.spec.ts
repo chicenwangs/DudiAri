@@ -26,10 +26,19 @@ test.beforeAll(async ({ browser }, info) => {
 });
 test.afterAll(() => page.context().close());
 
-test('bars: Back, Pin, Reminders, Note menu, Add, Colour; nothing else; 48 dp', async () => {
-	for (const n of ['Back', 'Pin', 'Reminders', 'Note menu', 'Add to note', 'Colour'])
+test('bars: Back, Pin, Reminders, Note menu, Add, Colour, Plan this, Make page; 48 dp', async () => {
+	for (const n of [
+		'Back',
+		'Pin',
+		'Reminders',
+		'Note menu',
+		'Add to note',
+		'Colour',
+		'Plan this',
+		'Make page',
+	])
 		await expectTappable(note().getByRole('button', { name: n, exact: true }));
-	expect(await visibleButtons()).toBe(6);
+	expect(await visibleButtons()).toBe(8);
 	await note().getByRole('textbox').nth(1).focus(); // typing: tools stay the same few
 	await expectTargets48(page);
 });

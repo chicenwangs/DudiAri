@@ -140,6 +140,13 @@
 			pushed = false;
 		}
 	}
+	function moved(to?: string) {
+		open = null;
+		seed = undefined;
+		pushed = false;
+		if (to) void goto(to, { replaceState: true });
+		else void refresh();
+	}
 	function parseShared(u: URL): Seed | undefined {
 		const [title, text, url] = ['title', 'text', 'url'].map((k) => u.searchParams.get(k));
 		if (!u.searchParams.has('share') && title === null && text === null && url === null) return undefined;
@@ -633,6 +640,7 @@
 			shared={open !== 'new' ? data.shared[open.id]?.permission : undefined}
 			onclose={hide}
 			onchanged={refresh}
+			onmoved={moved}
 		/>
 	{/key}
 {/if}
