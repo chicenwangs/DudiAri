@@ -20,7 +20,17 @@
 	import { TableKit } from '@tiptap/extension-table';
 	import { TaskItem, TaskList } from '@tiptap/extension-list';
 	import Image from '@tiptap/extension-image';
-	import { patch, get, post, apiFetch, NO_UNDO, database, dbSteps, apiRaw } from '$lib/client/api';
+	import {
+		patch,
+		get,
+		post,
+		apiFetch,
+		NO_UNDO,
+		clearDbSteps,
+		database,
+		dbSteps,
+		apiRaw,
+	} from '$lib/client/api';
 	import { closeToast, showError, showToast, toast } from '$lib/client/toast.svelte';
 	import { closeHistory } from '@tiptap/pm/history';
 	import {
@@ -833,7 +843,7 @@
 			onCreate: () => requestAnimationFrame(syncTables),
 			onUpdate: ({ transaction }) => {
 				// the user's change, not the editor's own normalising: the text is now the newest thing
-				if (transaction.docChanged && transaction.getMeta('addToHistory') !== false) dbSteps.clear();
+				if (transaction.docChanged && transaction.getMeta('addToHistory') !== false) clearDbSteps();
 				syncTables();
 				changed();
 			},
@@ -884,8 +894,6 @@
 		// Ctrl+Z / Ctrl+Y on a page = this page's undo, even after a toolbar click took focus out of the text
 		// (the app-wide undo would otherwise undo the last planner action instead)
 		// except when a database change is newer than the text's: that is on the server journal, so the app's
-		dbSteps.clear();
-		database.changed = false;
 		const keys = (e: KeyboardEvent) => {
 			const k = e.key.toLowerCase();
 			if (!(e.ctrlKey || e.metaKey) || e.altKey || (k !== 'z' && k !== 'y') || !ed.isEditable) return;

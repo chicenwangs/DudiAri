@@ -456,7 +456,7 @@ export function undo(userId: string, id?: string): { id: string; label: string }
 				) {
 					// retire refused entry so earlier undo entries remain reachable
 					stuck = a.id;
-					throw new ApiFail(409, 'cant_undo', `Can't undo safely: "${a.label}" was changed since.`);
+					throw new ApiFail(409, 'cant_undo', `Can't undo safely: "${a.label}" was changed since.`, { id: a.id });
 				}
 			}
 			const notes = rows.filter((r) => r.t === 'keep_notes' && r.before).map((r) => ({ r, cur: get(r.t, r.id) }));
@@ -511,18 +511,27 @@ export function undo(userId: string, id?: string): { id: string; label: string }
 					// undone out of order: its parent may be under it by now
 					db().prepare(`UPDATE pages SET parent_page_id = NULL WHERE id = @id AND @id IN (WITH RECURSIVE up(id) AS (SELECT parent_page_id FROM pages WHERE id = @id UNION SELECT p.parent_page_id FROM pages p JOIN up ON p.id = up.id) SELECT id FROM up WHERE id IS NOT NULL)`).run({ id: r.id });
 				}
-				rebase('pages', userId, moved(pagesWere), a.id);
+				const pageMoved = moved(pagesWere);
+				// a record row's title cell went back: bump pages.revision so a stale tab cannot overwrite the undone name
+				if (rows.some((x) => x.t === 'database_values')) {
+					for (const { r, cur } of pagesWere) {
+						if (!cur || !r.before || !r.cols?.includes('title') || cur.title === r.before.title) continue;
+						db().prepare(`UPDATE pages SET revision = revision + 1, updated_at = ? WHERE id = ?`).run(now, r.id);
+						if (!pageMoved.has(r.id)) pageMoved.set(r.id, cur.revision);
+					}
+				}
+				rebase('pages', userId, pageMoved, a.id);
 				// a cell went back: its record's revision only goes up, so a stale table cannot save over it
 				if (!column)
 					for (const rec of new Set(rows.filter((r) => r.t === 'database_values').map((r) => r.id.split(':')[0] as string)))
 						if (!records.has(rec))
 							db().prepare(`UPDATE database_records SET revision = revision + 1, updated_at = ? WHERE id = ?`).run(now, rec);
-				titlesFollow(rows, now);
+				titlesFollow(userId, rows, now, a.id);
 				// a live block of a trashed item would be out of reach; Restore in Trash brings back both
 				const apart = (col: string) => db().prepare(`SELECT 1 FROM blocks b JOIN items i ON i.id = b.item_id WHERE ${col} = ? AND b.deleted_at IS NULL AND i.deleted_at IS NOT NULL`);
 				if (rows.some((r) => (r.t === 'blocks' || r.t === 'items') && apart(r.t === 'items' ? 'i.id' : 'b.id').get(r.id))) {
 					stuck = a.id;
-					throw new ApiFail(409, 'cant_undo', `Can't undo safely: "${a.label}" was changed since. Look in Trash.`);
+					throw new ApiFail(409, 'cant_undo', `Can't undo safely: "${a.label}" was changed since. Look in Trash.`, { id: a.id });
 				}
 				// newest first puts everything back exactly, also a 4.1 row whose ticks never agreed
 				const newer = db().prepare(`SELECT 1 FROM undo_actions n JOIN undo_actions a ON a.id = ? WHERE n.user_id = a.user_id AND n.undone_at IS NULL AND (n.created_at, n.rowid) > (a.created_at, a.rowid)`).get(a.id);
@@ -541,7 +550,7 @@ export function undo(userId: string, id?: string): { id: string; label: string }
 				// #571: a unique key taken since (a type re-made with the old slug) = a clean refusal, not a 500
 				if ((e as { code?: string })?.code?.startsWith('SQLITE_CONSTRAINT')) {
 					stuck = a.id;
-					throw new ApiFail(409, 'cant_undo', `Can't undo: "${a.label}" conflicts with something added since.`);
+					throw new ApiFail(409, 'cant_undo', `Can't undo: "${a.label}" conflicts with something added since.`, { id: a.id });
 				}
 				throw e;
 			}
@@ -557,30 +566,38 @@ export function undo(userId: string, id?: string): { id: string; label: string }
 			stuck = broken.id;
 		}
 		// outside the rolled-back transaction: the refused entry is gone so the next Ctrl+Z reaches older ones
-		if (stuck) db().prepare(`UPDATE undo_actions SET undone_at = ? WHERE id = ?`).run(nowUtcIso(), stuck);
-		throw broken ? new ApiFail(409, 'cant_undo', `Can't undo "${broken.label}".`) : e;
+		if (stuck) {
+			db().prepare(`UPDATE undo_actions SET undone_at = ? WHERE id = ?`).run(nowUtcIso(), stuck);
+			if (e instanceof ApiFail && e.extra.id === undefined) e.extra = { ...e.extra, id: stuck };
+		}
+		throw broken ? new ApiFail(409, 'cant_undo', `Can't undo "${broken.label}".`, { id: broken.id }) : e;
 	}
 } // prettier-ignore
 
 /** a title cell went back, and its record has a page this entry does not hold (made since, or renamed from
  *  the table): the page title follows, unless it was changed on its own since */
-function titlesFollow(rows: Snap[], now: string): void {
+function titlesFollow(userId: string, rows: Snap[], now: string, skip = ''): void {
 	const text = (row: Row | null) => (row ? String(JSON.parse(String(row.value_json))) : '');
+	const moved = new Map<string, unknown>();
 	for (const r of rows) {
 		if (r.t !== 'database_values') continue;
 		const [record, prop] = r.id.split(':');
 		const page = db()
 			.prepare(
-				`SELECT p.id, p.owner_id, p.title FROM database_records r
+				`SELECT p.id, p.owner_id, p.title, p.revision FROM database_records r
 				 JOIN pages p ON p.id = r.page_id AND p.deleted_at IS NULL
 				 JOIN database_properties c ON c.id = ? AND c.property_type = 'title' WHERE r.id = ?`,
 			)
-			.get(prop, record) as { id: string; owner_id: string; title: string } | undefined;
+			.get(prop, record) as { id: string; owner_id: string; title: string; revision: number } | undefined;
 		if (!page || rows.some((x) => x.t === 'pages' && x.id === page.id)) continue;
 		if (page.title.trim() !== text(r.after).trim()) continue;
-		db().prepare(`UPDATE pages SET title = ?, updated_at = ? WHERE id = ?`).run(text(r.before), now, page.id);
+		db()
+			.prepare(`UPDATE pages SET title = ?, updated_at = ?, revision = revision + 1 WHERE id = ?`)
+			.run(text(r.before), now, page.id);
+		moved.set(page.id, page.revision);
 		reindexPage(page.owner_id, page.id);
 	}
+	if (moved.size) rebase('pages', userId, moved, skip);
 }
 
 /** undone out of order: a time that came back or left must still agree with its item's tick */

@@ -8,6 +8,7 @@ import * as pages from '../../src/lib/server/repo/pages';
 import * as shares from '../../src/lib/server/repo/shares';
 import * as search from '../../src/lib/server/search';
 import * as api from '../../src/lib/client/api';
+import { dropDrafts } from '../../src/lib/client/offline';
 import { openEditors, undoLast } from '../../src/lib/client/undo.svelte';
 
 let user: App.SafeUser;
@@ -289,6 +290,60 @@ describe('a title cell goes back on a page its entry does not hold', () => {
 		await ok(undo(r.undo!.id));
 		expect([value(t.rec, t.name), title(pg)]).toEqual(['Bench', 'Mine']);
 	});
+
+	it('a row renamed back by Undo (titlesFollow) bumps the page revision so a stale tab gets 409', async () => {
+		const t = table();
+		const r = await ok(cell(t.rec, { [t.name]: 'Deadlift' }));
+		const pg = dbs.recordPage(me, t.rec);
+		const staleRev = pages.get(me, pg, false).revision;
+		await ok(undo(r.undo!.id));
+		expect(pages.get(me, pg, false).revision).toBeGreaterThan(staleRev);
+		const stale = await on('PATCH /api/pages/[id]', pg, { title: 'Deadlift', revision: staleRev });
+		expect(stale.status).toBe(409);
+		expect([value(t.rec, t.name), title(pg)]).toEqual(['Bench', 'Bench']);
+	});
+
+	it('a row renamed back by Undo (existing page) bumps the page revision so a stale tab gets 409', async () => {
+		const t = table();
+		const pg = dbs.recordPage(me, t.rec);
+		const r = await ok(cell(t.rec, { [t.name]: 'Deadlift' }));
+		const staleRev = pages.get(me, pg, false).revision;
+		await ok(undo(r.undo!.id));
+		expect(pages.get(me, pg, false).revision).toBeGreaterThan(staleRev);
+		const stale = await on('PATCH /api/pages/[id]', pg, { title: 'Deadlift', revision: staleRev });
+		expect(stale.status).toBe(409);
+		expect([value(t.rec, t.name), title(pg)]).toEqual(['Bench', 'Bench']);
+	});
+
+	it('a row renamed back by Undo (existing page) rebases older page undo entries', async () => {
+		const t = table();
+		const pg = dbs.recordPage(me, t.rec);
+		const icon = await ok(
+			on('PATCH /api/pages/[id]', pg, { icon: '🏋', revision: pages.get(me, pg, false).revision }),
+		);
+		const r = await ok(cell(t.rec, { [t.name]: 'Deadlift' }));
+		await ok(undo(r.undo!.id));
+		await ok(undo(icon.undo!.id));
+		expect(pages.get(me, pg, false).icon).toBeNull();
+		expect([value(t.rec, t.name), title(pg)]).toEqual(['Bench', 'Bench']);
+	});
+});
+
+describe('refused Undo returns the refused entry id', () => {
+	it('a refused Undo returns error.id matching the retired entry', async () => {
+		const pg = pages.create(me, { parentId: null, title: 'Note' });
+		const icon = await ok(
+			on('PATCH /api/pages/[id]', pg.id, { icon: '🔥', revision: pages.get(me, pg.id, false).revision }),
+		);
+		// change the page so undoing the icon is refused with 409
+		pages.update(me, pg.id, { doc: { type: 'doc', content: [{ type: 'paragraph' }] } });
+		const r = await undo();
+		expect(r.status).toBe(409);
+		expect((r.body as { error?: { code?: string; id?: string } }).error).toMatchObject({
+			code: 'cant_undo',
+			id: icon.undo!.id,
+		});
+	});
 });
 
 describe('the browser: Undo waits for every change on its way', () => {
@@ -385,6 +440,113 @@ describe('the browser: Undo waits for every change on its way', () => {
 		open.at(-1)!.reply({ undo: { id: 'und_3', label: 'x' } });
 		await late;
 		expect(api.dbSteps.size).toBe(0);
+	});
+
+	it('a refused Undo of something else drops only the refused id, keeping the newest database step', async () => {
+		const p = api.patch('/api/database-records/a', {});
+		open.at(-1)!.reply({ undo: { id: 'und_db', label: 'Edit row' } });
+		await p;
+		expect([...api.dbSteps]).toEqual(['und_db']);
+
+		// unrelated entry refused with 409 carrying its own id
+		vi.stubGlobal('fetch', () =>
+			Promise.resolve(
+				Response.json(
+					{ error: { code: 'cant_undo', message: "Can't undo safely", id: 'und_other' } },
+					{ status: 409 },
+				),
+			),
+		);
+		expect(await undoLast()).toBe(false);
+		expect([...api.dbSteps]).toEqual(['und_db']);
+
+		// 409 without an id and no explicit id must not guess and drop the newest database step
+		vi.stubGlobal('fetch', () =>
+			Promise.resolve(
+				Response.json({ error: { code: 'cant_undo', message: "Can't undo safely" } }, { status: 409 }),
+			),
+		);
+		expect(await undoLast()).toBe(false);
+		expect([...api.dbSteps]).toEqual(['und_db']);
+
+		// when the database step itself is refused, its id IS dropped
+		vi.stubGlobal('fetch', () =>
+			Promise.resolve(
+				Response.json(
+					{ error: { code: 'cant_undo', message: "Can't undo safely", id: 'und_db' } },
+					{ status: 409 },
+				),
+			),
+		);
+		expect(await undoLast()).toBe(false);
+		expect([...api.dbSteps]).toEqual([]);
+	});
+
+	describe('lt_db_undo sessionStorage persistence and account isolation', () => {
+		const makeStorage = () => {
+			const data = new Map<string, string>();
+			return {
+				data,
+				getItem: (k: string) => data.get(k) ?? null,
+				setItem: (k: string, v: string) => void data.set(k, v),
+				removeItem: (k: string) => void data.delete(k),
+			};
+		};
+		let store: ReturnType<typeof makeStorage>;
+		beforeEach(() => {
+			store = makeStorage();
+			vi.stubGlobal('sessionStorage', store);
+			api.setTabUser(null);
+		});
+		afterEach(() => {
+			api.setTabUser(null);
+		});
+
+		it('persists string undo ids per user, clears on switch/null, and clears on dropDrafts', async () => {
+			api.setTabUser('u1');
+			const p1 = api.patch('/api/database-records/a', {});
+			open.at(-1)!.reply({ undo: { id: 'und_u1', label: 'Edit' } });
+			await p1;
+			expect(store.data.get('lt_db_undo:u1')).toBe(JSON.stringify(['und_u1']));
+			expect([...api.dbSteps]).toEqual(['und_u1']);
+
+			// switching to u2 clears in-memory steps and must not leak u1's ids into u2's key
+			store.data.set('lt_db_undo:u2', JSON.stringify(['und_u2']));
+			api.setTabUser('u2');
+			expect([...api.dbSteps]).toEqual(['und_u2']);
+			expect(api.database.changed).toBe(true);
+			const p2 = api.patch('/api/database-records/b', {});
+			open.at(-1)!.reply({ undo: { id: 'und_u2b', label: 'Edit' } });
+			await p2;
+			expect(JSON.parse(store.data.get('lt_db_undo:u2') ?? '[]')).toEqual(['und_u2', 'und_u2b']);
+			expect(JSON.parse(store.data.get('lt_db_undo:u1') ?? '[]')).toEqual(['und_u1']);
+
+			// clearing tab user wipes in-memory state
+			api.setTabUser(null);
+			expect([...api.dbSteps]).toEqual([]);
+			expect(api.database.changed).toBe(false);
+
+			// dropDrafts removes only the signed-out user's stored undo ids
+			dropDrafts('u1');
+			expect(store.data.has('lt_db_undo:u1')).toBe(false);
+			expect(store.data.has('lt_db_undo:u2')).toBe(true);
+		});
+
+		it('ignores corrupt JSON, non-arrays, and non-string entries without flipping database.changed', () => {
+			for (const bad of ['{not json', '{"id":"x"}', '[123, null, {}]']) {
+				store.data.set('lt_db_undo:u1', bad);
+				api.setTabUser(null);
+				api.setTabUser('u1');
+				expect([...api.dbSteps], bad).toEqual([]);
+				expect(api.database.changed, bad).toBe(false);
+			}
+			// mixed array keeps only valid string entries
+			store.data.set('lt_db_undo:u1', JSON.stringify([123, 'und_ok', null]));
+			api.setTabUser(null);
+			api.setTabUser('u1');
+			expect([...api.dbSteps]).toEqual(['und_ok']);
+			expect(api.database.changed).toBe(true);
+		});
 	});
 });
 

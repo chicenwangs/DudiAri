@@ -5,6 +5,8 @@ export class ApiError extends Error {
 		public status: number,
 		public code: string,
 		message: string,
+		/** optional extra id from the server error body (e.g. a refused undo entry's id) */
+		public id?: string,
 	) {
 		super(message);
 	}
@@ -19,8 +21,14 @@ export const NO_REPLY = 'No reply from the server. The record may be saved: chec
 /** whose page this is, set once per page load (#704): the server refuses it once the cookie is another account's */
 let tabUser: string | null = null;
 export const setTabUser = (id: string | null) => {
+	const changed = id !== tabUser;
 	tabUser = id;
 	stale = false;
+	if (changed) {
+		dbSteps.clear();
+		database.changed = false;
+		loadDbSteps();
+	}
 };
 export const getTabUser = () => tabUser;
 /** where `user`'s own copy of a sessionStorage draft lives: a tab can outlive its account */
@@ -73,6 +81,42 @@ export const sending = new Set<Promise<unknown>>();
 export const dbSteps = new Set<unknown>();
 /** a database was changed since the page's editor opened */
 export const database = { changed: false };
+const DB_STEPS_KEY = 'lt_db_undo';
+function saveDbSteps() {
+	if (typeof sessionStorage === 'undefined' || !tabUser) return;
+	const ids = [...dbSteps].filter((x): x is string => typeof x === 'string');
+	try {
+		if (ids.length) sessionStorage.setItem(ownKey(DB_STEPS_KEY), JSON.stringify(ids));
+		else sessionStorage.removeItem(ownKey(DB_STEPS_KEY));
+	} catch {
+		// storage unavailable or full: in-memory tracking still works for SPA navigation
+	}
+}
+function loadDbSteps() {
+	if (typeof sessionStorage === 'undefined' || !tabUser) return;
+	try {
+		const raw = sessionStorage.getItem(ownKey(DB_STEPS_KEY));
+		if (!raw) return;
+		const ids = JSON.parse(raw) as unknown;
+		if (!Array.isArray(ids)) return;
+		let added = false;
+		for (const x of ids)
+			if (typeof x === 'string') {
+				dbSteps.add(x);
+				added = true;
+			}
+		if (added) database.changed = true;
+	} catch {
+		// ignore corrupt storage
+	}
+}
+export function dropDbStep(step: unknown) {
+	if (dbSteps.delete(step)) saveDbSteps();
+}
+export function clearDbSteps() {
+	dbSteps.clear();
+	saveDbSteps();
+}
 const NO_UNDO_STEP = /^\/api\/(undo|push|me)\b/;
 const DATABASE = /^\/api\/database(s|-records|-properties|-views)\b/;
 
@@ -95,7 +139,10 @@ export function apiFetch<T>(
 			sending.delete(p);
 			const undo = (r as { undo?: { id: string } }).undo;
 			// gone = the text changed while this was on its way, so the text is newer
-			if (dbSteps.delete(p) && undo) dbSteps.add(undo.id);
+			if (dbSteps.delete(p) && undo) {
+				dbSteps.add(undo.id);
+				saveDbSteps();
+			}
 		},
 		() => {
 			sending.delete(p);
@@ -150,8 +197,13 @@ async function request<T>(
 	}
 	const data: unknown = await res.json().catch(() => ({}));
 	if (!res.ok) {
-		const err = (data as { error?: { code?: string; message?: string } }).error;
-		throw new ApiError(res.status, err?.code ?? 'error', err?.message ?? `Request failed (${res.status})`);
+		const err = (data as { error?: { code?: string; message?: string; id?: string } }).error;
+		throw new ApiError(
+			res.status,
+			err?.code ?? 'error',
+			err?.message ?? `Request failed (${res.status})`,
+			typeof err?.id === 'string' ? err.id : undefined,
+		);
 	}
 	return data as T;
 }

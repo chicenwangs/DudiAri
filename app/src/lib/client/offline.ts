@@ -519,7 +519,7 @@ export function dropPageDraft(id: string): void {
 // ---------- sign-out ----------
 /** the account of the latest signed-in page load: tabs of another account leave when it changes */
 export const LAST_USER_KEY = 'lt_last_user';
-const DRAFT_KEYS = ['lt_add_plan_draft', 'lt_add_note_draft', 'lt_qa_draft'];
+const DRAFT_KEYS = ['lt_add_plan_draft', 'lt_add_note_draft', 'lt_qa_draft', 'lt_db_undo'];
 /** that account's unsent add drafts in this tab, nobody else's */
 export function dropDrafts(user: string | undefined): void {
 	try {
