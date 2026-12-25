@@ -192,10 +192,14 @@ async function runTick(now: number, myStop: number): Promise<number> {
 		.transaction(() => db().prepare(`UPDATE reminders SET status = 'processing', claimed_at = ? WHERE id IN (SELECT id FROM reminders WHERE status = 'scheduled' AND due_at <= ? AND owner_id NOT IN (SELECT id FROM users WHERE password_hash IS NULL) ORDER BY due_at LIMIT 50) RETURNING *`).all(t, t) as Claimed[])(); // prettier-ignore
 	for (let idx = 0; idx < claimed.length; idx++) {
 		if (stopSeq !== myStop) {
-			const release = db().prepare(
-				`UPDATE reminders SET status = 'scheduled', claimed_at = NULL WHERE id = ? AND status = 'processing'`,
-			);
-			for (const pending of claimed.slice(idx)) release.run(pending.id);
+			try {
+				const release = db().prepare(
+					`UPDATE reminders SET status = 'scheduled', claimed_at = NULL WHERE id = ? AND status = 'processing'`,
+				);
+				for (const pending of claimed.slice(idx)) release.run(pending.id);
+			} catch (dbErr) {
+				console.error(`[job] failed to release pending reminders on stop: ${(dbErr as Error).message}`);
+			}
 			break;
 		}
 		const r = claimed[idx];
@@ -251,7 +255,7 @@ async function runTick(now: number, myStop: number): Promise<number> {
 			try {
 				db()
 					.prepare(
-						`UPDATE reminders SET attempts = attempts + 1, status = CASE WHEN attempts + 1 >= ? THEN 'missed' ELSE 'scheduled' END, last_error = 'error', updated_at = ? WHERE id = ?`,
+						`UPDATE reminders SET attempts = attempts + 1, status = CASE WHEN attempts + 1 >= ? THEN 'missed' ELSE 'scheduled' END, claimed_at = NULL, last_error = 'error', updated_at = ? WHERE id = ? AND status = 'processing'`,
 					)
 					.run(MAX_ATTEMPTS, t, r.id);
 			} catch (dbErr) {

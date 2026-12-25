@@ -164,6 +164,34 @@ describe('QA Charter 12: jobs shutdown, isolation, backup tmp, healthz', () => {
 		srcSpy.mockRestore();
 	});
 
+	it('#5 advanceRepeating throw after marking sent never reverts reminder to scheduled', async () => {
+		freshDb({ JOBS_ENABLED: 'false' });
+		const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const u = mkUser('repeat-err');
+		const addAt = Date.parse('2026-11-19T00:00:00Z');
+		const now = Date.parse('2026-11-20T01:30:00Z');
+		const itm = items.create(
+			u.id,
+			items.itemCreateSchema.parse({ title: 'Recurring', date: '2026-11-20', time: '10:00' }),
+		);
+		const r = rem.add(u.id, 'planner_item', itm.id, { at: '2026-11-20T01:10:00Z' }, addAt);
+
+		const advSpy = vi.spyOn(rem, 'advanceRepeating').mockImplementation(() => {
+			throw new Error('advance boom');
+		});
+
+		await tick(now);
+
+		const db = handle().sqlite;
+		expect(db.prepare(`SELECT status, attempts, last_error FROM reminders WHERE id = ?`).get(r.id)).toEqual({
+			status: 'sent',
+			attempts: 0,
+			last_error: null,
+		});
+		expect(errSpy.mock.calls.some((c) => String(c[0]).includes(r.id))).toBe(true);
+		advSpy.mockRestore();
+	});
+
 	it('#5 runDigests isolates per-user errors and still purges stale digest keys', async () => {
 		freshDb({ JOBS_ENABLED: 'false' });
 		const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
