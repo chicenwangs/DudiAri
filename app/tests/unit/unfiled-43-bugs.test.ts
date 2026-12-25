@@ -103,7 +103,7 @@ describe('unfiled 4.3 · Backspace below code block keeps page link title text',
 			options: { titles },
 			storage: { titles },
 			editor: {} as Editor,
-			type: schema.nodes.pageLink,
+			type: schema.nodes.pageLink!,
 			parent: undefined,
 		})[0]!;
 		const doc = schema.nodeFromJSON({

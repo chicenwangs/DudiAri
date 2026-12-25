@@ -6,6 +6,10 @@
 	/** the editors on screen: an Undo from one that was closed since hands its rows to the same note here */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing renders from it
 	const editors = new Set<{ key: () => string; takeBack: (d: Deleted) => boolean }>();
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- in-flight saves shared across reopen of same note
+	const activeSaves = new Map<string, Promise<void>>();
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- latest server copy saved by this tab
+	const latestNotes = new Map<string, NoteDTO>();
 </script>
 
 <script lang="ts">
@@ -21,7 +25,15 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { apiFetch, ApiError, onSignedOut, get, patch, post, apiRaw } from '$lib/client/api';
 	import { isPhone } from '$lib/client/phone';
-	import { dropQueued, enqueue, isOffline, noteQueued, queuedOp, syncedNote } from '$lib/client/offline';
+	import {
+		dropQueued,
+		enqueue,
+		isOffline,
+		noteQueued,
+		queuedOp,
+		syncedNote,
+		withQueueLock,
+	} from '$lib/client/offline';
 	import {
 		canDictate,
 		dictate,
@@ -34,6 +46,7 @@
 	import { openEditors, undoLast } from '$lib/client/undo.svelte';
 	import type { BinderDTO, ChecklistItem, LabelDTO, UndoRef } from '$lib/types';
 	import { uid } from '$lib/client/uid';
+	import { clampTitle } from '$lib/page-rules';
 	import { BODY_MAX, putBack, regroup, ROWS_MAX, textToRows, toLine } from '$lib/keep-rows';
 
 	let {
@@ -172,11 +185,28 @@
 		if (timer) clearTimeout(timer);
 		timer = setTimeout(flush, 600);
 	}
+	function onTitleInput(e?: Event) {
+		const el = e?.currentTarget as HTMLInputElement | null;
+		if (el && !(e as InputEvent | undefined)?.isComposing) {
+			const [fit, caret] = clampTitle(el.value, el.selectionStart ?? el.value.length);
+			if (fit !== el.value) {
+				title = el.value = fit;
+				el.setSelectionRange(caret, caret);
+			}
+		}
+		changed();
+	}
 	async function flush(): Promise<void> {
 		if (timer) clearTimeout(timer);
 		timer = null;
 		if (deleted) return;
 		if (saving) await saving; // one request at a time: never two creates
+		if (id) {
+			const prev = activeSaves.get(id);
+			if (prev && prev !== saving) await prev;
+			const fresh = latestNotes.get(id);
+			if (fresh && fresh.id === id && fresh.revision > revision) revision = fresh.revision;
+		}
 		if (deleted || !dirty) return;
 		dirty = false;
 		if (!id && !hasContent()) {
@@ -184,7 +214,8 @@
 			initialSeed?.done?.();
 			return;
 		}
-		saving = (async () => {
+		const saveKey = id ?? localKey;
+		const run: Promise<void> = (async () => {
 			try {
 				const sent = items.map((i) => i.id);
 				const r = id
@@ -193,6 +224,7 @@
 				id = r.note.id;
 				revision = r.note.revision;
 				lastSaved = r.note;
+				latestNotes.set(r.note.id, r.note);
 				// #547: clear any superseded offline draft so a later queue retry cannot overwrite this save
 				dropQueued(localKey);
 				dropQueued(r.note.id);
@@ -210,6 +242,8 @@
 						key: id ?? localKey,
 						noteId: id,
 						revision,
+						// a PATCH on an existing note may have committed on the server before the reply was lost
+						attempted: !!id,
 						payload: id ? payload() : { ...payload(), id: newNoteId },
 					})
 				) {
@@ -222,11 +256,16 @@
 				saveState = 'failed'; // text stays in the editor; Retry or keep typing
 				dirty = true;
 				showError(e);
-			} finally {
-				saving = null;
 			}
-		})();
-		await saving;
+		})().finally(() => {
+			saving = null;
+			if (activeSaves.get(saveKey) === run) activeSaves.delete(saveKey);
+			if (id && activeSaves.get(id) === run) activeSaves.delete(id);
+		});
+		saving = run;
+		activeSaves.set(saveKey, run);
+		if (id) activeSaves.set(id, run);
+		await run;
 	}
 	/** an Undo ran while the note is open: take the server's copy, or the next autosave writes the undone text back */
 	async function reload() {
@@ -286,6 +325,7 @@
 				revision = r.note.revision;
 				serverIds = {};
 				copied = true;
+				latestNotes.set(r.note.id, r.note);
 				remember(sent, r.note.items);
 				queuedFailed = false;
 				saveState = dirty ? 'saving' : 'saved';
@@ -511,6 +551,20 @@
 	onMount(() => {
 		const me = { key: noteKey, takeBack };
 		editors.add(me);
+		// reopened while the closed editor's save was still running: catch up once it lands
+		if (id) {
+			const noteId = id;
+			const syncRecent = async () => {
+				const prev = activeSaves.get(noteId);
+				if (prev) await prev;
+				const fresh = latestNotes.get(noteId);
+				if (!gone && fresh && fresh.id === noteId && fresh.revision > revision) {
+					if (!dirty && !saving && (saveState === 'idle' || saveState === 'saved')) catchUp(fresh);
+					else revision = fresh.revision;
+				}
+			};
+			void syncRecent();
+		}
 		phone = isPhone();
 		canSpeak = canDictate(); // C4: a browser has no plugin, so no mic
 		const syncFailed = () => {
@@ -669,38 +723,106 @@
 		const reopened = () => [...editors].find((e) => e.key() === noteKey());
 		let editor = reopened();
 		if (editor) return editor.takeBack(theirs);
-		const op = queuedOp(noteKey()) ?? queuedOp(localKey);
-		if (op) {
-			const r = fit({ type, items: rows(), body, ...op.payload }, theirs);
-			if (!r) return false;
-			enqueue({ ...op, editedAt: undefined, payload: { ...op.payload, ...r } });
-		} else {
-			try {
-				const n = (await get<{ note: NoteDTO }>(`/api/keep/notes/${noteKey()}`)).note;
-				editor = reopened(); // opened while we asked
-				if (editor) return editor.takeBack(theirs);
-				const r = fit(n, theirs);
-				if (!r) return false;
-				const p = { type: n.type, title: n.title, ...r, revision: n.revision };
-				await patch(`/api/keep/notes/${n.id}`, p);
-			} catch (e) {
-				if (!isOffline(e)) {
-					showToast(e instanceof Error ? e.message : 'Something went wrong', { kind: 'error', undo: d.undo });
-					return false;
-				}
-				// with no revision to check against, a queued create could replace newer text
-				if (!id) {
-					showToast("You're offline. Undo again when you're back online.", { kind: 'error', undo: d.undo });
-					return false;
-				}
-				// no fresh copy to be had: what this editor last saved waits on this device
-				const r = fit({ type, items: rows(), body }, theirs);
-				if (!r) return false;
-				enqueue({ key: id, noteId: id, revision, payload: { ...payload(), ...r } });
+		let used = true;
+		let needRefresh = false;
+		await withQueueLock(async () => {
+			editor = reopened();
+			if (editor) {
+				used = editor.takeBack(theirs);
+				return;
 			}
-		}
-		onchanged();
-		return true;
+			const op = queuedOp(noteKey()) ?? queuedOp(localKey);
+			if (op) {
+				// if the queued edit came from a request whose reply may have been lost, check the server first
+				// so Undo patches against the real revision instead of queueing a stale rev that makes an "(offline copy)"
+				if (op.noteId && op.attempted) {
+					try {
+						const n = (await get<{ note: NoteDTO }>(`/api/keep/notes/${op.noteId}`)).note;
+						editor = reopened();
+						if (editor) {
+							used = editor.takeBack(theirs);
+							return;
+						}
+						const base = n.revision > (op.revision ?? 0) ? n : { type, items: rows(), body, ...op.payload };
+						const r = fit(base, theirs);
+						if (!r) {
+							used = false;
+							return;
+						}
+						await patch(`/api/keep/notes/${n.id}`, {
+							type: (base as { type?: string }).type ?? n.type,
+							title: (base as { title?: string }).title ?? n.title,
+							...r,
+							revision: n.revision,
+						});
+						dropQueued(op.key);
+						needRefresh = true;
+						return;
+					} catch (e) {
+						if (!isOffline(e)) {
+							showToast(e instanceof Error ? e.message : 'Something went wrong', {
+								kind: 'error',
+								undo: d.undo,
+							});
+							used = false;
+							return;
+						}
+					}
+				}
+				const r = fit({ type, items: rows(), body, ...op.payload }, theirs);
+				if (!r) {
+					used = false;
+					return;
+				}
+				enqueue({ ...op, editedAt: undefined, payload: { ...op.payload, ...r } });
+				needRefresh = true;
+			} else {
+				try {
+					const n = (await get<{ note: NoteDTO }>(`/api/keep/notes/${noteKey()}`)).note;
+					editor = reopened(); // opened while we asked
+					if (editor) {
+						used = editor.takeBack(theirs);
+						return;
+					}
+					const r = fit(n, theirs);
+					if (!r) {
+						used = false;
+						return;
+					}
+					const p = { type: n.type, title: n.title, ...r, revision: n.revision };
+					await patch(`/api/keep/notes/${n.id}`, p);
+					needRefresh = true;
+				} catch (e) {
+					if (!isOffline(e)) {
+						showToast(e instanceof Error ? e.message : 'Something went wrong', {
+							kind: 'error',
+							undo: d.undo,
+						});
+						used = false;
+						return;
+					}
+					// with no revision to check against, a queued create could replace newer text
+					if (!id) {
+						showToast("You're offline. Undo again when you're back online.", {
+							kind: 'error',
+							undo: d.undo,
+						});
+						used = false;
+						return;
+					}
+					// no fresh copy to be had: what this editor last saved waits on this device
+					const r = fit({ type, items: rows(), body }, theirs);
+					if (!r) {
+						used = false;
+						return;
+					}
+					enqueue({ key: id, noteId: id, revision, payload: { ...payload(), ...r } });
+					needRefresh = true;
+				}
+			}
+		});
+		if (needRefresh) onchanged();
+		return used;
 	}
 	// past the server's limits the switch is refused: a note that can never save is worse (#681)
 	function toChecklist() {
@@ -1019,8 +1141,8 @@
 			autocomplete="off"
 			placeholder="Title"
 			bind:value={title}
-			oninput={changed}
-			maxlength="300"
+			oninput={onTitleInput}
+			oncompositionend={onTitleInput}
 			autofocus={!start}
 		/>
 		{#if type === 'text'}

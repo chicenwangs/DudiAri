@@ -3,9 +3,22 @@
 	import StatusSquare from './StatusSquare.svelte';
 	import { typesState } from '$lib/client/itemtypes.svelte';
 	import { grow, type ItemViewState } from '$lib/client/item-view.svelte';
+	import { clampTitle } from '$lib/page-rules';
 	import type { ItemType } from '$lib/types';
 
 	let { iv }: { iv: ItemViewState } = $props();
+
+	function onTitleInput(e?: Event) {
+		const el = iv.titleEl;
+		if (el && !(e as InputEvent | undefined)?.isComposing) {
+			const [fit, caret] = clampTitle(el.value, el.selectionStart ?? el.value.length);
+			if (fit !== el.value) {
+				iv.titleDraft = el.value = fit;
+				el.setSelectionRange(caret, caret);
+			}
+		}
+		grow(el);
+	}
 </script>
 
 {#if iv.it}
@@ -27,10 +40,10 @@
 					id="iv-title"
 					class="title-in"
 					rows="1"
-					maxlength="300"
 					bind:this={iv.titleEl}
 					bind:value={iv.titleDraft}
-					oninput={() => grow(iv.titleEl)}
+					oninput={onTitleInput}
+					oncompositionend={onTitleInput}
 					onblur={() => iv.endTitle(true)}
 					onkeydown={(e) => {
 						if (e.key === 'Enter') {

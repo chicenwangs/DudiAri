@@ -10,7 +10,7 @@ import {
 	type EditorState,
 	type Transaction,
 } from '@tiptap/pm/state';
-import { ReplaceAroundStep } from '@tiptap/pm/transform';
+import { ReplaceAroundStep, ReplaceStep } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import { Suggestion, exitSuggestion } from '@tiptap/suggestion';
 import { mount, unmount } from 'svelte';
@@ -51,7 +51,7 @@ export const PageLink = Node.create<{
 	addStorage() {
 		return { titles: { ...this.options.titles } };
 	},
-	// a code block holds text only: a link whose line became code leaves its name there
+	// a code block holds text only: a link whose line became code or joined into one leaves its name there
 	addProseMirrorPlugins() {
 		const titles = () => this.storage.titles as Record<string, { title: string } | null>;
 		return [
@@ -60,20 +60,40 @@ export const PageLink = Node.create<{
 				appendTransaction: (trs, old, state) => {
 					if (!trs.some((t) => t.docChanged) || trs.some(isHistoryTransaction)) return null;
 					const names: [number, string][] = [];
+					const steps = trs.flatMap((t) => t.steps);
+					const docs = trs.flatMap((t) => t.docs);
 					old.doc.descendants((node, pos) => {
 						if (node.type.name !== 'pageLink') return;
 						const at = old.doc.resolve(pos);
+						if (at.parent.type.spec.code) return;
 						let to = pos;
 						let block = at.before();
 						let turned = false;
-						// only the step that turns this very line into code counts: a moved or deleted line may map next to one
-						for (const step of trs.flatMap((t) => t.steps)) {
-							if (step instanceof ReplaceAroundStep && step.from === block)
+						let joined = false;
+						let deleted = false;
+						// only a step that turns this very line into code or joins it into a preceding code block counts:
+						// a moved or deleted line may map next to one without becoming code
+						for (let i = 0; i < steps.length; i++) {
+							const step = steps[i];
+							if (!step) continue;
+							const beforeStep = docs[i] ?? old.doc;
+							if (step instanceof ReplaceAroundStep && step.from === block) {
 								turned = !!step.slice.content.firstChild?.type.spec.code;
+							} else if (step instanceof ReplaceStep) {
+								if (step.from <= to && step.to > to && step.slice.size === 0) deleted = true;
+								if (
+									step.slice.size === 0 &&
+									step.from < block &&
+									step.to > block &&
+									beforeStep.resolve(Math.min(step.from, beforeStep.content.size)).parent.type.spec.code
+								) {
+									joined = true;
+								}
+							}
 							to = step.getMap().map(to);
 							block = step.getMap().map(block, -1);
 						}
-						if (!turned) return;
+						if (!turned && !(joined && deleted)) return;
 						const t = titles()[node.attrs.pageId];
 						names.push([to, t ? t.title || 'Untitled' : 'Unavailable page']);
 					});
@@ -173,13 +193,21 @@ export const DatabaseBlock = Node.create<{ access: 'owner' | 'edit' | 'view'; on
 		return ({ node }) => {
 			const dom = document.createElement('div');
 			dom.contentEditable = 'false';
+			const curId = node.attrs.databaseId as string;
 			const comp = mount(DatabaseView, {
 				target: dom,
 				// D-V4-35: the page's access, so a shared page hides the controls its routes refuse
-				props: { databaseId: node.attrs.databaseId as string, access },
+				props: { databaseId: curId, access },
 			});
-			// the table is its own world: ProseMirror must not eat its keys, clicks or DOM changes
-			return { dom, stopEvent: () => true, ignoreMutation: () => true, destroy: () => void unmount(comp) };
+			// the table is its own world: ProseMirror must not eat its keys, clicks or DOM changes;
+			// keep the mounted view when BlockIds fills in attrs.id right after mount (avoids double fetch)
+			return {
+				dom,
+				update: (updated: PMNode) => updated.type.name === 'database' && updated.attrs.databaseId === curId,
+				stopEvent: () => true,
+				ignoreMutation: () => true,
+				destroy: () => void unmount(comp),
+			};
 		};
 	},
 });
@@ -192,20 +220,20 @@ function setNodeAttrs(editor: Editor, pos: number, attrs: Record<string, unknown
 	if (!node) return;
 	editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...attrs }));
 }
-/** a block put inside a closed toggle would go where nobody sees it: open it first. Typing in a new toggle lands
- *  on its empty title line, which can hold no block: a block picked there goes into the body. */
+/** a block put inside a closed toggle would go where nobody sees it: open it first. A toggle's title line
+ *  can hold no block, so a block command picked there (empty or populated) moves into the body. */
 function openToggles(editor: Editor, range: { from: number; to: number }, inline?: boolean) {
 	const at = editor.state.doc.resolve(range.from);
 	let title = false;
 	for (let d = at.depth - 1; d > 0; d--) {
 		const n = at.node(d);
-		if (n.type.name !== 'toggle' || n.attrs.open) continue;
+		if (n.type.name !== 'toggle') continue;
 		if (d === at.depth - 1 && at.index(d) === 0) {
-			// a title with words stays closed: Enter in the "/" menu never flips the toggle
-			if (inline || at.parent.content.size > range.to - range.from) continue;
+			// inline picks (e.g. page links) stay on the title line and never flip a closed toggle
+			if (inline) continue;
 			title = true;
 		}
-		setNodeAttrs(editor, at.before(d), { open: true });
+		if (!n.attrs.open) setNodeAttrs(editor, at.before(d), { open: true });
 	}
 	if (!title) return range;
 	const tr = editor.state.tr.delete(range.from, range.to);

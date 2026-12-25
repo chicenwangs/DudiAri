@@ -54,5 +54,9 @@ const isPageSave = (method: string, path: string) =>
 export const requestLimit = (method: string, path: string): number =>
 	isPageSave(method, path) ? MAX_PAGE_REQUEST_BYTES : MAX_REQUEST_BYTES;
 export const PAGE_TOO_BIG = 'This page is too big to save (1 MB max). Split it.';
+export const PAGE_TOO_DEEP =
+	'This page is nested too deep (about 20 lists max). Unnest some lists or split it, then save again.';
+export const PAGE_TOO_MANY_BLOCKS =
+	'This page has more than 5,000 blocks. Split it into smaller pages, then save again.';
 export const tooBigMessage = (method: string, path: string) =>
 	isPageSave(method, path) ? PAGE_TOO_BIG : 'Request too large';

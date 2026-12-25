@@ -491,6 +491,15 @@
 		}
 		const s = blockSelection(editor.state);
 		if (!s) return;
+		if (e.key === 'Delete' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && s.indices.length) {
+			e.preventDefault();
+			e.stopPropagation();
+			deletedWithUndo((view) => blockOps.deleteSelection(view, s.indices));
+			clearSel();
+			editor.commands.focus();
+			requestAnimationFrame(measure);
+			return;
+		}
 		const up = e.key === 'ArrowUp';
 		const down = e.key === 'ArrowDown';
 		if ((up || down) && e.altKey) {

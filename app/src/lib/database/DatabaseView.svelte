@@ -21,8 +21,20 @@
 	import DbCell from './DbCell.svelte';
 	import GalleryView from './GalleryView.svelte';
 	import { uid } from '$lib/client/uid';
+	import { clampTitle } from '$lib/page-rules';
 
 	let { databaseId, access = 'view' }: { databaseId: string; access?: 'owner' | 'edit' | 'view' } = $props();
+
+	function onDbTitleInput(e: Event) {
+		const el = e.currentTarget as HTMLInputElement | null;
+		if (el && !(e as InputEvent | undefined)?.isComposing) {
+			const [fit, caret] = clampTitle(el.value, el.selectionStart ?? el.value.length);
+			if (fit !== el.value) {
+				el.value = fit;
+				el.setSelectionRange(caret, caret);
+			}
+		}
+	}
 	// D-V4-35: only the page owner may change the schema or a view (those routes are owner-scoped); an edit
 	// share may write records; a view share writes nothing.
 	const owner = $derived(access === 'owner');
@@ -724,8 +736,9 @@
 				class="dbtitle"
 				aria-label="Database name"
 				placeholder="Untitled database"
-				maxlength="300"
 				value={d.title}
+				oninput={onDbTitleInput}
+				oncompositionend={onDbTitleInput}
 				onchange={(e) => {
 					const t = e.currentTarget.value;
 					void run(() => patch(`/api/databases/${databaseId}`, { title: t }));

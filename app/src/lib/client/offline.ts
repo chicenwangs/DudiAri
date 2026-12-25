@@ -335,6 +335,13 @@ const onTop =
 type Flushed = { sent: number; copies: number; copyFailed: number; planner: number };
 let running: Promise<Flushed> | null = null;
 let again = false;
+/** serialize a direct queue reconcile (e.g. Undo after a lost close reply) with flushQueue */
+export async function withQueueLock<T>(fn: () => Promise<T>): Promise<T> {
+	const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+	if (locks) return locks.request('lt-flush', fn);
+	while (running) await running;
+	return fn();
+}
 export function flushQueue(): Promise<Flushed> {
 	// asked while a flush runs (back online while the last requests still fail): go over what is left once more,
 	// only once: the answers of the flush itself ask too (lt:net)

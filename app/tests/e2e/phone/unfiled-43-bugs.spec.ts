@@ -97,5 +97,5 @@ test('phone: /callout on a populated toggle title opens the toggle and shows the
 
 	await expect(page.locator('.pm .tog')).toHaveAttribute('data-open', 'true');
 	await expect(page.locator('.pm .tog')).toContainText('Summary');
-	await expect(page.locator('.pm .tog [data-callout]')).toBeVisible();
+	await expect(page.locator('.pm .tog .callout')).toBeVisible();
 });

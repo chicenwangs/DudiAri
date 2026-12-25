@@ -55,8 +55,11 @@ async function mkPage(page: Page, title: string, content: unknown[] = []) {
 }
 
 const pageDoc = async (page: Page, id: string) =>
-	((await api(page, 'GET', `/api/pages/${id}`)).j as { page: { doc: { content: Record<string, unknown>[] } } })
-		.page.doc.content;
+	(
+		(await api(page, 'GET', `/api/pages/${id}`)).j as {
+			page: { doc: { content: Record<string, unknown>[] } };
+		}
+	).page.doc.content;
 
 test.beforeEach(async ({ page }) => {
 	await signIn(page);
@@ -88,7 +91,10 @@ test('emoji title limit: 300-char emoji titles work in ItemView, KeepNote, and D
 	const itemId = (ir.j as { item: { id: string } }).item.id;
 	cleanupItems.push(itemId);
 	await page.goto(`/item/${itemId}`);
-	await page.getByRole('button', { name: /Rename|😀/ }).first().click();
+	await page
+		.getByRole('button', { name: /Rename|😀/ })
+		.first()
+		.click();
 	const itemBox = page.locator('#iv-title');
 	await expect(itemBox).toBeVisible();
 	await itemBox.press('End');
@@ -141,7 +147,7 @@ test('opening a page with a database loads the database once, not twice', async 
 for (const cmd of [
 	{ slash: '/quote', selector: '.pm .tog blockquote', label: 'quote' },
 	{ slash: '/heading', selector: '.pm .tog h1', label: 'heading' },
-	{ slash: '/callout', selector: '.pm .tog [data-callout]', label: 'callout' },
+	{ slash: '/callout', selector: '.pm .tog .callout', label: 'callout' },
 ]) {
 	test(`/${cmd.label} on a populated toggle title opens the toggle and puts the block inside`, async ({
 		page,
@@ -199,9 +205,19 @@ test('Keep: reopening a note while its last save is still in flight does not say
 	});
 
 	await k.editor(page).locator('textarea.body').fill('first edited');
-	await page.getByRole('button', { name: 'Close' }).first().click().catch(() => {});
+	await page
+		.getByRole('button', { name: 'Close' })
+		.first()
+		.click()
+		.catch(() => {});
 	// Wait until the first save PATCH is in flight; close with Back if still open
-	if (await k.editor(page).isVisible().catch(() => false)) await page.goBack();
+	if (
+		await k
+			.editor(page)
+			.isVisible()
+			.catch(() => false)
+	)
+		await page.goBack();
 	await held;
 
 	// Reopen immediately while the old save PATCH is still in flight
@@ -283,9 +299,22 @@ test('Backspace at the start of a line below a code block keeps a page link titl
 	await page.waitForLoadState('networkidle');
 
 	await expect(page.locator('.pm > pre')).toHaveCount(1);
-	await page.locator('.pm > pre').click();
-	await page.keyboard.press('ArrowDown');
-	await page.keyboard.press('Home');
+	await page.locator('.pm > p', { hasText: 'see' }).click({ position: { x: 4, y: 8 } });
+	await page.evaluate(
+		() =>
+			new Promise<void>((resolve) => {
+				const p = document.querySelector('.pm > p');
+				if (!p?.firstChild) throw new Error('missing paragraph');
+				const range = document.createRange();
+				range.setStart(p.firstChild, 0);
+				range.collapse(true);
+				const sel = getSelection();
+				sel?.removeAllRanges();
+				sel?.addRange(range);
+				document.dispatchEvent(new Event('selectionchange'));
+				requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+			}),
+	);
 	await page.keyboard.press('Backspace');
 
 	await expect(page.locator('.pm > pre')).toHaveCount(1);
