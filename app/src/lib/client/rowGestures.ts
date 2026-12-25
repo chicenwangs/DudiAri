@@ -107,9 +107,13 @@ export function rowGestures(node: HTMLElement, opts: RowGestures) {
 				ev.preventDefault();
 				ev.stopPropagation();
 			}
+			swallow = false;
 			unswallow?.();
 		};
-		const clear = () => unswallow?.();
+		const clear = () => {
+			swallow = false;
+			unswallow?.();
+		};
 		const t = setTimeout(clear, 400);
 		unswallow = () => {
 			clearTimeout(t);
@@ -168,6 +172,8 @@ export function rowGestures(node: HTMLElement, opts: RowGestures) {
 		},
 		destroy() {
 			clearTimeout(timer);
+			unswallow?.();
+			swallow = false;
 			under.remove();
 			node.removeEventListener('touchstart', start);
 			node.removeEventListener('touchmove', move);

@@ -162,6 +162,9 @@
 	// Back closes it. popstate, not page.state: saving refreshes the page data, which drops page.state
 	onMount(() => {
 		const pop = () => {
+			// back onto the note's own entry or a layer above it = a sheet on top of it closed (#107): the note stays
+			const st = history.state?.['sveltekit:states'];
+			if (!st?.keepNote && !st?.layer) setTimeout(() => !open && void openShare()); // the next one waiting
 			if (closingBack) {
 				const redo = refreshAfterBack || refreshing();
 				closingBack = false;
@@ -169,9 +172,6 @@
 				if (redo) setTimeout(() => void invalidateAll());
 				return;
 			}
-			// back onto the note's own entry or a layer above it = a sheet on top of it closed (#107): the note stays
-			const st = history.state?.['sveltekit:states'];
-			if (!st?.keepNote && !st?.layer) setTimeout(() => !open && void openShare()); // the next one waiting
 			if (pushed && !open && st?.keepNote) {
 				pushed = false;
 				history.back();
@@ -435,7 +435,7 @@
 		go(
 			// #730: like binders, picking a label from Shared switches to active scope with that label
 			data.scope === 'shared'
-				? { scope: null, binder: null, label: [id] }
+				? { scope: null, binder: null, q: null, label: [id] }
 				: {
 						label: data.labelFilter.includes(id)
 							? data.labelFilter.filter((x: string) => x !== id)
