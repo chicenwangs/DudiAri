@@ -18,7 +18,7 @@ export const GET = api((e) => {
 	const cur = items.mustOwn(u.id, id);
 	// card 09 C4: id@date is only valid for a date the row really has (a from-completion series: its date)
 	if (occDate && cur.rrule && !items.isOccurrence(cur, occDate)) notFound();
-	return json({ item: items.withCounts([cur])[0] });
+	return json({ item: items.one(u.id, cur) });
 });
 
 /** short undo label for what a patch changed */
@@ -38,7 +38,7 @@ export const PATCH = api(async (e) => {
 	const cur = items.mustOwn(u.id, id);
 	// card 09 MUST 2: a replayed completion changes nothing — answer with the refreshed row, no journal entry
 	if (items.isStaleCompletion(cur, p.status, p.seenDate))
-		return json({ item: items.withCounts([items.mustOwn(u.id, id)])[0], stale: true });
+		return json({ item: items.one(u.id, items.mustOwn(u.id, id)), stale: true });
 	const completing = !!cur.rrule && cur.date !== null && cur.repeatFromCompletion && p.status === 'done';
 	// the finished occurrence's reminders go with it, in this action's undo entry. A request without
 	// `seenDate` is an older/API caller (the optional residual): it completes but keeps the old reminder set.
@@ -46,7 +46,11 @@ export const PATCH = api(async (e) => {
 	const r = undoable(
 		u.id,
 		`${what(p)} "${cur.title}"`,
-		[{ t: 'items', id: cur.id }, ...siblings.map((sid) => ({ t: 'reminders' as const, id: sid }))],
+		[
+			...items.familyTargets(cur.id),
+			{ t: 'items', id: cur.id },
+			...siblings.map((sid) => ({ t: 'reminders' as const, id: sid })),
+		],
 		() => {
 			const result = items.patch(u.id, id, p);
 			// card 09 C9: a completion creates the done copy — journal it with the series in the same entry
@@ -63,7 +67,7 @@ export const PATCH = api(async (e) => {
 	);
 	if (p.scope === 'following' && r.result.id !== cur.id) splitSeries(u.id, cur.id, r.result.id); // #296
 	if (!r.result.doneCopyId) recalcOwner(u.id);
-	return json({ item: items.withCounts([r.result])[0], undo: r.undo });
+	return json({ item: items.one(u.id, r.result), undo: r.undo });
 });
 
 export const DELETE = api((e) => {

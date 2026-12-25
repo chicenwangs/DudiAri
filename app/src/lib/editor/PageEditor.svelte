@@ -13,16 +13,18 @@
 	import ImageLightbox from '$lib/components/ImageLightbox.svelte';
 	import { attachmentUrl } from '$lib/attachments';
 	import { undoLast } from '$lib/client/undo.svelte';
-	import { onMount } from 'svelte';
-	import { Editor, type Content } from '@tiptap/core';
+	import { onMount, untrack } from 'svelte';
+	import { Editor, Extension, type Content } from '@tiptap/core';
+	import { editGuard } from './edit-guard';
 	import type { Node as PMNode } from '@tiptap/pm/model';
 	import type { EditorState } from '@tiptap/pm/state';
 	import StarterKit from '@tiptap/starter-kit';
 	import { TableKit } from '@tiptap/extension-table';
 	import { TaskItem, TaskList } from '@tiptap/extension-list';
 	import Image from '@tiptap/extension-image';
-	import { del, patch, get, post } from '$lib/client/api';
-	import { showError, showToast } from '$lib/client/toast.svelte';
+	import { patch, get, post, apiFetch, NO_UNDO, database, dbSteps, apiRaw } from '$lib/client/api';
+	import { closeToast, showError, showToast, toast } from '$lib/client/toast.svelte';
+	import { closeHistory } from '@tiptap/pm/history';
 	import {
 		BlockIds,
 		BlockKeys,
@@ -35,6 +37,7 @@
 		PageMention,
 		Slash,
 		TableOfContents,
+		SafeLinks,
 		Toggle,
 		TodoChips,
 		CALLOUT_TONES,
@@ -44,7 +47,9 @@
 		type SlashItem,
 	} from './extensions.svelte';
 	import { TURN_KINDS, extendSelection, selectRange, toggleBlock, type TurnKind } from './block-select';
+	import { page as appPage } from '$app/state';
 	import { todoSourceId } from '$lib/block-ids';
+	import { HEADING_LEVELS, ownImageSrc } from '$lib/page-rules';
 	import type { SaveLine } from '$lib/client/page-saves';
 	import type { PageDTO, ReminderDTO, UndoRef } from '$lib/types';
 
@@ -77,7 +82,8 @@
 	let marks = $state<Record<string, boolean>>({});
 	// card 18: the current block is a callout (its Colour control shows only then), and its tone
 	let inCallout = $state(false);
-	const canEdit = $derived(page.access !== 'view');
+	// read once: the page remounts the editor on another access, and keeps this one while it holds unsaved text
+	const canEdit = untrack(() => page.access !== 'view');
 
 	// ---------- card 29 (D-V4-45): gutter handles, block selection, drag, menu ----------
 	let wrap: HTMLDivElement | undefined = $state();
@@ -190,7 +196,26 @@
 			))
 		)
 			return afterOp();
-		blockOps.deleteSelection(editor.view, [i]);
+		deletedWithUndo((view) => blockOps.deleteSelection(view, [i]));
+		afterOp();
+	}
+	/** a message with Undo for one block delete; it goes away as soon as the page changes again */
+	function deletedWithUndo(del: (view: Editor['view']) => unknown) {
+		const ed = editor;
+		if (!ed) return;
+		ed.view.dispatch(closeHistory(ed.state.tr)); // its own undo step, apart from typing just before
+		const before = ed.state.doc;
+		del(ed.view);
+		const after = ed.state.doc;
+		if (after.eq(before)) return; // refused: nothing to undo
+		showToast('Block deleted', {
+			undo: () => void (!ed.isDestroyed && ed.state.doc.eq(after) && ed.commands.undo()),
+		});
+		const mine = toast.current;
+		ed.once('update', () => toast.current === mine && closeToast());
+	}
+	function moveBlock(i: number, dir: -1 | 1) {
+		if (editor) blockOps.moveSelection(editor.view, [i], dir);
 		afterOp();
 	}
 	function duplicateBlock(i: number) {
@@ -509,7 +534,7 @@
 		{ title: 'Table of contents', hint: "List this page's headings", keys: 'toc', run: (e, r) => e.chain().focus().deleteRange(r).insertContent({ type: 'toc' }).run() },
 		{ title: 'Code', run: (e, r) => e.chain().focus().deleteRange(r).toggleCodeBlock().run() },
 		{ title: 'Database', hint: 'A table you can filter, or view as board or calendar', run: (e, r) => { e.chain().focus().deleteRange(r).run(); void addDatabase(); } },
-		{ title: 'Link to page', hint: 'Link another page', run: (e, r) => e.chain().focus().deleteRange(r).insertContent('[[').run() },
+		{ title: 'Link to page', hint: 'Link another page', inline: true, run: (e, r) => e.chain().focus().deleteRange(r).insertContent('[[').run() },
 		{ title: 'Image', hint: 'Upload a picture', run: (e, r) => { e.chain().focus().deleteRange(r).run(); pickFile('image'); } },
 		{ title: 'File', hint: 'Upload a file', run: (e, r) => { e.chain().focus().deleteRange(r).run(); pickFile('file'); } },
 	]; // prettier-ignore
@@ -613,7 +638,7 @@
 			showToast(linked ? `Created "${shown}"` : `Created "${shown}" · no link (you left the page)`, {
 				undo: async () => {
 					try {
-						await del(`/api/pages/${r.page.id}`);
+						await apiFetch('DELETE', `/api/pages/${r.page.id}`, undefined, NO_UNDO);
 					} catch (err) {
 						showError(err);
 					}
@@ -673,7 +698,7 @@
 	let viewing = $state<{ src: string; alt: string } | null>(null);
 	async function openAttachment(url: string, alt: string) {
 		try {
-			const r = await fetch(url, { method: 'HEAD', credentials: 'same-origin' });
+			const r = await apiRaw(url, { method: 'HEAD', credentials: 'same-origin' });
 			if (!r.ok) {
 				showToast("Couldn't open file.", { kind: 'error' });
 				return;
@@ -697,11 +722,13 @@
 		}
 	}
 	async function upload(f: File) {
-		const lim = await fetch('/api/attachments').then((r) => r.json());
+		const lim = await apiRaw('/api/attachments').then((r) => r.json());
 		if (f.size > lim.maxBytes) return showToast(`${f.name} is too big (max ${Math.round(lim.maxBytes / 1048576)} MB).`, { kind: 'error' });
 		const ext = (/\.([a-z0-9]+)$/i.exec(f.name)?.[1] ?? '').toLowerCase();
+		// #851: the file dialog's filter can be switched off
+		if (fileKind === 'image' && !lim.inlineTypes.includes(ext)) return showToast(`${f.name}: pictures only (PNG, JPG, GIF or WebP).`, { kind: 'error' });
 		if (!lim.types.includes(ext)) return showToast(`${f.name}: this file type isn't allowed.`, { kind: 'error' });
-		const r = await fetch(`/api/attachments?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { 'content-type': f.type || 'application/octet-stream' }, body: f });
+		const r = await apiRaw(`/api/attachments?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { 'content-type': f.type || 'application/octet-stream' }, body: f });
 		const j = await r.json();
 		if (!r.ok) throw new Error(j?.error?.message ?? 'Upload failed');
 		if (!editor) return;
@@ -713,6 +740,19 @@
 			editor.chain().focus().insertContent({ type: 'paragraph', content: [{ type: 'text', text: `📎 ${f.name}`, marks: [{ type: 'link', attrs: { href: j.attachment.url } }] }] }).run();
 		}
 	} // prettier-ignore
+
+	// pasted pictures: uploaded files only (others are left out), always with a description
+	const PageImage = Image.extend({
+		addAttributes() {
+			return {
+				...this.parent?.(),
+				src: { default: null, parseHTML: (el: HTMLElement) => ownImageSrc(el.getAttribute('src'), location.origin) },
+				alt: { default: null, parseHTML: (el: HTMLElement) => el.getAttribute('alt')?.trim() || 'Pasted image' },
+			};
+		},
+		parseHTML: () => [{ tag: 'img[src]', getAttrs: (el) => (ownImageSrc(el.getAttribute('src'), location.origin) ? null : false) }],
+		addInputRules: () => [], // typing ![alt](address) would make a picture from another site
+	}); // prettier-ignore
 
 	// ---------- save ----------
 	function changed() {
@@ -744,6 +784,10 @@
 		try {
 			const r = await saves.save({ doc });
 			if (r.todoCancelled?.length) settleTodos(r.todoCancelled, r.undo);
+			if (r.todoReminders) {
+				todos = r.todoReminders;
+				refreshChips();
+			}
 			report(pending ? 'saving' : 'saved');
 			onsaved?.(r.page);
 			return true;
@@ -758,6 +802,10 @@
 	export const discard = () => (pending = false);
 	export const retry = () => ((pending = true), flush());
 	export const dirty = () => pending || !!inflight;
+	/** the text the server may not have yet */
+	export const unsaved = () => (dirty() && editor ? (editor.getJSON() as PageDTO['doc']) : null);
+	/** put kept text back as an edit like any other */
+	export const restore = (doc: PageDTO['doc']) => void editor?.commands.setContent(doc as Content);
 	/** #545: the title's Enter / Down moves into the editor */
 	export const focus = () => editor?.commands.focus('start');
 
@@ -773,13 +821,15 @@
 		const ed = new Editor({
 			element: el,
 			extensions: [
-				StarterKit.configure({ link: { openOnClick: false, autolink: true, protocols: ['http', 'https', 'mailto'], HTMLAttributes: { rel: 'noopener noreferrer nofollow', target: '_blank' } } }),
+				StarterKit.configure({ heading: { levels: HEADING_LEVELS as (1 | 2 | 3)[] }, link: { openOnClick: false, autolink: true, protocols: ['http', 'https', 'mailto'], HTMLAttributes: { rel: 'noopener noreferrer nofollow', target: '_blank' } } }),
 				TableKit.configure({ table: { resizable: false } }),
 				TaskList,
 				TaskItem.configure({ nested: true }),
+				Extension.create({ name: 'editGuard', addProseMirrorPlugins: () => [editGuard(() => canEdit)] }),
 				BlockIds,
-				TodoChips.configure({ get: () => todos, tz: () => tz, open: openTodoPicker }),
-				Image.configure({ inline: false }),
+				SafeLinks,
+				TodoChips.configure({ get: () => todos, tz: () => tz, h12: () => appPage.data.user?.region === 'us', open: openTodoPicker }),
+				PageImage.configure({ inline: false }),
 				PageLink.configure({ titles: page.links }),
 				DatabaseBlock.configure({
 					access: page.access,
@@ -795,10 +845,16 @@
 				PageMention.configure({ items: mentionItems }),
 			],
 			content: (page.doc.content.length ? page.doc : { type: 'doc', content: [{ type: 'paragraph' }] }) as Content,
-			editable: page.access !== 'view',
-			editorProps: { attributes: { 'aria-label': 'Page content', class: 'pm' } },
+			editable: canEdit,
+			editorProps: {
+				attributes: { 'aria-label': 'Page content', class: 'pm' },
+				// #839: pasted small headings become H3, not plain text
+				transformPastedHTML: (html) => html.replace(/<(\/?)h[456](?=[\s>/])/gi, '<$1h3'),
+			},
 			onCreate: () => requestAnimationFrame(syncTables),
-			onUpdate: () => {
+			onUpdate: ({ transaction }) => {
+				// the user's change, not the editor's own normalising: the text is now the newest thing
+				if (transaction.docChanged && transaction.getMeta('addToHistory') !== false) dbSteps.clear();
 				syncTables();
 				changed();
 			},
@@ -858,11 +914,21 @@
 		wrap?.addEventListener('dragleave', dragLeave);
 		// Ctrl+Z / Ctrl+Y on a page = this page's undo, even after a toolbar click took focus out of the text
 		// (the app-wide undo would otherwise undo the last planner action instead)
+		// except when a database change is newer than the text's: that is on the server journal, so the app's
+		dbSteps.clear();
+		database.changed = false;
 		const keys = (e: KeyboardEvent) => {
 			const k = e.key.toLowerCase();
 			if (!(e.ctrlKey || e.metaKey) || e.altKey || (k !== 'z' && k !== 'y') || !ed.isEditable) return;
 			const t = e.target as HTMLElement;
-			if (ed.view.dom.contains(t) || t.closest?.('input, textarea, select, [contenteditable]')) return;
+			// a field keeps its own undo; a database's tick box has none
+			if (t.closest?.('input:not([data-undo]), textarea, select')) return;
+			const inDb = !!t.closest?.('[data-db]');
+			if (!inDb && ed.view.dom.contains(t)) return;
+			// nothing typed to take back, after or inside a database: the app's undo still works
+			if (k === 'z' && !e.shiftKey && (dbSteps.size || ((inDb || database.changed) && !ed.can().undo())))
+				return;
+			if (!inDb && t.closest?.('[contenteditable]')) return;
 			if (document.querySelector('[aria-modal="true"]')) return;
 			e.preventDefault();
 			e.stopImmediatePropagation();
@@ -953,74 +1019,77 @@
 </script>
 
 <!-- mousedown kept off the buttons so the text keeps focus + selection (Ctrl+Z still undoes in the page) -->
-<div
-	class="tools"
-	class:typing
-	class:fade-l={toolsLeft}
-	class:fade-r={toolsRight}
-	bind:this={toolsEl}
-	onscroll={syncToolsScroll}
-	role="toolbar"
-	tabindex="-1"
-	aria-label="Formatting and block tools"
-	onmousedown={(e) => (e.target as HTMLElement).closest('button') && e.preventDefault()}
->
-	<button
-		type="button"
-		class="t"
-		aria-pressed={marks.bold}
-		aria-label="Bold"
-		title={$finePointer ? 'Bold (Ctrl+B)' : undefined}
-		onclick={() => cmd((c) => c.toggleBold())}><b>B</b></button
+{#if canEdit}
+	<div
+		class="tools"
+		class:typing
+		class:fade-l={toolsLeft}
+		class:fade-r={toolsRight}
+		bind:this={toolsEl}
+		onscroll={syncToolsScroll}
+		role="toolbar"
+		tabindex="-1"
+		aria-label="Formatting and block tools"
+		onmousedown={(e) => (e.target as HTMLElement).closest('button') && e.preventDefault()}
 	>
-	<button
-		type="button"
-		class="t"
-		aria-pressed={marks.italic}
-		aria-label="Italic"
-		title={$finePointer ? 'Italic (Ctrl+I)' : undefined}
-		onclick={() => cmd((c) => c.toggleItalic())}><i>I</i></button
-	>
-	<button
-		type="button"
-		class="t"
-		aria-pressed={marks.underline}
-		aria-label="Underline"
-		title={$finePointer ? 'Underline (Ctrl+U)' : undefined}
-		onclick={() => cmd((c) => c.toggleUnderline())}><u>U</u></button
-	>
-	<button
-		type="button"
-		class="t"
-		aria-pressed={marks.strike}
-		title="Strikethrough"
-		aria-label="Strikethrough"
-		onclick={() => cmd((c) => c.toggleStrike())}><s>S</s></button
-	>
-	<button
-		type="button"
-		class="t"
-		aria-pressed={marks.code}
-		title="Inline code"
-		aria-label="Inline code"
-		onclick={() => cmd((c) => c.toggleCode())}>&lt;/&gt;</button
-	>
-	<button type="button" class="t" aria-pressed={marks.link} title="Link" aria-label="Link" onclick={setLink}
-		>Link</button
-	>
-	<span class="sep"></span>
-	<!-- card 29: desktop block actions live on the ⋮⋮ handle; the phone keeps its ⋯ sheet -->
-	<button type="button" class="t ph" aria-label="Block actions" onclick={() => (blockMenu = true)}>⋯</button>
-	{#if inTable}
+		<button
+			type="button"
+			class="t"
+			aria-pressed={marks.bold}
+			aria-label="Bold"
+			title={$finePointer ? 'Bold (Ctrl+B)' : undefined}
+			onclick={() => cmd((c) => c.toggleBold())}><b>B</b></button
+		>
+		<button
+			type="button"
+			class="t"
+			aria-pressed={marks.italic}
+			aria-label="Italic"
+			title={$finePointer ? 'Italic (Ctrl+I)' : undefined}
+			onclick={() => cmd((c) => c.toggleItalic())}><i>I</i></button
+		>
+		<button
+			type="button"
+			class="t"
+			aria-pressed={marks.underline}
+			aria-label="Underline"
+			title={$finePointer ? 'Underline (Ctrl+U)' : undefined}
+			onclick={() => cmd((c) => c.toggleUnderline())}><u>U</u></button
+		>
+		<button
+			type="button"
+			class="t"
+			aria-pressed={marks.strike}
+			title="Strikethrough"
+			aria-label="Strikethrough"
+			onclick={() => cmd((c) => c.toggleStrike())}><s>S</s></button
+		>
+		<button
+			type="button"
+			class="t"
+			aria-pressed={marks.code}
+			title="Inline code"
+			aria-label="Inline code"
+			onclick={() => cmd((c) => c.toggleCode())}>&lt;/&gt;</button
+		>
+		<button type="button" class="t" aria-pressed={marks.link} title="Link" aria-label="Link" onclick={setLink}
+			>Link</button
+		>
 		<span class="sep"></span>
-		<button type="button" class="t" onclick={() => cmd((c) => c.addRowAfter())}>+ Row</button>
-		<button type="button" class="t" onclick={() => cmd((c) => c.addColumnAfter())}>+ Col</button>
-		<button type="button" class="t" onclick={() => cmd((c) => c.deleteRow())}>− Row</button>
-		<button type="button" class="t" onclick={() => cmd((c) => c.deleteColumn())}>− Col</button>
-	{:else}
-		<span class="hint desk">Type / for blocks · [[ to link a page</span>
-	{/if}
-</div>
+		<!-- card 29: desktop block actions live on the ⋮⋮ handle; the phone keeps its ⋯ sheet -->
+		<button type="button" class="t ph" aria-label="Block actions" onclick={() => (blockMenu = true)}>⋯</button
+		>
+		{#if inTable}
+			<span class="sep"></span>
+			<button type="button" class="t" onclick={() => cmd((c) => c.addRowAfter())}>+ Row</button>
+			<button type="button" class="t" onclick={() => cmd((c) => c.addColumnAfter())}>+ Col</button>
+			<button type="button" class="t" onclick={() => cmd((c) => c.deleteRow())}>− Row</button>
+			<button type="button" class="t" onclick={() => cmd((c) => c.deleteColumn())}>− Col</button>
+		{:else}
+			<span class="hint desk">Type / for blocks · [[ to link a page</span>
+		{/if}
+	</div>
+{/if}
 <div class="docwrap" bind:this={wrap}>
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div
@@ -1101,7 +1170,16 @@
 		onkeydown={menuKeys}
 		use:backCloses={() => closeMenu()}
 	>
-		<button role="menuitem" type="button" onclick={() => deleteBlock(i)}>Delete</button>
+		{#if i > 0}
+			<button role="menuitem" type="button" onclick={() => moveBlock(i, -1)}
+				>Move up <span class="hint">Alt+↑</span></button
+			>
+		{/if}
+		{#if i < editor.state.doc.childCount - 1}
+			<button role="menuitem" type="button" onclick={() => moveBlock(i, 1)}
+				>Move down <span class="hint">Alt+↓</span></button
+			>
+		{/if}
 		<button role="menuitem" type="button" onclick={() => duplicateBlock(i)}>Duplicate</button>
 		{#if menuTodo}
 			<button role="menuitem" type="button" onclick={() => openTodoFromMenu(i)}>Remind me…</button>
@@ -1138,6 +1216,7 @@
 				</div>
 			{/if}
 		{/if}
+		<button role="menuitem" type="button" onclick={() => deleteBlock(i)}>Delete</button>
 	</div>
 {/if}
 
@@ -1206,7 +1285,7 @@
 			{ label: 'Move up', run: run(() => editor && blockOps.move(editor.view, -1)) },
 			{ label: 'Move down', run: run(() => editor && blockOps.move(editor.view, 1)) },
 			{ label: 'Duplicate', run: run(() => op('duplicate')) },
-			{ label: 'Delete block', danger: true, run: run(() => op('remove')) },
+			{ label: 'Delete block', danger: true, run: run(() => deletedWithUndo(() => op('remove'))) },
 		]}
 		onclose={() => (blockMenu = false)}
 	/>
@@ -1319,6 +1398,9 @@
 	.bhmenu button:focus-visible {
 		background: var(--pill-card);
 		color: var(--pill-ink);
+	}
+	.bhmenu .hint {
+		float: right;
 	}
 	.bhsub {
 		display: flex;

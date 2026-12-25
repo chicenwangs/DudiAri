@@ -399,7 +399,7 @@ test('C4 desktop: ticking the to-do cancels every open reminder, strikes the chi
 	expect(restored.every((r) => Date.parse(r.due_at ?? '') > Date.now())).toBe(true);
 });
 
-test('C5 desktop: deleting the to-do block cancels its reminder on the next save and keeps an untouched one; the editor undo brings the block back but not the reminder', async () => {
+test('C5 desktop: deleting the to-do block cancels its reminder on the next save and keeps an untouched one; the editor undo brings the block and its reminder back', async () => {
 	const a = nid();
 	const b = nid();
 	const id = await makePage(`Blind30 c5 ${stamp}`, [
@@ -420,12 +420,12 @@ test('C5 desktop: deleting the to-do block cancels its reminder on the next save
 	expect(reminderRows(sid(id, b))[0]?.status).toBe('scheduled');
 	expect(reminderRows(sid(id, a))).toHaveLength(1); // cancelled, not deleted
 
-	// the editor's own Ctrl+Z restores the block; the save after it does not resurrect the reminder
+	// the editor's own Ctrl+Z restores the block; the save after it switches the reminder on again
 	await page.locator('.pagev .bar .crumbs .here').click();
 	await page.keyboard.press('Control+z');
 	await expect(page.locator('.pm')).toContainText('Delete me');
 	await expect.poll(async () => JSON.stringify((await getPage(id)).doc).includes('Delete me')).toBe(true);
-	await expect.poll(() => reminderRows(sid(id, a))[0]?.status).toBe('cancelled');
+	await expect.poll(() => reminderRows(sid(id, a))[0]?.status).toBe('scheduled');
 	expect(reminderRows(sid(id, b))[0]?.status).toBe('scheduled');
 });
 
@@ -600,7 +600,7 @@ test('C11 desktop: loading shows None yet. with no spinner, an empty to-do has n
 	}
 });
 
-test('C12 desktop: adding and removing a reminder write no undo-journal row; only the tick cancel does', async () => {
+test('C12 desktop: adding and removing a reminder write one undo-journal row each', async () => {
 	const n = nid();
 	const id = await makePage(`Blind30 c12 ${stamp}`, [taskList(taskItem(n, 'No journal')), para('end')]);
 	await page.goto(`/pages/${id}`);
@@ -611,7 +611,7 @@ test('C12 desktop: adding and removing a reminder write no undo-journal row; onl
 	await fillExact(dlg, nextNine());
 	await expect(chip()).toHaveCount(1);
 	await closePicker();
-	expect(journalCount(), 'adding a reminder journals nothing').toBe(before);
+	expect(journalCount(), 'adding a reminder is one entry').toBe(before + 1);
 
 	await chip().click();
 	await expect(dialog()).toBeVisible();
@@ -620,5 +620,5 @@ test('C12 desktop: adding and removing a reminder write no undo-journal row; onl
 		.click();
 	await expect(chip()).toHaveCount(0);
 	await closePicker();
-	expect(journalCount(), 'removing a reminder journals nothing').toBe(before);
+	expect(journalCount(), 'removing a reminder is one entry').toBe(before + 2);
 });

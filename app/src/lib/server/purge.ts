@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNotNull, lt } from 'drizzle-orm';
-import { db } from './db';
+import { db, handle } from './db';
 import { blocks, items, places } from './schema';
+import { adoptOrphans } from './repo/items';
 import * as sessionsRepo from './repo/sessions';
 import * as rl from './ratelimit';
 import * as undo from './undo';
@@ -27,12 +28,16 @@ export function purgeTrash(now: number = Date.now()): void {
 			),
 		)
 		.run();
-	for (const t of [blocks, items, places]) {
-		db()
-			.delete(t)
-			.where(and(isNotNull(t.deletedAt), lt(t.deletedAt, cut)))
-			.run();
-	}
+	handle().sqlite.transaction(() => {
+		for (const t of [blocks, items, places]) {
+			db()
+				.delete(t)
+				.where(and(isNotNull(t.deletedAt), lt(t.deletedAt, cut)))
+				.run();
+		}
+		// a block that outlived its item gets a new one
+		adoptOrphans();
+	})();
 }
 
 export function purgeAll(now: number = Date.now()): void {

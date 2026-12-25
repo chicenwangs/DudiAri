@@ -1,7 +1,7 @@
 // Tiptap pieces for Pages (ADR-002): internal page link node, "/" menu, block operations.
 import { Extension, Node, type Editor } from '@tiptap/core';
 import { closeHistory, isHistoryTransaction } from '@tiptap/pm/history';
-import type { Node as PMNode } from '@tiptap/pm/model';
+import type { Fragment, Node as PMNode, Schema } from '@tiptap/pm/model';
 import {
 	NodeSelection,
 	Plugin,
@@ -10,12 +10,14 @@ import {
 	type EditorState,
 	type Transaction,
 } from '@tiptap/pm/state';
+import { ReplaceAroundStep } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import { Suggestion, exitSuggestion } from '@tiptap/suggestion';
 import { mount, unmount } from 'svelte';
 import SlashMenu from './SlashMenu.svelte';
 import LinkMenu from './LinkMenu.svelte';
 import { chipLabel, newNodeId, NODE_ID } from '$lib/block-ids';
+import { linkOk, SAFE_HREF } from '$lib/page-rules';
 import type { ReminderDTO } from '$lib/types';
 import {
 	duplicatePlan,
@@ -41,14 +43,55 @@ export const PageLink = Node.create<{
 	inline: true,
 	atom: true,
 	selectable: true,
-	addAttributes: () => ({ pageId: { default: null } }),
+	addAttributes: () => ({
+		pageId: { default: null, parseHTML: (el) => el.getAttribute('data-page-link') },
+	}),
 	addOptions: () => ({ titles: {} }),
 	// titles must be there before the first render, so they come in as an option (configure) and live in storage
 	addStorage() {
 		return { titles: { ...this.options.titles } };
 	},
+	// a code block holds text only: a link whose line became code leaves its name there
+	addProseMirrorPlugins() {
+		const titles = () => this.storage.titles as Record<string, { title: string } | null>;
+		return [
+			new Plugin({
+				key: new PluginKey('pageLinkInCode'),
+				appendTransaction: (trs, old, state) => {
+					if (!trs.some((t) => t.docChanged) || trs.some(isHistoryTransaction)) return null;
+					const names: [number, string][] = [];
+					old.doc.descendants((node, pos) => {
+						if (node.type.name !== 'pageLink') return;
+						const at = old.doc.resolve(pos);
+						let to = pos;
+						let block = at.before();
+						let turned = false;
+						// only the step that turns this very line into code counts: a moved or deleted line may map next to one
+						for (const step of trs.flatMap((t) => t.steps)) {
+							if (step instanceof ReplaceAroundStep && step.from === block)
+								turned = !!step.slice.content.firstChild?.type.spec.code;
+							to = step.getMap().map(to);
+							block = step.getMap().map(block, -1);
+						}
+						if (!turned) return;
+						const t = titles()[node.attrs.pageId];
+						names.push([to, t ? t.title || 'Untitled' : 'Unavailable page']);
+					});
+					if (!names.length) return null;
+					const tr = state.tr;
+					for (const [to, name] of names.reverse()) tr.insertText(name, to);
+					return tr;
+				},
+			}),
+		];
+	},
+	// before the Link mark's a[href] (50), or a copied page link pastes as the word "page"
 	parseHTML: () => [
-		{ tag: 'a[data-page-link]', getAttrs: (el) => ({ pageId: (el as HTMLElement).dataset.pageLink }) },
+		{
+			tag: 'a[data-page-link]',
+			priority: 60,
+			getAttrs: (el) => (/^pg_[0-9a-z]+$/.test((el as HTMLElement).dataset.pageLink ?? '') ? null : false),
+		},
 	],
 	renderHTML: ({ node }) => [
 		'a',
@@ -115,9 +158,14 @@ export const DatabaseBlock = Node.create<{ access: 'owner' | 'edit' | 'view'; on
 			}),
 		];
 	},
-	addAttributes: () => ({ databaseId: { default: null } }),
+	addAttributes: () => ({
+		databaseId: { default: null, parseHTML: (el) => el.getAttribute('data-database') },
+	}),
 	parseHTML: () => [
-		{ tag: 'div[data-database]', getAttrs: (el) => ({ databaseId: (el as HTMLElement).dataset.database }) },
+		{
+			tag: 'div[data-database]',
+			getAttrs: (el) => (/^pdb_[0-9a-z]+$/.test((el as HTMLElement).dataset.database ?? '') ? null : false),
+		},
 	],
 	renderHTML: ({ node }) => ['div', { 'data-database': node.attrs.databaseId }],
 	addNodeView() {
@@ -144,6 +192,30 @@ function setNodeAttrs(editor: Editor, pos: number, attrs: Record<string, unknown
 	if (!node) return;
 	editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...attrs }));
 }
+/** a block put inside a closed toggle would go where nobody sees it: open it first. Typing in a new toggle lands
+ *  on its empty title line, which can hold no block: a block picked there goes into the body. */
+function openToggles(editor: Editor, range: { from: number; to: number }, inline?: boolean) {
+	const at = editor.state.doc.resolve(range.from);
+	let title = false;
+	for (let d = at.depth - 1; d > 0; d--) {
+		const n = at.node(d);
+		if (n.type.name !== 'toggle' || n.attrs.open) continue;
+		if (d === at.depth - 1 && at.index(d) === 0) {
+			// a title with words stays closed: Enter in the "/" menu never flips the toggle
+			if (inline || at.parent.content.size > range.to - range.from) continue;
+			title = true;
+		}
+		setNodeAttrs(editor, at.before(d), { open: true });
+	}
+	if (!title) return range;
+	const tr = editor.state.tr.delete(range.from, range.to);
+	const body = tr.mapping.map(at.after());
+	const first = tr.doc.nodeAt(body);
+	const para = editor.state.schema.nodes.paragraph;
+	if (para && !(first?.type === para && !first.content.size)) tr.insert(body, para.create());
+	editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, body + 1)));
+	return { from: body + 1, to: body + 1 };
+}
 /** the DOM Node type; `Node` here is Tiptap's extension class */
 type DomNode = Parameters<Element['contains']>[0];
 
@@ -154,16 +226,18 @@ export const Callout = Node.create({
 	content: 'block+',
 	defining: true,
 	draggable: false,
-	addAttributes: () => ({ emoji: { default: '💡' }, tone: { default: 'yellow' } }),
-	parseHTML: () => [
-		{
-			tag: 'div[data-callout]',
-			getAttrs: (el) => {
-				const d = (el as HTMLElement).dataset;
-				return { emoji: d.emoji || '💡', tone: d.tone || 'yellow' };
+	// pasted HTML: only what the server takes (a plain `tone=` attribute would otherwise win)
+	addAttributes: () => ({
+		emoji: { default: '💡', parseHTML: (el) => el.getAttribute('data-emoji') || '💡' },
+		tone: {
+			default: 'yellow',
+			parseHTML: (el) => {
+				const tone = el.getAttribute('data-tone') ?? '';
+				return isCalloutTone(tone) ? tone : 'yellow';
 			},
 		},
-	],
+	}),
+	parseHTML: () => [{ tag: 'div[data-callout]' }],
 	renderHTML: ({ node, HTMLAttributes }) => [
 		'div',
 		{ ...HTMLAttributes, 'data-callout': '', 'data-tone': node.attrs.tone, 'data-emoji': node.attrs.emoji },
@@ -250,10 +324,10 @@ export const Toggle = Node.create({
 	draggable: false,
 	// Enter on the summary toggles instead of splitting: run before StarterKit's splitBlock
 	priority: 1000,
-	addAttributes: () => ({ open: { default: false } }),
-	parseHTML: () => [
-		{ tag: 'div[data-toggle]', getAttrs: (el) => ({ open: (el as HTMLElement).dataset.open === 'true' }) },
-	],
+	addAttributes: () => ({
+		open: { default: false, parseHTML: (el) => el.getAttribute('data-open') === 'true' },
+	}),
+	parseHTML: () => [{ tag: 'div[data-toggle]' }],
 	renderHTML: ({ node, HTMLAttributes }) => [
 		'div',
 		{ ...HTMLAttributes, 'data-toggle': '', 'data-open': node.attrs.open ? 'true' : 'false' },
@@ -362,7 +436,8 @@ export const TableOfContents = Node.create({
 	atom: true,
 	selectable: true,
 	draggable: false,
-	parseHTML: () => [{ tag: 'div[data-toc]' }],
+	// ours is empty: another site's block with this name keeps its text
+	parseHTML: () => [{ tag: 'div[data-toc]', getAttrs: (el) => (el.textContent?.trim() ? false : null) }],
 	renderHTML: () => ['div', { 'data-toc': '' }],
 	addNodeView() {
 		return ({ editor }) => {
@@ -450,7 +525,8 @@ export const BlockSelection = Extension.create({
 					apply(tr, prev) {
 						const meta = tr.getMeta(blockSelKey) as BlockSel | null | undefined;
 						if (meta !== undefined) return meta;
-						return tr.docChanged ? null : prev;
+						// a plugin's own tidy-up (ids, the trailing line) is not an edit
+						return tr.docChanged && !tr.getMeta('appendedTransaction') ? null : prev;
 					},
 				},
 				props: {
@@ -528,6 +604,34 @@ function fillBlockIds(state: EditorState): Transaction | null {
 	return tr === null ? null : (tr as Transaction).setMeta('addToHistory', false);
 } // prettier-ignore
 
+/** A link the server refuses never stays in the page, however it got in (paste, drop, autolink).
+ *  The text stays; a good address with another app's target/rel/class gets ours. */
+export const SafeLinks = Extension.create({
+	name: 'safeLinks',
+	addProseMirrorPlugins() {
+		return [
+			new Plugin({
+				key: new PluginKey('safeLinks'),
+				appendTransaction: (trs, _old, state) => {
+					const link = state.schema.marks.link;
+					if (!link || !trs.some((tr) => tr.docChanged)) return null;
+					const tr = state.tr;
+					state.doc.descendants((node, pos) => {
+						const mark = node.marks.find((m) => m.type === link);
+						if (!mark || linkOk(mark.attrs)) return;
+						const { href, title } = mark.attrs;
+						tr.removeMark(pos, pos + node.nodeSize, mark);
+						if (SAFE_HREF.test(String(href)))
+							tr.addMark(pos, pos + node.nodeSize, link.create({ href, title }));
+					});
+					// or autolink answers the change and puts the link back
+					return tr.steps.length ? tr.setMeta('preventAutolink', true) : null;
+				},
+			}),
+		];
+	},
+});
+
 /** page to-do identity (card 30): top-level blocks and task items carry a compact `id` in the saved JSON */
 export const BlockIds = Extension.create({
 	name: 'blockIds',
@@ -538,7 +642,11 @@ export const BlockIds = Extension.create({
 				attributes: {
 					id: {
 						default: null,
-						parseHTML: (el) => (el as HTMLElement).getAttribute('data-id'),
+						// web pages have data-id too: only our own shape is taken (the server refuses others)
+						parseHTML: (el) => {
+							const id = (el as HTMLElement).getAttribute('data-id');
+							return id && NODE_ID.test(id) ? id : null;
+						},
 						renderHTML: (attrs) =>
 							typeof attrs.id === 'string' && NODE_ID.test(attrs.id) ? { 'data-id': attrs.id } : {},
 					},
@@ -572,6 +680,7 @@ export const BlockIds = Extension.create({
 export const TodoChips = Extension.create<{
 	get: () => Record<string, ReminderDTO[]>;
 	tz: () => string;
+	h12: () => boolean;
 	open: (nodeId: string, rect: DOMRect) => void;
 }>({
 	name: 'todoChips',
@@ -619,14 +728,14 @@ function todoChip(
 	dueAt: string,
 	done: boolean,
 	nodeId: string,
-	opts: { tz: () => string; open: (nodeId: string, rect: DOMRect) => void },
+	opts: { tz: () => string; h12: () => boolean; open: (nodeId: string, rect: DOMRect) => void },
 ): HTMLElement {
 	const b = document.createElement('button');
 	b.type = 'button';
 	b.className = done ? 'todo-chip done' : 'todo-chip';
 	b.contentEditable = 'false';
 	b.draggable = false;
-	b.textContent = chipLabel(dueAt, opts.tz());
+	b.textContent = chipLabel(dueAt, opts.tz(), opts.h12());
 	b.setAttribute('aria-label', `Reminder ${b.textContent.replace('🔔 ', '')}`);
 	b.onmousedown = (e) => {
 		e.preventDefault(); // don't move the text caret
@@ -647,6 +756,13 @@ function reorder(view: EditorView, order: number[], select?: number, deleting = 
 	if (!nodes.length) return;
 	const tr = view.state.tr.replaceWith(0, view.state.doc.content.size, nodes);
 	if (deleting) tr.setMeta(DB_DELETE, true);
+	// blocks that only changed places stay selected
+	const sel = blockSelection(view.state);
+	if (sel && order.length === old.length && new Set(order).size === old.length)
+		tr.setMeta(blockSelKey, {
+			anchor: order.indexOf(sel.anchor),
+			indices: sel.indices.map((i) => order.indexOf(i)).sort((a, b) => a - b),
+		});
 	if (select !== undefined && tr.doc.childCount) {
 		const at = topStart(tr.doc, Math.max(0, Math.min(select, tr.doc.childCount - 1)));
 		tr.setSelection(TextSelection.near(tr.doc.resolve(at + 1)));
@@ -659,6 +775,77 @@ const paragraphOf = (doc: PMNode): PMNode => {
 	if (!para) throw new Error('the editor has no paragraph node');
 	return para.create();
 };
+
+const LISTS = ['bulletList', 'orderedList', 'taskList'];
+const WRAPPERS = [...LISTS, 'listItem', 'taskItem', 'blockquote', 'callout', 'toggle'];
+const children = (n: PMNode): PMNode[] => Array.from({ length: n.childCount }, (_, i) => n.child(i));
+/** what a box holds, without a toggle's untouched body line */
+const held = (n: PMNode): PMNode[] => {
+	const [title, body, more] = children(n);
+	const blank = body?.type.name === 'paragraph' && !body.content.size && !more;
+	return n.type.name === 'toggle' && title && blank ? [title] : children(n);
+};
+/** the lines of a block, out of their lists and boxes; a table, picture etc. stays whole */
+const unwrap = (n: PMNode): PMNode[] => (WRAPPERS.includes(n.type.name) ? held(n).flatMap(unwrap) : [n]);
+
+/** what `Turn into` puts in the block's place: marks, links and line breaks come along */
+function turned(schema: Schema, node: PMNode, plan: ReturnType<typeof turnPlan>): PMNode | PMNode[] {
+	const make = (name: string, attrs: Record<string, unknown> | null, content?: PMNode[] | Fragment) => {
+		const type = schema.nodes[name];
+		if (!type) throw new Error(`the editor has no ${name} node`);
+		return type.create(attrs, content);
+	};
+	/** a code block's line ends are characters; elsewhere they are break nodes */
+	const inline = (block: PMNode): Fragment | PMNode[] =>
+		block.type.spec.code
+			? block.textContent
+					.split('\n')
+					.flatMap((line, i) => [
+						...(i ? [make('hardBreak', null)] : []),
+						...(line ? [schema.text(line)] : []),
+					])
+			: block.content;
+	const para = (block?: PMNode) => make('paragraph', null, block && inline(block));
+
+	if (plan.node === 'paragraph' || plan.node === 'heading') {
+		const attrs = plan.level ? { level: plan.level } : null;
+		return unwrap(node).map((b) => (b.isTextblock ? make(plan.node, attrs, inline(b)) : b));
+	}
+	if (LISTS.includes(plan.node)) {
+		const item = plan.node === 'taskList' ? 'taskItem' : 'listItem';
+		// list to list keeps items as they are: nesting, ids (reminders hang on them) and ticks
+		if (LISTS.includes(node.type.name))
+			return make(
+				plan.node,
+				null,
+				children(node).map((li) => make(item, { ...li.attrs }, li.content)),
+			);
+		const items: PMNode[][] = [];
+		for (const b of unwrap(node)) {
+			if (b.isTextblock) items.push([para(b)]);
+			else if (items.length) items[items.length - 1]?.push(b);
+			else items.push([para(), b]);
+		}
+		return make(
+			plan.node,
+			null,
+			items.map((content) => make(item, null, content)),
+		);
+	}
+	// a quote or callout can hold a list as it is; a toggle needs a first line of text as its title
+	const inner = node.isTextblock
+		? [para(node)]
+		: !LISTS.includes(node.type.name) && WRAPPERS.includes(node.type.name)
+			? held(node)
+			: [node];
+	if (plan.node === 'blockquote') return make('blockquote', null, inner);
+	if (plan.node === 'callout') return make('callout', { tone: 'yellow', emoji: '💡' }, inner);
+	const lines = inner[0]?.isTextblock ? inner : unwrap(node);
+	const [first, ...rest] = lines;
+	const body = first?.isTextblock ? rest : lines;
+	const title = first?.isTextblock ? para(first) : para();
+	return make('toggle', { open: false }, [title, ...(body.length ? body : [para()])]);
+}
 
 /** block select / move / duplicate / delete on top-level nodes (spike S-1 blocks.js) */
 export const blockOps = {
@@ -719,54 +906,16 @@ export const blockOps = {
 		if (!order) return;
 		reorder(view, order, order.indexOf(from));
 	},
-	/** card 29: `Turn into ▸` builds the target node and keeps the block's text (D-V4-24 tones) */
+	/** card 29: `Turn into ▸` rebuilds the block around its own inline content (D-V4-24 tones) */
 	turnInto(view: EditorView, index: number, kind: TurnKind) {
 		const doc = view.state.doc;
 		const node = doc.child(index);
 		if (!node) return;
-		const schema = view.state.schema;
-		const nodeType = (name: string) => {
-			const t = schema.nodes[name];
-			if (!t) throw new Error(`the editor has no ${name} node`);
-			return t;
-		};
+		const plan = turnPlan(kind, '');
+		if (node.type.name === plan.node && node.attrs.level === plan.level) return;
 		const from = topStart(doc, index);
-		const to = from + node.nodeSize;
-		const plan = turnPlan(kind, node.textContent);
-		const para = (text: string) => nodeType('paragraph').create(null, text ? schema.text(text) : null);
-		if (plan.node === 'paragraph' || plan.node === 'heading') {
-			// a text block keeps its inline marks; anything else becomes a block of its own text
-			if (node.isTextblock) {
-				const tr = view.state.tr.setNodeMarkup(
-					from,
-					nodeType(plan.node),
-					plan.level ? { level: plan.level } : {},
-				);
-				tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(from + 1, tr.doc.content.size))));
-				return send(view, tr);
-			}
-			const built =
-				plan.node === 'paragraph'
-					? para(plan.text)
-					: nodeType('heading').create({ level: plan.level }, plan.text ? schema.text(plan.text) : null);
-			const tr = view.state.tr.replaceWith(from, to, built);
-			tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(from + 2, tr.doc.content.size))));
-			return send(view, tr);
-		}
-		const li = () => nodeType('listItem').create(null, para(plan.text));
-		let built: PMNode | undefined;
-		if (plan.node === 'bulletList') built = nodeType('bulletList').create(null, li());
-		else if (plan.node === 'orderedList') built = nodeType('orderedList').create(null, li());
-		else if (plan.node === 'taskList')
-			built = nodeType('taskList').create(null, nodeType('taskItem').create({ checked: false }, para(plan.text))); // prettier-ignore
-		else if (plan.node === 'blockquote') built = nodeType('blockquote').create(null, para(plan.text));
-		else if (plan.node === 'callout')
-			built = nodeType('callout').create({ tone: 'yellow', emoji: '💡' }, para(plan.text));
-		else if (plan.node === 'toggle')
-			built = nodeType('toggle').create({ open: false }, [para(plan.text), para('')]);
-		if (!built) return;
-		const tr = view.state.tr.replaceWith(from, to, built);
-		tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(from + 3, tr.doc.content.size))));
+		const tr = view.state.tr.replaceWith(from, from + node.nodeSize, turned(view.state.schema, node, plan));
+		tr.setSelection(TextSelection.near(tr.doc.resolve(from + 1)));
 		send(view, tr);
 	},
 	/** card 29 / D-V4-24: a callout's tone is one of card 18's four values */
@@ -806,6 +955,8 @@ export interface SlashItem {
 	hint?: string;
 	/** extra search words: "/toc" must find "Table of contents" */
 	keys?: string;
+	/** text, not a block: it may stay on a toggle's title line */
+	inline?: boolean;
 	run: (editor: import('@tiptap/core').Editor, range: { from: number; to: number }) => void;
 }
 
@@ -826,7 +977,9 @@ export const Slash = Extension.create<{ items: (q: string) => SlashItem[] }>({
 				pluginKey: SLASH_KEY,
 				allow: ({ state, range }) => !state.doc.resolve(range.from).parent.type.spec.code,
 				items: ({ query }) => items(query),
-				command: ({ editor, range, props }) => props.run(editor, range),
+				command: ({ editor, range, props }) => {
+					props.run(editor, openToggles(editor, range, props.inline));
+				},
 				render: () => {
 					const s = $state({ items: [] as SlashItem[], index: 0, x: 0, y: 0, top: 0 });
 					let host: HTMLElement | undefined;

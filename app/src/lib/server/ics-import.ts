@@ -3,7 +3,7 @@
 // understand skips that event with a plain-words reason instead of importing something wrong.
 import { TZDate } from '@date-fns/tz';
 import { addDays, diffDays, isDate, toIsoZ, utcToLocal } from '$lib/time';
-import { WD_CODES, formatRRule, parseRRule, type ParsedRRule, type WdCode } from '$lib/rrule';
+import { endsBeforeFirst, formatRRule, parseRRule, shiftWd, sortWds, type ParsedRRule } from '$lib/rrule';
 import { undoable, type Target, type UndoRef } from './undo';
 import { bad } from './http';
 import { recalcOwner } from './reminders';
@@ -181,17 +181,11 @@ function ruleReason(parts: string[]): string {
 	return 'repeat rule not supported';
 }
 
-const shiftWd = (wd: string, shift: number): WdCode =>
-	WD_CODES[(((WD_CODES.indexOf(wd as WdCode) + shift) % 7) + 7) % 7] as WdCode;
-
 /** shift weekday / month-day when DTSTART moved across midnight into the user's zone (#698) */
 function shiftRRule(r: ParsedRRule, shift: number): { rule: ParsedRRule } | { reason: string } {
 	if (!shift) return { rule: r };
 	if (r.freq === 'WEEKLY' && r.byday?.length) {
-		const shifted = [...new Set(r.byday.map((tok) => shiftWd(tok.slice(-2), shift)))].sort(
-			(a, b) => WD_CODES.indexOf(a) - WD_CODES.indexOf(b),
-		);
-		return { rule: { ...r, byday: shifted } };
+		return { rule: { ...r, byday: sortWds(r.byday.map((tok) => shiftWd(tok, shift))) } };
 	}
 	if (r.freq === 'MONTHLY' && r.byday?.length) {
 		// rrule.ts treats bare monthly BYDAY as 1st weekday, and multi/ordinal tokens cannot be shifted without drift
@@ -281,9 +275,8 @@ function addEvent(props: Prop[], tz: string, seen: Set<string>, out: IcsParse): 
 		const r = ruleOf(ruleProp.value, tz, start.shift);
 		if (!r.rrule)
 			return void out.skipped.push({ title: title0, reason: r.reason ?? 'repeat rule not supported' });
-		// SHOULD 3: a rule that ends before its start has no occurrence: never import an invisible series
-		const until = parseRRule(r.rrule)?.until;
-		if (until && until < start.date)
+		// SHOULD 3 / #709: a rule that ends before its first date: never import an invisible series
+		if (endsBeforeFirst(start.date, r.rrule))
 			return void out.skipped.push({ title: title0, reason: 'repeat ends before it starts' });
 		rrule = r.rrule;
 	}
@@ -327,6 +320,8 @@ function skipTruncated(props: Prop[], out: IcsParse): void {
 }
 
 /** C3: parse one file. Pure: no DB, no clock, no network. */
+/** real files nest 3 deep; every END looks through this list */
+const MAX_NESTING = 20;
 export function parseIcs(raw: string, tz: string): IcsParse {
 	const out: IcsParse = { total: 0, events: [], skipped: [], repeating: 0, shortened: 0 };
 	const seen = new Set<string>();
@@ -350,7 +345,7 @@ export function parseIcs(raw: string, tz: string): IcsParse {
 				stack.push('VEVENT');
 				continue;
 			}
-			stack.push(kind);
+			if (stack.length < MAX_NESTING) stack.push(kind);
 			continue;
 		}
 		if (p.name === 'END') {
@@ -434,7 +429,9 @@ export function importIcs(me: App.SafeUser, parsed: IcsParse, type: string | nul
 	itemsRepo.checkCapFor(cal.id, parsed.events.filter((e) => !ids.has(e.uid)).length);
 	const targets: Target[] = parsed.events
 		.filter((e) => ids.has(e.uid))
-		.map((e) => ({ t: 'items', id: ids.get(e.uid) as string }));
+		.map((e) => ids.get(e.uid) as string)
+		// a new title reaches the item's blocks
+		.flatMap((id) => [...itemsRepo.familyTargets(id), { t: 'items', id }]);
 
 	let imported = 0;
 	let updated = 0;

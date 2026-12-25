@@ -5,13 +5,14 @@
   Default goes to the planner only; Calendar / Both are one click (or /calendar, /both).
 -->
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import CommandInput from './CommandInput.svelte';
 	import QASlots from './QASlots.svelte';
 	import { qaPrefs } from '$lib/client/itemtypes.svelte';
 	import { parseQuickAdd, withTarget, type QAParse, type QATarget } from '$lib/quickadd';
 	import { nowLocalMinutes, prettyDate, todayLocal } from '$lib/time';
-	import { del, post } from '$lib/client/api';
+	import { del, post, onSignedOut } from '$lib/client/api';
 	import { showToast } from '$lib/client/toast.svelte';
 	import { calendarChanged } from '$lib/client/bus.svelte';
 
@@ -44,6 +45,12 @@
 	let problem = $state('');
 	let cmd: CommandInput | undefined = $state();
 
+	// no offline path for this box: the tab stays rather than lose what was typed
+	onMount(() => {
+		const keep = () => !text.trim();
+		onSignedOut.add(keep);
+		return () => void onSignedOut.delete(keep);
+	});
 	const tz = $derived(page.data.user?.timezone ?? 'Asia/Kuala_Lumpur');
 	const ctx = $derived({
 		today: todayLocal(tz),

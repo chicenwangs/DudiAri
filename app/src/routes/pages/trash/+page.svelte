@@ -1,16 +1,22 @@
 <!-- Pages Trash (D-18): restore within 30 days, then gone. -->
 <script lang="ts">
+	import { page } from '$app/state';
+	import { prettyDay } from '$lib/time';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { post } from '$lib/client/api';
 	import { showError, showToast } from '$lib/client/toast.svelte';
+	import { undoLast } from '$lib/client/undo.svelte';
+	import type { UndoRef } from '$lib/types';
 	let { data } = $props();
 	const daysLeft = (iso: string) =>
 		Math.max(0, 30 - Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000));
 	async function restore(batch: string, title: string) {
 		try {
-			await post(`/api/pages/trash/${batch}/restore`);
+			const r = await post<{ undo: UndoRef }>(`/api/pages/trash/${batch}/restore`);
 			await invalidateAll();
-			showToast(`Restored "${title || 'Untitled'}"`);
+			showToast(`Restored "${title || 'Untitled'}"`, {
+				undo: async () => void ((await undoLast(r.undo.id)) && (await invalidateAll())),
+			});
 		} catch (e) {
 			showError(e);
 		}
@@ -32,7 +38,8 @@
 					<span class="hint">+ {t.count - 1} subpages</span>{/if}</span
 			>
 			<span class="hint"
-				>{new Date(t.deletedAt).toLocaleDateString()} · {daysLeft(t.deletedAt)} days left</span
+				>{prettyDay(t.deletedAt, page.data.user?.timezone ?? 'Asia/Kuala_Lumpur')} · {daysLeft(t.deletedAt)} days
+				left</span
 			>
 			<button class="btn sm" type="button" onclick={() => restore(t.batch, t.title)}>Restore</button>
 		</div>
@@ -49,5 +56,14 @@
 	}
 	.row > span:first-child {
 		flex: 1;
+	}
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.row {
+			flex-wrap: wrap;
+		}
+		.row > span:first-child {
+			flex: 1 1 10em;
+			min-width: 0;
+		}
 	}
 </style>

@@ -45,12 +45,11 @@ const sheet = (page: Page) => page.getByRole('dialog', { name: 'Item' });
 
 test('#562 the item eyebrow shows the type name, not its stored key', async ({ page }) => {
 	await signIn(page);
-	// the built-in Exam type is named Deadline: the eyebrow must say DEADLINE, not EXAM
+	// the built-in Exam type is named Deadline: the sheet must say Deadline, not Exam
 	const id = await mkItem(page, { title: 'Eyebrow probe', date: '2031-03-04', type: 'Exam' });
 	try {
 		await page.goto(`/item/${id}`);
-		await expect(page.locator('.kick')).toContainText('DEADLINE');
-		await expect(page.locator('.kick')).not.toContainText('EXAM');
+		await expect(page.getByLabel('Type').locator('option:checked')).toHaveText('Deadline');
 	} finally {
 		await drop(page, id);
 	}

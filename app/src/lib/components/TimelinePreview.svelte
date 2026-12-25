@@ -4,7 +4,8 @@
 	import DraftBlock from './DraftBlock.svelte';
 	import { blockType, colorsFor } from '$lib/colors';
 	import { layoutDay } from '$lib/planner-layout';
-	import { hhmm, nowLocalMinutes, prettyDate, todayLocal, weekdayOf } from '$lib/time';
+	import { page } from '$app/state';
+	import { clock, nowLocalMinutes, prettyDate, todayLocal, utcToLocal, weekdayOf } from '$lib/time';
 	import type { BlockDTO, ItemType } from '$lib/types';
 
 	let {
@@ -35,6 +36,7 @@
 
 	let scroller: HTMLDivElement | undefined = $state();
 	let first = true;
+	const h12 = $derived(page.data.user?.region === 'us');
 	const pieces = $derived(layoutDay(blocks, date, tz));
 	const clash = $derived(
 		draft.thin ? 0 : pieces.filter((p) => p.top < draft.end && p.bottom > draft.start).length,
@@ -67,7 +69,7 @@
 		<div class="grid" style:height="{24 * HOUR}px">
 			{#each Array.from({ length: 24 }, (_, h) => h) as h (h)}
 				<div class="hr" style:top="{h * HOUR}px" style:height="{HOUR}px">
-					<span>{String(h).padStart(2, '0')}:00</span>
+					<span>{clock(h * 60, h12)}</span>
 				</div>
 			{/each}
 			{#if nowMin >= 0}
@@ -87,7 +89,9 @@
 					style:--line={c.line}
 				>
 					<span class="lbl">{p.b.label}</span>
-					{#if (p.bottom - p.top) * PX_MIN >= 30}<span class="tm">{hhmm(p.top)} – {hhmm(p.bottom)}</span>{/if}
+					{#if (p.bottom - p.top) * PX_MIN >= 30}<span class="tm"
+							>{clock(p.top, h12)} – {clock(p.clippedEnd ? 0 : utcToLocal(p.b.endAt, tz).minutes, h12)}</span
+						>{/if}
 				</div>
 			{/each}
 			<DraftBlock

@@ -1,5 +1,6 @@
 // Ctrl+Z / Cmd+Z = undo my newest action (server journal). Inside a text field, the field's own undo wins.
-import { ApiError, post } from './api';
+import { SvelteSet } from 'svelte/reactivity';
+import { ApiError, dbSteps, post, sending } from './api';
 import { calendarChanged } from './bus.svelte';
 import { invalidateAll } from './refresh';
 import { closeToast, showError } from './toast.svelte';
@@ -15,17 +16,50 @@ function note(label: string) {
 	timer = setTimeout(() => (undid.text = ''), 5000);
 }
 
+/** open editors: an undo saves what is typed first (it is the newest change), then shows what came back */
+export const openEditors = new SvelteSet<{ save: () => Promise<void>; reload: () => Promise<void> }>();
+
+/** true = every change on its way has landed; false = one still has not after 10 s */
+async function settled(): Promise<boolean> {
+	let late = false;
+	let limit: ReturnType<typeof setTimeout> | undefined;
+	const wait = async () => {
+		for (;;) {
+			for (const e of openEditors) await e.save();
+			// nothing on its way: go at once, no extra tick
+			if (!sending.size || late) return true;
+			await Promise.allSettled(sending);
+			// a macrotask: a save chained behind the last one starts first
+			await new Promise((r) => setTimeout(r));
+		}
+	};
+	const giveUp = new Promise<boolean>((r) => (limit = setTimeout(() => r(!(late = true)), 10_000)));
+	try {
+		return await Promise.race([wait(), giveUp]);
+	} finally {
+		clearTimeout(limit);
+	}
+}
+
 let busy = false;
 /** undo the newest action, or a given one (toast Undo buttons pass the id the API returned) */
 export async function undoLast(id?: string, opts?: { onConflict?: () => void }): Promise<boolean> {
 	if (busy) return false;
 	busy = true;
 	try {
-		const r = await post<{ label: string }>('/api/undo', id ? { id } : {});
+		if (!(await settled())) {
+			showError(new Error('A change is still being saved. Nothing was undone: try again in a moment.'));
+			return false;
+		}
+		const r = await post<{ id: string; label: string }>('/api/undo', id ? { id } : {});
+		dbSteps.delete(r.id);
+		for (const e of openEditors) await e.reload();
 		note(r.label);
 		calendarChanged();
 		return true;
 	} catch (e) {
+		// a refused entry is retired, so it no longer counts
+		if (e instanceof ApiError && e.status === 409) dbSteps.delete(id ?? [...dbSteps].at(-1));
 		if (opts?.onConflict && e instanceof ApiError && e.status === 409) {
 			opts.onConflict();
 			return false;
@@ -37,11 +71,14 @@ export async function undoLast(id?: string, opts?: { onConflict?: () => void }):
 	}
 }
 
+/** data-undo = a tick box that passes Ctrl+Z on. Others may save without an entry: Ctrl+Z there would undo an older change. */
 const typing = (el: EventTarget | null) =>
 	el instanceof HTMLElement &&
+	!('undo' in el.dataset) &&
 	(el.isContentEditable ||
 		['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) ||
-		!!el.closest('[contenteditable], canvas'));
+		// a database block sits inside the editor but holds no text of the editor's
+		(!el.closest('[data-db]') && !!el.closest('[contenteditable], canvas')));
 
 export function onUndoKey(e: KeyboardEvent) {
 	if (e.key.toLowerCase() !== 'z' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;

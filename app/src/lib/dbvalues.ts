@@ -1,6 +1,8 @@
 // Database property values, filters and sorts (DESIGN §7, FEATURES PG-DB / PG-SORTFILTER). Pure, shared.
 // Operator list per type is written here first, as the spec asks.
 
+import { prettyDate } from './time';
+
 export const PROP_TYPES = [
 	'title',
 	'text',
@@ -22,6 +24,63 @@ export interface SelectOption {
 export const OPTION_COLORS = ['work', 'hobby', 'exam', 'event', 'dating', 'none'] as const;
 export interface PropConfig {
 	options?: SelectOption[];
+}
+
+/** keep the first option for each id so legacy duplicate ids never crash Svelte keyed loops (D-X164-2) */
+export function uniqueOptions(options: SelectOption[] = []): SelectOption[] {
+	const seen = new Set<string>();
+	return options.filter((o) => (seen.has(o.id) ? false : (seen.add(o.id), true)));
+}
+
+/** parse comma-separated choice labels, trimmed, non-empty, and deduplicated in order (#725) */
+export function dedupeLabels(text: string): string[] {
+	return [
+		...new Set(
+			text
+				.split(',')
+				.map((s) => s.trim())
+				.filter(Boolean),
+		),
+	];
+}
+
+/** parse comma-separated choice labels while preserving option ids and colours for exact matches
+ *  and in-place renames at the same index (#725). Deduplicates labels and guarantees unique ids.
+ *  A new label takes the old slot's id only when nothing was removed or moved: otherwise records on a
+ *  dropped choice would silently switch to it. */
+export function reconcileOptions(old: SelectOption[], text: string, makeId: () => string): SelectOption[] {
+	// the server refuses an empty id, so a legacy one is replaced
+	const base = uniqueOptions(old).map((o) => (o.id ? o : { ...o, id: makeId() }));
+	const labels = dedupeLabels(text);
+	const usedOld = new Set<string>();
+	const exact = labels.map((label) => {
+		const match = base.find((o) => o.label === label && !usedOld.has(o.id));
+		if (match) {
+			usedOld.add(match.id);
+			return match;
+		}
+		return null;
+	});
+	const renameOnly = labels.length >= base.length && exact.every((o, i) => !o || base[i] === o);
+	const usedIds = new Set<string>(usedOld);
+	return labels.map((label, i) => {
+		const keep = exact[i];
+		if (keep) return keep;
+		const at = base[i];
+		if (renameOnly && at && !usedOld.has(at.id)) {
+			usedOld.add(at.id);
+			usedIds.add(at.id);
+			return { ...at, label };
+		}
+		let id = makeId();
+		while (usedIds.has(id)) id = makeId();
+		usedIds.add(id);
+		return {
+			id,
+			label,
+			color: OPTION_COLORS[(base.length + i) % OPTION_COLORS.length] as string,
+		};
+	});
 }
 
 export const OPS: Record<PropType, readonly string[]> = {
@@ -75,10 +134,23 @@ export function asText(type: PropType, v: unknown, config: PropConfig = {}): str
 	return String(v);
 }
 
+/** asText for the screen: a date reads like everywhere else in the app (exports and sorting keep ISO) */
+export function cardText(type: PropType, v: unknown, config: PropConfig = {}): string {
+	const s = asText(type, v, config);
+	return type === 'date' && isDate(s) ? prettyDate(s) : s;
+}
+
 export interface Filter {
 	prop: string;
 	op: string;
 	value?: unknown;
+}
+/** true when a filter still references an existing column with a valid operator and value type (#752) */
+export function isValidFilter(f: Filter, props: { id: string; type: PropType }[]): boolean {
+	const p = props.find((x) => x.id === f.prop);
+	if (!p || !OPS[p.type].includes(f.op)) return false;
+	if (!NO_VALUE_OPS.includes(f.op) && p.type === 'number' && typeof f.value !== 'number') return false;
+	return true;
 }
 export interface ViewConfig {
 	sort?: { prop: string; dir: 'asc' | 'desc' } | null;

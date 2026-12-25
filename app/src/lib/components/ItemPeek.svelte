@@ -6,16 +6,21 @@
 	import { backClosesEntry } from '$lib/client/layers';
 	import { closePeekEntry } from '$lib/client/peek.svelte';
 
-	let { id, origin, onclose }: { id: string; origin?: { x: number; y: number }; onclose: () => void } =
-		$props();
+	let {
+		id,
+		block = null,
+		origin,
+		onclose,
+	}: { id: string; block?: string | null; origin?: { x: number; y: number }; onclose: () => void } = $props();
 </script>
 
 <!-- Card 09 SHOULD 3: the peek's /item/<id> entry is the layer's entry too, so Back closes the sheet
      first without a second history entry. The BottomSheet keeps `back={false}`. -->
 <div use:backClosesEntry={closePeekEntry}>
 	<BottomSheet label="Item" {origin} intro="grow" back={false} {onclose}>
-		{#key id}<ItemView
+		{#key `${id} ${block}`}<ItemView
 				{id}
+				{block}
 				peek
 				{onclose}
 				onchanged={calendarChanged}

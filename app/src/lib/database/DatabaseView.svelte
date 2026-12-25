@@ -5,12 +5,16 @@
      Every action has a button or field: a board card also drags on desktop. -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { SvelteMap } from 'svelte/reactivity';
 	import { askConfirm, askText } from '$lib/client/dialog.svelte';
 	import { goto } from '$app/navigation';
 	import { del, get, patch, post, ApiError, isNoReply, NO_REPLY } from '$lib/client/api';
+	import { backCloses } from '$lib/client/layers';
+	import { isPhone } from '$lib/client/phone';
 	import { showError, showToast } from '$lib/client/toast.svelte';
-	import { undoLast } from '$lib/client/undo.svelte';
-	import { asText, boardDefaults, cardDefaults, dateProps, NO_VALUE_OPS, OP_LABEL, OPTION_COLORS, OPS, PROP_TYPES, type Filter, type PropType, type ViewConfig } from '$lib/dbvalues'; // prettier-ignore
+	import { openEditors, undoLast } from '$lib/client/undo.svelte';
+	import BottomSheet from '$lib/components/BottomSheet.svelte';
+	import { boardDefaults, cardDefaults, cardText, dateProps, isValidFilter, NO_VALUE_OPS, OP_LABEL, OPTION_COLORS, OPS, PROP_TYPES, reconcileOptions, uniqueOptions, type Filter, type PropType, type ViewConfig } from '$lib/dbvalues'; // prettier-ignore
 	import type { DatabaseDTO, DbProp, DbRow, UndoRef } from '$lib/types';
 	import BoardView from './BoardView.svelte';
 	import CalendarView from './CalendarView.svelte';
@@ -45,6 +49,11 @@
 	let gone = $state(false);
 	let panel = $state<'filter' | 'sort' | 'cols' | 'add' | 'view' | 'settings' | null>(null);
 	let openProp = $state<string | null>(null);
+	let openPropAnchor: HTMLElement | null = null;
+	let menuEl = $state<HTMLDivElement | undefined>(undefined);
+	let menuPos = $state<{ left: number; top: number; maxHeight: number }>({ left: 8, top: 8, maxHeight: 400 });
+	// column menu as sheet or popup: decided when it opens, kept until it closes (a tablet keyboard shrinks the screen)
+	let narrow = $state(false);
 	let nf = $state<{ prop: string; op: string; value: string }>({ prop: '', op: '', value: '' });
 	let ns = $state<{ prop: string; dir: 'asc' | 'desc' }>({ prop: '', dir: 'asc' });
 	let np = $state('');
@@ -52,8 +61,14 @@
 		type: 'table',
 		name: '',
 	});
-	// a view config save is one whole config: two picks fired at once would race and drop the first
-	let saving = $state(false);
+	// a view config save is queued per call against server-confirmed config so rapid toggles never drop one
+	// and a failed save is never silently re-applied by the next queued save (#764)
+	type ViewPatch = Partial<ViewConfig> | ((cur: ViewConfig) => Partial<ViewConfig>);
+	let saveCount = $state(0);
+	const saving = $derived(saveCount > 0);
+	let viewChain: Promise<unknown> = Promise.resolve();
+	const viewConfirmed = new SvelteMap<string, ViewConfig>();
+	const viewOps = new SvelteMap<string, ViewPatch[]>();
 	let online = $state(true);
 	let loadingMore = $state(false);
 	let failedMsg = $state<string | null>(null); // #569: a failed load is a message + Retry, not an endless skeleton
@@ -95,6 +110,9 @@
 			const cap = first?.type === 'board' || first?.type === 'calendar' || first?.type === 'gallery';
 			if (want < 500 && cap && d.rows.length < d.total)
 				d = (await get<{ database: DatabaseDTO }>(`/api/databases/${databaseId}?limit=500${q}`)).database;
+			// preserve optimistic view edits still in flight so a concurrent load never flashes stale state (#764)
+			const active = d.views.find((v) => v.id === d?.viewId);
+			if (active && viewOps.get(active.id)?.length) recomputeViewPreview(active.id);
 			failedMsg = null;
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 404) gone = true;
@@ -107,10 +125,15 @@
 	async function more() {
 		if (!d) return;
 		loadingMore = true;
+		const cur = d;
 		try {
 			const r = await get<{ database: DatabaseDTO }>(
 				`/api/databases/${databaseId}?limit=100&offset=${d.rows.length}&view=${d.viewId}`,
 			);
+			// a load() meanwhile is newer than this reply
+			if (d !== cur) return;
+			// columns come with the rows: a choice added elsewhere must not be dropped by the next tick (#726)
+			d.props = r.database.props;
 			d.rows.push(...r.database.rows);
 		} catch (e) {
 			showError(e);
@@ -123,13 +146,25 @@
 		void load('');
 	});
 	onMount(() => {
+		// an undo waits for the saves on their way (they are the newest change), then re-reads
+		const editor = {
+			save: async () => void (await Promise.all([viewChain, ...Object.values(saves)])),
+			reload: () => load(),
+		};
+		openEditors.add(editor);
 		const set = () => (online = navigator.onLine);
 		set();
 		addEventListener('online', set);
 		addEventListener('offline', set);
+		const onScroll = () => {
+			if (openProp && !narrow) placeMenu();
+		};
+		document.addEventListener('scroll', onScroll, true);
 		return () => {
+			openEditors.delete(editor);
 			removeEventListener('online', set);
 			removeEventListener('offline', set);
+			document.removeEventListener('scroll', onScroll, true);
 		};
 	});
 
@@ -143,13 +178,18 @@
 			return false;
 		}
 	}
-	/** D-19: the server answers 409 with what would be lost; ask, then send again with confirm */
-	async function confirmed(send: (confirm: boolean) => Promise<unknown>): Promise<boolean> {
+	/** D-19: the server answers 409 with what would be lost; ask, then send again with confirm.
+	 *  true = saved, false = failed, null = the user said no */
+	async function confirmed(send: (confirm: boolean) => Promise<unknown>): Promise<boolean | null> {
 		try {
 			await send(false);
 		} catch (e) {
-			if (!(e instanceof ApiError) || e.code !== 'values_lost') return (showError(e), false);
-			if (!(await askConfirm(`${e.message}\n\nGo ahead?`, { ok: 'Go ahead', danger: true }))) return false;
+			const rename = e instanceof ApiError && e.code === 'choices_renamed';
+			if (!(e instanceof ApiError) || (!rename && e.code !== 'values_lost')) return (showError(e), false);
+			const ask = rename
+				? askConfirm(e.message, { ok: 'Rename' })
+				: askConfirm(`${e.message}\n\nGo ahead?`, { ok: 'Go ahead', danger: true });
+			if (!(await ask)) return null;
 			try {
 				await send(true);
 			} catch (x) {
@@ -159,16 +199,64 @@
 		await load();
 		return true;
 	}
-	const saveView = async (c: Partial<ViewConfig>) => {
-		saving = true;
-		try {
-			const clean: Partial<ViewConfig> = { ...c };
-			// a dead dateProp (deleted or retyped) must not block an unrelated filter/sort save
-			if (clean.dateProp && !dateCols.some((p) => p.id === clean.dateProp)) delete clean.dateProp;
-			await run(() => patch(`/api/database-views/${d?.viewId}`, { config: clean }));
-		} finally {
-			saving = false;
-		}
+	function applyViewPatch(base: ViewConfig, op: ViewPatch): Partial<ViewConfig> {
+		const raw = typeof op === 'function' ? op(base) : op;
+		const clean: Partial<ViewConfig> = { ...raw };
+		// a dead dateProp (deleted or retyped) must not block an unrelated filter/sort save
+		if (clean.dateProp && !dateCols.some((p) => p.id === clean.dateProp)) delete clean.dateProp;
+		return clean;
+	}
+	function recomputeViewPreview(viewId: string) {
+		const target = d?.views.find((v) => v.id === viewId);
+		const confirmed = viewConfirmed.get(viewId);
+		if (!target || !confirmed) return;
+		const ops = viewOps.get(viewId) ?? [];
+		let preview: ViewConfig = { ...confirmed };
+		for (const op of ops) preview = { ...preview, ...applyViewPatch(preview, op) };
+		target.config = preview;
+	}
+	const saveView = (op: ViewPatch): Promise<void> => {
+		const viewId = d?.viewId;
+		if (!viewId) return Promise.resolve();
+		const target = d?.views.find((v) => v.id === viewId);
+		if (!viewConfirmed.has(viewId)) viewConfirmed.set(viewId, { ...(target?.config ?? {}) });
+		const ops = viewOps.get(viewId) ?? [];
+		ops.push(op);
+		viewOps.set(viewId, ops);
+		recomputeViewPreview(viewId);
+		saveCount++;
+		const next = viewChain.then(async () => {
+			const queue = viewOps.get(viewId);
+			const current = queue?.[0];
+			if (!current) {
+				saveCount--;
+				return;
+			}
+			const confirmed = viewConfirmed.get(viewId) ?? {};
+			const clean = applyViewPatch(confirmed, current);
+			try {
+				if (Object.keys(clean).length) {
+					await patch(`/api/database-views/${viewId}`, { config: clean });
+					viewConfirmed.set(viewId, { ...confirmed, ...clean });
+				}
+			} catch (e) {
+				showError(e);
+				const t = d?.views.find((v) => v.id === viewId);
+				if (queue.length === 1 && t) t.config = { ...confirmed };
+			} finally {
+				queue.shift();
+				saveCount--;
+				if (queue.length === 0) {
+					viewOps.delete(viewId);
+					viewConfirmed.delete(viewId);
+					if (d?.viewId === viewId) await load(viewId);
+				} else {
+					recomputeViewPreview(viewId);
+				}
+			}
+		});
+		viewChain = next.catch(() => null);
+		return next;
 	};
 
 	// ---------- views ----------
@@ -188,11 +276,15 @@
 		}, false);
 	}
 	function setCard(i: number, v: string) {
-		const next = [...cardShows];
-		const j = next.indexOf(v); // picking the other slot's property swaps the two
-		if (j >= 0 && j !== i) next[j] = next[i] ?? '';
-		next[i] = v;
-		void saveView({ cardProps: [...new Set(next.filter(Boolean))].slice(0, 2) });
+		if (!d) return;
+		const props = d.props;
+		void saveView((c) => {
+			const next = [...cardDefaults(props, c)];
+			const j = next.indexOf(v); // picking the other slot's property swaps the two
+			if (j >= 0 && j !== i) next[j] = next[i] ?? '';
+			next[i] = v;
+			return { cardProps: [...new Set(next.filter(Boolean))].slice(0, 2) };
+		});
 	}
 	async function renameView() {
 		const name = await askText('Rename the view', { value: view?.name, ok: 'Rename' });
@@ -202,10 +294,13 @@
 		if (!(await askConfirm(`Delete the view "${view?.name}"? Records stay.`, { ok: 'Delete', danger: true })))
 			return;
 		void run(async () => {
-			await del(`/api/database-views/${d?.viewId}`);
+			const res = await del<{ undo?: UndoRef }>(`/api/database-views/${d?.viewId}`);
 			await load('');
+			undoToast('View deleted', res.undo);
 		}, false);
 	}
+	const undoToast = (text: string, u?: UndoRef) =>
+		showToast(text, { undo: u && (async () => void (await undoLast(u.id))) });
 
 	// ---------- filter + sort ----------
 	function addFilter() {
@@ -217,7 +312,9 @@
 		const value =
 			p.type === 'number' ? Number(nf.value) : p.type === 'checkbox' ? nf.value === 'yes' : nf.value;
 		const f: Filter = noValue ? { prop: p.id, op: nf.op } : { prop: p.id, op: nf.op, value };
-		void saveView({ filters: [...(cfg.filters ?? []), f] });
+		void saveView((c) => ({
+			filters: [...(c.filters ?? []).filter((x) => isValidFilter(x, d?.props ?? [])), f],
+		}));
 		panel = null;
 		nf = { prop: '', op: '', value: '' };
 	}
@@ -231,23 +328,51 @@
 					? f.value
 						? 'checked'
 						: 'unchecked'
-					: asText(p.type === 'multi_select' ? 'select' : p.type, f.value, p.config);
+					: cardText(p.type === 'multi_select' ? 'select' : p.type, f.value, p.config);
 		return `${p.name} ${OP_LABEL[f.op] ?? f.op} ${v}`.trim();
 	}
 
 	// ---------- columns ----------
-	function toggleHidden(id: string) {
-		const h = cfg.hidden ?? [];
-		void saveView({ hidden: h.includes(id) ? h.filter((x) => x !== id) : [...h, id] });
+	// queued saves replay on the confirmed config, so each one names the wanted state, never "toggle" (#764)
+	function setHidden(id: string, hide: boolean) {
+		void saveView((c) => {
+			const h = (c.hidden ?? []).filter((x) => x !== id);
+			return { hidden: hide ? [...h, id] : h };
+		});
 	}
+	/** by content, not index: an earlier queued removal may have failed and shifted the list */
+	function removeFilter({ prop, op, value }: Filter) {
+		void saveView((c) => {
+			const all = c.filters ?? [];
+			const at = all.findIndex((x) => x.prop === prop && x.op === op && x.value === value);
+			return { filters: all.filter((x, j) => j !== at && isValidFilter(x, d?.props ?? [])) };
+		});
+	}
+	function orderedIds(c: ViewConfig): string[] {
+		if (!d) return [];
+		const order = c.order ?? [];
+		const ix = (p: DbProp) => (order.includes(p.id) ? order.indexOf(p.id) : 1e6);
+		return [...d.props].sort((a, b) => ix(a) - ix(b)).map((p) => p.id);
+	}
+	// names where the column goes (before / after its neighbour), so a failed earlier move is not replayed (#764)
 	function shift(id: string, dir: -1 | 1) {
-		const ids = ordered.map((p) => p.id);
-		const i = ids.indexOf(id);
-		const j = i + dir;
-		if (j < 0 || j >= ids.length) return;
-		[ids[i], ids[j]] = [ids[j] as string, ids[i] as string];
-		void saveView({ order: ids });
+		const seen = orderedIds(cfg);
+		const next = seen[seen.indexOf(id) + dir];
+		if (!next) return;
+		void saveView((c) => {
+			const ids = orderedIds(c).filter((x) => x !== id);
+			const at = ids.indexOf(next);
+			if (at < 0) return {};
+			ids.splice(dir < 0 ? at : at + 1, 0, id);
+			return { order: ids };
+		});
+		if (openProp && !narrow) void tick().then(placeMenu);
 	}
+	// this block's own root: one page can hold several databases with the same column names
+	let root = $state<HTMLElement | undefined>(undefined);
+	const header = (name: string) =>
+		[...(root?.querySelectorAll<HTMLElement>('button.th') ?? [])].find((b) => b.getAttribute('aria-label') === `Column ${name}`); // prettier-ignore
+
 	async function addProp(type: PropType) {
 		const name = np.trim() || TYPE_LABEL[type].replace(/^\S+ /, '');
 		np = '';
@@ -255,7 +380,7 @@
 		if (!(await run(() => post(`/api/databases/${databaseId}/properties`, { name, type })))) return;
 		showToast(`Added column "${name}"`);
 		await tick();
-		[...document.querySelectorAll<HTMLElement>('button.th')].find((b) => b.getAttribute('aria-label') === `Column ${name}`)?.focus(); // prettier-ignore
+		header(name)?.focus();
 	}
 	/** one click: a Status select (To do / Doing / Done) for a board, a Date column for a calendar */
 	async function quickAdd(kind: 'status' | 'date') {
@@ -281,50 +406,165 @@
 		if (name.trim() && name.trim() !== p.name)
 			void run(() => patch(`/api/database-properties/${p.id}`, { name }));
 	}
-	const retype = (p: DbProp, type: PropType) =>
-		confirmed((confirm) => patch(`/api/database-properties/${p.id}`, { type, confirm }));
-	function setOptions(p: DbProp, text: string) {
-		const old = p.config.options ?? [];
-		const labels = [...new Set(text.split(',').map((s) => s.trim()).filter(Boolean))]; // prettier-ignore
-		const options = labels.map(
-			(label, i) =>
-				old.find((o) => o.label === label) ?? {
-					id: uid().slice(0, 8),
-					label,
-					color: OPTION_COLORS[(old.length + i) % OPTION_COLORS.length] as string,
-				},
-		);
-		optDraft[p.id] = undefined;
-		void confirmed((confirm) => patch(`/api/database-properties/${p.id}`, { config: { options }, confirm })).then((ok) => ok && showToast('Saved')); // prettier-ignore
+	async function retype(p: DbProp, box: HTMLSelectElement) {
+		const type = box.value as PropType;
+		// not saved: the box must not go on showing a type the column does not have
+		if (!(await confirmed((confirm) => patch(`/api/database-properties/${p.id}`, { type, confirm }))))
+			box.value = p.type;
 	}
-	/** chips under the choices box: what the typed text will become (existing colours kept) */
-	const previewOpts = (p: DbProp) =>
-		(optDraft[p.id] ?? '').split(',').map((x) => x.trim()).filter(Boolean).map((label, i) => ({ label, color: p.config.options?.find((o) => o.label === label)?.color ?? (OPTION_COLORS[((p.config.options?.length ?? 0) + i) % OPTION_COLORS.length] as string) })); // prettier-ignore
-	function deleteProp(p: DbProp) {
+	function setOptions(p: DbProp, text: string, input?: HTMLInputElement) {
+		const options = reconcileOptions(p.config.options ?? [], text, () => uid().slice(0, 8));
+		optDraft[p.id] = undefined;
+		const id = p.id; // the menu (and `p` with it) may be gone by the time a question is answered
+		void confirmed((confirm) =>
+			patch(`/api/database-properties/${id}`, { config: { options }, confirm }),
+		).then((ok) => {
+			if (ok) showToast('Saved');
+			// after a failed save the typed text stays. A "no" puts the saved choices back; a save shows them as
+			// stored (no duplicates or spare spaces), unless the box was typed in again meanwhile
+			if (ok === false || !input || !document.contains(input) || (ok && input.value !== text)) return;
+			input.value = (ok ? options : uniqueOptions(p.config.options)).map((o) => o.label).join(', ');
+		});
+	}
+	/** chips under the choices box: what the typed text will become (existing colours kept, duplicates dropped) */
+	const previewOpts = (p: DbProp) => {
+		let n = 0;
+		return reconcileOptions(p.config.options ?? [], optDraft[p.id] ?? '', () => `preview${n++}`);
+	};
+	function deleteProp(id: string) {
+		closePropMenu();
+		let undo: UndoRef | undefined;
+		void confirmed(async (c) => {
+			({ undo } = await del<{ undo?: UndoRef }>(`/api/database-properties/${id}${c ? '?confirm=1' : ''}`));
+		}).then((ok) => ok && undoToast('Column deleted', undo));
+	}
+	function placeMenu() {
+		if (!openPropAnchor || narrow) return;
+		const live = document.contains(openPropAnchor)
+			? openPropAnchor
+			: root?.querySelector<HTMLElement>('.tools button');
+		if (!live) return;
+		const r = live.getBoundingClientRect();
+		const vw = window.innerWidth;
+		const vh = window.innerHeight;
+		const mw = menuEl?.offsetWidth || 240;
+		const mh = menuEl?.scrollHeight || 300;
+		const maxHeight = Math.max(120, vh - 16);
+		const wantH = Math.min(mh, maxHeight);
+		let top = r.bottom + 4;
+		if (top + wantH > vh - 8) {
+			if (r.top - 4 - wantH >= 8) top = r.top - 4 - wantH;
+			else top = Math.max(8, vh - wantH - 8);
+		}
+		top = Math.max(8, top);
+		const left = Math.max(8, Math.min(r.left, vw - mw - 8));
+		menuPos = { left, top, maxHeight };
+	}
+	// content that grows (Text -> Select adds Choices) places the menu again; placing changes no size, so no loop
+	function replaceOnResize(node: HTMLElement) {
+		const ro = new ResizeObserver(() => placeMenu());
+		ro.observe(node);
+		return { destroy: () => ro.disconnect() };
+	}
+	async function openColMenu(id: string, anchor: HTMLElement | null) {
+		if (openProp === id) {
+			closePropMenu();
+			return;
+		}
+		panel = null;
+		openPropAnchor = anchor;
+		openProp = id;
+		narrow = isPhone();
+		if (!narrow) {
+			placeMenu();
+			await tick();
+			placeMenu();
+			menuEl?.querySelector<HTMLElement>('input, select, button')?.focus({ preventScroll: true });
+		}
+	}
+	function closePropMenu(restoreFocus = false) {
+		// save typed text first (its change event): Esc and Back remove the box while it still has the focus
+		const act = document.activeElement;
+		if (act instanceof HTMLInputElement && act.closest('.pmenu') && root?.contains(act)) act.blur();
+		const anchor = openPropAnchor;
+		if (openProp) optDraft[openProp] = undefined;
 		openProp = null;
-		void confirmed((c) => del(`/api/database-properties/${p.id}${c ? '?confirm=1' : ''}`));
+		openPropAnchor = null;
+		if (restoreFocus && anchor && document.contains(anchor)) anchor.focus();
+	}
+	function onWindowKey(e: KeyboardEvent) {
+		if (e.key !== 'Escape' || e.defaultPrevented) return;
+		if (document.querySelector('[role="alertdialog"]')) return;
+		if (openProp) {
+			e.preventDefault();
+			closePropMenu(true);
+		} else if (panel) {
+			e.preventDefault();
+			panel = null;
+		}
+	}
+	// a toolbar panel takes layout space: closing it on pointerdown would move the target before the click lands
+	let closeOnClick = false;
+	const KEEPS = '[role="alertdialog"], .dlg, .pmenu, .panel, .tool, .tabs, button.th, .toast';
+	/** dialogs, toasts and this block's own controls; another database's are outside */
+	function keeps(t: Element) {
+		const block = t.closest('section[data-db]');
+		return (!block || block === root) && !!t.closest(KEEPS);
+	}
+	function onWindowDown(e: PointerEvent) {
+		closeOnClick = false;
+		if (!openProp && !panel) return;
+		const t = e.target as Element | null;
+		if (!t) return;
+		if (keeps(t)) return;
+		// another database's control may open its own menu: closing on the press would send a history.back() that
+		// races that menu's new entry, so ours closes on the click
+		const block = t.closest('section[data-db]');
+		if (openProp && !narrow && (!block || block === root)) closePropMenu();
+		// only the main button ends in a click; another one must not arm a later keyboard click
+		closeOnClick = e.button === 0 && !!(panel || openProp) && !t.closest('.scrim');
+	}
+	/** a press released inside a panel is not an outside click */
+	function onWindowUp(e: PointerEvent) {
+		const t = e.target as Element | null;
+		if (t && keeps(t)) closeOnClick = false;
+	}
+	function onWindowClick(e: MouseEvent) {
+		// detail 0 = keyboard: a press whose release never clicked (outside the window) stays harmless
+		if (closeOnClick && e.detail) {
+			panel = null;
+			if (openProp && !narrow) closePropMenu();
+		}
+		closeOnClick = false;
 	}
 
 	// ---------- records ----------
 	// #620: serialize saves per record so Tabbing between cells reads the updated revision after the first PATCH returns
 	const saves: Record<string, Promise<unknown>> = {};
-	function setValue(r: DbRow, p: DbProp, v: unknown): Promise<string | null> {
-		const next = (saves[r.id] ?? Promise.resolve()).then(() => setValueNow(r, p, v));
+	type Written = { values: Record<string, unknown>; revision?: number; undo?: UndoRef };
+	/** every cell write of this view, table and board: one queue per record, each with the revision it saw */
+	function write(r: DbRow, p: DbProp, v: unknown): Promise<Written> {
+		const next = (saves[r.id] ?? Promise.resolve()).then(async () => {
+			const sent = r.revision;
+			const rename = p.type === 'title';
+			const out = await patch<Written>(`/api/database-records/${r.id}`, {
+				values: { [p.id]: v },
+				...(sent !== undefined ? { revision: sent } : {}),
+				...(rename ? { titleWas: r.values[p.id] ?? null } : {}),
+			});
+			// a rename can pass over other cells changed elsewhere: they are not on screen, so keep the old revision
+			const passed = rename && sent !== undefined && (out.revision ?? 0) > sent + 1;
+			if (out.revision !== undefined && !passed) r.revision = out.revision;
+			r.values[p.id] = out.values[p.id];
+			r.invalid = r.invalid?.filter((x) => x !== p.id);
+			return out;
+		});
 		saves[r.id] = next.catch(() => null);
 		return next;
 	}
-	async function setValueNow(r: DbRow, p: DbProp, v: unknown): Promise<string | null> {
+	async function setValue(r: DbRow, p: DbProp, v: unknown): Promise<string | null> {
 		try {
-			const out = await patch<{ values: Record<string, unknown>; revision?: number }>(
-				`/api/database-records/${r.id}`,
-				{
-					values: { [p.id]: v },
-					...(r.revision !== undefined ? { revision: r.revision } : {}),
-				},
-			);
-			if (out.revision !== undefined) r.revision = out.revision;
-			r.values[p.id] = out.values[p.id];
-			r.invalid = r.invalid?.filter((x) => x !== p.id);
+			await write(r, p, v);
 			// #602: a filter or sort on this column must see the new value (a plain Tab between cells is not reloaded)
 			if (cfg.filters?.some((f) => f.prop === p.id) || cfg.sort?.prop === p.id) await load();
 			return null;
@@ -372,8 +612,19 @@
 			});
 		});
 	}
-	const toggle = (p: typeof panel) => (panel = panel === p ? null : p);
+	const toggle = (p: typeof panel) => {
+		if (panel !== p) closePropMenu();
+		panel = panel === p ? null : p;
+	};
 </script>
+
+<svelte:window
+	onkeydown={onWindowKey}
+	onpointerdown={onWindowDown}
+	onpointerup={onWindowUp}
+	onclick={onWindowClick}
+	onresize={() => openProp && !narrow && placeMenu()}
+/>
 
 {#snippet viewActions()}
 	{#if owner}
@@ -382,6 +633,70 @@
 			{#if d && d.views.length > 1}
 				<button type="button" class="btn sm danger" onclick={deleteView}>Delete view</button>
 			{/if}
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet propSettings(p: DbProp)}
+	<label
+		>Name
+		<input value={p.name} maxlength="100" onchange={(e) => renameProp(p, e.currentTarget.value)} /></label
+	>
+	{#if p.type !== 'title'}
+		<label
+			>Type
+			<select value={p.type} onchange={(e) => retype(p, e.currentTarget)}>
+				{#each PROP_TYPES.filter((t) => t !== 'title') as t (t)}
+					<option value={t}>{TYPE_LABEL[t]}</option>
+				{/each}
+			</select></label
+		>
+	{/if}
+	{#if p.type === 'select' || p.type === 'multi_select'}
+		<label
+			>Choices, separated by commas
+			<input
+				value={uniqueOptions(p.config.options)
+					.map((o) => o.label)
+					.join(', ')}
+				placeholder="Light, Moderate, Heavy"
+				oninput={(e) => (optDraft[p.id] = e.currentTarget.value)}
+				onchange={(e) => setOptions(p, e.currentTarget.value, e.currentTarget)}
+			/></label
+		>
+		{#if optDraft[p.id] !== undefined}
+			<div class="prev" aria-hidden="true">
+				{#each previewOpts(p) as o (o.label)}
+					<span class="pchip" style="background: var(--{o.color}-bg); color: var(--{o.color}-ink)"
+						>{o.label}</span
+					>
+				{/each}
+			</div>
+		{/if}
+	{/if}
+	{@const pIdx = ordered.findIndex((x) => x.id === p.id)}
+	<div class="colrow">
+		<button type="button" class="btn sm" disabled={pIdx <= 0} onclick={() => shift(p.id, -1)}>← Move</button>
+		<button
+			type="button"
+			class="btn sm"
+			disabled={pIdx === -1 || pIdx >= ordered.length - 1}
+			onclick={() => shift(p.id, 1)}>Move →</button
+		>
+	</div>
+	{#if p.type !== 'title'}
+		<div class="colrow">
+			<button
+				type="button"
+				class="btn sm"
+				onclick={() => {
+					const id = p.id;
+					const hide = !(cfg.hidden ?? []).includes(id);
+					closePropMenu();
+					setHidden(id, hide);
+				}}>{(cfg.hidden ?? []).includes(p.id) ? 'Show' : 'Hide'}</button
+			>
+			<button type="button" class="btn sm danger" onclick={() => deleteProp(p.id)}>Delete…</button>
 		</div>
 	{/if}
 {/snippet}
@@ -403,7 +718,7 @@
 		</div>
 	{/if}
 {:else}
-	<section class="dbv" aria-label="Database {d.title || 'Untitled'}" data-db={d.id}>
+	<section class="dbv" aria-label="Database {d.title || 'Untitled'}" data-db={d.id} bind:this={root}>
 		{#if owner}
 			<input
 				class="dbtitle"
@@ -430,6 +745,7 @@
 						role="tab"
 						aria-selected={v.id === d.viewId}
 						onclick={() => {
+							closePropMenu();
 							panel = null;
 							void load(v.id);
 						}}>{VIEW_ICON[v.type] ?? '▤'} {v.name}</button
@@ -494,8 +810,7 @@
 							type="button"
 							class="pill on"
 							aria-label="Remove filter: {filterText(f)}"
-							onclick={() => saveView({ filters: (cfg.filters ?? []).filter((_, j) => j !== i) })}
-							>{filterText(f)} ✕</button
+							onclick={() => removeFilter(f)}>{filterText(f)} ✕</button
 						>
 					{:else}
 						<span class="pill on">{filterText(f)}</span>
@@ -534,6 +849,7 @@
 			{@const fp = prop(nf.prop)}
 			<form
 				class="panel"
+				use:backCloses={() => (panel = null)}
 				onsubmit={(e) => {
 					e.preventDefault();
 					addFilter();
@@ -564,7 +880,8 @@
 							</select>
 						{:else if fp.type === 'select' || fp.type === 'multi_select'}
 							<select aria-label="Filter value" bind:value={nf.value}>
-								{#each fp.config.options ?? [] as o (o.id)}<option value={o.id}>{o.label}</option>{/each}
+								{#each uniqueOptions(fp.config.options) as o (o.id)}<option value={o.id}>{o.label}</option
+									>{/each}
 							</select>
 						{:else}
 							<input
@@ -581,6 +898,7 @@
 		{:else if panel === 'sort'}
 			<form
 				class="panel"
+				use:backCloses={() => (panel = null)}
 				onsubmit={(e) => {
 					e.preventDefault();
 					if (ns.prop) void saveView({ sort: { ...ns } });
@@ -598,17 +916,32 @@
 				<button class="btn sm" type="submit">Sort</button>
 			</form>
 		{:else if panel === 'cols'}
-			<div class="panel col" role="group" aria-label="Columns">
+			<div class="panel col" role="group" aria-label="Columns" use:backCloses={() => (panel = null)}>
 				{#each ordered as p, i (p.id)}
 					<div class="colrow">
 						<label
 							><input
 								type="checkbox"
+								data-undo
 								checked={!(cfg.hidden ?? []).includes(p.id)}
 								disabled={p.type === 'title'}
-								onchange={() => toggleHidden(p.id)}
+								onchange={(e) => setHidden(p.id, !e.currentTarget.checked)}
 							/>
 							{p.name}</label
+						>
+						<button
+							type="button"
+							class="mini editbtn"
+							aria-label="Edit {p.name}"
+							onclick={(e) => {
+								const anchor = isPhone()
+									? e.currentTarget
+									: (header(p.name) ??
+										root?.querySelector<HTMLElement>('.tools button[aria-expanded="true"]') ??
+										e.currentTarget);
+								panel = null;
+								void openColMenu(p.id, anchor);
+							}}>Edit</button
 						>
 						<button
 							type="button"
@@ -628,7 +961,7 @@
 				{/each}
 			</div>
 		{:else if panel === 'add'}
-			<div class="panel col" role="group" aria-label="Add property">
+			<div class="panel col" role="group" aria-label="Add property" use:backCloses={() => (panel = null)}>
 				<p class="hint">Name it, then pick a type to add it.</p>
 				<input
 					aria-label="Property name"
@@ -647,6 +980,7 @@
 				class="panel col"
 				role="group"
 				aria-label="New view"
+				use:backCloses={() => (panel = null)}
 				onsubmit={(e) => {
 					e.preventDefault();
 					void createView();
@@ -678,12 +1012,22 @@
 				<button class="btn sm primary" type="submit">Add view</button>
 			</form>
 		{:else if panel === 'settings' && (!view || view.type === 'table')}
-			<div class="panel col vset" role="group" aria-label="View settings">
+			<div
+				class="panel col vset"
+				role="group"
+				aria-label="View settings"
+				use:backCloses={() => (panel = null)}
+			>
 				{@render viewActions()}
 				{#if !owner}<p class="hint">Only the page owner changes views.</p>{/if}
 			</div>
 		{:else if panel === 'settings' && view?.type === 'board'}
-			<div class="panel col vset" role="group" aria-label="View settings">
+			<div
+				class="panel col vset"
+				role="group"
+				aria-label="View settings"
+				use:backCloses={() => (panel = null)}
+			>
 				{@render viewActions()}
 				<label
 					>Group by
@@ -718,7 +1062,12 @@
 				</label>
 			</div>
 		{:else if panel === 'settings' && view?.type === 'calendar'}
-			<div class="panel col vset" role="group" aria-label="View settings">
+			<div
+				class="panel col vset"
+				role="group"
+				aria-label="View settings"
+				use:backCloses={() => (panel = null)}
+			>
 				{@render viewActions()}
 				{#if dateCols.length}
 					<label
@@ -741,7 +1090,12 @@
 				{/if}
 			</div>
 		{:else if panel === 'settings' && view?.type === 'gallery'}
-			<div class="panel col vset" role="group" aria-label="View settings">
+			<div
+				class="panel col vset"
+				role="group"
+				aria-label="View settings"
+				use:backCloses={() => (panel = null)}
+			>
 				{@render viewActions()}
 				<label
 					>Card size
@@ -792,6 +1146,7 @@
 					cardProps={bset.cardProps}
 					canWrite={writable}
 					filtered={(cfg.filters ?? []).length > 0 || !!cfg.sort}
+					onsave={write}
 					onreload={load}
 					onopen={openRecord}
 					ondelete={deleteRecord}
@@ -854,76 +1209,10 @@
 											aria-expanded={openProp === p.id}
 											aria-label="Column {p.name}"
 											data-ico={TYPE_LABEL[p.type].split(' ')[0]}
-											onclick={() => (openProp = openProp === p.id ? null : p.id)}>{p.name}</button
+											onclick={(e) => void openColMenu(p.id, e.currentTarget)}>{p.name}</button
 										>
 									{:else}
 										<span class="th" data-ico={TYPE_LABEL[p.type].split(' ')[0]}>{p.name}</span>
-									{/if}
-									{#if openProp === p.id}
-										<div class="pmenu" role="group" aria-label="{p.name} column settings">
-											<label
-												>Name
-												<input
-													value={p.name}
-													maxlength="100"
-													onchange={(e) => renameProp(p, e.currentTarget.value)}
-												/></label
-											>
-											{#if p.type !== 'title'}
-												<label
-													>Type
-													<select
-														value={p.type}
-														onchange={(e) => retype(p, e.currentTarget.value as PropType)}
-													>
-														{#each PROP_TYPES.filter((t) => t !== 'title') as t (t)}
-															<option value={t}>{TYPE_LABEL[t]}</option>
-														{/each}
-													</select></label
-												>
-											{/if}
-											{#if p.type === 'select' || p.type === 'multi_select'}
-												<label
-													>Choices, separated by commas
-													<input
-														value={(p.config.options ?? []).map((o) => o.label).join(', ')}
-														placeholder="Light, Moderate, Heavy"
-														oninput={(e) => (optDraft[p.id] = e.currentTarget.value)}
-														onchange={(e) => setOptions(p, e.currentTarget.value)}
-													/></label
-												>
-												{#if optDraft[p.id] !== undefined}
-													<div class="prev" aria-hidden="true">
-														{#each previewOpts(p) as o (o.label)}
-															<span
-																class="pchip"
-																style="background: var(--{o.color}-bg); color: var(--{o.color}-ink)"
-																>{o.label}</span
-															>
-														{/each}
-													</div>
-												{/if}
-											{/if}
-											<div class="colrow">
-												<button type="button" class="btn sm" onclick={() => shift(p.id, -1)}>← Move</button>
-												<button type="button" class="btn sm" onclick={() => shift(p.id, 1)}>Move →</button>
-											</div>
-											{#if p.type !== 'title'}
-												<div class="colrow">
-													<button
-														type="button"
-														class="btn sm"
-														onclick={() => {
-															openProp = null;
-															toggleHidden(p.id);
-														}}>Hide</button
-													>
-													<button type="button" class="btn sm danger" onclick={() => deleteProp(p)}
-														>Delete…</button
-													>
-												</div>
-											{/if}
-										</div>
 									{/if}
 								</th>
 							{/each}
@@ -1018,6 +1307,33 @@
 		{/if}
 		{#if (view?.type === 'board' || view?.type === 'calendar' || view?.type === 'gallery') && d.rows.length < d.total}
 			<p class="hint">Showing {d.rows.length} of {d.total}</p>
+		{/if}
+		{#if openProp}
+			{@const op = prop(openProp)}
+			{#if op}
+				{#if narrow}
+					<BottomSheet label="{op.name} column settings" onclose={() => closePropMenu()}>
+						<div class="pmenu sheet-inner">
+							{#key openProp}{@render propSettings(op)}{/key}
+						</div>
+					</BottomSheet>
+				{:else}
+					<div
+						class="pmenu"
+						role="group"
+						aria-label="{op.name} column settings"
+						bind:this={menuEl}
+						use:backCloses={() => closePropMenu(true)}
+						use:replaceOnResize
+						style:left="{menuPos.left}px"
+						style:top="{menuPos.top}px"
+						style:max-height="{menuPos.maxHeight}px"
+					>
+						<!-- own inputs per column: a late answer for one never writes into another's box -->
+						{#key openProp}{@render propSettings(op)}{/key}
+					</div>
+				{/if}
+			{/if}
 		{/if}
 	</section>
 {/if}
@@ -1283,11 +1599,10 @@
 		min-width: 160px;
 	}
 	.pmenu {
-		position: absolute;
-		z-index: 7;
-		top: 100%;
-		left: 0;
+		position: fixed;
+		z-index: 40;
 		width: 240px;
+		overflow-y: auto;
 		background: var(--card);
 		border: 1.5px solid var(--ink);
 		border-radius: 10px;
@@ -1297,6 +1612,28 @@
 		gap: 8px;
 		white-space: normal;
 		font-weight: 400;
+		box-shadow: 0 8px 24px rgb(0 0 0 / 0.16);
+	}
+	.pmenu.sheet-inner {
+		position: static;
+		z-index: auto;
+		width: auto;
+		max-height: none;
+		overflow: visible;
+		background: transparent;
+		border: 0;
+		border-radius: 0;
+		padding: 0 0 8px;
+		box-shadow: none;
+	}
+	.pmenu input,
+	.pmenu select {
+		width: 100%;
+		min-width: 0;
+		box-sizing: border-box;
+	}
+	.editbtn {
+		padding: 0 8px;
 	}
 	.pmenu label {
 		display: flex;
@@ -1344,10 +1681,12 @@
 		.types button,
 		.th,
 		.mini,
+		.colrow label,
 		.panel input:not([type='checkbox']),
 		.panel select,
 		.pmenu input,
-		.pmenu select {
+		.pmenu select,
+		.pmenu .btn {
 			min-height: 48px;
 		}
 		.tool {
@@ -1359,13 +1698,23 @@
 		.tool {
 			min-width: 48px;
 		}
+		.panel.col .colrow {
+			min-width: 0;
+			max-width: 100%;
+			box-sizing: border-box;
+		}
+		.panel.col .colrow label {
+			flex: 1 0 100%;
+			min-width: 0;
+			overflow-wrap: anywhere;
+		}
 	}
 	@media (max-width: 699px) {
 		.vlab {
 			display: none;
 		}
 	}
-	@media (max-width: 700px) {
+	@media (max-width: 699px) {
 		/* MDb: one card per record */
 		thead {
 			display: none;
@@ -1399,6 +1748,16 @@
 		}
 		td.ttl::before {
 			display: none;
+		}
+		td.act {
+			width: auto; /* the table's 1% column width would squeeze "Open" in a card */
+		}
+	}
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		button.th {
+			max-width: 14em;
+			overflow: hidden;
+			text-overflow: ellipsis;
 		}
 	}
 </style>

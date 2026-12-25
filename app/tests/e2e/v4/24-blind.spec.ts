@@ -609,13 +609,11 @@ test('C11 desktop: loading, empty, no date property, stale property, unavailable
 	// loading: the database request is slow -> the placeholder shows
 	const f1 = await dbPage('C11 loading', [{ name: 'Day', type: 'date' }]);
 	await calView(f1.dbId, f1.props['Day']!.id);
-	let slowed = false;
+	let release = () => {};
+	const held = new Promise<void>((r) => (release = r)); // until the text was seen: a fixed time is too short on a busy computer
 	const slow = async (route: Route) => {
-		// only the first read is held; a later navigation must not abort a pending route
-		if (!slowed && route.request().method() === 'GET' && route.request().url().includes('/api/databases/')) {
-			slowed = true;
-			await new Promise((r) => setTimeout(r, 2500));
-		}
+		// every read is held: the editor builds its blocks twice on opening, and the second read is the one that shows
+		if (route.request().method() === 'GET') await held;
 		await route.continue().catch(() => {});
 	};
 	const loaded = page.waitForResponse(
@@ -626,8 +624,10 @@ test('C11 desktop: loading, empty, no date property, stale property, unavailable
 		// domcontentloaded, not load: a slow machine must not spend the held fetch before the assertion starts
 		await page.goto(`/pages/${f1.pageId}`, { waitUntil: 'domcontentloaded' });
 		await expect(page.getByText('Loading database…')).toBeAttached(); // screen-reader status beside the skeleton (UX #533);
+		release();
 		await loaded;
 	} finally {
+		release();
 		await page.unroute('**/api/databases/**', slow);
 	}
 	await expect(dbSection()).toBeVisible();

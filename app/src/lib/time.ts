@@ -44,7 +44,8 @@ export function makeDate(y: number, m: number, d: number): string {
 }
 export function addDays(date: string, n: number): string {
 	const [y, m, d] = parts(date);
-	return fromUtcMidnight(Date.UTC(y, m - 1, d + n));
+	// never a five-digit year: dates are compared as text (an UNTIL of 9999-12-31 plus one day)
+	return fromUtcMidnight(Math.min(Date.UTC(y, m - 1, d + n), Date.UTC(9999, 11, 31)));
 }
 export function diffDays(a: string, b: string): number {
 	const [y1, m1, d1] = parts(a);
@@ -121,22 +122,34 @@ export function utcToLocal(iso: string, tz: string): { date: string; time: strin
 	const minutes = t.getHours() * 60 + t.getMinutes();
 	return { date: format(t, 'yyyy-MM-dd'), time: hhmm(minutes), minutes };
 }
+const dayBoundsCache = new Map<string, { ds: number; de: number }>();
+const DAY_BOUNDS_CACHE_MAX = 1024;
+
+/** Cached epoch-ms bounds [ds, de) for local `date` in `tz`. DST-safe because key is (tz, date). */
+export function dayBoundsMs(date: string, tz: string): { ds: number; de: number } {
+	const key = `${tz}|${date}`;
+	const hit = dayBoundsCache.get(key);
+	if (hit) return hit;
+	if (dayBoundsCache.size >= DAY_BOUNDS_CACHE_MAX) dayBoundsCache.clear();
+	const val = {
+		ds: Date.parse(localToUtc(date, 0, tz)),
+		de: Date.parse(localToUtc(addDays(date, 1), 0, tz)),
+	};
+	dayBoundsCache.set(key, val);
+	return val;
+}
+
 export function dayBoundsUtc(date: string, tz: string): { start: string; end: string } {
 	return { start: localToUtc(date, 0, tz), end: localToUtc(addDays(date, 1), 0, tz) };
 }
 
-/** Piece of a block that falls on local `date`. Minutes from that day's 00:00. null = not on day. */
-export function clipToDay(
-	startZ: string,
-	endZ: string,
-	date: string,
-	tz: string,
+/** Piece of a pre-parsed [s, e) ms interval that falls on pre-parsed [ds, de) ms day bounds. */
+export function clipBoundsMs(
+	s: number,
+	e: number,
+	ds: number,
+	de: number,
 ): { top: number; bottom: number; clippedStart: boolean; clippedEnd: boolean } | null {
-	const { start, end } = dayBoundsUtc(date, tz);
-	const s = Date.parse(startZ);
-	const e = Date.parse(endZ);
-	const ds = Date.parse(start);
-	const de = Date.parse(end);
 	if (e <= ds || s >= de) return null;
 	return {
 		top: Math.round((Math.max(s, ds) - ds) / MIN),
@@ -144,6 +157,25 @@ export function clipToDay(
 		clippedStart: s < ds,
 		clippedEnd: e > de,
 	};
+}
+
+/** Piece of a block that falls on local `date`, in wall-clock minutes (the planner ruler). null = not on day. */
+export function clipToDay(
+	startZ: string,
+	endZ: string,
+	date: string,
+	tz: string,
+): { top: number; bottom: number; clippedStart: boolean; clippedEnd: boolean } | null {
+	const { ds, de } = dayBoundsMs(date, tz);
+	const s = Date.parse(startZ);
+	const e = Date.parse(endZ);
+	const c = clipBoundsMs(s, e, ds, de);
+	if (!c || de - ds === DAY_MIN * MIN) return c;
+	// clock-change day: minutes elapsed since midnight are not where the ruler shows them
+	const top = utcToLocal(toIsoZ(Math.max(s, ds)), tz).minutes;
+	const bottom = e >= de ? DAY_MIN : utcToLocal(endZ, tz).minutes;
+	// across the repeated hour the clock can end where it began: draw the real length, never nothing
+	return { ...c, top, bottom: bottom > top ? bottom : top + (c.bottom - c.top) };
 }
 
 // ---------- planner snap ----------
@@ -201,6 +233,15 @@ export function clock(min: number, h12 = false): string {
 export function prettyDate(date: string): string {
 	const [y, m, d] = parts(date);
 	return `${WD[weekdayOf(date) - 1]} ${d} ${MONTHS[m - 1]} ${y}`;
+}
+/** the calendar day of a UTC instant in the account's zone, like prettyDate */
+export function prettyDay(iso: string, tz: string): string {
+	return prettyDate(utcToLocal(iso, tz).date);
+}
+/** "Wed 2 Dec 2026, 14:30" for a UTC instant in the account's zone and Region */
+export function prettyInstant(iso: string, tz: string, h12 = false): string {
+	const l = utcToLocal(iso, tz);
+	return `${prettyDate(l.date)}, ${clock(l.minutes, h12)}`;
 }
 export function prettyTime(time: string, twelve = false): string {
 	if (!twelve) return time; // 24 h regions (my) keep "14:30"; only region us reads "2:30pm"

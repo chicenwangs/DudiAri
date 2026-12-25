@@ -59,7 +59,8 @@ function event(userId: string, id: string, method: 'POST' | 'DELETE'): RequestEv
 	return {
 		locals: { user: user(userId) },
 		params: { id },
-		request: new Request(`http://localhost/api/pages/${id}`, { method }),
+		// the toast Undo of a copy sends x-no-undo: no journal row (D-V4-23)
+		request: new Request(`http://localhost/api/pages/${id}`, { method, headers: { 'x-no-undo': '1' } }),
 	} as unknown as RequestEvent;
 }
 async function duplicate(userId: string, id: string) {

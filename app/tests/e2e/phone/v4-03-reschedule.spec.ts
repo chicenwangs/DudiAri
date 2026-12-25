@@ -149,6 +149,7 @@ test('C5 Ctrl+Z after a postpone that detached the shown occurrence closes the i
 		await page.locator('.ent .t', { hasText: title }).click();
 		const sheet = page.getByRole('dialog', { name: 'Item' });
 		await expect(sheet).toBeVisible();
+		await sheet.locator('summary', { hasText: 'More' }).click(); // 4.2 sheet
 		await sheet.getByRole('button', { name: /Postpone/ }).click();
 		await sheet
 			.getByRole('group', { name: 'Postpone' })
@@ -175,6 +176,7 @@ test('C12 the item sheet has the list on phone; C5/C6 a postponed occurrence fol
 		await page.locator('.ent .t', { hasText: title }).click();
 		const sheet = page.getByRole('dialog', { name: 'Item' });
 		await expect(sheet).toBeVisible();
+		await sheet.locator('summary', { hasText: 'More' }).click(); // 4.2 sheet
 		await sheet.getByRole('button', { name: /Postpone/ }).click();
 		const list = sheet.getByRole('group', { name: 'Postpone' });
 		await expect(list).toBeVisible();

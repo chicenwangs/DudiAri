@@ -57,6 +57,15 @@ export function needRecord(userId: string, recordId: string, min: Access = 'view
 	return needDb(userId, r.database_id, min);
 }
 
+/** a record's values: its database's access (D-03), or a share of the record's own page, for that record only */
+export function needCells(userId: string, recordId: string, min: Access = 'edit'): string {
+	const r = db().prepare(`SELECT r.page_id, d.page_id AS db_page FROM database_records r JOIN page_databases d ON d.id = r.database_id WHERE r.id = ?`).get(recordId) as { page_id: string | null; db_page: string } | undefined; // prettier-ignore
+	const p = r?.page_id ? level('page', userId, r.page_id) : null;
+	if (r?.page_id && p && (RANK[p.access] >= RANK[min] || !level('page', userId, r.db_page)))
+		return need('page', userId, r.page_id, min);
+	return needRecord(userId, recordId, min);
+}
+
 // ---------- managing shares (owner only) ----------
 export const shareSchema = z
 	.object({ username: z.string().trim().min(1).max(64), permission: z.enum(['view', 'edit']) })
@@ -78,13 +87,14 @@ export function put(kind: Kind, userId: string, id: string, p: z.infer<typeof sh
 	const miss = `share:miss:${userId}`;
 	const st = rl.check(miss);
 	if (st.locked) throw new ApiFail(429, 'rate_limited', `Too many unknown usernames. Try again in ${st.minutesLeft} min.`); // prettier-ignore
-	const g = db().prepare(`SELECT id FROM users WHERE username = ?`).get(p.username) as { id: string } | undefined; // prettier-ignore
+	const t = T[kind];
+	// a disabled account gets nothing new and is answered like an unknown name; a share it has can still change
+	const g = db().prepare(`SELECT id FROM users u WHERE username = ? AND (password_hash IS NOT NULL OR EXISTS (SELECT 1 FROM ${t.tbl} WHERE grantee_id = u.id AND ${t.col} = ?))`).get(p.username, id) as { id: string } | undefined; // prettier-ignore
 	if (!g) {
 		rl.fail(miss, 10);
 		return bad('No one here has that username.', 'unknown_user');
 	}
 	if (g.id === userId) bad("That's you. You already own it.", 'self');
-	const t = T[kind];
 	db()
 		.prepare(`INSERT INTO ${t.tbl} (id, ${t.col}, owner_id, grantee_id, permission, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(${t.col}, grantee_id) DO UPDATE SET permission = excluded.permission`)
 		.run(newId('shr'), id, userId, g.id, p.permission, nowUtcIso()); // prettier-ignore

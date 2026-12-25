@@ -1,6 +1,6 @@
 // Repeating items (RFC 5545 RRULE subset, #72). Pure, shared client + server.
 // All dates are owner-local 'YYYY-MM-DD' (never new Date('YYYY-MM-DD')).
-import { addDays, addMonths, isDate, makeDate, prettyDate, weekdayOf } from './time';
+import { addDays, addMonths, diffDays, isDate, makeDate, prettyDate, weekdayOf } from './time';
 
 export const FREQS = ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'] as const;
 export type Freq = (typeof FREQS)[number];
@@ -111,6 +111,8 @@ export function parseRRule(raw: string | null | undefined): ParsedRRule | null {
 	}
 	if (!freq) return null;
 	if (until && count) return null;
+	// #676: each weekday once (rules stored before may repeat one), or one date is listed twice
+	if (byday) byday = [...new Set(freq === 'WEEKLY' ? byday.map((c) => c.slice(-2)) : byday)];
 	return { freq, interval, byday, bymonthday, until, count };
 }
 
@@ -239,6 +241,14 @@ export function expandRRule(
 
 	if (r.freq === 'DAILY') {
 		let cur = startDate;
+		// When there is no COUNT, we can jump straight to the first occurrence whose span can reach [from, to)
+		if (!r.count && startDate < from) {
+			const target = addDays(from, -spanDays);
+			if (target > startDate) {
+				const k = Math.floor(diffDays(startDate, target) / r.interval);
+				cur = addDays(startDate, k * r.interval);
+			}
+		}
 		for (let step = 0; step < 2000; step++) {
 			if (!consider(cur)) break;
 			cur = addDays(cur, r.interval);
@@ -251,9 +261,16 @@ export function expandRRule(
 					.sort((a, b) => a - b)
 			: [weekdayOf(startDate)];
 		const startMon = addDays(startDate, 1 - weekdayOf(startDate));
-		outer: for (let wk = 0; wk < 1000; wk++) {
+		let startWk = 0;
+		if (!r.count && startMon < from) {
+			const targetMon = addDays(from, -spanDays - 6);
+			if (targetMon > startMon) {
+				startWk = Math.floor(diffDays(startMon, targetMon) / (7 * r.interval));
+			}
+		}
+		outer: for (let wk = startWk; wk < startWk + 1000; wk++) {
 			const mon = addDays(startMon, wk * 7 * r.interval);
-			if (mon >= to && seen > 0) break;
+			if (mon >= to) break;
 			for (const wd of wds) {
 				const d = addDays(mon, wd - 1);
 				if (!consider(d)) break outer;
@@ -297,25 +314,126 @@ export function withUntil(raw: string, untilDate: string): string {
 	return formatRRule({ ...r, until: untilDate, count: undefined });
 }
 
+/** the weekday `shift` days after `wd` */
+export const shiftWd = (wd: string, shift: number): WdCode =>
+	WD_CODES[(((WD_CODES.indexOf(wd as WdCode) + shift) % 7) + 7) % 7] as WdCode;
+
+export const sortWds = (days: readonly WdCode[]): WdCode[] =>
+	[...new Set(days)].sort((a, b) => WD_CODES.indexOf(a) - WD_CODES.indexOf(b));
+
 /**
- * #164: a series whose date moved keeps its pattern but follows the new day: a single-day weekly BYDAY, a
- * BYMONTHDAY or a monthly nth-weekday token are rebuilt from `newDate`. Multi-day weekly lists stay as they are.
+ * #164: a series whose date moved keeps its pattern but follows the new day: a BYMONTHDAY or a monthly
+ * nth-weekday token are rebuilt from `newDate`. #694: a weekly list without the new weekday moves every day
+ * by the same number of days.
  */
 export function retargetRRule(raw: string, oldDate: string, newDate: string): string {
 	const r = parseRRule(raw);
 	if (!r || oldDate === newDate) return raw;
-	const oldWd = WD_CODES[weekdayOf(oldDate) - 1];
-	if (r.freq === 'WEEKLY' && r.byday?.length === 1 && r.byday[0] === oldWd)
-		return formatRRule({ ...r, byday: [WD_CODES[weekdayOf(newDate) - 1] as WdCode] });
+	const oldWd = WD_CODES[weekdayOf(oldDate) - 1] as WdCode;
+	const newWd = WD_CODES[weekdayOf(newDate) - 1] as WdCode;
+	if (r.freq === 'WEEKLY' && r.byday?.includes(oldWd) && !r.byday.includes(newWd))
+		return formatRRule({ ...r, byday: sortWds(r.byday.map((w) => shiftWd(w, diffDays(oldDate, newDate)))) });
 	if (r.freq === 'MONTHLY' && r.bymonthday) return formatRRule({ ...r, bymonthday: dateParts(newDate)[2] });
 	if (r.freq === 'MONTHLY' && r.byday?.length === 1)
 		return formatRRule({ ...r, byday: [nthWeekdayOfDate(newDate).token] });
 	return raw;
 }
 
-/** #155: occurrences (exdated ones too, as COUNT counts them) a series has before `date` */
-export function countBefore(startDate: string, raw: string, date: string): number {
-	return expandRRule(startDate, raw, [], startDate, date).length;
+/** the date `n` places before `to`, itself a date of `r` */
+function placesBefore(r: ParsedRRule, to: string, n: number): string {
+	if (r.freq === 'DAILY') return addDays(to, -n * r.interval);
+	if (r.freq === 'WEEKLY') {
+		const wd = WD_CODES[weekdayOf(to) - 1] as WdCode;
+		const days = r.byday?.length ? sortWds(r.byday as WdCode[]) : [wd];
+		const i = days.indexOf(wd) - n;
+		const weeks = Math.floor(i / days.length);
+		const day = WD_CODES.indexOf(days[i - weeks * days.length] as WdCode) + 1;
+		return addDays(to, weeks * 7 * r.interval + day - weekdayOf(to));
+	}
+	const month = addMonths(to, -n * r.interval * (r.freq === 'YEARLY' ? 12 : 1));
+	const nth = r.freq === 'MONTHLY' ? r.byday?.[0] : undefined;
+	if (!nth) return month;
+	const [y, m] = dateParts(month);
+	const wdIdx = WD_CODES.indexOf(nth.slice(-2) as WdCode) + 1;
+	return nthWeekdayInMonth(y, m, Number(nth.slice(0, -2) || 1), wdIdx) ?? month;
+}
+
+/**
+ * #694: a series (or its following part) moves because its date `occ` went to `to`. It keeps its number of
+ * dates: the date at place i of the old list becomes the date at place i of the new one, deleted or not.
+ * `first`: the old first date · `from`: the old dates from here on move · `start`: the wanted new first date,
+ * `to` itself when `occ` takes the first place · `moveEnd`: false = only the start was edited.
+ */
+export function moveSeries(
+	raw: string,
+	first: string,
+	from: string,
+	occ: string,
+	to: string,
+	start: string,
+	exdates: readonly string[],
+	moveEnd: boolean,
+): { rrule: string; start: string; exdates: string[] } {
+	const was = parseRRule(raw);
+	const ex = exdates.filter((d) => d >= from);
+	if (!was) return { rrule: raw, start, exdates: ex };
+	const delta = diffDays(occ, to);
+	// a moved date takes every weekday with it; editing only the start keeps a list that has the new day
+	const now =
+		moveEnd && was.freq === 'WEEKLY' && was.byday?.includes(WD_CODES[weekdayOf(occ) - 1] as WdCode)
+			? { ...was, byday: sortWds(was.byday.map((w) => shiftWd(w, delta))) }
+			: (parseRRule(retargetRRule(raw, occ, to)) as ParsedRRule);
+	const old = expandRRule(first, raw, [], from, '9999-12-31');
+	const k = old.indexOf(occ);
+	// the place `to` takes in the new list (k < 0: `occ` is past the 2000-date limit)
+	const i = start === to ? 0 : k;
+	// one yearly rule cannot hold 29 February after a 28 February start: every date is kept, on the 28th
+	const at = i > 0 ? placesBefore(now, to, i) : start;
+	// a clamped start (31 -> 30 April) must not become the day of every later month
+	if (now.freq === 'MONTHLY' && !now.byday && delta && at.slice(8) !== to.slice(8))
+		now.bymonthday = dateParts(to)[2];
+	const open = formatRRule({ ...now, until: undefined, count: undefined });
+	const wasOpen = formatRRule({ ...was, until: undefined, count: undefined });
+	const next = expandRRule(at, open, [], at, '9999-12-31');
+	const keep = !moveEnd && open === wasOpen && !!now.byday;
+	// #566: deleted dates the move went back over have no place left
+	const behind: string[] = [];
+	const shifted = ex.map((d) => {
+		const j = old.indexOf(d);
+		if (keep) return d;
+		if (j < 0) return addDays(d, delta);
+		const place = k < 0 ? j : j - k + i;
+		if (place < 0) behind.push(d);
+		return next[place];
+	});
+	const moved = new Set(shifted.filter((d): d is string => !!d && d >= at && d !== to));
+	let total = old.length - (ex.length - moved.size);
+	// they stay deleted on their own day, where the new list reaches that day; each adds one place
+	for (const d of behind) {
+		const place = next.indexOf(d);
+		if (place < 0 || place > total || d === to || moved.has(d)) continue;
+		moved.add(d);
+		total++;
+	}
+	total = Math.max(1, total);
+	let until = was.until;
+	if (until && moveEnd && delta) {
+		// a list of dates is capped: when the old one stops before its end date, there is nothing to count
+		const last = old.at(-1);
+		const capped = !!last && expandRRule(last, wasOpen, [], last, addDays(until, 1)).length > 1;
+		until = capped ? addDays(until, delta) : (next[total - 1] ?? until);
+	}
+	return {
+		rrule: formatRRule({ ...now, until, count: was.count && total }),
+		start: at,
+		exdates: [...moved].sort(),
+	};
+}
+
+/** #709: an end date that leaves the series without a single date */
+export function endsBeforeFirst(start: string, raw: string | null | undefined): boolean {
+	const until = parseRRule(raw)?.until;
+	return !!until && !expandRRule(start, raw as string, [], start, addDays(until, 1)).length;
 }
 
 /**

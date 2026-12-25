@@ -2,8 +2,18 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { formEnhance } from '$lib/client/enhance';
-	import { prettyDate } from '$lib/time';
+	import { invalidateAll } from '$lib/client/refresh';
+	import { showToast } from '$lib/client/toast.svelte';
+	import { undoLast } from '$lib/client/undo.svelte';
+	import { prettyDate, prettyDay } from '$lib/time';
 	let { data, form } = $props();
+	$effect(() => {
+		const undo = form?.undo;
+		if (!undo) return;
+		showToast('Restored from Trash', {
+			undo: async () => void ((await undoLast(undo.id)) && (await invalidateAll())),
+		});
+	});
 </script>
 
 <svelte:head><title>Trash · Life Tracker</title></svelte:head>
@@ -28,7 +38,11 @@
 							: ''}</span
 					>
 				</div>
-				<span class="hint">deleted {b.deletedAt?.slice(0, 10)}</span>
+				<span class="hint"
+					>deleted {b.deletedAt
+						? prettyDay(b.deletedAt, data.user?.timezone ?? 'Asia/Kuala_Lumpur')
+						: ''}</span
+				>
 				<form method="post" action="?/restore" use:enhance={formEnhance()}>
 					<input type="hidden" name="batch" value={b.batch} />
 					<button class="btn sm" type="submit">Restore</button>
@@ -66,5 +80,15 @@
 	.r > div {
 		display: flex;
 		flex-direction: column;
+	}
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		/* big text: the date and Restore drop under the title */
+		.r {
+			flex-wrap: wrap;
+		}
+		.r > div {
+			flex: 1 1 10em;
+			min-width: 0;
+		}
 	}
 </style>

@@ -51,7 +51,7 @@
 		{ h: 'Calendar', p: ['Week | Month at the top. Swipe sideways for the week or month before or after.', 'Month: tap a day to see its plans below. Week: hold a row and drag it onto another day, or use ⋯ › Move.'] },
 		{ h: 'Keep', p: ['Swipe a note sideways to archive it (Undo on the toast). Hold a note to select it, then tap more; hold and drag to reorder.', 'In a note: + adds a checklist or an image, the colour dot sets its colour, ⋮ has share, labels, archive and delete. The bell sets a reminder.'] },
 		{ h: 'Pages', p: ['Search and Recent at the top, then all your pages. + makes a new page.', 'While you type, the tools sit just above the keyboard. ⋯ there moves, copies or deletes the block you are in. Type / for blocks.'] },
-		{ h: 'Quick add', p: ['Repeat: "gym every week", "class every mon,wed until 20 dec", "gym every day for 2 weeks". End with until <date> or for N days|weeks|months|years.'] },
+		{ h: 'Quick add', p: ['Repeat: "gym every week", "class every mon,wed until 20 dec", "gym every day for 2 weeks". End with until <date> or for N days|\u200Bweeks|\u200Bmonths|\u200Byears.'] },
 		{ h: 'Reminders', p: ['/remind 1d 2h in quick add, or the bell in a note. Turn on push in Notifications to get them when the app is closed.'] },
 	]; // prettier-ignore
 </script>

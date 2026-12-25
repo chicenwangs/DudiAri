@@ -1,5 +1,7 @@
 <!-- Pages Archive (PG-ARCHIVE): search, sort, Restore per row, "Was in"; 90-day suggestions, nothing pre-ticked. -->
 <script lang="ts">
+	import { page } from '$app/state';
+	import { prettyDay } from '$lib/time';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { post } from '$lib/client/api';
 	import { showError, showToast } from '$lib/client/toast.svelte';
@@ -21,9 +23,12 @@
 
 	async function restore(id: string) {
 		try {
-			const r = await post<{ restored: number }>(`/api/pages/${id}/restore`);
+			const r = await post<{ restored: number; undo?: UndoRef }>(`/api/pages/${id}/restore`);
+			const u = r.undo;
 			await invalidateAll();
-			showToast(`Restored ${r.restored} page${r.restored === 1 ? '' : 's'}`);
+			showToast(`Restored ${r.restored} page${r.restored === 1 ? '' : 's'}`, {
+				undo: u && (async () => void ((await undoLast(u.id)) && (await invalidateAll()))),
+			});
 		} catch (e) {
 			showError(e);
 		}
@@ -46,7 +51,8 @@
 			await invalidateAll();
 		}
 	}
-	const day = (z: string | null) => (z ? new Date(z).toLocaleDateString() : 'never');
+	const day = (z: string | null) =>
+		z ? prettyDay(z, page.data.user?.timezone ?? 'Asia/Kuala_Lumpur') : 'never';
 </script>
 
 <svelte:head><title>Pages archive · Life Tracker</title></svelte:head>
@@ -163,5 +169,23 @@
 	}
 	.row .hint {
 		flex: 1;
+	}
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.bar {
+			flex-wrap: wrap;
+		}
+		.bar input {
+			flex: 1 1 10em;
+			min-height: 48px;
+		}
+		.row .hint {
+			flex: 1 1 10em; /* room for the date before Restore; "Was in" holds a page title */
+			overflow-wrap: anywhere;
+		}
+		.row a {
+			min-height: 48px;
+			display: flex;
+			align-items: center;
+		}
 	}
 </style>

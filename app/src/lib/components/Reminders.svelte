@@ -1,12 +1,15 @@
 <!-- Reminders on one thing (FEATURES §9): list each (time + rule), add (offset before its time, or an exact time),
      remove one. Errors say what's wrong; nothing is guessed. -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { untrack } from 'svelte';
+	import { allReminders } from '$lib/item-sheet';
 	import { ApiError, del, get, post } from '$lib/client/api';
-	import { showError } from '$lib/client/toast.svelte';
+	import { showError, showToast } from '$lib/client/toast.svelte';
+	import { undoLast } from '$lib/client/undo.svelte';
 	import { OFFSET_LABEL, OFFSETS } from '$lib/remind';
-	import { addDays } from '$lib/time';
-	import type { ReminderDTO } from '$lib/types';
+	import { page } from '$app/state';
+	import { addDays, prettyInstant } from '$lib/time';
+	import type { ReminderDTO, UndoRef } from '$lib/types';
 
 	let {
 		source,
@@ -16,6 +19,8 @@
 		quick = false,
 		repeating = false,
 		onchange,
+		version = 0,
+		also = [],
 	}: {
 		source: 'planner_item' | 'planner_block' | 'keep_note' | 'database_record' | 'page_todo';
 		sourceId: string;
@@ -25,35 +30,63 @@
 		repeating?: boolean;
 		/** card 30: the picker's owner redraws a to-do chip after an add/remove without a page reload */
 		onchange?: (list: ReminderDTO[]) => void;
+		/** #756: a host that reloads its thing reloads the list with it */
+		version?: number;
+		/** more things whose reminders are listed here (an item's planner times); adding stays on `source` */
+		also?: { source: 'planner_item' | 'planner_block'; id: string; day?: string }[];
 	} = $props();
 	// svelte-ignore state_referenced_locally
 	let picking = $state(!quick); // starts open unless the quick picks show
-	let list = $state<ReminderDTO[]>([]);
+	let list = $state<(ReminderDTO & { day?: string })[]>([]);
 	let offset = $state<string>('1d');
 	let at = $state('');
 	let err = $state('');
-	const load = async () => (list = (await get<{ reminders: ReminderDTO[] }>(`/api/reminders?source=${source}&id=${sourceId}`)).reminders); // prettier-ignore
-	onMount(() => void load().catch(showError));
+	const load = async () => {
+		const own: { source: string; id: string; day?: string } = { source, id: sourceId };
+		const all = new Map([own, ...also].map((x) => [`${x.source}&id=${x.id}`, x.day]));
+		list = allReminders(
+			await Promise.all(
+				[...all].map(async ([q, day]) => ({
+					day,
+					reminders: (await get<{ reminders: ReminderDTO[] }>(`/api/reminders?source=${q}`)).reminders,
+				})),
+			),
+		);
+	};
+	$effect(() => {
+		void version;
+		untrack(() => void load().catch(showError));
+	});
 	const fmt = (z: string | null) =>
-		z && !Number.isNaN(Date.parse(z)) ? new Intl.DateTimeFormat(undefined, { timeZone: tz, weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(z)) : '—'; // prettier-ignore
+		z && !Number.isNaN(Date.parse(z)) ? prettyInstant(z, tz, page.data.user?.region === 'us') : '—';
 	async function add(body: Record<string, string>) {
 		err = '';
 		try {
-			await post('/api/reminders', { source, sourceId, ...body });
+			const r = await post<{ undo: UndoRef }>('/api/reminders', { source, sourceId, ...body });
 			at = '';
 			await load();
 			onchange?.(list);
+			offerUndo('Reminder added', r.undo);
 		} catch (e) {
 			// offline has no server message: the usual toast; a refused reminder keeps its inline reason
 			if (e instanceof ApiError && e.status === 0) showError(e);
 			else err = e instanceof Error ? e.message : 'Could not add the reminder.';
 		}
 	}
+	const offerUndo = (msg: string, u: UndoRef) =>
+		showToast(msg, {
+			undo: async () => {
+				if (!(await undoLast(u.id))) return;
+				await load();
+				onchange?.(list);
+			},
+		});
 	async function remove(id: string) {
 		try {
-			await del(`/api/reminders/${id}`);
+			const r = await del<{ undo: UndoRef }>(`/api/reminders/${id}`);
 			await load();
 			onchange?.(list);
+			offerUndo('Reminder removed', r.undo);
 		} catch (e) {
 			showError(e);
 		}
@@ -78,7 +111,9 @@
 		<div class="row">
 			<span
 				>⏰ {fmt(r.dueAt)}{#if r.offset}
-					· {r.offset.replace(/ (\w+)$/, (_, u) => ` ${u}${r.offset?.startsWith('1 ') ? '' : 's'}`)} before{/if}</span
+					· {r.offset.replace(/ (\w+)$/, (_, u) => ` ${u}${r.offset?.startsWith('1 ') ? '' : 's'}`)} before{/if}{r.day
+					? ` · ${r.day}`
+					: ''}</span
 			>
 			<span class="hint">{r.status === 'scheduled' ? '' : r.status}</span>
 			<button

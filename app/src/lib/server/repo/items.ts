@@ -8,21 +8,24 @@ import { notFound, bad } from '../http';
 import { zDate, zIsoZ, zStatus, zTime, zTitle, zType, zId } from '../validate';
 import * as calendarsRepo from './calendars';
 import * as itemTypesRepo from './itemtypes';
+import { level, need } from './shares';
+import { itemIdsOn } from './blocks';
 import { addDays, diffDays, nowUtcIso, todayLocal, DEFAULT_TZ } from '$lib/time';
 import {
 	baseItemId,
-	countBefore,
+	endsBeforeFirst,
 	expandRRule,
 	formatRRule,
 	nextFromCompletion,
 	parseExdates,
 	parseRRule,
 	qualifiesFromCompletion,
+	moveSeries,
 	retargetRRule,
 	splitOccId,
 	withUntil,
 } from '$lib/rrule';
-import { nextStatus, type ItemDTO, type Status } from '$lib/types';
+import { nextStatus, type ItemDTO, type PageRef, type Status } from '$lib/types';
 
 export type ItemRow = typeof items.$inferSelect & {
 	seriesId?: string;
@@ -59,6 +62,7 @@ export function toDTO(r: ItemRow, counts?: { done: number; total: number }): Ite
 		stepsTotal: counts?.total ?? 0,
 		editable: true,
 	};
+	if (r.pageId) dto.pageId = r.pageId;
 	if (r.rrule) {
 		dto.rrule = r.rrule;
 		dto.seriesId = r.seriesId ?? baseItemId(r.id);
@@ -110,6 +114,20 @@ function stepCountsChunk(ids: string[]): Map<string, { done: number; total: numb
 export function withCounts(rows: ItemRow[]): ItemDTO[] {
 	const c = stepCounts([...new Set(rows.map((r) => baseItemId(r.id)))]);
 	return rows.map((r) => toDTO(r, c.get(baseItemId(r.id))));
+}
+
+/** the linked page as `meId` may see it: no title once it is in Trash or out of reach */
+export function pageRef(meId: string, id: string): PageRef {
+	const p = handle().sqlite.prepare('SELECT owner_id, title, icon, deleted_at FROM pages WHERE id = ?').get(id) as { owner_id: string; title: string; icon: string | null; deleted_at: string | null } | undefined; // prettier-ignore
+	if (p && level('page', meId, id)) return { id, title: p.title, icon: p.icon };
+	return { id, gone: p?.deleted_at && p.owner_id === meId ? 'trash' : 'unavailable' };
+}
+
+/** one item as the item routes answer it: with its page */
+export function one(meId: string, r: ItemRow): ItemDTO {
+	const dto = withCounts([r])[0] as ItemDTO;
+	if (r.pageId) dto.page = pageRef(meId, r.pageId);
+	return dto;
 }
 
 /** notes of a set of items in one query (ICS DESCRIPTION, D-V4-37: never one query per series) */
@@ -214,10 +232,10 @@ function checkDates(date: string | null, endDate: string | null) {
 	if (endDate && date && endDate < date) bad('end date before date');
 }
 
-/** a repeat that ends before its first date has no occurrences: the item would vanish from every calendar */
-function checkRuleEnd(date: string | null, rrule: string | null | undefined) {
-	const until = parseRRule(rrule)?.until;
-	if (until && date && until < date) bad('repeat end before start', 'bad_repeat_end');
+/** a repeat whose end leaves no date: the row would vanish from every calendar (#709) */
+export function checkRuleEnd(date: string | null, rrule: string | null | undefined) {
+	if (date && endsBeforeFirst(date, rrule))
+		bad('repeat end leaves no date: pick a later end date', 'bad_repeat_end');
 }
 
 const zRRule = z
@@ -242,12 +260,15 @@ export const itemCreateSchema = z
 		notes: z.string().max(20_000).nullable().default(null),
 		private: z.boolean().default(false),
 		rrule: zRRule.nullable().default(null),
+		pageId: zId('pg').nullable().default(null),
 	})
 	.strict();
 export type ItemCreate = z.infer<typeof itemCreateSchema>;
 
-export function create(meId: string, input: ItemCreate): ItemRow {
+/** `carried` = the page link a copy takes over from its source, which may be out of reach by now */
+export function create(meId: string, input: ItemCreate, carried?: string | null): ItemRow {
 	itemTypesRepo.mustHave(meId, input.type);
+	if (input.pageId) need('page', meId, input.pageId);
 	checkDates(input.date, input.endDate);
 	if (input.time && !input.date) bad('time needs a date');
 	if (input.rrule && !input.date) bad('repeat needs a date');
@@ -273,6 +294,7 @@ export function create(meId: string, input: ItemCreate): ItemRow {
 			notes: input.notes,
 			private: input.private,
 			rrule: input.rrule ?? null,
+			pageId: carried === undefined ? input.pageId : carried,
 			startedAt: input.status !== 'todo' ? now : null,
 			completedAt: input.status === 'done' ? now : null,
 			createdAt: now,
@@ -282,6 +304,176 @@ export function create(meId: string, input: ItemCreate): ItemRow {
 		})
 		.run();
 	return mustOwn(meId, id);
+}
+
+// ---------- an item and its planner blocks (4.2: every block belongs to an item) ----------
+// Writes that only follow another row leave updated_at alone: a queued offline edit of that row must still win.
+
+/** an item of its own for a block that has none (unlinked, or its item was purged or never imported) */
+export function itemFor(b: typeof blocks.$inferSelect): string {
+	const id = newId('itm');
+	db()
+		.insert(items)
+		.values({
+			id,
+			calendarId: b.calendarId,
+			title: b.label.slice(0, 300) || 'Block',
+			type: b.type,
+			status: b.status,
+			createdAt: b.createdAt,
+			updatedAt: b.updatedAt,
+			createdBy: b.updatedBy,
+			updatedBy: b.updatedBy,
+			deletedAt: b.deletedAt,
+			deletedBatch: b.deletedBatch,
+		})
+		.run();
+	db().update(blocks).set({ itemId: id }).where(eq(blocks.id, b.id)).run();
+	return id;
+}
+
+export function adoptOrphans(): void {
+	for (const b of db().select().from(blocks).where(isNull(blocks.itemId)).all()) itemFor(b);
+}
+
+/** the rows a change to one of an item or its blocks can reach, for the undo journal (unchanged ones drop out) */
+export function familyTargets(itemId: string | null) {
+	if (!itemId) return [];
+	const ids = (t: typeof items | typeof blocks, col: typeof items.parentId | typeof blocks.itemId) =>
+		db().select({ id: t.id }).from(t).where(eq(col, itemId)).all();
+	return [
+		{ t: 'items' as const, id: itemId, opt: true },
+		...ids(items, items.parentId).map((r) => ({ t: 'items' as const, id: r.id, opt: true })),
+		...ids(blocks, blocks.itemId).map((r) => ({ t: 'blocks' as const, id: r.id, opt: true })),
+	];
+}
+
+/** the item's title is the truth: blocks that carried the old one follow, blocks with their own text keep it */
+export function followTitle(itemId: string, from: string, to: string): void {
+	db()
+		.update(blocks)
+		.set({ label: to })
+		.where(and(eq(blocks.itemId, itemId), eq(blocks.label, from)))
+		.run();
+}
+
+export function followType(itemId: string, from: string | null, to: string | null): void {
+	db()
+		.update(blocks)
+		.set({ type: to })
+		.where(and(eq(blocks.itemId, itemId), from === null ? isNull(blocks.type) : eq(blocks.type, from)))
+		.run();
+}
+
+/** ticking the item ticks its open blocks; a repeating block's dates are ticked one by one */
+function tickBlocks(meId: string, itemId: string): void {
+	db()
+		.update(blocks)
+		.set({ status: 'done', updatedBy: meId })
+		.where(
+			and(
+				eq(blocks.itemId, itemId),
+				isNull(blocks.deletedAt),
+				isNull(blocks.rrule),
+				sql`${blocks.status} <> 'done'`,
+			),
+		)
+		.run();
+}
+
+/** an item with one block shows one tick: that block takes any status, unless it repeats.
+ *  With more, only an untick reaches them: a thing that is not done has open blocks again. */
+function untickBlocks(meId: string, itemId: string, from: string, status: Status): void {
+	const rows = db()
+		.select({ id: blocks.id, rrule: blocks.rrule })
+		.from(blocks)
+		.where(and(eq(blocks.itemId, itemId), isNull(blocks.deletedAt)))
+		.all();
+	const ids = rows.filter((b) => !b.rrule).map((b) => b.id);
+	if (!ids.length || (rows.length > 1 && from !== 'done')) return;
+	db()
+		.update(blocks)
+		.set({ status: rows.length > 1 ? 'todo' : status, updatedBy: meId })
+		.where(inArray(blocks.id, ids))
+		.run();
+}
+
+/** after a block's tick: done when all are (never while one repeats), doing when one is started, else to do.
+ *  A repeating item keeps its own status: its dates are ticked on the item. */
+export function statusFromBlocks(meId: string, itemId: string): void {
+	const cur = db()
+		.select()
+		.from(items)
+		.where(and(eq(items.id, itemId), live))
+		.get();
+	if (!cur || cur.rrule) return;
+	const rows = db()
+		.select({ status: blocks.status, rrule: blocks.rrule })
+		.from(blocks)
+		.where(and(eq(blocks.itemId, itemId), isNull(blocks.deletedAt)))
+		.all();
+	if (!rows.length) return;
+	const status = rows.every((b) => !b.rrule && b.status === 'done')
+		? 'done'
+		: rows.some((b) => b.status !== 'todo')
+			? 'doing'
+			: 'todo';
+	if (status === cur.status) return;
+	db()
+		.update(items)
+		.set({ status, ...statusStamps(cur, status, nowUtcIso()), updatedBy: meId })
+		.where(eq(items.id, itemId))
+		.run();
+}
+
+/** after a block came, left or changed item: only a done item with an open block, or an open item whose
+ *  blocks are all done, is put right. Any other status is the user's own. */
+export function settleStatus(meId: string, itemId: string): void {
+	const cur = db()
+		.select({ status: items.status })
+		.from(items)
+		.where(and(eq(items.id, itemId), live))
+		.get();
+	const rows = db()
+		.select({ status: blocks.status, rrule: blocks.rrule })
+		.from(blocks)
+		.where(and(eq(blocks.itemId, itemId), isNull(blocks.deletedAt)))
+		.all();
+	const wrong =
+		cur?.status === 'done'
+			? rows.some((b) => !b.rrule && b.status !== 'done')
+			: rows.length > 0 && rows.every((b) => !b.rrule && b.status === 'done');
+	if (wrong) statusFromBlocks(meId, itemId);
+}
+
+/** the last block of an item without a date is gone: the item goes with it, in the same Trash batch.
+ *  A step stays (it is part of its parent's list), and so does an item whose step has its own day or block:
+ *  that step is still on the calendar. */
+export function dropIfEmpty(itemId: string, batch: string, now: string): void {
+	const cur = db()
+		.select()
+		.from(items)
+		.where(and(eq(items.id, itemId), live))
+		.get();
+	if (!cur || cur.date || cur.parentId) return;
+	const left = db()
+		.select({ id: blocks.id })
+		.from(blocks)
+		.where(and(eq(blocks.itemId, itemId), isNull(blocks.deletedAt)))
+		.get();
+	if (left) return;
+	const placed = db()
+		.select({ id: items.id })
+		.from(items)
+		.leftJoin(blocks, and(eq(blocks.itemId, items.id), isNull(blocks.deletedAt)))
+		.where(and(eq(items.parentId, itemId), live, or(isNotNull(items.date), isNotNull(blocks.id))))
+		.get();
+	if (placed) return;
+	db()
+		.update(items)
+		.set({ deletedAt: now, deletedBatch: batch, updatedAt: now })
+		.where(and(or(eq(items.id, itemId), eq(items.parentId, itemId)), live))
+		.run();
 }
 
 // ---------- ICS import (card 11, D-V4-12 / D-V4-29) ----------
@@ -367,8 +559,11 @@ export function updateFromIcs(
 ): void {
 	const cur = db()
 		.select({
+			title: items.title,
 			date: items.date,
 			parentId: items.parentId,
+			rrule: items.rrule,
+			exdates: items.exdates,
 			repeatFromCompletion: items.repeatFromCompletion,
 		})
 		.from(items)
@@ -377,8 +572,10 @@ export function updateFromIcs(
 	if (!cur) return;
 	const scheduled = cur.date !== null;
 	const time = scheduled ? x.time : null;
-	const rrule = scheduled && !cur.parentId ? x.rrule : null;
-	const exdates = rrule && x.exdates.length ? x.exdates : null;
+	// #709: the row keeps its date, so a file rule that ends before it would hide it: keep the row's own
+	const hides = scheduled && endsBeforeFirst(cur.date as string, x.rrule);
+	const rrule = hides ? cur.rrule : scheduled && !cur.parentId ? x.rrule : null;
+	const exdates = hides ? cur.exdates : rrule && x.exdates.length ? x.exdates : null;
 	const repeatFromCompletion = cur.repeatFromCompletion && qualifiesFromCompletion(rrule);
 	db()
 		.update(items)
@@ -393,10 +590,12 @@ export function updateFromIcs(
 		})
 		.where(and(eq(items.id, id), eq(items.calendarId, calendarId), live))
 		.run();
+	if (x.title !== cur.title) followTitle(id, cur.title, x.title);
+	if (cur.rrule && !rrule) settleStatus(meId, id);
 }
 
-/** Alt-drag copy (D-09 allowlist): title, type, time, span length, notes. Never status, audit, steps, secret flag. */
-export function duplicateTo(meId: string, id: string, date: string): ItemRow {
+/** Alt-drag copy (D-09 allowlist): title, type, time, span length, notes, "Keep secret". Never status, audit, steps. */
+export function duplicateTo(meId: string, id: string, date: string | null): ItemRow {
 	const src = mustOwn(meId, id);
 	return create(
 		meId,
@@ -404,9 +603,12 @@ export function duplicateTo(meId: string, id: string, date: string): ItemRow {
 			title: src.title,
 			type: src.type,
 			date,
-			time: src.time,
-			endDate: src.date && src.endDate ? addDays(date, diffDays(src.date, src.endDate)) : null,
+			time: date ? src.time : null,
+			endDate: date && src.date && src.endDate ? addDays(date, diffDays(src.date, src.endDate)) : null,
+			private: src.private,
 			notes: src.notes,
+			// the link travels like the notes, as far as the page can still be opened
+			pageId: src.pageId && level('page', meId, src.pageId) ? src.pageId : null,
 		}),
 	);
 }
@@ -424,6 +626,7 @@ export const itemPatchSchema = z
 		notes: z.string().max(20_000).nullable(),
 		private: z.boolean(),
 		rrule: zRRule.nullable(),
+		pageId: zId('pg').nullable(),
 		/** card 09 C1: the next date counts from completion (only for a qualifying daily/monthly rule) */
 		repeatFromCompletion: z.boolean(),
 		/** card 09 MUST 2: the series date the client saw, so a replayed completion no-ops.
@@ -479,6 +682,8 @@ function addExdate(meId: string, cur: ItemRow, occDate: string, now: string): vo
 	db().update(items).set({ exdates: ex, updatedAt: now, updatedBy: meId }).where(eq(items.id, cur.id)).run();
 }
 
+const linkOf = (cur: ItemRow, p: ItemPatch) => (p.pageId === undefined ? cur.pageId : p.pageId);
+
 function detachOccurrence(meId: string, cur: ItemRow, occDate: string, p: ItemPatch): ItemRow {
 	const now = nowUtcIso();
 	const span = cur.date && cur.endDate ? diffDays(cur.date, cur.endDate) : 0;
@@ -500,6 +705,7 @@ function detachOccurrence(meId: string, cur: ItemRow, occDate: string, p: ItemPa
 				private: p.private !== undefined ? p.private : cur.private,
 				rrule: null,
 			}),
+			linkOf(cur, p),
 		);
 		// O-11 (card 09 C15): finishing one occurrence leaves the series at todo; the copy keeps done.
 		// Only an incoming `status: done` finishes — a title/time edit of an already-done occurrence does not.
@@ -543,6 +749,7 @@ function completeFromCompletion(meId: string, cur: ItemRow, now: string): ItemRo
 				private: cur.private,
 				rrule: null,
 			}),
+			cur.pageId,
 		);
 		db()
 			.update(items)
@@ -572,6 +779,8 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 	// #105 offline edit made before the server copy last changed: the server wins
 	if (editedAt && cur.updatedAt > editedAt) return cur;
 	if (fields.type !== undefined) itemTypesRepo.mustHave(meId, fields.type);
+	// only a new link is checked: saving a row whose page is gone meanwhile still works
+	if (fields.pageId && fields.pageId !== cur.pageId) need('page', meId, fields.pageId);
 
 	// Card 09 C5/C6 (D-V4-10, D-V4-27): a from-completion series has one occurrence and no edit scope.
 	// A tick to done files the done copy and moves the series; any other edit changes the whole row.
@@ -607,25 +816,18 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 			const cut = addDays(newDate && newDate < targetOcc ? newDate : targetOcc, -1);
 			// review: a new date at/before the series start = the whole series moves (the all path below)
 			if (cut >= cur.date) {
-				// #155: the new half keeps what is left of a COUNT and the dates the user already deleted;
-				// #164: a moved start date takes the rule's weekday / day of month with it
+				// #155: the new half keeps what is left of a COUNT and the dates the user already deleted (#694)
 				let newRule = fields.rrule !== undefined ? fields.rrule : (cur.rrule as string);
+				let newStart = newDate;
 				let newEx: string[] = [];
 				if (fields.rrule === undefined && newDate) {
-					let nr = cur.rrule as string;
-					const r = parseRRule(nr);
-					if (r?.count)
-						nr = formatRRule({
-							...r,
-							count: Math.max(1, r.count - countBefore(cur.date, nr, addDays(cut, 1))),
-						});
-					newRule = retargetRRule(nr, targetOcc, newDate);
-					const shift = diffDays(targetOcc, newDate);
-					// review: keep every deleted date from the new start on; shift only the following half's
 					const earliest = newDate < targetOcc ? newDate : targetOcc;
-					newEx = parseExdates(cur.exdates)
-						.filter((d) => d >= earliest)
-						.map((d) => (d >= targetOcc ? addDays(d, shift) : d));
+					const ex = parseExdates(cur.exdates);
+					const m = moveSeries(cur.rrule, cur.date, earliest, targetOcc, newDate, newDate, ex, true);
+					newRule = m.rrule;
+					newStart = m.start;
+					newEx = m.exdates;
+					if (newEnd && newStart) newEnd = addDays(newEnd, diffDays(newDate, newStart));
 				}
 				return handle().sqlite.transaction(() => {
 					db()
@@ -643,13 +845,14 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 							title: fields.title ?? cur.title,
 							type: fields.type !== undefined ? fields.type : cur.type,
 							status: fields.status ?? cur.status,
-							date: newDate,
+							date: newStart,
 							time: fields.time !== undefined ? fields.time : newDate === null ? null : cur.time,
 							endDate: newEnd,
 							notes: fields.notes !== undefined ? fields.notes : cur.notes,
 							private: fields.private !== undefined ? fields.private : cur.private,
 							rrule: newDate === null ? null : newRule,
 						}),
+						linkOf(cur, fields),
 					);
 					if (!newEx.length || !made.rrule) return made;
 					db().update(items).set({ exdates: newEx }).where(eq(items.id, made.id)).run();
@@ -659,17 +862,18 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 		}
 	}
 
-	let date = fields.date !== undefined ? fields.date : cur.date;
-	let endDate = fields.endDate !== undefined ? fields.endDate : cur.endDate;
+	const series = !!cur.rrule && !!cur.date && !cur.repeatFromCompletion;
+	// #694: an edit of all items made on a later date gives that date's days: move the series by as much
+	// ("following" that falls through to here moves the series start to the new date itself)
+	const occ = (series && occDate) || cur.date;
+	const back = series && occDate && scope !== 'following' ? diffDays(occDate, cur.date as string) : 0;
+	const shifted = (d: string | null) => d && addDays(d, back);
+	let date = fields.date !== undefined ? shifted(fields.date) : cur.date;
+	let endDate = fields.endDate !== undefined ? shifted(fields.endDate) : cur.endDate;
+	let exdates: string[] | undefined;
 	// #296: "Does not repeat" must not put the series back on a date it already detached into its own row
 	// (card 09: old EXDATEs are dormant while the series counts from completion)
-	if (
-		fields.rrule === null &&
-		fields.date === undefined &&
-		cur.rrule &&
-		cur.date &&
-		!cur.repeatFromCompletion
-	) {
+	if (series && cur.rrule && cur.date && fields.rrule === null && fields.date === undefined) {
 		const ex = parseExdates(cur.exdates);
 		if (ex.includes(cur.date)) {
 			const span = cur.endDate ? diffDays(cur.date, cur.endDate) : 0;
@@ -681,19 +885,31 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 	}
 	// moving date without explicit endDate keeps the span
 	if (fields.date !== undefined && fields.endDate === undefined && cur.date && cur.endDate && fields.date) {
-		endDate = addDays(fields.date, diffDays(cur.date, cur.endDate));
+		endDate = addDays(date as string, diffDays(cur.date, cur.endDate));
+	}
+	let rrule = fields.rrule !== undefined ? fields.rrule : date === null ? null : cur.rrule;
+	// #164: moving a whole series' date moves its weekday / day of month, deleted dates and end too
+	const to = fields.date;
+	// counted from completion there is one date: the rule follows it, so turning the flag off keeps it
+	if (cur.repeatFromCompletion && fields.rrule === undefined && rrule && cur.date && to)
+		rrule = retargetRRule(rrule, cur.date, to);
+	if (series && fields.rrule === undefined && rrule && cur.date && occ && to && to !== occ) {
+		const ex = parseExdates(cur.exdates);
+		const moveEnd = !!(occDate || scope);
+		const m = moveSeries(rrule, cur.date, cur.date, occ, to, date as string, ex, moveEnd);
+		if (endDate) endDate = addDays(endDate, diffDays(date as string, m.start));
+		date = m.start;
+		rrule = m.rrule;
+		exdates = m.exdates;
 	}
 	if (date === null) endDate = null;
 	if (endDate === date) endDate = null;
 	const time = fields.time !== undefined ? fields.time : date === null ? null : cur.time;
-	let rrule = fields.rrule !== undefined ? fields.rrule : date === null ? null : cur.rrule;
-	// #164: moving a whole series' date moves its weekday / day of month too
-	if (fields.rrule === undefined && rrule && cur.date && date && date !== cur.date)
-		rrule = retargetRRule(rrule, cur.date, date);
 	checkDates(date, endDate);
 	if (time && !date) bad('time needs a date');
 	if (rrule && !date) bad('repeat needs a date');
-	checkRuleEnd(date, rrule);
+	// an old row with a rule that gives no date can still be edited in its other fields
+	if (date !== cur.date || rrule !== cur.rrule) checkRuleEnd(date, rrule);
 	if (fields.parentId !== undefined) checkParent(meId, fields.parentId, id);
 	if (fields.parentId && steps(meId, id).length) bad('an item with steps cannot become a step');
 	if ((fields.parentId ?? cur.parentId) && rrule) bad('steps cannot repeat');
@@ -710,13 +926,20 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 			endDate,
 			rrule,
 			repeatFromCompletion,
-			...(rrule === null ? { exdates: null } : {}),
+			...(rrule === null ? { exdates: null } : exdates ? { exdates } : {}),
 			...(fields.status ? statusStamps(cur, fields.status, now) : {}),
 			updatedAt: now,
 			updatedBy: meId,
 		})
 		.where(eq(items.id, id))
 		.run();
+	if (fields.title !== undefined && fields.title !== cur.title) followTitle(id, cur.title, fields.title);
+	if (fields.type !== undefined && fields.type !== cur.type) followType(id, cur.type, fields.type);
+	if (fields.status && !rrule) {
+		if (fields.status === 'done') tickBlocks(meId, id);
+		else if (fields.status !== cur.status) untickBlocks(meId, id, cur.status, fields.status);
+	}
+	if (cur.rrule && !rrule) settleStatus(meId, id);
 	return mustOwn(meId, id);
 }
 
@@ -810,16 +1033,21 @@ export function restore(meId: string, batch: string): number {
 	if (!cals.length) return 0;
 	let n = 0;
 	handle().sqlite.transaction(() => {
+		// found while the blocks still carry the batch
+		const stranded = strandedItems(cals, batch);
+		const withBlocks = itemsOfBlocks(cals, batch);
 		// card 11: a re-import may own this UID with a live twin; the restored row becomes an ordinary item
-		handle()
-			.sqlite.prepare(
-				`UPDATE items SET ics_uid = NULL
-				 WHERE deleted_batch = ? AND calendar_id IN (${cals.map(() => '?').join(',')})
-				   AND ics_uid IS NOT NULL
-				   AND EXISTS (SELECT 1 FROM items x WHERE x.calendar_id = items.calendar_id
-				               AND x.ics_uid = items.ics_uid AND x.deleted_at IS NULL)`,
-			)
-			.run(batch, ...cals);
+		const freeUid = (which: string, args: string[]) =>
+			handle()
+				.sqlite.prepare(
+					`UPDATE items SET ics_uid = NULL
+					 WHERE ${which} AND calendar_id IN (${cals.map(() => '?').join(',')})
+					   AND ics_uid IS NOT NULL
+					   AND EXISTS (SELECT 1 FROM items x WHERE x.calendar_id = items.calendar_id
+					               AND x.ics_uid = items.ics_uid AND x.deleted_at IS NULL)`,
+				)
+				.run(...args, ...cals);
+		freeUid('deleted_batch = ?', [batch]);
 		n = db()
 			.update(items)
 			.set({ deletedAt: null, deletedBatch: null })
@@ -830,6 +1058,15 @@ export function restore(meId: string, batch: string): number {
 			.set({ deletedAt: null, deletedBatch: null })
 			.where(and(eq(blocks.deletedBatch, batch), inArray(blocks.calendarId, cals)))
 			.run().changes;
+		if (stranded.length) {
+			freeUid(`id IN (${stranded.map(() => '?').join(',')})`, stranded);
+			n += db()
+				.update(items)
+				.set({ deletedAt: null, deletedBatch: null })
+				.where(inArray(items.id, stranded))
+				.run().changes;
+		}
+		for (const id of withBlocks) settleStatus(meId, id);
 		// a step restored without its (still deleted) parent would be invisible: make it a normal item
 		handle()
 			.sqlite.prepare(
@@ -839,6 +1076,59 @@ export function restore(meId: string, batch: string): number {
 			.run(...cals);
 	})();
 	return n;
+}
+
+/** items that went to Trash after one of this batch's blocks did: a restored block brings its item back
+ *  (with the steps deleted along with it), never a live block of a trashed item */
+function strandedItems(cals: string[], batch: string): string[] {
+	const q = cals.map(() => '?').join(',');
+	return (
+		handle()
+			.sqlite.prepare(
+				`WITH gone AS (
+					SELECT id, deleted_batch AS batch FROM items
+					WHERE deleted_at IS NOT NULL AND deleted_batch IS NOT ?
+					  AND id IN (SELECT item_id FROM blocks WHERE deleted_batch = ? AND calendar_id IN (${q})))
+				 SELECT id FROM gone
+				 UNION SELECT s.id FROM items s JOIN gone g ON s.parent_id = g.id AND s.deleted_batch = g.batch`,
+			)
+			.all(batch, batch, ...cals) as { id: string }[]
+	).map((r) => r.id);
+}
+
+/** the items this batch's blocks belong to */
+const itemsOfBlocks = (cals: string[], batch: string): string[] =>
+	db()
+		.selectDistinct({ id: blocks.itemId })
+		.from(blocks)
+		.where(and(eq(blocks.deletedBatch, batch), inArray(blocks.calendarId, cals), isNotNull(blocks.itemId)))
+		.all()
+		.map((r) => r.id as string);
+
+/** the rows restore() brings back or changes, for the undo list */
+export function restoreTargets(
+	meId: string,
+	batch: string,
+): { t: 'items' | 'blocks'; id: string; opt?: boolean }[] {
+	const cals = myCalendarIds(meId);
+	const q = cals.map(() => '?').join(',');
+	return [
+		...(cals.length ? strandedItems(cals, batch) : []).map((id) => ({ t: 'items' as const, id })),
+		// a live item may be reopened by its block (settleStatus)
+		...(cals.length ? itemsOfBlocks(cals, batch) : [])
+			.filter((id) =>
+				db()
+					.select({ id: items.id })
+					.from(items)
+					.where(and(eq(items.id, id), live))
+					.get(),
+			)
+			.map((id) => ({ t: 'items' as const, id, opt: true })),
+		...(['items', 'blocks'] as const).flatMap(
+			(t) =>
+			(handle().sqlite.prepare(`SELECT id FROM ${t} WHERE deleted_batch = ? AND calendar_id IN (${q})`).all(batch, ...cals) as { id: string }[]).map((r) => ({ t, id: r.id })), // prettier-ignore
+		),
+	];
 }
 
 export function trash(meId: string) {
@@ -885,18 +1175,29 @@ export function unscheduled(meId: string): ItemRow[] {
 	return db()
 		.select()
 		.from(items)
-		.where(and(inArray(items.calendarId, cals), live, isNull(items.date), isNull(items.parentId)))
+		.where(
+			and(
+				inArray(items.calendarId, cals),
+				live,
+				isNull(items.date),
+				isNull(items.parentId),
+				sql`NOT EXISTS (SELECT 1 FROM blocks b WHERE b.item_id = ${items.id} AND b.deleted_at IS NULL)`,
+			),
+		)
 		.orderBy(asc(items.createdAt))
 		.all();
 }
 
-/** FR-H12: dated today (or spanning today), not done, top-level (includes repeating occurrences, #72) */
+/** FR-H12: dated today (or spanning today), not done, top-level (includes repeating occurrences, #72),
+ *  and with no planner block that day */
 export function dueOn(meId: string, day: string): ItemRow[] {
 	const cals = myCalendarIds(meId);
 	if (!cals.length) return [];
+	const planned = itemIdsOn(meId, day);
 	return cals
 		.flatMap((cid) => inRange(cid, day, addDays(day, 1)))
 		.filter((r) => !r.parentId && (r.status === 'todo' || r.status === 'doing'))
+		.filter((r) => !planned.has(baseItemId(r.id)))
 		.sort((a, b) => {
 			if ((a.time === null) !== (b.time === null)) return a.time === null ? -1 : 1;
 			if (a.time && b.time && a.time !== b.time) return a.time < b.time ? -1 : 1;

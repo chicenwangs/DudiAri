@@ -23,8 +23,19 @@ final class Native {
         return c.getString(R.string.server_url);
     }
 
+    /** status 0 = no answer; body = null unless it was a 200 with a JSON object */
+    static final class Reply {
+        int status;
+        JSONObject body;
+    }
+
     /** GET a JSON object. Server calls carry the WebView session cookie. null = offline, signed out or error. */
     static JSONObject get(Context c, String url, boolean signedIn) {
+        return fetch(url, signedIn).body;
+    }
+
+    static Reply fetch(String url, boolean signedIn) {
+        Reply r = new Reply();
         HttpURLConnection h = null;
         try {
             h = (HttpURLConnection) new URL(url).openConnection();
@@ -35,33 +46,41 @@ final class Native {
                 String ck = CookieManager.getInstance().getCookie(url);
                 if (ck != null) h.setRequestProperty("Cookie", ck);
             }
-            if (h.getResponseCode() != 200) return null;
+            r.status = h.getResponseCode();
+            if (r.status != 200) return r;
             try (InputStream in = h.getInputStream()) {
-                return new JSONObject(new String(readAll(in), StandardCharsets.UTF_8));
+                r.body = new JSONObject(new String(readAll(in), StandardCharsets.UTF_8));
             }
         } catch (Exception e) {
-            return null;
+            // no answer, or a cut-off / non-JSON one: body stays null
         } finally {
             if (h != null) h.disconnect();
         }
+        return r;
+    }
+
+    static boolean ok(int status) {
+        return status >= 200 && status < 300;
     }
 
     /** PATCH a JSON body as the signed-in user (widget ticks). Origin = the server, as its write check wants. */
     static boolean patch(Context c, String path, JSONObject body) {
-        return send(c, "PATCH", path, body);
+        return ok(send(c, "PATCH", path, body));
     }
 
     /** POST a JSON body as the signed-in user (reminder notification actions, #112). */
-    static boolean post(Context c, String path, JSONObject body) {
+    static int post(Context c, String path, JSONObject body) {
         return send(c, "POST", path, body);
     }
 
-    private static boolean send(Context c, String method, String path, JSONObject body) {
+    /** the HTTP status, 0 = no answer. A redirect (to sign in) is not followed: it is not a success. */
+    private static int send(Context c, String method, String path, JSONObject body) {
         HttpURLConnection h = null;
         try {
             String url = base(c) + path;
             h = (HttpURLConnection) new URL(url).openConnection();
             h.setRequestMethod(method);
+            h.setInstanceFollowRedirects(false);
             h.setConnectTimeout(10_000);
             h.setReadTimeout(20_000);
             h.setDoOutput(true);
@@ -72,10 +91,9 @@ final class Native {
             try (java.io.OutputStream out = h.getOutputStream()) {
                 out.write(body.toString().getBytes(StandardCharsets.UTF_8));
             }
-            int code = h.getResponseCode();
-            return code >= 200 && code < 300;
+            return h.getResponseCode();
         } catch (Exception e) {
-            return false;
+            return 0;
         } finally {
             if (h != null) h.disconnect();
         }

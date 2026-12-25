@@ -25,6 +25,10 @@ const toDTO = (r: Row): ItemTypeDTO => ({
 	onCalendar: r.onCalendar,
 });
 
+/** a block whose own item (no date, same type) is already counted is not a second use */
+const ownCount = sql`NOT EXISTS (SELECT 1 FROM items i WHERE i.id = blocks.item_id AND i.date IS NULL
+	AND i.deleted_at IS NULL AND i.type IS blocks.type)`;
+
 export function list(ownerId: string): ItemTypeDTO[] {
 	return db()
 		.select()
@@ -45,7 +49,7 @@ export function listWithUse(ownerId: string): ItemTypeDTO[] {
 		for (const r of db()
 			.select({ k: t.type, n: sql<number>`count(*)` })
 			.from(t)
-			.where(and(inArray(t.calendarId, ids), isNull(t.deletedAt)))
+			.where(and(inArray(t.calendarId, ids), isNull(t.deletedAt), t === blocks ? ownCount : undefined))
 			.groupBy(t.type)
 			.all())
 			if (r.k) use.set(r.k, (use.get(r.k) ?? 0) + r.n);
@@ -192,13 +196,12 @@ export function remove(ownerId: string, id: string, moveTo: string | null): { mo
 			.from(calendars)
 			.where(eq(calendars.ownerId, ownerId))
 			.all();
-		let moved = 0;
-		for (const tbl of [items, blocks])
-			moved += db()
-				.update(tbl)
-				.set({ type: moveTo })
-				.where(and(eq(tbl.type, t.key), inArray(tbl.calendarId, cals.map((c) => c.id))))
-				.run().changes; // prettier-ignore
+		const using = (tbl: typeof items | typeof blocks) =>
+			and(eq(tbl.type, t.key), inArray(tbl.calendarId, cals.map((c) => c.id))); // prettier-ignore
+		// counted before the items move
+		let moved = db().select({ n: sql<number>`count(*)` }).from(blocks).where(and(using(blocks), ownCount)).get()?.n ?? 0; // prettier-ignore
+		moved += db().update(items).set({ type: moveTo }).where(using(items)).run().changes;
+		db().update(blocks).set({ type: moveTo }).where(using(blocks)).run();
 		db().delete(itemTypes).where(eq(itemTypes.id, id)).run();
 		return { moved, row: t };
 	});

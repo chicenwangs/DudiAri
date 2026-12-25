@@ -1,5 +1,6 @@
 // Planner blocks. Instants UTC Z. Scoped to calendars `me` owns.
-import { and, asc, eq, gt, inArray, isNotNull, isNull, lt } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/sqlite-core';
 import { z } from 'zod';
 import { db, handle } from '../db';
 import { blocks, calendars, items, users } from '../schema';
@@ -21,12 +22,11 @@ import {
 } from '$lib/time';
 import { nextStatus, type BlockDTO, type ItemType } from '$lib/types';
 import {
-	countBefore,
 	expandRRule,
 	formatRRule,
 	parseExdates,
 	parseRRule,
-	retargetRRule,
+	moveSeries,
 	splitOccId,
 	withUntil,
 } from '$lib/rrule';
@@ -35,9 +35,7 @@ export type BlockRow = typeof blocks.$inferSelect;
 const live = isNull(blocks.deletedAt);
 const MAX_MIN = 7 * 24 * 60;
 
-const { myCalendarIds } = itemsRepo;
-
-export function toDTO(b: BlockRow, itemType: ItemType | null = null): BlockDTO {
+export function toDTO(b: BlockRow, itemType: ItemType | null = null, itemDated?: boolean): BlockDTO {
 	return {
 		id: b.id,
 		label: b.label,
@@ -47,6 +45,7 @@ export function toDTO(b: BlockRow, itemType: ItemType | null = null): BlockDTO {
 		status: b.status,
 		itemId: b.itemId,
 		itemType,
+		itemDated,
 		editable: true,
 		rrule: b.rrule,
 		seriesId: b.rrule ? splitOccId(b.id).id : null,
@@ -85,6 +84,8 @@ function expand(b: BlockRow, tz: string, fromZ: string, toZ: string): BlockRow[]
 		.filter((o) => o.startAt < toZ && o.endAt > fromZ);
 }
 
+const parent = alias(items, 'parent_item');
+
 /** live rows overlapping [fromZ, toZ), repeats expanded, plus the linked item's fields */
 function rowsInRange(calendarId: string, fromZ: string, toZ: string) {
 	const sel = {
@@ -94,12 +95,15 @@ function rowsInRange(calendarId: string, fromZ: string, toZ: string) {
 		itemTitle: items.title,
 		itemId: items.id,
 		itemParent: items.parentId,
+		itemDate: items.date,
+		parentPrivate: parent.private,
 	};
 	const join = and(eq(items.id, blocks.itemId), isNull(items.deletedAt));
 	const plain = db()
 		.select(sel)
 		.from(blocks)
 		.leftJoin(items, join)
+		.leftJoin(parent, eq(parent.id, items.parentId))
 		.where(
 			and(
 				eq(blocks.calendarId, calendarId),
@@ -114,6 +118,7 @@ function rowsInRange(calendarId: string, fromZ: string, toZ: string) {
 		.select(sel)
 		.from(blocks)
 		.leftJoin(items, join)
+		.leftJoin(parent, eq(parent.id, items.parentId))
 		.where(and(eq(blocks.calendarId, calendarId), live, isNotNull(blocks.rrule), lt(blocks.startAt, toZ)))
 		.all();
 	const tz = series.length ? tzOf(calendarId) : DEFAULT_TZ;
@@ -124,7 +129,68 @@ function rowsInRange(calendarId: string, fromZ: string, toZ: string) {
 
 /** blocks overlapping [fromZ, toZ) with linked item type */
 export function inRange(calendarId: string, fromZ: string, toZ: string): BlockDTO[] {
-	return rowsInRange(calendarId, fromZ, toZ).map((r) => toDTO(r.b, r.itemType));
+	return rowsInRange(calendarId, fromZ, toZ).map((r) => toDTO(r.b, r.itemType, !!r.itemDate));
+}
+
+/** notes, page and part for the asker's own blocks of a calendar answer, loaded for all of them in one go.
+ *  Never call it for widgets, notifications, the digest or the feed: those leave the app. */
+export function withDetails(meId: string, list: BlockDTO[]): BlockDTO[] {
+	const cals = itemsRepo.myCalendarIds(meId);
+	const ids = [...new Set(list.flatMap((b) => (!b.theirs && b.itemId ? [b.itemId] : [])))];
+	if (!ids.length || !cals.length) return list;
+	const info = new Map(
+		db()
+			.select({
+				id: items.id,
+				notes: sql<string | null>`substr(${items.notes}, 1, 500)`,
+				pageId: items.pageId,
+			})
+			.from(items)
+			.where(and(inArray(items.id, ids), inArray(items.calendarId, cals), isNull(items.deletedAt)))
+			.all()
+			.map((r) => [r.id, r]),
+	);
+	const times = new Map<string, string[]>();
+	for (const r of db()
+		.select({ id: blocks.id, itemId: blocks.itemId })
+		.from(blocks)
+		.where(and(inArray(blocks.itemId, ids), inArray(blocks.calendarId, cals), live))
+		.orderBy(asc(blocks.startAt), asc(blocks.id))
+		.all()) {
+		const of = times.get(r.itemId as string);
+		if (of) of.push(r.id);
+		else times.set(r.itemId as string, [r.id]);
+	}
+	// one access check per linked page, not per block
+	const pages = new Map(
+		[...new Set([...info.values()].flatMap((i) => (i.pageId ? [i.pageId] : [])))].map((id) => [
+			id,
+			itemsRepo.pageRef(meId, id),
+		]),
+	);
+	return list.map((b) => {
+		const it = !b.theirs && b.itemId ? info.get(b.itemId) : undefined;
+		if (!it) return b;
+		const page = it.pageId ? pages.get(it.pageId) : undefined;
+		const all = times.get(it.id) ?? [];
+		return {
+			...b,
+			...(it.notes ? { notes: it.notes } : {}),
+			...(page && ('title' in page || page.gone === 'trash') ? { page } : {}),
+			...(all.length > 1 ? { part: { n: all.indexOf(splitOccId(b.id).id) + 1, of: all.length } } : {}),
+		};
+	});
+}
+
+/** items with a planner block on that owner-local day */
+export function itemIdsOn(meId: string, day: string): Set<string> {
+	const out = new Set<string>();
+	for (const cal of itemsRepo.myCalendarIds(meId)) {
+		const tz = tzOf(cal);
+		for (const r of rowsInRange(cal, localToUtc(day, 0, tz), localToUtc(addDays(day, 1), 0, tz)))
+			if (r.b.itemId) out.add(r.b.itemId);
+	}
+	return out;
 }
 
 /** for sharing filters: blocks in range + their linked item's type and private flag (null = unlinked/deleted) */
@@ -137,6 +203,8 @@ export function inRangeForShare(calendarId: string, fromZ: string, toZ: string) 
 					type: r.itemType,
 					title: r.itemTitle ?? '',
 					private: !r.itemId || !!r.itemPrivate || !!r.itemParent,
+					// "Keep secret" itself or a step of such an item: shown as Busy, never left out
+					secret: !!r.itemPrivate || !!r.parentPrivate,
 				}
 			: null,
 	}));
@@ -145,7 +213,7 @@ export function inRangeForShare(calendarId: string, fromZ: string, toZ: string) 
 /** `id` may be an occurrence (`blk@date`): the series row comes back */
 export function getOwn(meId: string, rawId: string): BlockRow | undefined {
 	const { id } = splitOccId(rawId);
-	const cals = myCalendarIds(meId);
+	const cals = itemsRepo.myCalendarIds(meId);
 	if (!cals.length) return undefined;
 	return db()
 		.select()
@@ -191,7 +259,11 @@ const zRule = z
 	.string()
 	.max(200)
 	.nullable()
-	.refine((r) => r === null || !!parseRRule(r), 'repeat rule not understood');
+	.refine((r) => r === null || !!parseRRule(r), 'repeat rule not understood')
+	.transform((r) => {
+		const p = parseRRule(r);
+		return p ? formatRRule(p) : r;
+	});
 
 export const blockCreateSchema = z
 	.object({
@@ -206,7 +278,9 @@ export const blockCreateSchema = z
 
 export function create(
 	meId: string,
-	input: Omit<z.infer<typeof blockCreateSchema>, 'rrule'> & { rrule?: string | null },
+	input: Omit<z.infer<typeof blockCreateSchema>, 'rrule'> & { rrule?: string | null; status?: 'done' },
+	/** the later part of a split series, not a new time */
+	split = false,
 ): BlockRow {
 	itemTypesRepo.mustHave(meId, input.type);
 	let label = input.label;
@@ -218,26 +292,35 @@ export function create(
 	const endAt = input.endAt ?? isoPlus(input.startAt, 60 * 60_000);
 	checkRange(input.startAt, endAt);
 	const cal = calendarsRepo.defaultFor(meId);
+	if (input.rrule) itemsRepo.checkRuleEnd(utcToLocal(input.startAt, tzOf(cal.id)).date, input.rrule);
 	itemsRepo.checkCap(blocks, cal.id);
 	const now = nowUtcIso();
 	const id = newId('blk');
-	db()
-		.insert(blocks)
-		.values({
-			id,
-			calendarId: cal.id,
-			itemId: input.itemId,
-			label: label as string,
-			type: input.type,
-			startAt: input.startAt,
-			endAt,
-			rrule: input.rrule ?? null,
-			status: 'todo',
-			createdAt: now,
-			updatedAt: now,
-			updatedBy: meId,
-		})
-		.run();
+	handle().sqlite.transaction(() => {
+		const itemId =
+			input.itemId ??
+			itemsRepo.create(meId, itemsRepo.itemCreateSchema.parse({ title: label, type: input.type })).id;
+		db()
+			.insert(blocks)
+			.values({
+				id,
+				calendarId: cal.id,
+				itemId,
+				label: label as string,
+				type: input.type,
+				startAt: input.startAt,
+				endAt,
+				rrule: input.rrule ?? null,
+				status: input.status ?? 'todo',
+				createdAt: now,
+				updatedAt: now,
+				updatedBy: meId,
+			})
+			.run();
+		// one more time to do: a done item is open again
+		if (input.itemId && !split && !input.status && itemsRepo.mustOwn(meId, itemId).status === 'done')
+			itemsRepo.statusFromBlocks(meId, itemId);
+	})();
 	return mustOwn(meId, id);
 }
 
@@ -271,8 +354,6 @@ export const blockPatchSchema = z
 	.strict();
 export type BlockPatch = z.infer<typeof blockPatchSchema>;
 
-const ms = (iso: string) => Date.parse(iso);
-
 function addExdate(meId: string, cur: BlockRow, occDate: string, now: string) {
 	const ex = parseExdates(cur.exdates);
 	if (!ex.includes(occDate)) ex.push(occDate);
@@ -290,20 +371,40 @@ function mustOccur(cur: BlockRow, occDate: string, tz: string): BlockRow {
 	return occurrenceRow(cur, occDate, tz);
 }
 
+/** unlinking from a private item: its title (copied into the label) must not become shareable text */
+const unlinkedLabel = (meId: string, cur: BlockRow, itemId: string | null | undefined) =>
+	itemId === null && cur.itemId && itemsRepo.getOwn(meId, cur.itemId)?.private ? 'Block' : undefined;
+
+/** type comes from the item: changing it on a block changes the item and the blocks that shared its type */
+function setType(meId: string, cur: BlockRow, type: string | null | undefined): void {
+	if (type === undefined || type === cur.type || !cur.itemId) return;
+	const it = itemsRepo.getOwn(meId, cur.itemId);
+	if (!it || it.type === type) return;
+	db().update(items).set({ type, updatedBy: meId }).where(eq(items.id, it.id)).run();
+	itemsRepo.followType(it.id, it.type, type);
+}
+
 /** a block for one occurrence (or a new series from it), the patch applied; a move keeps the length */
 function single(meId: string, cur: BlockRow, occ: BlockRow, set: BlockPatch, rrule: string | null = null): BlockRow {
 	const startAt = set.startAt ?? occ.startAt;
 	const endAt = set.endAt ?? (set.startAt ? isoPlus(startAt, durationMin(occ.startAt, occ.endAt) * 60_000) : occ.endAt);
-	const made = create(meId, {
-		label: set.label ?? cur.label,
+	if (set.itemId === undefined) setType(meId, cur, set.type);
+	const made = create(
+		meId,
+		{
+		label: set.label ?? unlinkedLabel(meId, cur, set.itemId) ?? cur.label,
 		type: set.type !== undefined ? set.type : cur.type,
 		itemId: set.itemId !== undefined ? set.itemId : cur.itemId,
 		startAt,
 		endAt,
 		rrule,
-	});
-	if (set.status && set.status !== made.status)
+	},
+		rrule !== null,
+	);
+	if (set.status && set.status !== made.status) {
 		db().update(blocks).set({ status: set.status }).where(eq(blocks.id, made.id)).run();
+		if (made.itemId) itemsRepo.statusFromBlocks(meId, made.itemId);
+	}
 	return mustOwn(meId, made.id);
 } // prettier-ignore
 
@@ -332,40 +433,50 @@ export function patch(meId: string, rawId: string, p: BlockPatch): BlockRow {
 			if (cut >= first)
 				return handle().sqlite.transaction(() => {
 					const rule = cur.rrule as string;
-					const r = parseRRule(rule);
-					// COUNT: the new series gets what is left of it
-					const left = r?.count ? formatRRule({ ...r, count: Math.max(1, r.count - countBefore(first, rule, addDays(cut, 1))) }) : rule; // prettier-ignore
-					db().update(blocks).set({ rrule: withUntil(rule, cut), updatedAt: nowUtcIso(), updatedBy: meId }).where(eq(blocks.id, cur.id)).run(); // prettier-ignore
-					const made = single(
-						meId,
-						cur,
-						occ,
-						set,
-						set.rrule !== undefined ? set.rrule : retargetRRule(left, occDate, moved),
-					);
-					// #567: the dates already deleted from the old half stay deleted, shifted with the series;
-					// review: dates between the new start and the split stay unshifted
-					const shift = diffDays(occDate, moved);
 					const earliest = moved < occDate ? moved : occDate;
-					const ex = parseExdates(cur.exdates)
-						.filter((d) => d >= earliest)
-						.map((d) => (d >= occDate ? addDays(d, shift) : d));
-					if (ex.length && made.rrule)
-						db().update(blocks).set({ exdates: ex }).where(eq(blocks.id, made.id)).run();
+					// #155/#567/#694: the new half gets what is left of the COUNT or end date and the deleted dates
+					const m = moveSeries(rule, first, earliest, occDate, moved, moved, parseExdates(cur.exdates), true);
+					db().update(blocks).set({ rrule: withUntil(rule, cut), updatedAt: nowUtcIso(), updatedBy: meId }).where(eq(blocks.id, cur.id)).run(); // prettier-ignore
+					const made = single(meId, cur, occ, set, set.rrule !== undefined ? set.rrule : m.rrule);
+					if (m.exdates.length && made.rrule)
+						db().update(blocks).set({ exdates: m.exdates }).where(eq(blocks.id, made.id)).run();
 					return mustOwn(meId, made.id);
 				})();
 		}
 		// all (or following from the first date): move the series by what this occurrence moved
 		const base = eff === 'following' && occDate > first ? cur : occ;
-		const dS = set.startAt ? ms(set.startAt) - ms(base.startAt) : 0;
-		const dE = set.endAt ? ms(set.endAt) - ms(base.endAt) : dS;
+		// by wall clock: the series start may be on the other side of a clock change from the date that moved
+		const shift = (iso: string, from: string, to: string) => {
+			const f = utcToLocal(from, tz);
+			const t = utcToLocal(to, tz);
+			const i = utcToLocal(iso, tz);
+			return localToUtc(addDays(i.date, diffDays(f.date, t.date)), i.minutes + t.minutes - f.minutes, tz);
+		};
 		const next: BlockPatch = { ...set };
 		if (set.startAt || set.endAt) {
-			next.startAt = isoPlus(cur.startAt, dS);
-			next.endAt = isoPlus(cur.endAt, dE);
-			if (set.startAt && set.rrule === undefined) {
-				const moved = utcToLocal(set.startAt, tz).date;
-				if (moved !== occDate) next.rrule = retargetRRule(cur.rrule, occDate, moved);
+			next.startAt = set.startAt ? shift(cur.startAt, base.startAt, set.startAt) : cur.startAt;
+			next.endAt = set.endAt
+				? shift(cur.endAt, base.endAt, set.endAt)
+				: set.startAt
+					? shift(cur.endAt, base.startAt, set.startAt)
+					: cur.endAt;
+			const moved = set.startAt ? utcToLocal(set.startAt, tz).date : occDate;
+			if (moved !== occDate && set.rrule === undefined) {
+				const start = utcToLocal(next.startAt, tz).date;
+				const ex = parseExdates(cur.exdates);
+				const m = moveSeries(cur.rrule, first, first, occDate, moved, start, ex, true);
+				const days = diffDays(start, m.start);
+				const later = (iso: string) => {
+					const at = utcToLocal(iso, tz);
+					return localToUtc(addDays(at.date, days), at.minutes, tz);
+				};
+				next.rrule = m.rrule;
+				next.startAt = later(next.startAt);
+				next.endAt = later(next.endAt ?? cur.endAt);
+				return handle().sqlite.transaction(() => {
+					db().update(blocks).set({ exdates: m.exdates }).where(eq(blocks.id, cur.id)).run();
+					return patchRow(meId, cur, next);
+				})();
 			}
 		}
 		return patchRow(meId, cur, next);
@@ -380,15 +491,37 @@ function patchRow(meId: string, cur: BlockRow, p: Omit<BlockPatch, 'scope' | 'ed
 	const s = p.startAt ?? cur.startAt;
 	const e = p.endAt ?? cur.endAt;
 	checkRange(s, e);
+	const rule = p.rrule !== undefined ? p.rrule : cur.rrule;
+	// only when the rule or the first day changes: an old row with a dateless rule stays editable (#709)
+	if (rule && (rule !== cur.rrule || p.startAt)) {
+		const tz = tzOf(cur.calendarId);
+		const day = utcToLocal(s, tz).date;
+		if (rule !== cur.rrule || day !== utcToLocal(cur.startAt, tz).date) itemsRepo.checkRuleEnd(day, rule);
+	}
 	if (p.itemId) itemsRepo.mustOwn(meId, p.itemId);
-	// unlinking from a private item: its title (copied into the label) must not become shareable text
-	if (p.itemId === null && cur.itemId && p.label === undefined && itemsRepo.getOwn(meId, cur.itemId)?.private)
-		set.label = 'Block';
+	if (p.label === undefined) set.label = unlinkedLabel(meId, cur, p.itemId);
+	if (p.itemId === undefined) setType(meId, cur, p.type);
+	// renaming a block that carries the item's title renames the item; other text stays the block's own
+	if (p.label !== undefined && p.itemId === undefined && p.label !== cur.label && cur.itemId) {
+		const it = itemsRepo.getOwn(meId, cur.itemId);
+		if (it && it.title === cur.label) {
+			db().update(items).set({ title: p.label, updatedBy: meId }).where(eq(items.id, it.id)).run();
+			itemsRepo.followTitle(it.id, it.title, p.label);
+		}
+	}
 	db()
 		.update(blocks)
 		.set({ ...set, updatedAt: nowUtcIso(), updatedBy: meId })
 		.where(eq(blocks.id, id))
 		.run();
+	// unlinked: the block still needs an item, so it gets its own
+	if (p.itemId === null) itemsRepo.itemFor(mustOwn(meId, id));
+	else if (p.status !== undefined && p.status !== cur.status) {
+		const itemId = p.itemId ?? cur.itemId;
+		if (itemId) itemsRepo.statusFromBlocks(meId, itemId);
+	}
+	if ((p.itemId !== undefined && p.itemId !== cur.itemId) || (p.rrule !== undefined && p.rrule !== cur.rrule))
+		for (const itemId of new Set([cur.itemId, p.itemId])) if (itemId) itemsRepo.settleStatus(meId, itemId);
 	return mustOwn(meId, id);
 }
 
@@ -404,6 +537,8 @@ export function softDelete(
 	meId: string,
 	rawId: string,
 	scope?: 'this' | 'following' | 'all',
+	/** the block leaves the planner, the thing stays (dragged back to "Not scheduled") */
+	keepItem = false,
 ): { batch: string } {
 	const { id, occDate } = splitOccId(rawId);
 	const cur = mustOwn(meId, id);
@@ -422,11 +557,15 @@ export function softDelete(
 		}
 	}
 	const batch = newId('del');
-	db()
-		.update(blocks)
-		.set({ deletedAt: now, deletedBatch: batch, updatedAt: now })
-		.where(eq(blocks.id, id))
-		.run();
+	handle().sqlite.transaction(() => {
+		db()
+			.update(blocks)
+			.set({ deletedAt: now, deletedBatch: batch, updatedAt: now })
+			.where(eq(blocks.id, id))
+			.run();
+		if (cur.itemId && !keepItem) itemsRepo.dropIfEmpty(cur.itemId, batch, now);
+		if (cur.itemId) itemsRepo.settleStatus(meId, cur.itemId);
+	})();
 	return { batch };
 }
 

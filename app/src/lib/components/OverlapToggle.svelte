@@ -123,6 +123,13 @@
 		background: var(--seg-on-ink);
 	}
 
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.ov {
+			height: 48px;
+			align-self: flex-end;
+		}
+	}
+
 	/* motion */
 	.ov {
 		transition:

@@ -283,6 +283,28 @@ h3 {
 	outline-offset: -1.5px;
 	cursor: default !important;
 }
+/* phone rows (.lt-row) carry their text right on the stripes: tint away from the text colour, so a stripe never
+   costs contrast in any type colour or theme (#836). The top layer only shows on a near-white or near-black fill
+   (Duck Pond's Event), where that tint cannot be seen. An older WebView keeps the stripes above. */
+@supports (color: oklch(from red l c h)) {
+	.lt-theirs.lt-row {
+		background-image:
+			repeating-linear-gradient(
+				135deg,
+				transparent 0 6px,
+				oklch(
+						from var(--bg) clamp(0, (0.5 - l) * 100, 1) 0 0 /
+							calc(max(clamp(0, (l - 0.97) * 100, 1), clamp(0, (0.3 - l) * 100, 1)) * 0.12)
+					)
+					6px 9px
+			),
+			repeating-linear-gradient(
+				135deg,
+				transparent 0 6px,
+				oklch(from var(--fg) clamp(0, (0.6 - l) * 100, 1) 0 0 / 45%) 6px 9px
+			) !important;
+	}
+}
 .lt-busy {
 	font-style: italic;
 }
@@ -535,6 +557,9 @@ main .card:only-child,
 		height: auto;
 		min-height: 48px;
 		min-width: 48px;
+		max-width: 100%;
+		white-space: normal; /* a long label takes a second line, it never leaves the screen */
+		text-align: center;
 	}
 	select,
 	textarea,
@@ -551,6 +576,52 @@ main .card:only-child,
 		display: flex;
 		align-items: center;
 		gap: 10px;
+	}
+}
+/* long words and big text: anything may wrap anywhere and no field grows past its box, so nothing pushes
+   its neighbours off the screen */
+@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+	/* the editor sets its own, weaker, break-word */
+	body,
+	body .ProseMirror {
+		overflow-wrap: anywhere;
+	}
+	:where(select, textarea, input:not([type='checkbox'], [type='radio'])) {
+		min-width: 0;
+		max-width: 100%;
+	}
+	:where(fieldset) {
+		min-width: 0;
+	}
+	/* the app's own words, dates and usernames stay whole: these keep their longest word as their minimum width,
+	   so a long neighbour cannot squeeze them; only a word longer than the line breaks */
+	.btn,
+	.mini,
+	.hint,
+	h1,
+	th,
+	dt {
+		overflow-wrap: break-word;
+	}
+	/* the status square keeps its size next to a long text */
+	.lt-sq {
+		flex: none;
+	}
+}
+/* phone: five columns do not fit, each row becomes a list */
+@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+	table.plain:has(th:nth-child(5)) thead {
+		display: none;
+	}
+	table.plain:has(th:nth-child(5)) :is(tbody, tr, td) {
+		display: block;
+	}
+	table.plain:has(th:nth-child(5)) td {
+		border: 0;
+		padding: 4px 0;
+	}
+	table.plain:has(th:nth-child(5)) tr {
+		border-bottom: 1px solid var(--rule);
 	}
 }
 /* rowGestures (#96): what a row swipe will do, under the sliding row; a lifted row floats */

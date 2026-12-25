@@ -483,7 +483,7 @@ test('C8 a repeat click never duplicates; five presets fill five slots (distinct
 });
 
 // ---- C11 --------------------------------------------------------------------------------------------------
-test('C11 adding a preset writes no undo entry and shows no undo toast; the type Delete keeps its own undo', async () => {
+test('C11 adding a preset writes one undo entry and shows no undo toast; the type Delete keeps its own undo', async () => {
 	await resetTypes();
 	await page.goto('/settings/types');
 	await clearToast();
@@ -494,10 +494,10 @@ test('C11 adding a preset writes no undo entry and shows no undo toast; the type
 	expect(resp.status()).toBe(201);
 	await expect(page.getByLabel('Name of Class')).toHaveValue('Class');
 
-	// no toast at all, so no "Undo" (D-V4-11: type settings keep their no-undo behaviour)
+	// no toast at all, so no "Undo" button (D-V4-11); Ctrl+Z has its own entry (PR 874: every change)
 	await expect(page.locator('.toast')).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Undo' })).toHaveCount(0);
-	expect(undoCount()).toBe(before);
+	expect(undoCount()).toBe(before + 1);
 
 	// the reversal is the existing Delete, which still offers its undo
 	const classRow = page
@@ -510,7 +510,7 @@ test('C11 adding a preset writes no undo entry and shows no undo toast; the type
 	const toast = page.locator('.toast');
 	await expect(toast).toContainText('Deleted type "Class"');
 	await expect(toast.getByRole('button', { name: 'Undo' })).toBeVisible();
-	expect(undoCount()).toBe(before + 1);
+	expect(undoCount()).toBe(before + 2);
 });
 
 // ---- C12 --------------------------------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { api, body, me } from '$lib/server/http';
 import * as blocks from '$lib/server/repo/blocks';
+import { familyTargets } from '$lib/server/repo/items';
 import { undoable } from '$lib/server/undo';
 import { recalcOwner } from '$lib/server/reminders';
 
@@ -14,9 +15,19 @@ export const PATCH = api(async (e) => {
 	const p = await body(e, blocks.blockPatchSchema);
 	const cur = blocks.mustOwn(u.id, id);
 	const verb = p.startAt || p.endAt ? 'Move' : p.label ? 'Rename' : 'Edit';
-	const r = undoable(u.id, `${verb} "${cur.label}"`, [{ t: 'blocks', id: cur.id }], () => {
+	const targets = [
+		...familyTargets(cur.itemId),
+		...familyTargets(p.itemId ?? null), // relinked: a tick in the same edit reaches that item
+		{ t: 'blocks' as const, id: cur.id },
+	];
+	const r = undoable(u.id, `${verb} "${cur.label}"`, targets, () => {
 		const result = blocks.patch(u.id, id, p);
-		return { result, created: made(cur.id, result) };
+		// unlinked = the block now has a new item of its own
+		const own = p.itemId === null && result.itemId !== cur.itemId;
+		return {
+			result,
+			created: [...made(cur.id, result), ...(own ? [{ t: 'items' as const, id: result.itemId as string }] : [])], // prettier-ignore
+		};
 	});
 	recalcOwner(u.id);
 	return json({ block: blocks.toDTO(r.result, blocks.itemTypeOf(r.result)), undo: r.undo });
@@ -28,7 +39,9 @@ export const DELETE = api((e) => {
 	const cur = blocks.mustOwn(u.id, id);
 	const raw = e.url.searchParams.get('scope');
 	const scope = raw === 'this' || raw === 'following' || raw === 'all' ? raw : undefined;
-	const r = undoable(u.id, `Delete "${cur.label}"`, [{ t: 'blocks', id: cur.id }], () => ({ result: blocks.softDelete(u.id, id, scope) })); // prettier-ignore
+	const keep = e.url.searchParams.get('keep') === 'item';
+	const targets = [...familyTargets(cur.itemId), { t: 'blocks' as const, id: cur.id }];
+	const r = undoable(u.id, `Delete "${cur.label}"`, targets, () => ({ result: blocks.softDelete(u.id, id, scope, keep) })); // prettier-ignore
 	recalcOwner(u.id);
 	return json({ ok: true, ...r.result, undo: r.undo });
 });
