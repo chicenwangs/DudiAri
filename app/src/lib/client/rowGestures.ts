@@ -98,17 +98,47 @@ export function rowGestures(node: HTMLElement, opts: RowGestures) {
 			slide(dx, false);
 		}
 	};
+	let unswallow: (() => void) | undefined;
+	/** #683: swallow the synthetic click emitted after a hold/swipe even if a layout shift put another card under the finger */
+	function swallowNextClick(cx: number, cy: number) {
+		unswallow?.();
+		const stop = (ev: MouseEvent) => {
+			if (Math.hypot(ev.clientX - cx, ev.clientY - cy) < 32) {
+				ev.preventDefault();
+				ev.stopPropagation();
+			}
+			swallow = false;
+			unswallow?.();
+		};
+		const clear = () => {
+			swallow = false;
+			unswallow?.();
+		};
+		const t = setTimeout(clear, 400);
+		unswallow = () => {
+			clearTimeout(t);
+			document.removeEventListener('click', stop, true);
+			document.removeEventListener('touchstart', clear, true);
+			unswallow = undefined;
+		};
+		document.addEventListener('click', stop, true);
+		document.addEventListener('touchstart', clear, true);
+	}
 	const end = (e: TouchEvent) => {
 		clearTimeout(timer);
 		const t = e.changedTouches[0];
 		if (mode === 'lift') {
 			swallow = true;
+			if (e.cancelable) e.preventDefault();
+			swallowNextClick(t?.clientX ?? sx, t?.clientY ?? sy + dy);
 			node.style.translate = '';
 			node.classList.remove('lt-lifted');
 			if (Math.hypot(dx, dy) < 10 && o.hold) void o.hold();
 			else void o.drop?.(dy, t?.clientX ?? sx, t?.clientY ?? sy + dy);
 		} else if (mode === 'x') {
 			swallow = true;
+			if (e.cancelable) e.preventDefault();
+			swallowNextClick(t?.clientX ?? sx, t?.clientY ?? sy + dy);
 			const go = Math.abs(dx) > node.offsetWidth * 0.35;
 			if (go && dx < 0) {
 				slide(-node.offsetWidth, true); // delete: the row leaves, the list refresh removes it
@@ -142,6 +172,8 @@ export function rowGestures(node: HTMLElement, opts: RowGestures) {
 		},
 		destroy() {
 			clearTimeout(timer);
+			unswallow?.();
+			swallow = false;
 			under.remove();
 			node.removeEventListener('touchstart', start);
 			node.removeEventListener('touchmove', move);

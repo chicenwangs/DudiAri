@@ -3,6 +3,19 @@
 Caveman doc. Was P1-NOTES.md (renamed in v2 P1). Wins over REQUIREMENTS + TECHNICAL where they differ. History is in git log.
 Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items, databases, hardening, no migration; v4.1.0 2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
 
+## v4.3 (in progress, no migration)
+
+- **Keep lists, filters and bulk actions (#678, #679, #683, #684, #685, #695, #705, #727, #730):**
+  - Closing a Keep note right after adding a label or editing text retries the in-flight `invalidateAll()` dropped by `history.back()`, so the sidebar, card text, and revision stay fresh without a reload (`#678`).
+  - Restoring a note from Trash (`PATCH { trashed: false }`) clears `archived_at` too unless `archived` is passed explicitly, returning archived-then-trashed notes to the active list (`#679`).
+  - `rowGestures` suppresses the synthetic click emitted after a hold/swipe at the touch-end coordinates across layout shifts, so long-pressing a Keep note never selects the note above it (`#683`).
+  - On phone, Keep Archive and Trash support long-press select mode (and cards in Trash become tappable while selecting), making bulk Unarchive, Delete, and Restore reachable (`#684`).
+  - Bulk Keep actions validate every selected note in `POST /api/keep/notes/bulk` (atomic, one Undo entry, counting only notes that really change); if any selected note is missing, unowned, or trashed (outside Restore), nothing changes, the failing note is named and dropped from the selection, and `Retry` finishes the rest (`#685`).
+  - Keep binder and label counts exclude archived and trashed notes so active sidebar counts match the list (`#695`).
+  - `/keep?note=<id>` resolves the target note server-side (with a client API fallback) so deep links work even beyond the 1000-note window or in another scope (`#705`).
+  - Deleting a label or binder while its filter is active awaits the filter-clearing navigation instead of refreshing against the old URL (`#727`).
+  - Shared scope ignores `q`/`label`/`binder` query params on load, and clicking a label chip from Shared switches to active scope with that label (matching binders) (`#730`).
+
 ## v4.2 (in progress)
 
 - **One item sheet (#667, #670, #691, #693, #710, #756, #763, no new migration):** the same sheet from every tap, and as a page at `/item/<id>`. State and saving: `lib/client/item-view.svelte.ts`; parts: `Item*.svelte`.

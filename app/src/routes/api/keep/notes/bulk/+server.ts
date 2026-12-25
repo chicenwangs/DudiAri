@@ -1,38 +1,35 @@
-// Select mode: several notes archived or trashed (or back) in one request = one undo entry, all or nothing.
+// Select mode: several notes archived or trashed (or back) in one request = one undo entry, all or nothing (#685).
 import { json } from '@sveltejs/kit';
-import { z } from 'zod';
 import { api, body, me } from '$lib/server/http';
 import * as keep from '$lib/server/repo/keep';
 import { recalcOwner } from '$lib/server/reminders';
 import { undoable } from '$lib/server/undo';
 
-const schema = z
-	.object({
-		// 1000 = the whole list (keep.list), so one selection is always one entry
-		ids: z.array(z.string().max(40)).min(1).max(1000),
-		archived: z.boolean().optional(),
-		trashed: z.boolean().optional(),
-	})
-	.strict()
-	.refine((p) => (p.archived === undefined) !== (p.trashed === undefined), 'give archived or trashed');
-
 export const POST = api(async (e) => {
 	const u = me(e);
-	const { ids: sent, ...flag } = await body(e, schema);
-	// only the notes that really change are counted and journalled; get() answers 404 for one that is not mine
-	const ids = [...new Set(sent)].filter((id) => {
-		const n = keep.get(u.id, id);
-		return flag.trashed === undefined ? n.archived !== flag.archived : n.trashed !== flag.trashed;
-	});
-	if (!ids.length) return json({ count: 0 });
-	const verb =
-		flag.trashed === true ? 'Delete' : flag.archived === true ? 'Archive' : flag.archived === false ? 'Unarchive' : 'Restore'; // prettier-ignore
-	const { undo } = undoable(
-		u.id,
-		`${verb} ${ids.length} note${ids.length === 1 ? '' : 's'}`,
-		ids.map((id) => ({ t: 'keep_notes' as const, id })),
-		() => ({ result: ids.forEach((id) => keep.update(u.id, id, flag)) }),
-	);
-	recalcOwner(u.id);
-	return json({ count: ids.length, undo });
+	const { ids: sent, ...flag } = await body(e, keep.bulkSchema);
+	const unique = [...new Set(sent)];
+	try {
+		// Validate every id before journaling; only notes that really change are counted and journalled.
+		const ids = keep.bulkEligible(u.id, unique, flag);
+		if (!ids.length) return json({ count: 0 });
+		const verb =
+			flag.trashed === true ? 'Delete' : flag.archived === true ? 'Archive' : flag.archived === false ? 'Unarchive' : 'Restore'; // prettier-ignore
+		const { undo } = undoable(
+			u.id,
+			`${verb} ${ids.length} note${ids.length === 1 ? '' : 's'}`,
+			ids.map((id) => ({ t: 'keep_notes' as const, id })),
+			() => ({ result: keep.bulkUpdate(u.id, ids, flag) }),
+		);
+		recalcOwner(u.id);
+		return json({ count: ids.length, undo });
+	} catch (err) {
+		if (err instanceof keep.BulkFail) {
+			return json(
+				{ error: { code: err.code, message: err.message, failedIds: err.failedIds } },
+				{ status: err.status },
+			);
+		}
+		throw err;
+	}
 });
