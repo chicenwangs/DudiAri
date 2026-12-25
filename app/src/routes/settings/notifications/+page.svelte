@@ -3,7 +3,7 @@
 <script lang="ts">
 	import { invalidateAll } from '$lib/client/refresh';
 	import { onMount } from 'svelte';
-	import { get, patch, post } from '$lib/client/api';
+	import { get, isNoReply, patch, post } from '$lib/client/api';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { dropPush, syncPush } from '$lib/client/push';
 	import { isApp } from '$lib/client/native';
@@ -70,15 +70,34 @@
 			showError(e);
 		}
 	}
-	async function kind(p: Record<string, boolean>, input?: HTMLInputElement) {
+	async function kind(
+		p: Partial<Pick<App.SafeUser, 'notifyPlanner' | 'notifyKeep' | 'notifyPages'>>,
+		input?: HTMLInputElement,
+	) {
+		const field = Object.keys(p)[0] as 'notifyPlanner' | 'notifyKeep' | 'notifyPages';
+		const desired = Boolean(p[field]);
 		if (input) input.disabled = true; // one change at a time: a double click cannot race the revert
 		try {
 			await patch('/api/me/prefs', p);
 			await invalidateAll();
 			showToast('Saved');
 		} catch (e) {
+			if (isNoReply(e)) {
+				// #861: reply lost while online — verify against the server before flipping the checkbox back
+				try {
+					await invalidateAll();
+					const saved = Boolean((data.user as App.SafeUser)?.[field]);
+					if (input) input.checked = saved;
+					if (saved === desired) showToast('Saved');
+					else showError(e);
+					return;
+				} catch {
+					showError(e);
+					return;
+				}
+			}
 			// #631: the control goes back to what the server has (the toast is transient, the checkbox is not)
-			if (input) input.checked = !input.checked;
+			if (input) input.checked = !desired;
 			showError(e);
 		} finally {
 			if (input) input.disabled = false;
@@ -92,6 +111,19 @@
 			await invalidateAll();
 			showToast('Saved');
 		} catch (e) {
+			if (isNoReply(e)) {
+				try {
+					await invalidateAll();
+					const saved = (data.user as App.SafeUser)?.digestTime ?? null;
+					if (input) input.value = saved ?? FIRST_ON;
+					if (saved === next) showToast('Saved');
+					else showError(e);
+					return;
+				} catch {
+					showError(e);
+					return;
+				}
+			}
 			if (input) input.value = digestTime; // C12: the control returns to the stored value
 			showError(e);
 		} finally {

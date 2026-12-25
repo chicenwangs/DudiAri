@@ -1,6 +1,7 @@
 // Client side of user prefs. Server (users.*) = truth; cookie lt_theme only keeps the login page in the same
 // theme before anyone is signed in.
-import { patch } from './api';
+import { isNoReply, patch } from './api';
+import { invalidateAll } from './refresh';
 import { showError } from './toast.svelte';
 import { resolveTheme, type Theme, type ThemeMode } from '$lib/theme';
 import { setSystemBarsDark } from './native';
@@ -52,8 +53,13 @@ function apply(t: Theme) {
 }
 const recalc = () => apply(resolveTheme(themeState.mode, themeState.light, themeState.dark, themeState.tz));
 
+let committedTheme: { value: Theme; mode: ThemeMode; light: string; dark: string; tz: string } | null = null;
+let themeSeq = 0;
+let themeChain: Promise<void> = Promise.resolve();
+
 export function initTheme(u: Pick<App.SafeUser, 'theme' | 'themeMode' | 'themeLightStart' | 'themeDarkStart' | 'timezone'>) {
 	Object.assign(themeState, { value: u.theme, mode: u.themeMode, light: u.themeLightStart, dark: u.themeDarkStart, tz: u.timezone });
+	committedTheme = { ...themeState };
 	// Auto: re-check every minute so the switch happens without a reload. Never changes view or date.
 	if (typeof window !== 'undefined') {
 		apply(u.theme);
@@ -61,23 +67,59 @@ export function initTheme(u: Pick<App.SafeUser, 'theme' | 'themeMode' | 'themeLi
 	}
 } // prettier-ignore
 
-/** save any theme fields; optimistic, rolls back on error */
-export async function saveTheme(
+/** save any theme fields; optimistic, serialized so an earlier failure never rolls back a newer choice (#860) */
+export function saveTheme(
 	p: Partial<{ themeMode: ThemeMode; themeLightStart: string; themeDarkStart: string }>,
-) {
-	const prev = { ...themeState };
+): Promise<void> {
+	if (!committedTheme) committedTheme = { ...themeState };
+	const mySeq = ++themeSeq;
 	if (p.themeMode) themeState.mode = p.themeMode;
 	if (p.themeLightStart) themeState.light = p.themeLightStart;
 	if (p.themeDarkStart) themeState.dark = p.themeDarkStart;
 	recalc();
-	try {
-		await patch('/api/me/prefs', p);
-	} catch (e) {
-		Object.assign(themeState, prev);
-		apply(prev.value);
-		showError(e);
-		throw e;
-	}
+
+	const run = async () => {
+		try {
+			const res = await patch<{ user?: App.SafeUser | null }>('/api/me/prefs', p);
+			if (res?.user) {
+				committedTheme = {
+					value: res.user.theme,
+					mode: res.user.themeMode,
+					light: res.user.themeLightStart,
+					dark: res.user.themeDarkStart,
+					tz: res.user.timezone,
+				};
+			} else {
+				const base = committedTheme ?? themeState;
+				const mode = p.themeMode ?? base.mode;
+				const light = p.themeLightStart ?? base.light;
+				const dark = p.themeDarkStart ?? base.dark;
+				committedTheme = { value: resolveTheme(mode, light, dark, base.tz), mode, light, dark, tz: base.tz };
+			}
+			if (mySeq === themeSeq) {
+				Object.assign(themeState, committedTheme);
+				apply(committedTheme.value);
+			}
+		} catch (e) {
+			if (mySeq === themeSeq) {
+				if (isNoReply(e)) {
+					await invalidateAll().catch(() => {});
+					showError(e);
+				} else {
+					if (committedTheme) {
+						Object.assign(themeState, committedTheme);
+						apply(committedTheme.value);
+					}
+					showError(e);
+				}
+			}
+			throw e;
+		}
+	};
+
+	const next = themeChain.then(run, run);
+	themeChain = next.catch(() => {});
+	return next;
 }
 
 /** header sun/moon: a fixed choice (leaves Auto) */

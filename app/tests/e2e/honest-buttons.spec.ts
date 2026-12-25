@@ -287,7 +287,10 @@ test('#601 #797 Sharing Make a code and Add calendar show busy state and block d
 	}
 });
 
-test('#805 Sharing redeem lost reply reports uncertain reply and refreshes list', async ({ browser, page }) => {
+test('#805 Sharing redeem lost reply reports uncertain reply and refreshes list', async ({
+	browser,
+	page,
+}) => {
 	await signIn(page);
 	const partner = await makePartner(browser, page, 'lost');
 	try {

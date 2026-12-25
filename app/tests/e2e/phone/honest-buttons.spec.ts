@@ -60,7 +60,10 @@ test('#638/#794 phone Markdown export Copy does not say Copied when clipboard re
 	try {
 		await page.goto(`/pages/${id}`);
 		await page.getByRole('button', { name: 'Page menu' }).click();
-		await page.getByRole('dialog', { name: 'Page actions' }).getByRole('menuitem', { name: /Export/ }).click();
+		await page
+			.getByRole('dialog', { name: 'Page actions' })
+			.getByRole('menuitem', { name: /Export/ })
+			.click();
 		const sheet = page.getByRole('dialog', { name: 'Markdown' });
 		await expect(sheet).toBeVisible();
 		await page.evaluate(() => {

@@ -1,24 +1,47 @@
 // #630: a form submitted while offline must keep the page and what was typed. SvelteKit's default enhance
 // turns the failed fetch into an error result and applies it: the root +error.svelte replaces the page.
 import type { SubmitFunction } from '@sveltejs/kit';
+import { invalidateAll } from './refresh';
 import { showToast } from './toast.svelte';
 
-/** use:enhance for a plain settings form. `busy` (optional) also blocks a double submit. */
-export function formEnhance(busy?: (b: boolean) => void): SubmitFunction {
-	return () => {
+export const LOST_REPLY_MSG = 'No reply from the server. It may have saved — check before trying again.';
+
+/** use:enhance for a plain settings form. Blocks double submits synchronously and handles lost replies honestly. */
+export function formEnhance(
+	busy?: (b: boolean) => void,
+	opts?: { before?: () => void; onLostReply?: () => void | Promise<void> },
+): SubmitFunction {
+	let inFlight = false;
+	return ({ cancel }) => {
+		if (inFlight) {
+			cancel();
+			return;
+		}
+		inFlight = true;
 		busy?.(true);
+		opts?.before?.();
 		return async ({ result, update }) => {
-			busy?.(false);
-			if (result.type === 'error') {
-				showToast(
-					navigator.onLine
-						? "Couldn't save: the server had an error. Nothing typed was lost."
-						: "Couldn't save: you're offline. Nothing typed was lost.",
-					{ kind: 'error' },
-				);
-				return;
+			try {
+				if (result.type === 'error') {
+					const status = (result as { status?: number }).status;
+					if (!navigator.onLine) {
+						showToast("Couldn't save: you're offline. Nothing typed was lost.", { kind: 'error' });
+					} else if (status === undefined) {
+						// fetch rejected while online: the server may have already applied the change (#805)
+						showToast(LOST_REPLY_MSG, { kind: 'error', ms: 8000 });
+						await Promise.resolve(opts?.onLostReply ? opts.onLostReply() : invalidateAll()).catch(() => {});
+					} else {
+						showToast("Couldn't save: the server had an error. Nothing typed was lost.", {
+							kind: 'error',
+						});
+					}
+					return;
+				}
+				await update({ reset: false });
+			} finally {
+				inFlight = false;
+				busy?.(false);
 			}
-			await update({ reset: false });
 		};
 	};
 }

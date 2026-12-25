@@ -1,7 +1,9 @@
 <!-- FR-S1..S9 (rev 2026-11-08). Swap codes: make yours + send it; enter theirs. View-only; pick what each code shows. -->
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { copyText } from '$lib/client/clipboard';
 	import { formEnhance } from '$lib/client/enhance';
+	import { showToast } from '$lib/client/toast.svelte';
 	import { colorsFor } from '$lib/colors';
 	import { prettyDate, utcToLocal } from '$lib/time';
 	import { typeName, typesState } from '$lib/client/itemtypes.svelte';
@@ -25,6 +27,18 @@
 	const kinds = (v: string[]) => v.map(label).join(', ') || 'nothing';
 	let copied = $state(false);
 	let making = $state(false);
+	let redeeming = $state(false);
+	let cancelling = $state<Record<string, boolean>>({});
+	let leaving = $state<Record<string, boolean>>({});
+	let removing = $state<Record<string, boolean>>({});
+	let toggling = $state<Record<string, boolean>>({});
+	const setBusy = (map: Record<string, boolean>, id: string, b: boolean) => ({ ...map, [id]: b });
+	const makeEnhance = formEnhance((b) => (making = b), { before: () => (copied = false) });
+	const redeemEnhance = formEnhance((b) => (redeeming = b));
+	async function copyCode(code: string) {
+		if (await copyText(code)) copied = true;
+		else showToast("Couldn't copy the code. Select and copy it manually.", { kind: 'error' });
+	}
 </script>
 
 <svelte:head><title>Sharing · Life Tracker</title></svelte:head>
@@ -45,27 +59,15 @@
 		{#if form?.code}
 			<div class="code" role="status">
 				<code aria-label="Your share code">{form.code}</code>
-				<button
-					class="btn sm"
-					type="button"
-					onclick={() => {
-						navigator.clipboard?.writeText(form.code);
-						copied = true;
-					}}>{copied ? 'Copied' : 'Copy'}</button
+				<button class="btn sm" type="button" onclick={() => copyCode(form.code)}
+					>{copied ? 'Copied' : 'Copy'}</button
 				>
 				<span class="hint"
 					>Shown once. One person can use it, until {when(form.expiresAt)}. Send it to them.</span
 				>
 			</div>
 		{/if}
-		<form
-			method="post"
-			action="?/make"
-			use:enhance={(submit) => {
-				copied = false;
-				return formEnhance((b) => (making = b))(submit);
-			}}
-		>
+		<form method="post" action="?/make" use:enhance={makeEnhance}>
 			<fieldset>
 				<legend class="label">They can see</legend>
 				<div class="kinds">
@@ -100,16 +102,23 @@
 				<button class="btn primary" type="submit" disabled={making}
 					>{making ? 'Making…' : 'Make a code'}</button
 				>
-				{#if form?.makeMsg}<span class="alert">{form.makeMsg}</span>{/if}
+				{#if form?.makeMsg}<span class="alert" role="alert">{form.makeMsg}</span>{/if}
 			</div>
 		</form>
 		{#if data.unused.length}
 			<h3>Codes not used yet</h3>
 			{#each data.unused as k (k.id)}
-				<form method="post" action="?/cancel" use:enhance={formEnhance()} class="line">
+				<form
+					method="post"
+					action="?/cancel"
+					use:enhance={formEnhance((b) => (cancelling = setBusy(cancelling, k.id, b)))}
+					class="line"
+				>
 					<input type="hidden" name="id" value={k.id} />
 					<span>Shows {kinds(k.visibleTypes)} · until {when(k.expiresAt)}</span>
-					<button class="btn sm" type="submit">Cancel</button>
+					<button class="btn sm" type="submit" disabled={!!cancelling[k.id]}
+						>{cancelling[k.id] ? 'Cancelling…' : 'Cancel'}</button
+					>
 				</form>
 			{/each}
 		{/if}
@@ -117,20 +126,23 @@
 
 	<section class="card panel">
 		<h2>See someone else's calendar</h2>
-		<form method="post" action="?/redeem" use:enhance={formEnhance()} class="redeem">
+		<form method="post" action="?/redeem" use:enhance={redeemEnhance} class="redeem">
 			<label class="field grow">
 				<span class="label">Code from the other person</span>
 				<input
 					class="input mono"
 					name="code"
 					required
+					readonly={redeeming}
 					autocomplete="off"
 					spellcheck="false"
 					placeholder="Paste their code"
 					value={form?.typed ?? ''}
 				/>
 			</label>
-			<button class="btn primary" type="submit">Add calendar</button>
+			<button class="btn primary" type="submit" disabled={redeeming}
+				>{redeeming ? 'Adding…' : 'Add calendar'}</button
+			>
 		</form>
 		{#if form?.redeemMsg}<span class="alert" role="alert">{form.redeemMsg}</span>{/if}
 		{#if form?.redeemed}<span class="ok-note" role="status"
@@ -146,16 +158,26 @@
 					>{g.name.slice(0, 1).toUpperCase()}</span
 				>
 				<span class="who"><b>{g.name}</b><span class="hint">Shows {kinds(g.visibleTypes)}</span></span>
-				<form method="post" action="?/overlap" use:enhance={formEnhance()}>
+				<form
+					method="post"
+					action="?/overlap"
+					use:enhance={formEnhance((b) => (toggling = setBusy(toggling, g.id, b)))}
+				>
 					<input type="hidden" name="id" value={g.id} />
 					<input type="hidden" name="on" value={g.inOverlap ? '0' : '1'} />
-					<button class="btn sm" type="submit" aria-pressed={g.inOverlap}
+					<button class="btn sm" type="submit" aria-pressed={g.inOverlap} disabled={!!toggling[g.id]}
 						>{g.inOverlap ? 'Shown' : 'Hidden'}</button
 					>
 				</form>
-				<form method="post" action="?/leave" use:enhance={formEnhance()}>
+				<form
+					method="post"
+					action="?/leave"
+					use:enhance={formEnhance((b) => (leaving = setBusy(leaving, g.id, b)))}
+				>
 					<input type="hidden" name="id" value={g.id} />
-					<button class="btn sm danger" type="submit">Leave</button>
+					<button class="btn sm danger" type="submit" disabled={!!leaving[g.id]}
+						>{leaving[g.id] ? 'Leaving…' : 'Leave'}</button
+					>
 				</form>
 			</div>
 		{:else}
@@ -175,9 +197,15 @@
 						>Sees {kinds(g.visibleTypes)}{g.hiddenAs === 'busy' ? ', rest as Busy' : ''}</span
 					></span
 				>
-				<form method="post" action="?/remove" use:enhance={formEnhance()}>
+				<form
+					method="post"
+					action="?/remove"
+					use:enhance={formEnhance((b) => (removing = setBusy(removing, g.id, b)))}
+				>
 					<input type="hidden" name="id" value={g.id} />
-					<button class="btn sm danger" type="submit">Remove</button>
+					<button class="btn sm danger" type="submit" disabled={!!removing[g.id]}
+						>{removing[g.id] ? 'Removing…' : 'Remove'}</button
+					>
 				</form>
 			</div>
 		{:else}

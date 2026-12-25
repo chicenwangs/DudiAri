@@ -3,32 +3,58 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
+	import { copyText } from '$lib/client/clipboard';
+	import { LOST_REPLY_MSG } from '$lib/client/enhance';
+	import { invalidateAll } from '$lib/client/refresh';
+	import { showToast } from '$lib/client/toast.svelte';
 	let { data, form } = $props();
 
 	type Action = 'create' | 'rotate' | 'off';
 	let copied = $state(false);
+	let busy = $state<Action | null>(null);
 	let failed = $state<{ action: Action; msg: string } | null>(null);
 
 	const enhanceWith =
 		(action: Action): SubmitFunction =>
-		() =>
-		async ({ result, update }) => {
-			copied = false;
-			if (result.type === 'error') {
-				failed = { action, msg: result.error.message || 'Something broke. Try again.' };
-				return; // no update(): that would swap in the error page
+		({ cancel }) => {
+			if (busy) {
+				cancel();
+				return;
 			}
-			failed =
-				result.type === 'failure'
-					? { action, msg: String((result.data as { msg?: string } | undefined)?.msg ?? 'Try again.') }
-					: null;
-			await update({ reset: false });
+			busy = action;
+			copied = false;
+			return async ({ result, update }) => {
+				try {
+					if (result.type === 'error') {
+						const status = (result as { status?: number }).status;
+						if (!navigator.onLine) {
+							failed = { action, msg: "You're offline. Try again when back online." };
+						} else if (status === undefined) {
+							failed = { action, msg: LOST_REPLY_MSG };
+							await invalidateAll().catch(() => {});
+						} else {
+							failed = { action, msg: result.error.message || 'Something broke. Try again.' };
+						}
+						return; // no update(): that would swap in the error page
+					}
+					failed =
+						result.type === 'failure'
+							? {
+									action,
+									msg: String((result.data as { msg?: string } | undefined)?.msg ?? 'Try again.'),
+								}
+							: null;
+					await update({ reset: false });
+				} finally {
+					busy = null;
+				}
+			};
 		};
 
-	function copy(url?: string) {
+	async function copy(url?: string) {
 		if (!url) return;
-		navigator.clipboard?.writeText(url).catch(() => {});
-		copied = true;
+		if (await copyText(url)) copied = true;
+		else showToast("Couldn't copy the feed link. Select and copy it manually.", { kind: 'error' });
 	}
 </script>
 
@@ -45,7 +71,9 @@
 
 		{#if failed || form?.msg}
 			<p class="alert" role="alert">{failed?.msg ?? form?.msg}</p>
-			<button class="btn" type="submit" form={`feed-${failed?.action ?? 'create'}`}>Retry</button>
+			<button class="btn" type="submit" disabled={!!busy} form={`feed-${failed?.action ?? 'create'}`}
+				>Retry</button
+			>
 		{/if}
 
 		{#if form?.url}
@@ -54,10 +82,14 @@
 				<button class="btn" type="button" onclick={() => copy(form?.url)}>{copied ? 'Copied' : 'Copy'}</button
 				>
 				<form id="feed-rotate" method="post" action="?/rotate" use:enhance={enhanceWith('rotate')}>
-					<button class="btn" type="submit">Rotate</button>
+					<button class="btn" type="submit" disabled={!!busy}
+						>{busy === 'rotate' ? 'Rotating…' : 'Rotate'}</button
+					>
 				</form>
 				<form id="feed-off" method="post" action="?/off" use:enhance={enhanceWith('off')}>
-					<button class="btn danger" type="submit">Turn off</button>
+					<button class="btn danger" type="submit" disabled={!!busy}
+						>{busy === 'off' ? 'Turning off…' : 'Turn off'}</button
+					>
 				</form>
 			</div>
 			<p class="hint">Shown once. Copy it now; a reload only says that a feed exists.</p>
@@ -65,17 +97,23 @@
 			<p>Feed is on. Anyone with the link can read your items.</p>
 			<div class="row">
 				<form id="feed-rotate" method="post" action="?/rotate" use:enhance={enhanceWith('rotate')}>
-					<button class="btn" type="submit">Rotate</button>
+					<button class="btn" type="submit" disabled={!!busy}
+						>{busy === 'rotate' ? 'Rotating…' : 'Rotate'}</button
+					>
 				</form>
 				<form id="feed-off" method="post" action="?/off" use:enhance={enhanceWith('off')}>
-					<button class="btn danger" type="submit">Turn off</button>
+					<button class="btn danger" type="submit" disabled={!!busy}
+						>{busy === 'off' ? 'Turning off…' : 'Turn off'}</button
+					>
 				</form>
 			</div>
 			<p class="hint">Rotate makes a new link and the old one stops working.</p>
 		{:else}
 			<p>No feed yet. Create a link to see your plan in another calendar.</p>
 			<form id="feed-create" method="post" action="?/create" use:enhance={enhanceWith('create')}>
-				<button class="btn primary" type="submit">Create feed link</button>
+				<button class="btn primary" type="submit" disabled={!!busy}
+					>{busy === 'create' ? 'Creating…' : 'Create feed link'}</button
+				>
 			</form>
 		{/if}
 	</section>

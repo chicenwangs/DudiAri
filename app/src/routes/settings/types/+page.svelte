@@ -3,7 +3,7 @@
 	import { backCloses } from '$lib/client/layers';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { isPhone } from '$lib/client/phone';
-	import { del, patch, post } from '$lib/client/api';
+	import { del, isNoReply, patch, post } from '$lib/client/api';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
 	import { MAX_TYPES, TYPE_PRESETS, TYPE_SWATCHES } from '$lib/itemtypes';
@@ -13,14 +13,38 @@
 	let { data } = $props();
 	const types = $derived(data.types as ItemTypeDTO[]);
 
-	async function save(t: ItemTypeDTO, p: Record<string, unknown>) {
+	async function save(
+		t: ItemTypeDTO,
+		p: Record<string, unknown>,
+		el?: HTMLInputElement | HTMLSelectElement,
+		prev?: string | boolean,
+	) {
 		try {
 			await patch(`/api/item-types/${t.id}`, p);
 			await invalidateAll();
 		} catch (e) {
+			if (isNoReply(e)) {
+				await invalidateAll().catch(() => {});
+				showError(e);
+				return;
+			}
 			showError(e);
-			await invalidateAll();
+			if (el && prev !== undefined) {
+				if (el instanceof HTMLInputElement && el.type === 'checkbox' && typeof prev === 'boolean')
+					el.checked = prev;
+				else el.value = String(prev);
+			}
+			if (navigator.onLine) await invalidateAll().catch(() => {});
 		}
+	}
+	function rename(t: ItemTypeDTO, el: HTMLInputElement) {
+		// #857: clearing a required name must show an error and restore the saved name, never stay blank
+		if (!el.value.trim()) {
+			el.value = t.name;
+			showToast('Name needed', { kind: 'error' });
+			return;
+		}
+		void save(t, { name: el.value }, el, t.name);
 	}
 	async function move(i: number, d: -1 | 1) {
 		const ids = types.map((t) => t.id);
@@ -136,7 +160,7 @@
 							style:background={t.bg}
 							style:color={t.ink}
 							value={t.bg}
-							onchange={(e) => save(t, { bg: e.currentTarget.value })}
+							onchange={(e) => save(t, { bg: e.currentTarget.value }, e.currentTarget, t.bg)}
 						>
 							{#each [...new Set([t.bg, ...TYPE_SWATCHES])] as s (s)}<option value={s} style:background={s}
 									>{s}</option
@@ -148,7 +172,7 @@
 							aria-label="Name of {t.name}"
 							value={t.name}
 							maxlength="30"
-							onchange={(e) => e.currentTarget.value.trim() && save(t, { name: e.currentTarget.value })}
+							onchange={(e) => rename(t, e.currentTarget)}
 						/></td
 					>
 					<td class="slug"
@@ -156,7 +180,7 @@
 							aria-label="Quick-add word for {t.name}"
 							value={t.slug}
 							maxlength="20"
-							onchange={(e) => save(t, { slug: e.currentTarget.value })}
+							onchange={(e) => save(t, { slug: e.currentTarget.value }, e.currentTarget, t.slug)}
 						/></td
 					>
 					<td class="num used">{t.used ?? 0}</td>
@@ -167,7 +191,8 @@
 								role="switch"
 								aria-label="Month calendar for {t.name}"
 								checked={t.onCalendar}
-								onchange={(e) => save(t, { onCalendar: e.currentTarget.checked })}
+								onchange={(e) =>
+									save(t, { onCalendar: e.currentTarget.checked }, e.currentTarget, t.onCalendar)}
 							/></label
 						></td
 					>
@@ -177,7 +202,8 @@
 								type="checkbox"
 								aria-label="{t.name} counts down"
 								checked={t.countsDown}
-								onchange={(e) => save(t, { countsDown: e.currentTarget.checked })}
+								onchange={(e) =>
+									save(t, { countsDown: e.currentTarget.checked }, e.currentTarget, t.countsDown)}
 							/></label
 						></td
 					>
@@ -187,7 +213,8 @@
 								type="checkbox"
 								aria-label="Share {t.name} by default"
 								checked={t.shareDefault}
-								onchange={(e) => save(t, { shareDefault: e.currentTarget.checked })}
+								onchange={(e) =>
+									save(t, { shareDefault: e.currentTarget.checked }, e.currentTarget, t.shareDefault)}
 							/></label
 						></td
 					>
@@ -212,7 +239,8 @@
 									type="checkbox"
 									aria-label="{t.name} counts down"
 									checked={t.countsDown}
-									onchange={(e) => save(t, { countsDown: e.currentTarget.checked })}
+									onchange={(e) =>
+										save(t, { countsDown: e.currentTarget.checked }, e.currentTarget, t.countsDown)}
 								/>Counts down</label
 							>
 							<label class="cb"
@@ -220,7 +248,8 @@
 									type="checkbox"
 									aria-label="Share {t.name} by default"
 									checked={t.shareDefault}
-									onchange={(e) => save(t, { shareDefault: e.currentTarget.checked })}
+									onchange={(e) =>
+										save(t, { shareDefault: e.currentTarget.checked }, e.currentTarget, t.shareDefault)}
 								/>Share by default</label
 							>
 						</div>
