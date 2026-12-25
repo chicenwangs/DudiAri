@@ -98,23 +98,43 @@
 	const dateCol = $derived(cfg.dateProp ?? dateCols[0]?.id ?? '');
 	const staleDate = $derived(!!cfg.dateProp && !dateCols.some((p) => p.id === cfg.dateProp));
 
+	let loadSeq = 0;
 	async function load(viewId: string | undefined = d?.viewId) {
+		const seq = ++loadSeq;
+		const q = viewId ? `&view=${viewId}` : '';
+		// C10: a board, calendar or gallery asks for the 500-row cap (the table keeps 100 + Load more)
+		const vt = viewId ? d?.views.find((v) => v.id === viewId)?.type : undefined;
+		const want = vt === 'board' || vt === 'calendar' || vt === 'gallery' ? 500 : 100;
 		try {
-			const q = viewId ? `&view=${viewId}` : '';
-			// C10: a board, calendar or gallery asks for the 500-row cap (the table keeps 100 + Load more)
-			const vt = viewId ? d?.views.find((v) => v.id === viewId)?.type : undefined;
-			const want = vt === 'board' || vt === 'calendar' || vt === 'gallery' ? 500 : 100;
-			d = (await get<{ database: DatabaseDTO }>(`/api/databases/${databaseId}?limit=${want}${q}`)).database;
+			let next = (await get<{ database: DatabaseDTO }>(`/api/databases/${databaseId}?limit=${want}${q}`))
+				.database;
+			if (seq !== loadSeq) return;
 			// a default view that is a board/calendar/gallery (its Table view was deleted): one more ask, once
-			const first = d.views.find((v) => v.id === d?.viewId);
+			const first = next.views.find((v) => v.id === next.viewId);
 			const cap = first?.type === 'board' || first?.type === 'calendar' || first?.type === 'gallery';
-			if (want < 500 && cap && d.rows.length < d.total)
-				d = (await get<{ database: DatabaseDTO }>(`/api/databases/${databaseId}?limit=500${q}`)).database;
+			if (want < 500 && cap && next.rows.length < next.total) {
+				next = (await get<{ database: DatabaseDTO }>(`/api/databases/${databaseId}?limit=500${q}`)).database;
+				if (seq !== loadSeq) return;
+			}
+			// keep any live row whose revision is already newer than a delayed snapshot
+			if (d && next.id === d.id) {
+				const liveRows = new SvelteMap(d.rows.map((r) => [r.id, r]));
+				next.rows = next.rows.map((r) => {
+					const cur = liveRows.get(r.id);
+					return cur && cur.revision !== undefined && r.revision !== undefined && cur.revision > r.revision
+						? cur
+						: r;
+				});
+			}
+			d = next;
+			loadingMore = false;
 			// preserve optimistic view edits still in flight so a concurrent load never flashes stale state (#764)
 			const active = d.views.find((v) => v.id === d?.viewId);
 			if (active && viewOps.get(active.id)?.length) recomputeViewPreview(active.id);
 			failedMsg = null;
 		} catch (e) {
+			if (seq !== loadSeq) return;
+			loadingMore = false;
 			if (e instanceof ApiError && e.status === 404) gone = true;
 			else {
 				failedMsg = e instanceof Error ? e.message : 'Could not load this database.';
@@ -126,19 +146,20 @@
 		if (!d) return;
 		loadingMore = true;
 		const cur = d;
+		const seq = loadSeq;
 		try {
 			const r = await get<{ database: DatabaseDTO }>(
 				`/api/databases/${databaseId}?limit=100&offset=${d.rows.length}&view=${d.viewId}`,
 			);
 			// a load() meanwhile is newer than this reply
-			if (d !== cur) return;
+			if (seq !== loadSeq || d !== cur) return;
 			// columns come with the rows: a choice added elsewhere must not be dropped by the next tick (#726)
 			d.props = r.database.props;
 			d.rows.push(...r.database.rows);
 		} catch (e) {
-			showError(e);
+			if (seq === loadSeq && d === cur) showError(e);
 		} finally {
-			loadingMore = false;
+			if (seq === loadSeq && d === cur) loadingMore = false;
 		}
 	}
 	$effect(() => {
@@ -545,18 +566,23 @@
 	/** every cell write of this view, table and board: one queue per record, each with the revision it saw */
 	function write(r: DbRow, p: DbProp, v: unknown): Promise<Written> {
 		const next = (saves[r.id] ?? Promise.resolve()).then(async () => {
-			const sent = r.revision;
+			const before = d?.rows.find((x) => x.id === r.id) ?? r;
+			const sent = before.revision;
 			const rename = p.type === 'title';
 			const out = await patch<Written>(`/api/database-records/${r.id}`, {
 				values: { [p.id]: v },
 				...(sent !== undefined ? { revision: sent } : {}),
-				...(rename ? { titleWas: r.values[p.id] ?? null } : {}),
+				...(rename ? { titleWas: before.values[p.id] ?? null } : {}),
 			});
+			const live = d?.rows.find((x) => x.id === r.id) ?? r;
 			// a rename can pass over other cells changed elsewhere: they are not on screen, so keep the old revision
 			const passed = rename && sent !== undefined && (out.revision ?? 0) > sent + 1;
-			if (out.revision !== undefined && !passed) r.revision = out.revision;
-			r.values[p.id] = out.values[p.id];
-			r.invalid = r.invalid?.filter((x) => x !== p.id);
+			const stale = live.revision !== undefined && out.revision !== undefined && live.revision > out.revision;
+			if (!stale) {
+				if (out.revision !== undefined && !passed) live.revision = out.revision;
+				live.values[p.id] = out.values[p.id];
+				live.invalid = live.invalid?.filter((x) => x !== p.id);
+			}
 			return out;
 		});
 		saves[r.id] = next.catch(() => null);
