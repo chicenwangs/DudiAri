@@ -123,24 +123,34 @@ test('C8 phone: 2 columns at S, M and L, a ≥ 48 dp card holding cover + title,
 	// every size: exactly two columns, the card width is min(configured, (grid − gap) / 2), no overflow
 	for (const size of ['s', 'm', 'l'] as const) {
 		await setSize(size);
-		const galWidth = await page.locator('.gal').evaluate((n) => n.getBoundingClientRect().width);
-		const cap = (galWidth - 10) / 2;
-		const expected = Math.min(WIDTHS[size], cap);
-		const boxes = await cards().evaluateAll((els) =>
-			els.map((e) => {
-				const r = e.getBoundingClientRect();
-				return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right };
-			}),
-		);
-		expect(new Set(boxes.map((b) => Math.round(b.x))).size, `2 columns at ${size}`).toBe(2);
-		for (const b of boxes) {
-			expect(Math.abs(b.w - expected), `card width at ${size}`).toBeLessThanOrEqual(1);
-			expect(b.right).toBeLessThanOrEqual(page.viewportSize()!.width);
-			expect(b.h).toBeGreaterThanOrEqual(48);
-		}
-		// two cards share the first row, the third starts the next one
-		expect(Math.round(boxes[0]!.y)).toBe(Math.round(boxes[1]!.y));
-		expect(boxes[2]!.y).toBeGreaterThan(boxes[0]!.y);
+		// wait for Svelte to apply the new --cw custom property and lay out the grid after the PATCH lands
+		await expect
+			.poll(() => page.locator('.gal').evaluate((n) => getComputedStyle(n).getPropertyValue('--cw').trim()))
+			.toBe(`${WIDTHS[size]}px`);
+		await expect
+			.poll(
+				async () => {
+					const galWidth = await page.locator('.gal').evaluate((n) => n.getBoundingClientRect().width);
+					const cap = (galWidth - 10) / 2;
+					const expected = Math.min(WIDTHS[size], cap);
+					const vpW = page.viewportSize()!.width;
+					const boxes = await cards().evaluateAll((els) =>
+						els.map((e) => {
+							const r = e.getBoundingClientRect();
+							return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right };
+						}),
+					);
+					return (
+						boxes.length === 3 &&
+						new Set(boxes.map((b) => Math.round(b.x))).size === 2 &&
+						boxes.every((b) => Math.abs(b.w - expected) <= 1 && b.right <= vpW && b.h >= 48) &&
+						Math.round(boxes[0]!.y) === Math.round(boxes[1]!.y) &&
+						boxes[2]!.y > boxes[0]!.y
+					);
+				},
+				{ message: `settled 2-column layout at ${size}` },
+			)
+			.toBe(true);
 	}
 
 	// the whole card is the ≥ 48 dp tap target and the cover + title sit inside it

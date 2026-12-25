@@ -170,22 +170,37 @@ function nodeDots(png: Buffer, palette: [number, number, number][]): { x: number
 	}
 	return comps.sort((a, b) => b.area - a.area).map((c) => ({ x: c.x, y: c.y }));
 }
-/** node positions in page pixels: screenshot -> decoded dots, polled until the graph has drawn them */
+/** node positions in page pixels: screenshot -> decoded dots, polled until the layout settles */
 async function nodePoints(palette: [number, number, number][], min = 3) {
 	const b = await canvasBox();
-	// under parallel CI shards a single read can land before sigma has painted: wait (bounded) for the count
+	let prev: { x: number; y: number }[] | null = null;
+	let stable = 0;
+	let settled: { x: number; y: number }[] = [];
+	// under parallel CI shards the layout worker can finish earlier or later than a fixed sleep:
+	// require `min` dots and two consecutive unchanged readings before tapping
 	await expect
 		.poll(
 			async () => {
 				const shot = await page.screenshot({ clip: b, scale: 'css' });
-				return nodeDots(shot, palette).length;
+				const cur = nodeDots(shot, palette);
+				if (
+					cur.length >= min &&
+					prev &&
+					cur.length === prev.length &&
+					cur.every((d, i) => Math.hypot(d.x - prev![i]!.x, d.y - prev![i]!.y) <= 1)
+				) {
+					stable++;
+				} else {
+					stable = 0;
+				}
+				prev = cur;
+				settled = cur;
+				return stable;
 			},
-			{ timeout: 10_000, message: `expected at least ${min} canvas dots` },
+			{ timeout: 15_000, intervals: [350], message: `expected at least ${min} settled canvas dots` },
 		)
-		.toBeGreaterThanOrEqual(min);
-	await page.waitForTimeout(2000); // the layout worker stops after ~1.5 s; positions settle
-	const shot = await page.screenshot({ clip: b, scale: 'css' });
-	return nodeDots(shot, palette).map((d) => ({ x: b.x + d.x, y: b.y + d.y }));
+		.toBeGreaterThanOrEqual(2);
+	return settled.map((d) => ({ x: b.x + d.x, y: b.y + d.y }));
 }
 /** the rgb a CSS token resolves to in the current theme */
 const tokenRgb = (name: string) =>
@@ -200,9 +215,13 @@ const tokenRgb = (name: string) =>
 const rgbNum = (c: string) => (c.match(/\d+/g) ?? []).map(Number) as [number, number, number];
 
 async function openLocalGraph() {
-	await page.getByRole('button', { name: 'Page menu' }).tap();
 	const sheet = page.getByRole('dialog', { name: 'Page actions' });
-	await expect(sheet).toBeVisible();
+	// a tap before the page is alive does nothing
+	await expect(async () => {
+		if (!(await sheet.isVisible()))
+			await page.getByRole('button', { name: 'Page menu' }).tap({ timeout: 1000 });
+		await expect(sheet).toBeVisible({ timeout: 1000 });
+	}).toPass();
 	await sheet.getByRole('menuitem', { name: 'Show links around this page' }).tap();
 	await expect(localDialog()).toBeVisible();
 }
@@ -306,6 +325,8 @@ test('C10 phone: tapping a node opens its page, and Back closes the sheet before
 	await page.touchscreen.tap(dots[0]!.x, dots[0]!.y);
 	await expect(localDialog()).toHaveCount(0);
 	expect(new URL(page.url()).pathname).toBe(`/pages/${centreId}`);
+	// the centre tap closes the sheet without leave(): let its history.back() finish before opening the next sheet
+	await expect.poll(() => page.evaluate(() => history.state?.['sveltekit:states']?.layer)).toBeUndefined();
 
 	await openLocalGraph();
 	await graphReady();

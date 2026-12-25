@@ -471,8 +471,11 @@ test('C13 a refused save shows the server message and leaves the date; the list 
 	await page.goto(`/item/${it.id}`);
 	let release!: () => void;
 	const gate = new Promise<void>((r) => (release = r));
+	let seenPatch!: () => void;
+	const patchSeen = new Promise<void>((r) => (seenPatch = r));
 	await page.route('**/api/items/*', async (route) => {
 		if (route.request().method() !== 'PATCH') return route.continue();
+		seenPatch();
 		await gate;
 		await route.fulfill({
 			status: 400,
@@ -486,6 +489,7 @@ test('C13 a refused save shows the server message and leaves the date; the list 
 		await expect(list).toBeVisible();
 		await expect(list.getByRole('button')).toHaveCount(5); // no loading row, the real list at once
 		await list.getByRole('button', { name: 'Tomorrow', exact: true }).click();
+		await patchSeen;
 		// scope to the error variant: a status toast (e.g. one still fading out) is not this response's toast
 		const alert = page.locator('.toast[role=alert]');
 		expect(await alert.count()).toBe(0); // the alert follows the response
@@ -495,6 +499,7 @@ test('C13 a refused save shows the server message and leaves the date; the list 
 		await expect.poll(async () => (await getItem(it.id)).date).toBe('2030-12-20');
 		await expect(page.getByLabel('Date', { exact: true })).toHaveValue('2030-12-20');
 	} finally {
+		release();
 		await page.unroute('**/api/items/*');
 	}
 });

@@ -323,6 +323,9 @@ test('C13 offline: Move all shows the usual offline toast, changes nothing and i
 	const id = await mkItem(page, { title, date: day });
 	try {
 		await page.goto('/');
+		await expect(slip(page).getByRole('button', { name: 'Move all to today' })).toBeVisible();
+		// a refresh cut off by the lost connection makes SvelteKit reload the page
+		await page.waitForLoadState('networkidle');
 		const queued = await page.evaluate(() => localStorage.getItem('lt_action_queue'));
 		await context.setOffline(true);
 		await slip(page).getByRole('button', { name: 'Move all to today' }).click();
