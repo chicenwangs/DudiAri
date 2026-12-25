@@ -16,7 +16,7 @@ OUT="$LT_DIR/data/backups"
 # data/ belongs to the container user: a symlink there would make root write somewhere else
 for p in "$LT_DIR/data" "$OUT"; do [ -L "$p" ] && { echo "refusing: $p is a symlink" >&2; exit 1; }; done
 mkdir -p "$OUT"
-ts=$(date +%F-%H%M)
+ts=$(date +%F-%H%M%S)
 f="$OUT/app-$ts.db"
 sqlite3 "$DB" ".backup '$f'"   # $f has no quotes: LT_DIR checked above + date
 [ "$(sqlite3 "$f" 'PRAGMA integrity_check')" = ok ] || { echo "integrity check failed: $f" >&2; rm -f "$f"; exit 1; }
