@@ -203,15 +203,69 @@ export function reindex(ownerId: string, id: string) {
 	fts.index(ownerId, 'note', id, n.title, `${n.body} ${n.items.map((i) => i.text).join(' ')}`, n.archived);
 }
 
+const sameIds = (a: string[], b: string[]) => {
+	const sa = [...new Set(a)].sort();
+	const sb = [...new Set(b)].sort();
+	return sa.length === sb.length && sa.every((x, i) => x === sb[i]);
+};
+
+function sameCreatePayload(cur: NoteDTO, p: NoteInput): boolean {
+	if (p.type !== undefined && cur.type !== p.type) return false;
+	if (p.title !== undefined && cur.title !== p.title) return false;
+	if (p.body !== undefined && cur.body !== p.body) return false;
+	if (p.color !== undefined && cur.color !== p.color) return false;
+	if (p.pinned !== undefined && cur.pinned !== p.pinned) return false;
+	if (p.archived !== undefined && cur.archived !== p.archived) return false;
+	if (p.trashed !== undefined && cur.trashed !== p.trashed) return false;
+	if (p.labels !== undefined && !sameIds(p.labels, cur.labels)) return false;
+	if (p.binders !== undefined && !sameIds(p.binders, cur.binders)) return false;
+	if (
+		p.images !== undefined &&
+		!sameIds(
+			p.images,
+			cur.images.map((i) => i.id),
+		)
+	)
+		return false;
+	if (p.items !== undefined) {
+		if (p.items.length !== cur.items.length) return false;
+		const idxA = new Map<string, number>();
+		const idxB = new Map<string, number>();
+		p.items.forEach((it, i) => it.id && idxA.set(it.id, i));
+		cur.items.forEach((it, i) => idxB.set(it.id, i));
+		for (let i = 0; i < p.items.length; i++) {
+			const a = p.items[i];
+			const b = cur.items[i];
+			if (!a || !b) return false;
+			if (a.text !== b.text || a.checked !== b.checked) return false;
+			if ((a.parentId === null) !== (b.parentId === null)) return false;
+			if (a.parentId !== null && b.parentId !== null && idxA.get(a.parentId) !== idxB.get(b.parentId))
+				return false;
+		}
+	}
+	return true;
+}
+
 export function create(ownerId: string, p: NoteInput): NoteDTO {
 	const empty =
 		!p.title?.trim() && !p.body?.trim() && !p.items?.some((i) => i.text.trim()) && !p.images?.length;
 	if (empty) bad('Empty notes are not saved.', 'empty');
 	return txImmediate(() => {
 		if (p.id) {
-			const dup = db().prepare(`SELECT owner_id FROM keep_notes WHERE id = ?`).get(p.id) as
-				{ owner_id: string } | undefined;
-			if (dup?.owner_id === ownerId) return update(ownerId, p.id, { ...p, id: undefined }); // already created: same note, latest text (#308 #309)
+			const dup = db()
+				.prepare(`SELECT owner_id, revision, updated_at FROM keep_notes WHERE id = ?`)
+				.get(p.id) as { owner_id: string; revision: number; updated_at: string } | undefined;
+			if (dup?.owner_id === ownerId) {
+				if (dup.revision > 1 || (p.editedAt !== undefined && dup.updated_at > p.editedAt))
+					throw new ApiFail(
+						409,
+						'conflict',
+						'This note changed somewhere else. Reload it to see the latest.',
+					);
+				const existing = get(ownerId, p.id);
+				if (sameCreatePayload(existing, p)) return existing; // idempotent replay: do not bump revision (#308 #309)
+				return update(ownerId, p.id, { ...p, id: undefined }); // already created: same note, latest text (#308 #309)
+			}
 		}
 		const id = p.id && !db().prepare(`SELECT 1 FROM keep_notes WHERE id = ?`).get(p.id) ? p.id : newId('kn');
 		const now = nowUtcIso();
