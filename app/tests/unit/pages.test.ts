@@ -272,4 +272,54 @@ describe('Pages', () => {
 		const updated = pages.update(me, a.id, { title: 'Edited' }, other);
 		expect(updated.access).toBe('edit');
 	});
+
+	it('archived links count counts distinct live owned source pages (C8 #5)', () => {
+		const target = page('Target');
+		const liveSrc = page('Live source');
+		const trashedSrc = page('Trashed source');
+		// Two links from liveSrc should count as 1; trashedSrc should count as 0.
+		pages.update(me, liveSrc.id, { doc: doc(link(target.id), link(target.id)) });
+		pages.update(me, trashedSrc.id, { doc: doc(link(target.id)) });
+		pages.archive(me, target.id);
+		expect(pages.archived(me).find((r) => r.id === target.id)?.links).toBe(2);
+		pages.trash(me, trashedSrc.id);
+		expect(pages.archived(me).find((r) => r.id === target.id)?.links).toBe(1);
+		// Cross-owner link is excluded as well.
+		const foreign = pages.create(other, pages.createSchema.parse({ title: 'Foreign' }));
+		pages.update(other, foreign.id, { doc: doc(link(target.id)) });
+		expect(pages.archived(me).find((r) => r.id === target.id)?.links).toBe(1);
+	});
+
+	it('purgeTrash rolls back FTS and attachment refs if DELETE fails (C8 #6)', () => {
+		const sqlite = handle().sqlite;
+		const a = page('Doomed');
+		pages.update(me, a.id, { doc: doc(p('uniquepurgeword')) });
+		sqlite
+			.prepare(
+				`INSERT INTO attachments (id, owner_id, storage_key, original_name, mime_type, byte_size, status, created_at)
+				 VALUES ('att_p1', ?, '00key', 'a.png', 'image/png', 10, 'ready', '2026-01-01T00:00:00Z')`,
+			)
+			.run(me);
+		sqlite
+			.prepare(
+				`INSERT INTO attachment_refs (id, attachment_id, owner_id, source_type, source_id, created_at)
+				 VALUES ('atr_p1', 'att_p1', ?, 'page_block', ?, '2026-01-01T00:00:00Z')`,
+			)
+			.run(me, a.id);
+		pages.trash(me, a.id);
+		// Re-insert FTS row so we can verify purgeTrash's unindex rolls back on DELETE failure.
+		sqlite
+			.prepare(
+				`INSERT INTO content_search (owner_id, kind, ref_id, archived, title, body) VALUES (?, 'page', ?, 0, 'Doomed', 'uniquepurgeword')`,
+			)
+			.run(me, a.id);
+		sqlite.exec(`CREATE TRIGGER fail_page_del BEFORE DELETE ON pages BEGIN SELECT RAISE(ABORT, 'boom'); END`);
+		expect(() => pages.purgeTrash(Date.now() + 31 * 86_400_000)).toThrow(/boom/);
+		expect(
+			sqlite.prepare(`SELECT 1 FROM content_search WHERE kind = 'page' AND ref_id = ?`).get(a.id),
+		).toBeTruthy();
+		expect(sqlite.prepare(`SELECT 1 FROM attachment_refs WHERE id = 'atr_p1'`).get()).toBeTruthy();
+		expect(sqlite.prepare(`SELECT 1 FROM pages WHERE id = ?`).get(a.id)).toBeTruthy();
+		sqlite.exec(`DROP TRIGGER fail_page_del`);
+	});
 });

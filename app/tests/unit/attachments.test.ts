@@ -74,6 +74,25 @@ describe('attachments', () => {
 		expect(cleanName('')).toBe('file');
 	});
 
+	it('truncates long names on grapheme boundaries without splitting ZWJ emoji (C8 #8)', () => {
+		const fam = '👨‍👩‍👧‍👦';
+		const out = cleanName(fam.repeat(40) + '.png');
+		expect([...out].length).toBeLessThanOrEqual(200);
+		expect(out.endsWith('.png')).toBe(true);
+		const [before = '', after = ''] = out.split('…');
+		expect(before.endsWith('\u200d')).toBe(false);
+		expect(after.startsWith('\u200d')).toBe(false);
+		expect(out).toBe(`${fam.repeat(25)}…${fam.repeat(2)}.png`);
+		// Combining mark stays attached to its base character
+		const combined = cleanName('a'.repeat(178) + 'e\u0301' + 'b'.repeat(50) + '.txt');
+		expect(combined.startsWith('a'.repeat(178) + '…')).toBe(true);
+		expect(combined.endsWith('.txt')).toBe(true);
+		// ASCII stays exact 200 chars
+		const ascii = cleanName('a'.repeat(250) + '.txt');
+		expect(ascii).toHaveLength(200);
+		expect(ascii.endsWith('.txt')).toBe(true);
+	});
+
 	it('GC: unreferenced files go after 7 days, referenced ones stay', async () => {
 		const keep = await save(me, body(Buffer.from('a')), 'a.txt', 1);
 		const drop = await save(me, body(Buffer.from('b')), 'b.txt', 1);

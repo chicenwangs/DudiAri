@@ -9,6 +9,7 @@
 		type Look,
 		saveTheme,
 		setPlanMode,
+		setTimezone,
 		themeState,
 		type PlanMode,
 		type ThemeMode,
@@ -62,7 +63,7 @@
 		try {
 			await patch('/api/me/prefs', p);
 			await invalidateAll();
-			if ('timezone' in p) themeState.tz = String(p.timezone);
+			if ('timezone' in p) setTimezone(String(p.timezone));
 			showToast('timezone' in p ? 'Saved: timezone' : 'Saved');
 		} catch (e) {
 			showError(e);

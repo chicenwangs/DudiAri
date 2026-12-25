@@ -377,11 +377,13 @@ export function reorderBinders(ownerId: string, ids: string[]): void {
 /** D-17: notes in Trash for 30 days are deleted for good */
 export function purgeTrash(now: number = Date.now()): void {
 	const cut = nowUtcIso(now - TRASH_DAYS * 86_400_000);
-	for (const r of db().prepare(`SELECT id FROM keep_notes WHERE deleted_at IS NOT NULL AND deleted_at < ?`).all(cut) as { id: string }[]) {
-		attachments.dropRefs('keep_note', r.id);
-		fts.unindex('note', r.id);
-		db().prepare(`DELETE FROM keep_notes WHERE id = ?`).run(r.id);
-	}
+	txImmediate(() => {
+		for (const r of db().prepare(`SELECT id FROM keep_notes WHERE deleted_at IS NOT NULL AND deleted_at < ?`).all(cut) as { id: string }[]) {
+			attachments.dropRefs('keep_note', r.id);
+			fts.unindex('note', r.id);
+			db().prepare(`DELETE FROM keep_notes WHERE id = ?`).run(r.id);
+		}
+	});
 } // prettier-ignore
 
 // ---------- the rows an action touches, for the undo list ----------
