@@ -1,6 +1,6 @@
 // Ctrl+Z / Cmd+Z = undo my newest action (server journal). Inside a text field, the field's own undo wins.
 import { SvelteSet } from 'svelte/reactivity';
-import { ApiError, dbSteps, post, sending } from './api';
+import { ApiError, clearDbSteps, dropDbStep, post, sending } from './api';
 import { calendarChanged } from './bus.svelte';
 import { invalidateAll } from './refresh';
 import { closeToast, showError } from './toast.svelte';
@@ -52,14 +52,18 @@ export async function undoLast(id?: string, opts?: { onConflict?: () => void }):
 			return false;
 		}
 		const r = await post<{ id: string; label: string }>('/api/undo', id ? { id } : {});
-		dbSteps.delete(r.id);
+		dropDbStep(r.id);
 		for (const e of openEditors) await e.reload();
 		note(r.label);
 		calendarChanged();
 		return true;
 	} catch (e) {
-		// a refused entry is retired, so it no longer counts
-		if (e instanceof ApiError && e.status === 409) dbSteps.delete(id ?? [...dbSteps].at(-1));
+		// a refused entry is retired, so it no longer counts — drop only the refused entry's id, never an unrelated step
+		if (e instanceof ApiError) {
+			const refused = e.id ?? (e.status === 409 ? id : undefined);
+			if (refused) dropDbStep(refused);
+			else if (e.status === 404 && !id) clearDbSteps();
+		}
 		if (opts?.onConflict && e instanceof ApiError && e.status === 409) {
 			opts.onConflict();
 			return false;

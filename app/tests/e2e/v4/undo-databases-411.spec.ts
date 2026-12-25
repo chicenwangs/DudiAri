@@ -392,6 +392,8 @@ test('after leaving a database page and coming back (SPA nav), Ctrl+Z still undo
 	page,
 }) => {
 	const t = await seeded(page);
+	// pre-create the record page so clicking "Open Row1 as page" adds no undo step of its own
+	await api(page, 'POST', `/api/database-records/${t.rec}/page`);
 	await page.goto(`/pages/${t.db.pageId}`);
 	await pick(page, 'Status of Row1', 'o2');
 	await page.getByRole('button', { name: 'Open Row1 as page' }).click();
@@ -423,11 +425,16 @@ test('a refused Undo of an unrelated change keeps the newest database step for t
 	page,
 }) => {
 	const t = await seeded(page);
+	// create the unrelated page before the cell edit so only the icon undo sits above the cell edit
+	const pg = (
+		(await api(page, 'POST', '/api/pages', { title: `Other ${stamp()}` })).j as {
+			page: { id: string; revision: number };
+		}
+	).page;
+	createdPages.push(pg.id);
 	await page.goto(`/pages/${t.db.pageId}`);
 	await pick(page, 'Status of Row1', 'o2');
 	// make an unrelated page change, then alter the page so undoing it is refused (409)
-	const pg = ((await api(page, 'POST', '/api/pages', { title: `Other ${stamp()}` })).j as { page: { id: string; revision: number } }).page;
-	createdPages.push(pg.id);
 	const icon = await api(page, 'PATCH', `/api/pages/${pg.id}`, { icon: '🔥', revision: pg.revision });
 	expect(icon.s).toBe(200);
 	const iconRev = (icon.j as { page: { revision: number } }).page.revision;
