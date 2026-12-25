@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/chicenwangs/DudiAri/security/advisories/new
+    about: Please report security issues privately rather than in a public issue.
+  - name: Contributing guide
+    url: https://github.com/chicenwangs/DudiAri/blob/main/CONTRIBUTING.md
+    about: Setup instructions, required checks, and pull request conventions.
