@@ -136,33 +136,30 @@ const contrasts = (p: Page, row: string) =>
 		});
 	});
 
-async function look(p: Page, lookName: 'classic' | 'duck', theme: 'light' | 'dark') {
-	await p.context().addCookies([{ name: 'lt_look', value: lookName, url: test.info().project.use.baseURL! }]);
+async function setTheme(p: Page, theme: 'light' | 'dark') {
 	await api(p, 'PATCH', '/api/me/prefs', { themeMode: theme });
 }
 
 async function readable(p: Page, note: string) {
 	const bad: string[] = [];
-	for (const look_ of ['classic', 'duck'] as const)
-		for (const theme of ['light', 'dark'] as const) {
-			await look(p, look_, theme);
-			for (const s of screens) {
-				await p.goto(s.path);
-				await expect(p.locator(s.row, { hasText: t('Work') }).first()).toBeVisible();
-				await expect(p.locator('html')).toHaveAttribute('data-theme', theme);
-				await expect(p.locator('html')).toHaveAttribute('data-look', look_);
-				const rows = await contrasts(p, s.row);
-				expect(rows.length).toBeGreaterThanOrEqual(ITEMS.length - 1 + BUSY_ROWS);
-				for (const r of rows)
-					if (r.ratio < 4.5 || !r.stripes)
-						bad.push(`${note} ${look_} ${theme} ${s.path.split('?')[0]} "${r.row}" ${r.ratio.toFixed(2)} stripes=${r.stripes}`); // prettier-ignore
-				await p.screenshot({
-					path: `test-results/partner-rows/${test.info().project.name}-${note}-${look_}-${theme}-${s.path.slice(1).split('?')[0]}.png`,
-					fullPage: true,
-				});
-			}
+	for (const theme of ['light', 'dark'] as const) {
+		await setTheme(p, theme);
+		for (const s of screens) {
+			await p.goto(s.path);
+			await expect(p.locator(s.row, { hasText: t('Work') }).first()).toBeVisible();
+			await expect(p.locator('html')).toHaveAttribute('data-theme', theme);
+			const rows = await contrasts(p, s.row);
+			expect(rows.length).toBeGreaterThanOrEqual(ITEMS.length - 1 + BUSY_ROWS);
+			for (const r of rows)
+				if (r.ratio < 4.5 || !r.stripes)
+					bad.push(`${note} ${theme} ${s.path.split('?')[0]} "${r.row}" ${r.ratio.toFixed(2)} stripes=${r.stripes}`); // prettier-ignore
+			await p.screenshot({
+				path: `test-results/partner-rows/${test.info().project.name}-${note}-${theme}-${s.path.slice(1).split('?')[0]}.png`,
+				fullPage: true,
+			});
 		}
-	await look(p, 'classic', 'light');
+	}
+	await setTheme(p, 'light');
 	expect(bad).toEqual([]);
 }
 
@@ -185,7 +182,7 @@ test("the Now card shows the partner's block as the partner's", async () => {
 	await ben.p.screenshot({ path: `test-results/partner-rows/${test.info().project.name}-now.png` });
 });
 
-test('text on a partner row has 4.5:1 on stripe and gap, every type colour, both looks and themes', async () => {
+test('text on a partner row has 4.5:1 on stripe and gap, every type colour, both themes', async () => {
 	test.setTimeout(150_000);
 	await readable(ben.p, 'builtin');
 });

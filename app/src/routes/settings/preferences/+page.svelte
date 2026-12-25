@@ -2,11 +2,7 @@
 <script lang="ts">
 	import { invalidateAll } from '$lib/client/refresh';
 	import { apiFetch, patch } from '$lib/client/api';
-	import Duck from '$lib/components/Duck.svelte';
 	import {
-		lookState,
-		setLook,
-		type Look,
 		saveTheme,
 		setPlanMode,
 		themeState,
@@ -93,14 +89,6 @@
 		[ids[i], ids[i + d]] = [ids[i + d] as string, ids[i] as string];
 		void setPins(ids, 'Pins reordered');
 	}
-	const LOOKS: { v: Look; label: string }[] = [
-		{ v: 'classic', label: 'Classic' },
-		{ v: 'duck', label: 'Duck Pond' },
-	];
-	function look(v: Look) {
-		setLook(v);
-		showToast(v === 'duck' ? 'Look: Duck Pond. Quack!' : 'Look: Classic');
-	}
 	const MODES: { v: ThemeMode; label: string }[] = [
 		{ v: 'light', label: 'Light' },
 		{ v: 'dark', label: 'Dark' },
@@ -112,25 +100,6 @@
 
 <section class="card panel">
 	<h1>Preferences</h1>
-	<fieldset class="field">
-		<legend class="label">Look</legend>
-		<div class="row">
-			{#each LOOKS as l (l.v)}
-				<label class="opt">
-					<input
-						type="radio"
-						name="look"
-						value={l.v}
-						checked={lookState.value === l.v}
-						onchange={() => look(l.v)}
-					/>
-					{#if l.v === 'duck'}<Duck size={24} />{/if}
-					{l.label}
-				</label>
-			{/each}
-		</div>
-		<span class="hint">Colours, fonts and the duck. Only on this device. Your data is the same in both.</span>
-	</fieldset>
 	<fieldset class="field">
 		<legend class="label">Theme</legend>
 		<div class="row">

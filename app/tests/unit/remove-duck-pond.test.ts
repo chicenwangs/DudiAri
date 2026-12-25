@@ -42,9 +42,12 @@ describe('remove Duck Pond look (#544 #572)', () => {
 		for (const sub of ['src', 'static']) {
 			for (const file of walk(join(APP_ROOT, sub))) {
 				if (/\.(png|jpg|jpeg|webp|ico|woff2?|ttf)$/i.test(file)) continue;
+				const rel = relative(APP_ROOT, file);
 				const text = readFileSync(file, 'utf8');
 				text.split(/\r?\n/).forEach((line, i) => {
-					if (banned.test(line)) hits.push(`${relative(APP_ROOT, file)}:${i + 1}: ${line.trim()}`);
+					const isCookieCleanup =
+						rel === 'src/hooks.server.ts' && /event\.cookies\.(get|delete)\('lt_look'/.test(line);
+					if (!isCookieCleanup && banned.test(line)) hits.push(`${rel}:${i + 1}: ${line.trim()}`);
 				});
 			}
 		}

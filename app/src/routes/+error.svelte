@@ -1,8 +1,6 @@
 <!-- Any route error: says what happened and offers a way on (UX guide §5: what happened + Retry). -->
 <script lang="ts">
 	import { page } from '$app/state';
-	import { lookState } from '$lib/client/prefs.svelte';
-	import Duck from '$lib/components/Duck.svelte';
 	const notFound = $derived(page.status === 404);
 </script>
 
@@ -10,13 +8,10 @@
 
 <main class="err">
 	<section class="card">
-		{#if lookState.value === 'duck'}<Duck size={96} mood="confused" />{/if}
 		<h1>{notFound ? 'Not found' : 'Something went wrong'}</h1>
 		<p class="hint">
 			{notFound
-				? lookState.value === 'duck'
-					? 'This page swam away. It may have been deleted or moved, or you may not have access.'
-					: "We can't find that page. It may have been deleted or moved, or you may not have access."
+				? "We can't find that page. It may have been deleted or moved, or you may not have access."
 				: 'Something went wrong on our side. Your saved data is safe. Try again in a moment.'}
 		</p>
 		<div class="acts">

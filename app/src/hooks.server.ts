@@ -97,13 +97,12 @@ export const handle: Handle = async ({ event, resolve }) => {
 	// theme: user pref, else cookie (login page), else dark. Set on <html> and theme-color server side = no flash (#114).
 	const ck = event.cookies.get('lt_theme');
 	const theme = event.locals.user?.theme ?? (ck === 'light' ? 'light' : 'dark');
-	// #265 look per device (cookie lt_look, default classic): set server side too, so Duck Pond never flashes
-	const look = event.cookies.get('lt_look') === 'duck' ? 'duck' : 'classic';
-	const themeColor =
-		look === 'duck' ? (theme === 'light' ? '#FFD21F' : '#221E18') : theme === 'light' ? '#e8d9e6' : '#0e0d2a';
+	if (event.cookies.get('lt_look') !== undefined)
+		event.cookies.delete('lt_look', { path: '/', secure: e.secureCookies });
+	const themeColor = theme === 'light' ? '#e8d9e6' : '#0e0d2a';
 	const res = await resolve(event, {
 		transformPageChunk: ({ html }) =>
-			html.replace('%lt.theme%', theme).replace('%lt.look%', look).replace('%lt.theme_color%', themeColor),
+			html.replace('%lt.theme%', theme).replace('%lt.theme_color%', themeColor),
 	});
 
 	// 5 headers (CSP comes from kit.csp)

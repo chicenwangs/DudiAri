@@ -3,6 +3,10 @@
 Caveman doc. Was P1-NOTES.md (renamed in v2 P1). Wins over REQUIREMENTS + TECHNICAL where they differ. History is in git log.
 Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items, databases, hardening, no migration; v4.1.0 2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
 
+## v4.4 (in progress)
+
+- **Duck Pond look removed (#544, #572, part of #559, no migration):** Classic is the only look (Light / Dark / Auto preserved). Deleted `src/duck.css`, `Duck.svelte`, `Wave.svelte`, `SpeechBubble.svelte`, and the `@fontsource-variable/fredoka` / `@fontsource/lilita-one` packages. Removed `data-look` from `app.html` and Look switching from Settings › Preferences, `prefs.svelte.ts`, `AppHeader`, `UndoToast`, `+page.svelte`, and `+error.svelte`. `hooks.server.ts` deletes any stale `lt_look` cookie (`secure: env().secureCookies`) and always serves Classic `theme-color` (`#e8d9e6` light / `#0e0d2a` dark).
+
 ## v4.2 (in progress)
 
 - **One item sheet (#667, #670, #691, #693, #710, #756, #763, no new migration):** the same sheet from every tap, and as a page at `/item/<id>`. State and saving: `lib/client/item-view.svelte.ts`; parts: `Item*.svelte`.

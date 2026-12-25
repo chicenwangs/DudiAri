@@ -52,7 +52,7 @@ test.describe('remove Duck Pond look (desktop)', () => {
 			const html = await res.text();
 			const htmlTag = html.match(/<html[^>]*>/)?.[0] ?? '';
 			const themeColor = html.match(/<meta name="theme-color" content="([^"]*)"/)?.[1];
-			const header = html.match(/<header class="hdr[^\"]*">([\s\S]*?)<\/header>/)?.[1] ?? '';
+			const header = html.match(/<header class="hdr[^"]*">([\s\S]*?)<\/header>/)?.[1] ?? '';
 
 			expect(htmlTag).toContain(`data-theme="${theme}"`);
 			expect(htmlTag).not.toContain('data-look');
