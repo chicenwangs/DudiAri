@@ -236,8 +236,8 @@ test('#705: /keep?note=<id> opens a note outside the 1000-note window', async ({
 	await ensureOpenSignup(page);
 	const u = await newUser(browser, `deep705${Date.now().toString(36)}`);
 	try {
-		const oldest = (await api(u.page, 'POST', '/api/keep/notes', { title: 'Oldest705 target', body: 'deep' })).j
-			.note;
+		const oldest = (await api(u.page, 'POST', '/api/keep/notes', { title: 'Oldest705 target', body: 'deep' }))
+			.j.note;
 		// Seed 1002 newer notes in parallel batches so `oldest` drops past LIMIT 1000
 		await u.page.evaluate(async () => {
 			const total = 1002;
@@ -275,7 +275,11 @@ test('#727: deleting a label while its filter is active clears the filter and re
 	const lName = `Del727${s}`;
 	const label = (await api(page, 'POST', '/api/keep/labels', { name: lName })).j.label;
 	const note = (
-		await api(page, 'POST', '/api/keep/notes', { title: `Keep727 ${s}`, body: 'still here', labels: [label.id] })
+		await api(page, 'POST', '/api/keep/notes', {
+			title: `Keep727 ${s}`,
+			body: 'still here',
+			labels: [label.id],
+		})
 	).j.note;
 
 	await page.goto(`/keep?label=${label.id}`);
@@ -305,8 +309,8 @@ test('#730: Shared scope never shows a fake active label filter', async ({ page,
 	const userB = await newUser(browser, `shb730${s}`);
 	try {
 		const lab = (await api(userA.page, 'POST', '/api/keep/labels', { name: `L730${s}` })).j.label;
-		const bNote = (await api(userB.page, 'POST', '/api/keep/notes', { title: `Shared730 ${s}`, body: 'hi' })).j
-			.note;
+		const bNote = (await api(userB.page, 'POST', '/api/keep/notes', { title: `Shared730 ${s}`, body: 'hi' }))
+			.j.note;
 		expect(
 			(
 				await api(userB.page, 'POST', `/api/shares/note/${bNote.id}`, {

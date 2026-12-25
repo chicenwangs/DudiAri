@@ -84,11 +84,15 @@ describe('Keep lists #891', () => {
 
 		let err: unknown;
 		try {
-			(keep as unknown as { bulkUpdate: (o: string, ids: string[], p: { archived?: boolean; trashed?: boolean }) => keep.NoteDTO[] }).bulkUpdate(
-				me,
-				[n1.id, n2.id, n3.id, foreign.id],
-				{ archived: true },
-			);
+			(
+				keep as unknown as {
+					bulkUpdate: (
+						o: string,
+						ids: string[],
+						p: { archived?: boolean; trashed?: boolean },
+					) => keep.NoteDTO[];
+				}
+			).bulkUpdate(me, [n1.id, n2.id, n3.id, foreign.id], { archived: true });
 		} catch (e) {
 			err = e;
 		}
@@ -101,11 +105,15 @@ describe('Keep lists #891', () => {
 		expect(keep.get(other, foreign.id).archived).toBe(false);
 
 		// Retrying with only valid notes updates all of them together
-		const updated = (keep as unknown as { bulkUpdate: (o: string, ids: string[], p: { archived?: boolean; trashed?: boolean }) => keep.NoteDTO[] }).bulkUpdate(
-			me,
-			[n1.id, n3.id],
-			{ archived: true },
-		);
+		const updated = (
+			keep as unknown as {
+				bulkUpdate: (
+					o: string,
+					ids: string[],
+					p: { archived?: boolean; trashed?: boolean },
+				) => keep.NoteDTO[];
+			}
+		).bulkUpdate(me, [n1.id, n3.id], { archived: true });
 		expect(updated).toHaveLength(2);
 		expect(keep.get(me, n1.id).archived).toBe(true);
 		expect(keep.get(me, n3.id).archived).toBe(true);

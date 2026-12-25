@@ -8,7 +8,7 @@
 	import { invalidateAll, refreshing } from '$lib/client/refresh';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
-	import { apiFetch, del, patch, post } from '$lib/client/api';
+	import { apiFetch, ApiError, del, get, patch, post } from '$lib/client/api';
 	import { queuedNotes, type Op } from '$lib/client/offline';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
@@ -97,7 +97,7 @@
 			for (const x of Array.isArray(v) ? v : v ? [v] : []) u.searchParams.append(k, x);
 		}
 		u.searchParams.delete('note');
-		void goto(u.pathname + u.search, { keepFocus: true, noScroll: true });
+		return goto(u.pathname + u.search, { keepFocus: true, noScroll: true });
 	}
 	let q = $derived(data.q);
 	let qt: ReturnType<typeof setTimeout> | null = null;
@@ -111,6 +111,9 @@
 	let seed = $state<{ title: string; body: string } | undefined>(undefined);
 	// an open note = one history entry: Back / edge swipe closes it and stays on Keep (owner 2026-11-14)
 	let pushed = false;
+	// #678: hide() clears `pushed` before calling history.back(), so remember to redo an in-flight refresh on popstate
+	let closingBack = false;
+	let refreshAfterBack = false;
 	function show(n: DisplayNote | 'new', initial?: { title: string; body: string }) {
 		seed = initial;
 		open = n;
@@ -120,10 +123,13 @@
 	function hide() {
 		open = null;
 		seed = undefined;
+		deepShared = undefined;
 		if (!pushed) return;
 		const st = history.state?.['sveltekit:states'];
 		if (st?.keepNote) {
 			pushed = false;
+			closingBack = true;
+			refreshAfterBack = refreshing();
 			history.back();
 		} else if (!st?.layer) {
 			pushed = false;
@@ -154,6 +160,13 @@
 	// Back closes it. popstate, not page.state: saving refreshes the page data, which drops page.state
 	onMount(() => {
 		const pop = () => {
+			if (closingBack) {
+				const redo = refreshAfterBack || refreshing();
+				closingBack = false;
+				refreshAfterBack = false;
+				if (redo) setTimeout(() => void invalidateAll());
+				return;
+			}
 			// back onto the note's own entry or a layer above it = a sheet on top of it closed (#107): the note stays
 			const st = history.state?.['sveltekit:states'];
 			if (pushed && !open && st?.keepNote) {
@@ -165,6 +178,7 @@
 			pushed = false;
 			open = null;
 			seed = undefined;
+			deepShared = undefined;
 			if (refreshing()) setTimeout(() => void invalidateAll());
 		};
 		const syncQueued = () => (queuedOps = queuedNotes());
@@ -176,33 +190,91 @@
 			removeEventListener('lt:queue', syncQueued);
 		};
 	}); // ?note=… (search, reminders, widget), ?new (Ctrl+K, widget +, shortcut) and ?share/title/text/url (#117)
+	let deepShared = $state<'view' | 'edit' | undefined>(undefined);
 	afterNavigate(() => {
 		const id = page.url.searchParams.get('note');
 		const isNew = page.url.searchParams.has('new');
 		const shared = parseShared(page.url);
-		const n = id ? notes.find((x) => x.id === id) : undefined;
-		if (!n && !isNew && !shared) return;
-		const u = new URL(page.url);
-		for (const k of ['note', 'new', 'share', 'title', 'text', 'url']) u.searchParams.delete(k);
-		setTimeout(() => {
-			replaceState(u, {});
-			show(n ?? 'new', shared);
-		}); // first load: afterNavigate runs before the router is ready for shallow routing
+		const applyDeep = (target: DisplayNote | 'new', perm?: 'view' | 'edit') => {
+			const u = new URL(page.url);
+			for (const k of ['note', 'new', 'share', 'title', 'text', 'url']) u.searchParams.delete(k);
+			deepShared = perm;
+			setTimeout(() => {
+				replaceState(u, {});
+				show(target, shared);
+			}); // first load: afterNavigate runs before the router is ready for shallow routing
+		};
+		const inList = id ? notes.find((x) => x.id === id) : undefined;
+		if (inList) {
+			applyDeep(inList, data.shared[inList.id]?.permission);
+			return;
+		}
+		// #705: server-loaded deepNote covers notes outside the 1000-note window (or another scope)
+		if (id && data.deepNote && data.deepNote.id === id) {
+			const qOp = queuedOps.find((o) => o.noteId === id);
+			const dn: DisplayNote = qOp ? mergeQueued(data.deepNote, qOp) : data.deepNote;
+			applyDeep(dn, data.shared[id]?.permission);
+			return;
+		}
+		if (id && !isNew && !shared) {
+			// Client-side navigation without server load fallback
+			void get<{ note: NoteDTO; access: 'owner' | 'edit' | 'view' }>(`/api/keep/notes/${id}`)
+				.then((r) => {
+					const qOp = queuedOps.find((o) => o.noteId === r.note.id);
+					const dn: DisplayNote = qOp ? mergeQueued(r.note, qOp) : r.note;
+					applyDeep(dn, r.access === 'owner' ? undefined : r.access);
+				})
+				.catch(() => {});
+			return;
+		}
+		if (!isNew && !shared) return;
+		applyDeep('new');
 	});
 	const refresh = () => invalidateAll();
 
 	// ---------- select mode (bulk) ----------
 	let selecting = $state(false);
 	let picked = $state<string[]>([]);
-	async function bulk(p: Record<string, unknown>, msg: string) {
+	async function bulk(p: { archived?: boolean; trashed?: boolean }, msg: string) {
 		const ids = [...picked];
+		if (!ids.length) return;
+		const titles = new Map(notes.map((n) => [n.id, n.title || 'Untitled note']));
 		try {
-			for (const id of ids) await patch(`/api/keep/notes/${id}`, p);
+			const r = await post<{ notes: NoteDTO[]; undo?: UndoRef }>('/api/keep/notes/bulk', { ids, ...p });
 			picked = [];
 			selecting = false;
 			await refresh();
-			showToast(`${msg} ${ids.length}`);
+			const undoId = r.undo?.id;
+			showToast(`${msg} ${r.notes.length}`, {
+				undo: undoId
+					? async () => {
+							if (await undoLast(undoId)) await refresh();
+						}
+					: undefined,
+			});
 		} catch (e) {
+			const failed =
+				e instanceof ApiError && Array.isArray((e.data as { failedIds?: unknown })?.failedIds)
+					? (e.data as { failedIds: string[] }).failedIds
+					: [];
+			if (failed.length) {
+				const drop = new Set(failed);
+				picked = picked.filter((id) => !drop.has(id));
+				const names = failed
+					.slice(0, 3)
+					.map((id) => `"${titles.get(id) ?? 'note'}"`)
+					.join(', ');
+				const extra = failed.length > 3 ? ` +${failed.length - 3} more` : '';
+				const remaining = picked.length;
+				if (!remaining) selecting = false;
+				await refresh();
+				showToast(`Nothing changed. Couldn't find ${names}${extra}.`, {
+					kind: 'error',
+					ms: 8000,
+					actions: remaining ? [{ label: 'Retry', run: () => bulk(p, msg) }] : undefined,
+				});
+				return;
+			}
 			showError(e);
 			await refresh();
 		}
@@ -263,7 +335,16 @@
 				.find((e) => e && !e.classList.contains('lt-lifted')) as HTMLElement | undefined
 		)?.dataset.id;
 	function cardGestures(n: NoteDTO) {
-		if (!isPhone() || data.scope !== 'active' || selecting) return {}; // desktop keeps its own drag + menus
+		if (!isPhone() || data.scope === 'shared' || selecting) return {}; // desktop keeps its own drag + menus
+		// #684: Archive and Trash support long-press to enter select mode (no swipe/drag outside active)
+		if (data.scope !== 'active') {
+			return {
+				hold: () => {
+					selecting = true;
+					picked = [n.id];
+				},
+			};
+		}
 		const archive = () => quick(n, { archived: true }, 'Archived', { archived: false });
 		return {
 			done: archive,
@@ -307,8 +388,7 @@
 		if (!name) return;
 		try {
 			const r = await post<{ binder: { id: string } }>('/api/keep/binders', { name });
-			await refresh();
-			go({ binder: r.binder.id, scope: null, label: null, q: null });
+			await go({ binder: r.binder.id, scope: null, label: null, q: null });
 		} catch (e) {
 			showError(e);
 		}
@@ -317,23 +397,32 @@
 		const v = await askText(`Rename (empty = delete; notes are kept)`, { value: name, ok: 'Save' });
 		if (v === null) return;
 		try {
-			if (v.trim()) await patch(`/api/keep/${kind}/${id}`, { name: v });
-			else if (await askConfirm(`Delete "${name}"? Notes stay.`, { ok: 'Delete', danger: true })) {
+			if (v.trim()) {
+				await patch(`/api/keep/${kind}/${id}`, { name: v });
+				await refresh();
+			} else if (await askConfirm(`Delete "${name}"? Notes stay.`, { ok: 'Delete', danger: true })) {
 				await del(`/api/keep/${kind}/${id}`);
-				if (kind === 'binders' && data.binder === id) go({ binder: null });
-				else if (kind === 'labels') go({ label: data.labelFilter.filter((x: string) => x !== id) });
+				// #727: await filter-clearing navigation instead of calling refresh() against the old URL
+				if (kind === 'binders' && data.binder === id) await go({ binder: null });
+				else if (kind === 'labels' && data.labelFilter.includes(id))
+					await go({ label: data.labelFilter.filter((x: string) => x !== id) });
+				else await refresh();
 			}
-			await refresh();
 		} catch (e) {
 			showError(e);
 		}
 	}
 	const toggleLabel = (id: string) =>
-		go({
-			label: data.labelFilter.includes(id)
-				? data.labelFilter.filter((x: string) => x !== id)
-				: [...data.labelFilter, id],
-		});
+		go(
+			// #730: like binders, picking a label from Shared switches to active scope with that label
+			data.scope === 'shared'
+				? { scope: null, binder: null, label: [id] }
+				: {
+						label: data.labelFilter.includes(id)
+							? data.labelFilter.filter((x: string) => x !== id)
+							: [...data.labelFilter, id],
+					},
+		);
 </script>
 
 <svelte:head><title>{title} · Keep · Life Tracker</title></svelte:head>
@@ -499,7 +588,7 @@
 					type="button"
 					class="open"
 					onclick={() => (selecting ? pick(n) : data.scope === 'trash' ? null : show(n))}
-					disabled={data.scope === 'trash'}
+					disabled={data.scope === 'trash' && !selecting}
 				>
 					<!-- not aria-label: the name must contain the visible title and text (label-in-name) -->
 					<span class="sr-only">Open note </span>
@@ -602,7 +691,7 @@
 			labels={data.labels}
 			binders={data.binders}
 			colors={data.colors}
-			shared={open !== 'new' ? data.shared[open.id]?.permission : undefined}
+			shared={open !== 'new' ? (data.shared[open.id]?.permission ?? deepShared) : undefined}
 			onclose={hide}
 			onchanged={refresh}
 		/>

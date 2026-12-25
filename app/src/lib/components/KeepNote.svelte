@@ -610,6 +610,7 @@
 			noteLabels = [...noteLabels, r.label.id];
 			newLabel = '';
 			changed();
+			onchanged();
 		} catch (e) {
 			showError(e);
 		}

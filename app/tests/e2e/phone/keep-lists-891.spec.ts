@@ -30,7 +30,8 @@ async function longPress(page: Page, card: ReturnType<Page['locator']>) {
 test('#683: long-pressing a note selects only that note, never the one above', async ({ page }, info) => {
 	await signIn(page);
 	const P = info.project.name;
-	const binder = (await api(page, 'POST', '/api/keep/binders', { name: `Hold683 ${P}` })).j.binder.id as string;
+	const binder = (await api(page, 'POST', '/api/keep/binders', { name: `Hold683 ${P}` })).j.binder
+		.id as string;
 	const made: string[] = [];
 	for (const t of ['Above', 'Middle', 'Below']) {
 		const r = await api(page, 'POST', '/api/keep/notes', {
@@ -111,7 +112,8 @@ test('#685: phone bulk Archive is all-or-nothing and Retry archives remaining no
 }, info) => {
 	await signIn(page);
 	const P = info.project.name;
-	const binder = (await api(page, 'POST', '/api/keep/binders', { name: `Bulk685 ${P}` })).j.binder.id as string;
+	const binder = (await api(page, 'POST', '/api/keep/binders', { name: `Bulk685 ${P}` })).j.binder
+		.id as string;
 	const ids: string[] = [];
 	for (const t of ['P1', 'PGone', 'P3']) {
 		const r = await api(page, 'POST', '/api/keep/notes', {

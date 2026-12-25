@@ -236,6 +236,8 @@ export function update(ownerId: string, id: string, p: NoteInput): NoteDTO {
 		if (p.pinned !== undefined) set.pinned = p.pinned ? 1 : 0;
 		if (p.archived !== undefined) set.archived_at = p.archived ? (cur.archived_at ?? now) : null;
 		if (p.trashed !== undefined) set.deleted_at = p.trashed ? (cur.deleted_at ?? now) : null;
+		// #679 (K-TRASH): restoring from Trash returns the note to the active list unless archived is explicitly set
+		if (p.trashed === false && cur.deleted_at && p.archived === undefined) set.archived_at = null;
 		// unpin on archive/trash: Trash is never in the pinned area (K-PIN), archive keeps it out of the way too
 		if (p.archived || p.trashed) set.pinned = 0;
 		const cols = Object.keys(set);
@@ -245,6 +247,50 @@ export function update(ownerId: string, id: string, p: NoteInput): NoteDTO {
 		writeParts(ownerId, id, p);
 		reindex(ownerId, id);
 		return get(ownerId, id);
+	});
+}
+
+export const bulkSchema = z
+	.object({
+		ids: z.array(z.string().max(40)).min(1).max(200),
+		archived: z.boolean().optional(),
+		trashed: z.boolean().optional(),
+	})
+	.strict();
+
+export class BulkFail extends ApiFail {
+	constructor(public failedIds: string[]) {
+		super(
+			404,
+			'not_found',
+			failedIds.length === 1
+				? 'One selected note could not be found.'
+				: `${failedIds.length} selected notes could not be found.`,
+		);
+	}
+}
+
+/** #685: atomic bulk archive/unarchive/trash/restore; throws BulkFail with every missing/unowned id */
+export function bulkUpdate(
+	ownerId: string,
+	ids: string[],
+	p: { archived?: boolean; trashed?: boolean },
+): NoteDTO[] {
+	const unique = [...new Set(ids)];
+	if (!unique.length) bad('Select at least one note.');
+	if (p.archived === undefined && p.trashed === undefined)
+		bad('Choose Archive, Unarchive, Delete or Restore.');
+	return txImmediate(() => {
+		const failedIds: string[] = [];
+		const sql =
+			p.trashed === false
+				? `SELECT id FROM keep_notes WHERE id = ? AND owner_id = ?`
+				: `SELECT id FROM keep_notes WHERE id = ? AND owner_id = ? AND deleted_at IS NULL`;
+		for (const id of unique) {
+			if (!db().prepare(sql).get(id, ownerId)) failedIds.push(id);
+		}
+		if (failedIds.length) throw new BulkFail(failedIds);
+		return unique.map((id) => update(ownerId, id, p));
 	});
 }
 
@@ -306,12 +352,12 @@ export const nameSchema = z.object({ name: zName }).strict();
 
 export function labels(ownerId: string): LabelDTO[] {
 	return db()
-		.prepare(`SELECT l.id, l.name, (SELECT count(*) FROM keep_note_labels nl JOIN keep_notes n ON n.id = nl.note_id WHERE nl.label_id = l.id AND n.deleted_at IS NULL) AS count FROM keep_labels l WHERE l.owner_id = ? ORDER BY l.name COLLATE NOCASE`)
+		.prepare(`SELECT l.id, l.name, (SELECT count(*) FROM keep_note_labels nl JOIN keep_notes n ON n.id = nl.note_id WHERE nl.label_id = l.id AND n.deleted_at IS NULL AND n.archived_at IS NULL) AS count FROM keep_labels l WHERE l.owner_id = ? ORDER BY l.name COLLATE NOCASE`)
 		.all(ownerId) as LabelDTO[]; // prettier-ignore
 }
 export function binders(ownerId: string): BinderDTO[] {
 	return db()
-		.prepare(`SELECT b.id, b.name, (SELECT count(*) FROM keep_note_binders nb JOIN keep_notes n ON n.id = nb.note_id WHERE nb.binder_id = b.id AND n.deleted_at IS NULL) AS count FROM keep_binders b WHERE b.owner_id = ? ORDER BY b.position`)
+		.prepare(`SELECT b.id, b.name, (SELECT count(*) FROM keep_note_binders nb JOIN keep_notes n ON n.id = nb.note_id WHERE nb.binder_id = b.id AND n.deleted_at IS NULL AND n.archived_at IS NULL) AS count FROM keep_binders b WHERE b.owner_id = ? ORDER BY b.position`)
 		.all(ownerId) as BinderDTO[]; // prettier-ignore
 }
 const nameTaken = (e: unknown) => e instanceof Error && /UNIQUE/.test(e.message);
