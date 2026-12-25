@@ -184,13 +184,45 @@ it('C4 maps all-day and multi-day DTEND values', () => {
 			'DTEND;VALUE=DATE:20260213',
 		]),
 		...event(['UID:timed-later', 'SUMMARY:Overnight', 'DTSTART:20260210T220000', 'DTEND:20260211T010000']),
+		...event([
+			'UID:timed-midnight',
+			'SUMMARY:Ends at midnight',
+			'DTSTART:20260131T230000',
+			'DTEND:20260201T000000',
+		]),
+		...event([
+			'UID:timed-twoday-midnight',
+			'SUMMARY:Two days ending midnight',
+			'DTSTART:20260131T230000',
+			'DTEND:20260202T000000',
+		]),
 		...event(['UID:timed-same', 'SUMMARY:Same day', 'DTSTART:20260210T090000', 'DTEND:20260210T100000']),
 	]);
 	const p = parseIcs(file, TZ);
 	expect(p.events.find((e) => e.uid === 'allday-1')?.endDate).toBeNull();
 	expect(p.events.find((e) => e.uid === 'allday-3')?.endDate).toBe('2026-02-12');
 	expect(p.events.find((e) => e.uid === 'timed-later')?.endDate).toBe('2026-02-11');
+	expect(p.events.find((e) => e.uid === 'timed-midnight')?.endDate).toBeNull();
+	expect(p.events.find((e) => e.uid === 'timed-twoday-midnight')?.endDate).toBe('2026-02-01');
 	expect(p.events.find((e) => e.uid === 'timed-same')?.endDate).toBeNull();
+});
+
+it('C3 keeps semicolons inside quoted parameter values intact', () => {
+	const file = ics([
+		...event([
+			'UID:quoted-param-1',
+			'SUMMARY;X-NOTE="a;b;TZID=UTC":Quoted param',
+			'DTSTART;X-NOTE="x;TZID=UTC";TZID=Europe/London:20260601T090000',
+		]),
+	]);
+	const p = parseIcs(file, TZ);
+	expect(p.skipped).toEqual([]);
+	expect(p.events[0]).toMatchObject({
+		uid: 'quoted-param-1',
+		title: 'Quoted param',
+		date: '2026-06-01',
+		time: '16:00', // BST = UTC+1, KL = UTC+8; bogus TZID=UTC inside X-NOTE must not win
+	});
 });
 
 it('C3 first UID wins, a later duplicate and a VEVENT without a UID are skipped with reasons', () => {

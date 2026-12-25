@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { handle } from './db';
 import { zIsoZ } from './validate';
 import { newId } from './crypto';
-import { bad, notFound } from './http';
+import { ApiFail, bad, notFound } from './http';
 import { itemRef, offsetMs, parseOffset, type Unit } from '$lib/remind';
 import { baseItemId, expandRRule, parseExdates } from '$lib/rrule';
 import {
@@ -361,17 +361,21 @@ export function recalc(ownerId: string, type: Source, sourceId: string, now = Da
  * the reminders table is not in the undo journal, so moving them would be lost when the split is undone).
  * shortcut: an exact-time reminder does not repeat into the new half, fine until reminders join the undo journal.
  */
-export function splitSeries(ownerId: string, oldId: string, toId: string, now = Date.now()): void {
+export function splitSeries(ownerId: string, oldId: string, toId: string, now = Date.now()): string[] {
 	const rows = db().prepare(`SELECT * FROM reminders WHERE owner_id = ? AND source_type = 'planner_item' AND source_id = ? AND status = 'scheduled'`).all(ownerId, oldId) as Row[]; // prettier-ignore
 	const fresh = sourceInfo(ownerId, 'planner_item', toId)?.repeat;
-	if (!rows.length || !fresh) return;
+	if (!rows.length || !fresh) return [];
 	const t = nowUtcIso(now);
+	const created: string[] = [];
 	for (const r of rows) {
 		if (r.rule_kind !== 'relative') continue;
-		db().prepare(`INSERT INTO reminders (id, owner_id, source_type, source_id, rule_kind, rel_value, rel_unit, at_time, due_at, status, created_at, updated_at) VALUES (?, ?, 'planner_item', ?, 'relative', ?, ?, NULL, ?, 'scheduled', ?, ?)`).run(newId('rem'), ownerId, toId, r.rel_value, r.rel_unit, r.due_at, t, t); // prettier-ignore
+		const id = newId('rem');
+		db().prepare(`INSERT INTO reminders (id, owner_id, source_type, source_id, rule_kind, rel_value, rel_unit, at_time, due_at, status, created_at, updated_at) VALUES (?, ?, 'planner_item', ?, 'relative', ?, ?, NULL, ?, 'scheduled', ?, ?)`).run(id, ownerId, toId, r.rel_value, r.rel_unit, r.due_at, t, t); // prettier-ignore
+		created.push(id);
 	}
 	recalc(ownerId, 'planner_item', oldId, now);
 	recalc(ownerId, 'planner_item', toId, now);
+	return created;
 }
 
 /**
@@ -688,7 +692,8 @@ function apply(
 					if (result.id !== r.source_id) made.push(result.id);
 					if (result.doneCopyId) made.push(result.doneCopyId);
 				})();
-			} catch {
+			} catch (e) {
+				if (!(e instanceof ApiFail && e.status === 404)) throw e;
 				/* item gone meanwhile: the reminder is still marked handled */
 				made.length = 0;
 				markSent();

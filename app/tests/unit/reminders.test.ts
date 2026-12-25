@@ -1,6 +1,7 @@
 // FEATURES §9 NOTIF tests (server side) + runner rules (DESIGN §13, D-13..D-16).
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshDb } from './helpers';
+import { handle } from '../../src/lib/server/db';
 import * as usersRepo from '../../src/lib/server/repo/users';
 import * as items from '../../src/lib/server/repo/items';
 import * as keep from '../../src/lib/server/repo/keep';
@@ -189,5 +190,16 @@ describe('reminders', () => {
 		}).id;
 		expect(() => rem.add(other, 'planner_item', i.id, { offset: '1d' }, NOW)).toThrow(/Not found/);
 		expect(rem.list(other, 'planner_item', i.id)).toEqual([]);
+	});
+
+	it('Done rethrows non-404 errors and rolls back instead of marking the reminder sent', () => {
+		const i = item('2026-11-20');
+		const r = add(i.id, '1d');
+		handle().sqlite.exec(
+			`CREATE TRIGGER fail_item_update BEFORE UPDATE ON items WHEN NEW.id = '${i.id}' BEGIN SELECT RAISE(ABORT, 'boom'); END;`,
+		);
+		expect(() => rem.actWithUndo(me, r.id, 'done', NOW)).toThrow(/boom/);
+		expect(rem.list(me, 'planner_item', i.id).find((x) => x.id === r.id)?.status).toBe('scheduled');
+		expect(items.getOwn(me, i.id)?.status).toBe('todo');
 	});
 });

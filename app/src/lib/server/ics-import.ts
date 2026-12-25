@@ -58,6 +58,22 @@ function colonAt(line: string): number {
 	return -1;
 }
 
+function splitParams(s: string): string[] {
+	const out: string[] = [];
+	let start = 0;
+	let quoted = false;
+	for (let i = 0; i < s.length; i++) {
+		const c = s[i];
+		if (c === '"') quoted = !quoted;
+		else if (c === ';' && !quoted) {
+			out.push(s.slice(start, i));
+			start = i + 1;
+		}
+	}
+	out.push(s.slice(start));
+	return out;
+}
+
 function prop(line: string): Prop | null {
 	const at = colonAt(line);
 	if (at < 0) return null;
@@ -66,7 +82,7 @@ function prop(line: string): Prop | null {
 	const name = (semi < 0 ? head : head.slice(0, semi)).trim().toUpperCase();
 	const params: Record<string, string> = {};
 	if (semi >= 0)
-		for (const p of head.slice(semi + 1).split(';')) {
+		for (const p of splitParams(head.slice(semi + 1))) {
 			const eq = p.indexOf('=');
 			if (eq < 0) continue;
 			params[p.slice(0, eq).trim().toUpperCase()] = p
@@ -147,7 +163,7 @@ function parseDt(p: Prop, tz: string): Dt {
 }
 
 /** plain-words reason for a rule parseRRule refused (C5) */
-function ruleReason(parts: string[]): string {
+function ruleReason(parts: string[], dayShift = 0): string {
 	const keys = parts.map((p) => p.slice(0, Math.max(0, p.indexOf('='))).toUpperCase());
 	const val = (k: string) => {
 		const hit = parts.find((p) => p.slice(0, p.indexOf('=')).toUpperCase() === k);
@@ -176,6 +192,10 @@ function ruleReason(parts: string[]): string {
 		(!Number.isInteger(n('BYMONTHDAY')) || n('BYMONTHDAY') < 1 || n('BYMONTHDAY') > 31)
 	)
 		return 'repeat day out of range';
+	if (keys.includes('BYMONTHDAY') && keys.includes('BYDAY'))
+		return dayShift && freq === 'MONTHLY'
+			? 'repeat rule shifts across midnight, not supported'
+			: 'repeat rule not supported';
 	if (keys.includes('BYDAY')) return 'repeat weekdays not understood';
 	if (keys.includes('UNTIL')) return 'repeat end not understood';
 	return 'repeat rule not supported';
@@ -234,7 +254,7 @@ function ruleOf(raw: string, tz: string, dayShift = 0): { rrule: string | null; 
 		prepared.push(`${k}=${v}`);
 	}
 	const parsed = parseRRule(prepared.join(';'));
-	if (!parsed) return { rrule: null, reason: ruleReason(parts) };
+	if (!parsed) return { rrule: null, reason: ruleReason(parts, dayShift) };
 	if (dayShift) {
 		const shifted = shiftRRule(parsed, dayShift);
 		if ('reason' in shifted) return { rrule: null, reason: shifted.reason };
@@ -281,7 +301,7 @@ function addEvent(props: Prop[], tz: string, seen: Set<string>, out: IcsParse): 
 		rrule = r.rrule;
 	}
 
-	// DTEND: all-day end is exclusive (end_date = DTEND - 1 day); a timed end only sets a later local day
+	// DTEND: all-day end is exclusive (end_date = DTEND - 1 day); a timed end at exact 00:00 is also exclusive end-of-day
 	let endDate: string | null = null;
 	const endProp = get('DTEND');
 	if (endProp) {
@@ -290,7 +310,10 @@ function addEvent(props: Prop[], tz: string, seen: Set<string>, out: IcsParse): 
 			if (start.time === null) {
 				const last = addDays(end.date, -1);
 				if (last > start.date) endDate = last;
-			} else if (end.date > start.date) endDate = end.date;
+			} else if (end.date > start.date) {
+				const last = end.time === '00:00' ? addDays(end.date, -1) : end.date;
+				if (last > start.date) endDate = last;
+			}
 		}
 	}
 

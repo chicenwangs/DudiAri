@@ -76,34 +76,41 @@ export function parseRRule(raw: string | null | undefined): ParsedRRule | null {
 	let bymonthday: number | undefined;
 	let until: string | undefined;
 	let count: number | undefined;
+	const seen = new Set<string>();
 
 	for (const p of parts) {
 		const eq = p.indexOf('=');
 		if (eq < 0) return null;
 		const k = p.slice(0, eq);
 		const v = p.slice(eq + 1);
+		if (seen.has(k)) return null;
+		seen.add(k);
 		if (k === 'FREQ') {
 			if (!FREQS.includes(v as Freq)) return null;
 			freq = v as Freq;
 		} else if (k === 'INTERVAL') {
+			if (!/^\d+$/.test(v)) return null;
 			const n = Number(v);
-			if (!Number.isInteger(n) || n < 1 || n > 99) return null;
+			if (n < 1 || n > 99) return null;
 			interval = n;
 		} else if (k === 'BYDAY') {
 			const list = v.split(',').filter(Boolean);
 			if (!list.length || !list.every((d) => /^(-1|[1-5])?(MO|TU|WE|TH|FR|SA|SU)$/.test(d))) return null;
 			byday = list;
 		} else if (k === 'BYMONTHDAY') {
+			if (!/^\d+$/.test(v)) return null;
 			const n = Number(v);
-			if (!Number.isInteger(n) || n < 1 || n > 31) return null;
+			if (n < 1 || n > 31) return null;
 			bymonthday = n;
 		} else if (k === 'UNTIL') {
+			if (!/^(\d{8}(T\d{6}Z?)?|\d{4}-\d{2}-\d{2})$/.test(v)) return null;
 			const d = /^\d{8}/.test(v) ? `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6, 8)}` : v;
 			if (!isDate(d)) return null;
 			until = d;
 		} else if (k === 'COUNT') {
+			if (!/^\d+$/.test(v)) return null;
 			const n = Number(v);
-			if (!Number.isInteger(n) || n < 1 || n > 999) return null;
+			if (n < 1 || n > 999) return null;
 			count = n;
 		} else {
 			return null;
@@ -111,6 +118,7 @@ export function parseRRule(raw: string | null | undefined): ParsedRRule | null {
 	}
 	if (!freq) return null;
 	if (until && count) return null;
+	if (bymonthday && byday) return null;
 	// #676: each weekday once (rules stored before may repeat one), or one date is listed twice
 	if (byday) byday = [...new Set(freq === 'WEEKLY' ? byday.map((c) => c.slice(-2)) : byday)];
 	return { freq, interval, byday, bymonthday, until, count };

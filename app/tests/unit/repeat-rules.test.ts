@@ -5,6 +5,9 @@ import * as usersRepo from '../../src/lib/server/repo/users';
 import * as items from '../../src/lib/server/repo/items';
 import * as calendars from '../../src/lib/server/repo/calendars';
 import * as rem from '../../src/lib/server/reminders';
+import { handle } from '../../src/lib/server/db';
+import { undo } from '../../src/lib/server/undo';
+import { PATCH as itemPatch } from '../../src/routes/api/items/[id]/+server';
 import { itemView } from '../../src/lib/server/itemview';
 import { expandRRule, parseExdates } from '../../src/lib/rrule';
 
@@ -109,5 +112,39 @@ describe('#296 this and following keeps reminders', () => {
 		const list = rem.list(me, 'planner_item', made.id);
 		expect(list).toHaveLength(1);
 		expect(list[0]?.dueAt).toBe('2028-03-03T02:00:00Z'); // 1 d before 4 Mar 10:00 KL
+	});
+
+	it('PATCH /api/items/[id] scope=following journals splitSeries reminders so Undo deletes them cleanly', async () => {
+		const NOW = Date.now() - 86_400_000;
+		const future = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+		const splitAt = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
+		const i = mk({ date: future, time: '10:00', rrule: 'FREQ=DAILY;COUNT=6' });
+		rem.add(me, 'planner_item', i.id, { offset: '1d' }, NOW);
+		const rawId = `${i.id}@${splitAt}`;
+		const res = await itemPatch({
+			params: { id: rawId },
+			locals: { user },
+			request: new Request(`http://localhost/api/items/${rawId}`, {
+				method: 'PATCH',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ title: 'Renamed', scope: 'following' }),
+			}),
+			url: new URL(`http://localhost/api/items/${rawId}`),
+		} as unknown as Parameters<typeof itemPatch>[0]);
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as { item: { id: string }; undo: { id: string } };
+		const newId = body.item.id;
+		expect(newId).not.toBe(i.id);
+		const copied = handle()
+			.sqlite.prepare(`SELECT id FROM reminders WHERE owner_id = ? AND source_id = ?`)
+			.all(me, newId) as { id: string }[];
+		expect(copied).toHaveLength(1);
+
+		undo(me, body.undo.id);
+		expect(items.getOwn(me, newId)).toBeUndefined();
+		const leftover = handle()
+			.sqlite.prepare(`SELECT id FROM reminders WHERE owner_id = ? AND source_id = ?`)
+			.all(me, newId) as { id: string }[];
+		expect(leftover).toHaveLength(0);
 	});
 });

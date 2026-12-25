@@ -1,15 +1,18 @@
 import { json } from '@sveltejs/kit';
 import { api, body, me, notFound } from '$lib/server/http';
 import * as items from '$lib/server/repo/items';
-import { undoable } from '$lib/server/undo';
+import { undoable, type Target } from '$lib/server/undo';
 import {
+	absoluteInRange,
 	afterCompletion,
 	cancelIds,
 	completionReminderIds,
 	recalcOwner,
+	removeIds,
 	splitSeries,
 } from '$lib/server/reminders';
 import { splitOccId } from '$lib/rrule';
+import { addDays, diffDays } from '$lib/time';
 
 export const GET = api((e) => {
 	const u = me(e);
@@ -56,16 +59,24 @@ export const PATCH = api(async (e) => {
 			// card 09 C9: a completion creates the done copy — journal it with the series in the same entry
 			const made = result.id !== cur.id ? [result.id] : [];
 			if (result.doneCopyId) made.push(result.doneCopyId);
+			let splitReminders: string[] = [];
+			if (p.scope === 'following' && result.id !== cur.id)
+				splitReminders = splitSeries(u.id, cur.id, result.id); // #296
 			if (result.doneCopyId) {
 				// standing relative rules move with the new date; recreate the next reminder, then cancel the finished set
 				recalcOwner(u.id);
 				afterCompletion(u.id, cur.id);
 				cancelIds(u.id, siblings);
 			}
-			return { result, created: made.map((i) => ({ t: 'items' as const, id: i })) };
+			return {
+				result,
+				created: [
+					...made.map((i) => ({ t: 'items' as const, id: i })),
+					...splitReminders.map((rid) => ({ t: 'reminders' as const, id: rid })),
+				],
+			};
 		},
 	);
-	if (p.scope === 'following' && r.result.id !== cur.id) splitSeries(u.id, cur.id, r.result.id); // #296
 	if (!r.result.doneCopyId) recalcOwner(u.id);
 	return json({ item: items.one(u.id, r.result), undo: r.undo });
 });
@@ -76,9 +87,22 @@ export const DELETE = api((e) => {
 	const cur = items.mustOwn(u.id, id);
 	const rawScope = e.url.searchParams.get('scope');
 	const scope = rawScope === 'this' || rawScope === 'following' || rawScope === 'all' ? rawScope : undefined;
-	const r = undoable(u.id, `Delete "${cur.title}"`, items.deleteSet(u.id, cur.id), () => ({
-		result: items.softDelete(u.id, id, scope),
-	}));
-	recalcOwner(u.id);
+	const { occDate } = splitOccId(id);
+	const targetOcc = cur.rrule && cur.date ? (occDate ?? cur.date) : null;
+	const isSingleOcc = !!targetOcc && scope === 'this';
+	const isSplitDelete = !!targetOcc && !!cur.date && scope === 'following' && targetOcc > cur.date;
+	const span = cur.date && cur.endDate ? diffDays(cur.date, cur.endDate) : 0;
+	const end = targetOcc ? (span > 0 ? addDays(targetOcc, span) : targetOcc) : null;
+	const reminderIds = isSingleOcc && targetOcc && end ? absoluteInRange(u.id, cur.id, targetOcc, end) : [];
+	const targets: Target[] =
+		isSingleOcc || isSplitDelete
+			? [{ t: 'items', id: cur.id }, ...reminderIds.map((rid) => ({ t: 'reminders' as const, id: rid }))]
+			: items.deleteSet(u.id, cur.id);
+	const r = undoable(u.id, `Delete "${cur.title}"`, targets, () => {
+		const result = items.softDelete(u.id, id, scope); // non-occurrence throws: rolls back entry & reminder delete
+		if (reminderIds.length) removeIds(u.id, reminderIds);
+		recalcOwner(u.id);
+		return { result };
+	});
 	return json({ ...r.result, undo: r.undo });
 });
