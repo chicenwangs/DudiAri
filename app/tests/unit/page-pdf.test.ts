@@ -78,7 +78,7 @@ describe('4.3 · page-print helpers', () => {
 	});
 
 	it('loads only root when subpages is false, and never writes last_opened_at', () => {
-		const root = pages.create(me, { title: 'Root' });
+		const root = pages.create(me, { parentId: null, title: 'Root' });
 		const child = pages.create(me, { parentId: root.id, title: 'Child' });
 		pages.update(me, root.id, { doc: doc(p('Root body')) });
 		pages.update(me, child.id, { doc: doc(p('Child body')) });
@@ -106,12 +106,12 @@ describe('4.3 · page-print helpers', () => {
 	});
 
 	it('loads non-trashed readable descendants in order and excludes trashed or unreadable pages', () => {
-		const root = pages.create(me, { title: 'Root' });
+		const root = pages.create(me, { parentId: null, title: 'Root' });
 		const readable = pages.create(me, { parentId: root.id, title: 'Readable child' });
 		const grandchild = pages.create(me, { parentId: readable.id, title: 'Grandchild' });
 		const privateChild = pages.create(me, { parentId: root.id, title: 'Secret child' });
 		const trashedChild = pages.create(me, { parentId: root.id, title: 'Trashed child' });
-		pages.remove(me, trashedChild.id);
+		pages.trash(me, trashedChild.id);
 
 		// Owner sees Root, Readable, Grandchild, Secret (not Trashed)
 		const ownerRes = loadPrintablePages(me, root.id, me, {
@@ -123,9 +123,9 @@ describe('4.3 · page-print helpers', () => {
 		expect(ownerRes.pages.map((x) => x.id)).toEqual([root.id, readable.id, grandchild.id, privateChild.id]);
 
 		// Share Root + Readable + Grandchild with `other`, NOT Secret child
-		shares.put('page', me, root.id, { username: 'neina', access: 'view' });
-		shares.put('page', me, readable.id, { username: 'neina', access: 'view' });
-		shares.put('page', me, grandchild.id, { username: 'neina', access: 'view' });
+		shares.put('page', me, root.id, { username: 'neina', permission: 'view' });
+		shares.put('page', me, readable.id, { username: 'neina', permission: 'view' });
+		shares.put('page', me, grandchild.id, { username: 'neina', permission: 'view' });
 
 		const otherRes = loadPrintablePages(me, root.id, other, {
 			paper: 'letter',
@@ -139,11 +139,12 @@ describe('4.3 · page-print helpers', () => {
 	});
 
 	it('includes database snapshots only when viewer has read access', () => {
-		const dbRec = dbs.create(me, { title: 'Meal list' });
-		const titleProp = dbRec.props.find((pr) => pr.type === 'title')!;
-		dbs.createRecord(me, dbRec.id, { values: { [titleProp.id]: 'Chicken thighs' } });
+		const dbRec = dbs.create(me, { pageId: null, title: 'Meal list' });
+		const dbFull = dbs.get(me, dbRec.id);
+		const titleProp = dbFull.props.find((pr) => pr.type === 'title')!;
+		dbs.addRecord(me, dbRec.id, { [titleProp.id]: 'Chicken thighs' });
 
-		const root = pages.create(me, { title: 'Weekly plan' });
+		const root = pages.create(me, { parentId: null, title: 'Weekly plan' });
 		pages.update(me, root.id, {
 			doc: doc({ type: 'database', attrs: { databaseId: dbRec.id } }),
 		});
@@ -158,7 +159,7 @@ describe('4.3 · page-print helpers', () => {
 		expect(ownerRes.dbs[dbRec.id]?.rows.length).toBe(1);
 
 		// Viewer has access to page but NOT the embedded database
-		shares.put('page', me, root.id, { username: 'neina', access: 'view' });
+		shares.put('page', me, root.id, { username: 'neina', permission: 'view' });
 		const otherRes = loadPrintablePages(me, root.id, other, {
 			paper: 'a4',
 			title: true,

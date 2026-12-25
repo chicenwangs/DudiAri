@@ -79,7 +79,9 @@ async function partner(browser: Browser, admin: Page) {
 	return { ctx, p2, username };
 }
 
-test('4.3 · Save as PDF menu entry, options dialog defaults, and navigation to print route', async ({ page }) => {
+test('4.3 · Save as PDF menu entry, options dialog defaults, and navigation to print route', async ({
+	page,
+}) => {
 	await signIn(page);
 	const title = `Meal plan ${stamp()}`;
 	const id = await mkPage(page, title, [p('Shop on Thursday.')]);
@@ -99,7 +101,10 @@ test('4.3 · Save as PDF menu entry, options dialog defaults, and navigation to 
 	// Defaults: A4, Page title on top (on), Open toggles (on), Sub-pages too (off)
 	await expect(dlg.getByRole('button', { name: 'A4' })).toHaveAttribute('aria-pressed', 'true');
 	await expect(dlg.getByRole('button', { name: 'Letter' })).toHaveAttribute('aria-pressed', 'false');
-	await expect(dlg.getByRole('switch', { name: 'Page title on top' })).toHaveAttribute('aria-checked', 'true');
+	await expect(dlg.getByRole('switch', { name: 'Page title on top' })).toHaveAttribute(
+		'aria-checked',
+		'true',
+	);
 	await expect(dlg.getByRole('switch', { name: 'Open toggles' })).toHaveAttribute('aria-checked', 'true');
 	await expect(dlg.getByRole('switch', { name: 'Sub-pages too' })).toHaveAttribute('aria-checked', 'false');
 
@@ -249,12 +254,12 @@ test('4.3 · Print route preserves rich content, honours options, hides chrome i
 		const deny = await p2.goto(`/pages/${rootId}/print`);
 		expect([403, 404]).toContain(deny?.status());
 
-		expect((await api(page, 'POST', `/api/pages/${rootId}/shares`, { username, access: 'view' })).s).toBe(
-			200,
-		);
-		expect((await api(page, 'POST', `/api/pages/${childId}/shares`, { username, access: 'view' })).s).toBe(
-			200,
-		);
+		expect(
+			(await api(page, 'POST', `/api/shares/page/${rootId}`, { username, permission: 'view' })).s,
+		).toBe(200);
+		expect(
+			(await api(page, 'POST', `/api/shares/page/${childId}`, { username, permission: 'view' })).s,
+		).toBe(200);
 		const ok = await p2.goto(`/pages/${rootId}/print?subpages=1`);
 		expect(ok?.status()).toBe(200);
 		await expect(p2.getByText(childTitle)).toBeVisible();

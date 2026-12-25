@@ -20,6 +20,7 @@
 	import IconPicker from '$lib/components/IconPicker.svelte';
 	import LocalGraph from '$lib/components/LocalGraph.svelte';
 	import MarkdownImport from '$lib/components/MarkdownImport.svelte';
+	import PagePdfDialog from '$lib/components/PagePdfDialog.svelte';
 	import BottomSheet from '$lib/components/BottomSheet.svelte';
 	import { isPhone } from '$lib/client/phone';
 	import { isApp } from '$lib/client/native';
@@ -63,6 +64,7 @@
 	let localOpen = $state(false);
 	let importing = $state(false);
 	let exporting = $state(false);
+	let pdfOpen = $state(false);
 	let copied = $state(false);
 	let online = $state(true);
 	let mdExport = $state<string | null>(null);
@@ -850,6 +852,9 @@
 				<button role="menuitem" type="button" disabled={exporting || !online} onclick={() => exportMarkdown()}
 					>{hasChildren ? 'Export with sub-pages (.md)' : 'Export Markdown'}</button
 				>
+				<button role="menuitem" type="button" onclick={() => ((pdfOpen = true), (menu = false))}
+					>Save as PDF</button
+				>
 				{#if mine && !rec}
 					<!-- card 27 (DESIGN §2.6 line 109): its own last group, before the archive/trash rows -->
 					<div class="rule" role="separator"></div>
@@ -1015,6 +1020,9 @@
 		{/if}
 		{#if importing}
 			<MarkdownImport {tree} currentId={pg.id} onclose={() => (importing = false)} />
+		{/if}
+		{#if pdfOpen}
+			<PagePdfDialog pageId={pg.id} onclose={() => (pdfOpen = false)} />
 		{/if}
 		{#if mdExport !== null}
 			<!-- card 28 C9 (D-V4-44): the phone shows the Markdown with Copy; Back closes the sheet first -->

@@ -46,7 +46,10 @@ test('4.3 · Phone: Save as PDF sheet has 48 dp targets and opens clean print vi
 		(
 			await api(page, 'PATCH', `/api/pages/${id}`, {
 				revision: 1,
-				doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Phone body' }] }] },
+				doc: {
+					type: 'doc',
+					content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Phone body' }] }],
+				},
 			})
 		).s,
 	).toBe(200);
