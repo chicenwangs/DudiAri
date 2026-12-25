@@ -1,6 +1,6 @@
 # ADR-005 — attachments
 
-Status: **GO, 2 things unproven** (2026-11-13). Spike S-3 `spikes/s3-upload`, **11/11 checks**. The spike server uses SvelteKit's own request code (`getRequest` + `bodySizeLimit`), the same path adapter-node runs in production.
+Status: **GO, 2 things unproven** (2026-11-13). Spike S-3 (`spikes/s3-upload`, removed; in git history), **11/11 checks**. The spike server uses SvelteKit's own request code (`getRequest` + `bodySizeLimit`), the same path adapter-node runs in production.
 
 ## Decision
 - Files on disk under `UPLOAD_DIR` (`/app/data/uploads/<2-char>/<key>`), metadata in SQLite. Never in the DB, never under `static/`.
