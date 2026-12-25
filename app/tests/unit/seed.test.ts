@@ -197,3 +197,245 @@ describe('importSeed', () => {
 		expect(() => importSeed(fixture(), 'nobody')).toThrow(/owner user not found/);
 	});
 });
+
+function nonCollidingB(): Record<string, unknown[]> {
+	return {
+		items: [
+			{
+				id: 'itm_b00000000001',
+				calendar_id: C,
+				title: 'B Item',
+				type: 'Work',
+				status: 'todo',
+				date: '2026-11-14',
+				time: null,
+				end_date: null,
+				parent_id: null,
+				notes: null,
+				private: false,
+				created_at: Z,
+				updated_at: Z,
+				started_at: null,
+				completed_at: null,
+				source: 'notion',
+			},
+		],
+		blocks: [
+			{
+				id: 'blk_b00000000001',
+				calendar_id: C,
+				item_id: 'itm_b00000000001',
+				label: 'B Block',
+				type: null,
+				start_at: '2026-11-07T00:00:00Z',
+				end_at: '2026-11-07T01:00:00Z',
+				status: 'todo',
+				created_at: Z,
+				updated_at: Z,
+			},
+		],
+		workout_split: [
+			{
+				id: 'wsp_b00000000001',
+				owner_id: O,
+				weekday: 2,
+				exercise: 'Squat',
+				sort: 0,
+				current_kg: 60,
+				current_effort: 'light',
+				legacy_weeks: null,
+			},
+		],
+		places: [
+			{
+				id: 'plc_b00000000001',
+				owner_id: O,
+				name: 'B Cafe',
+				city: 'KL',
+				areas: [],
+				cuisines: ['Local'],
+				open_when: ['Day'],
+				closed_on: [],
+				halal: true,
+				visited: false,
+				approved: false,
+				rating: null,
+				notes: null,
+				last_visited: null,
+			},
+		],
+		lists: [{ id: 'lst_b00000000001', owner_id: O, name: 'B List', sort: 1 }],
+		list_items: [
+			{
+				id: 'lit_b00000000001',
+				list_id: 'lst_b00000000001',
+				text: 'B Entry',
+				done: false,
+				note: null,
+				link: null,
+				created_at: Z,
+				sort: 0,
+			},
+		],
+		people: [{ id: 'per_b00000000001', owner_id: O, name: 'B Person', aliases: [] }],
+		person_facts: [
+			{
+				id: 'fct_b00000000001',
+				person_id: 'per_b00000000001',
+				category: 'likes',
+				text: 'Tea',
+				detail: null,
+				sort: 0,
+			},
+		],
+		ideas: [
+			{
+				id: 'ida_b00000000001',
+				owner_id: O,
+				channel: 'bchan',
+				stage: 'idea',
+				text: 'b idea',
+				created_at: Z,
+				sort: 0,
+			},
+		],
+	};
+}
+
+function countsForOwner(userId: string) {
+	const s = handle().sqlite;
+	const n = (sql: string) => (s.prepare(sql).get(userId) as { c: number }).c;
+	return {
+		items: n(`SELECT count(*) c FROM items i JOIN calendars c ON c.id = i.calendar_id WHERE c.owner_id = ?`),
+		blocks: n(
+			`SELECT count(*) c FROM blocks b JOIN calendars c ON c.id = b.calendar_id WHERE c.owner_id = ?`,
+		),
+		workout_split: n(`SELECT count(*) c FROM workout_split WHERE owner_id = ?`),
+		places: n(`SELECT count(*) c FROM places WHERE owner_id = ?`),
+		lists: n(`SELECT count(*) c FROM lists WHERE owner_id = ?`),
+		list_items: n(
+			`SELECT count(*) c FROM list_items li JOIN lists l ON l.id = li.list_id WHERE l.owner_id = ?`,
+		),
+		people: n(`SELECT count(*) c FROM people WHERE owner_id = ?`),
+		person_facts: n(
+			`SELECT count(*) c FROM person_facts pf JOIN people p ON p.id = pf.person_id WHERE p.owner_id = ?`,
+		),
+		ideas: n(`SELECT count(*) c FROM ideas WHERE owner_id = ?`),
+	};
+}
+
+const ZERO_COUNTS = {
+	items: 0,
+	blocks: 0,
+	workout_split: 0,
+	places: 0,
+	lists: 0,
+	list_items: 0,
+	people: 0,
+	person_facts: 0,
+	ideas: 0,
+};
+
+describe('importSeed cross-account isolation', () => {
+	let secondId: string;
+
+	beforeEach(() => {
+		secondId = usersRepo.createWithCalendar({
+			username: 'second',
+			displayName: 'Second',
+			passwordHash: 'y',
+			role: 'member',
+		}).id;
+		importSeed(fixture(), 'jeremy');
+	});
+
+	const idCollisions: Array<{ table: (typeof ORDER)[number]; collidingId: string }> = [
+		{ table: 'items', collidingId: 'itm_000000000001' },
+		{ table: 'blocks', collidingId: 'blk_000000000001' },
+		{ table: 'workout_split', collidingId: 'wsp_000000000001' },
+		{ table: 'places', collidingId: 'plc_000000000001' },
+		{ table: 'lists', collidingId: 'lst_000000000001' },
+		{ table: 'list_items', collidingId: 'lit_000000000001' },
+		{ table: 'people', collidingId: 'per_000000000001' },
+		{ table: 'person_facts', collidingId: 'fct_000000000001' },
+		{ table: 'ideas', collidingId: 'ida_000000000001' },
+	];
+
+	for (const { table, collidingId } of idCollisions) {
+		it(`rejects colliding ${table} id for another account without partial inserts`, () => {
+			const beforeA = countsForOwner(ownerId);
+			const seedB = nonCollidingB();
+			const rows = seedB[table] as Record<string, unknown>[];
+			rows[0] = { ...rows[0], id: collidingId };
+			// when testing child tables, ensure list_items/person_facts keep Account B's parent id
+			// so only the child row id collides with Account A
+			expect(() => importSeed(fixture(seedB), 'second')).toThrow(
+				`This seed was already imported into another account (${table} ${collidingId}).`,
+			);
+			expect(countsForOwner(secondId)).toEqual(ZERO_COUNTS);
+			expect(countsForOwner(ownerId)).toEqual(beforeA);
+		});
+	}
+
+	it('rejects list_items referencing another account list even with a new child id', () => {
+		const beforeA = countsForOwner(ownerId);
+		const seedB = nonCollidingB();
+		const rows = seedB.list_items as Record<string, unknown>[];
+		rows[0] = { ...rows[0], id: 'lit_b00000000009', list_id: 'lst_000000000001' };
+		expect(() => importSeed(fixture(seedB), 'second')).toThrow(
+			'This seed was already imported into another account (lists lst_000000000001).',
+		);
+		expect(countsForOwner(secondId)).toEqual(ZERO_COUNTS);
+		expect(countsForOwner(ownerId)).toEqual(beforeA);
+	});
+
+	it('rejects person_facts referencing another account person even with a new child id', () => {
+		const beforeA = countsForOwner(ownerId);
+		const seedB = nonCollidingB();
+		const rows = seedB.person_facts as Record<string, unknown>[];
+		rows[0] = { ...rows[0], id: 'fct_b00000000009', person_id: 'per_000000000001' };
+		expect(() => importSeed(fixture(seedB), 'second')).toThrow(
+			'This seed was already imported into another account (people per_000000000001).',
+		);
+		expect(countsForOwner(secondId)).toEqual(ZERO_COUNTS);
+		expect(countsForOwner(ownerId)).toEqual(beforeA);
+	});
+
+	it('allows idempotent re-import into the same account across all 9 tables', () => {
+		const r = importSeed(fixture(), 'jeremy');
+		for (const t of ORDER) expect(r.inserted[t]).toBe(0);
+		expect(r.counts).toEqual({
+			items: 2,
+			blocks: 1,
+			workout_split: 1,
+			places: 1,
+			lists: 1,
+			list_items: 1,
+			people: 1,
+			person_facts: 1,
+			ideas: 1,
+		});
+		expect(countsForOwner(secondId)).toEqual(ZERO_COUNTS);
+	});
+
+	it('allows fresh import into another account with non-colliding ids', () => {
+		const beforeA = countsForOwner(ownerId);
+		const r = importSeed(fixture(nonCollidingB()), 'second');
+		for (const t of ORDER) {
+			expect(r.inserted[t]).toBe(1);
+			expect(r.counts[t]).toBe(1);
+		}
+		expect(countsForOwner(secondId)).toEqual({
+			items: 1,
+			blocks: 1,
+			workout_split: 1,
+			places: 1,
+			lists: 1,
+			list_items: 1,
+			people: 1,
+			person_facts: 1,
+			ideas: 1,
+		});
+		expect(countsForOwner(ownerId)).toEqual(beforeA);
+	});
+});
