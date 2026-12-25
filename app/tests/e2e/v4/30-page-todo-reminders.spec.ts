@@ -175,7 +175,7 @@ test('C1 C2 C7 the to-do ⋮⋮ menu holds Remind me…, the picker is exact-tim
 	);
 	await menu(page).getByRole('menuitem', { name: 'Remind me' }).click();
 	await addReminder(page);
-	await expect(dialog(page).locator('.row').filter({ hasText: 'Mar 5' }).first()).toBeVisible();
+	await expect(dialog(page).locator('.row').filter({ hasText: '5 Mar' }).first()).toBeVisible();
 
 	await expect(chip(page)).toHaveText(CHIP);
 	const source = `${id}:${ID1}`;
@@ -337,6 +337,8 @@ test('C11 offline adding shows the usual toast and queues nothing', async ({ pag
 	await openMenu(page, 0);
 	await menu(page).getByRole('menuitem', { name: 'Remind me' }).click();
 	await expect(dialog(page)).toBeVisible();
+	// a refresh cut off by the lost connection makes SvelteKit reload the page
+	await page.waitForLoadState('networkidle');
 	await page.context().setOffline(true);
 	try {
 		await addReminder(page);

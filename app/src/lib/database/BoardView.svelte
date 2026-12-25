@@ -1,16 +1,18 @@
 <!-- Board view (card 23, D-V4-35, DESIGN §2.7, boards D-DB1 / M-DB1 / D-DB4): one column per option of the
      grouped select property (option order) plus a last "No value"; a card = title + up to two property chips.
-     Every move is a write to the select value with a toast Undo (no Ctrl+Z: database_values has no journal
-     row). Desktop drags or uses Card ⋯ → Move to ▸; phone shows one column at a time and long-press picks a
-     card up, then a column chip moves it. -->
+     Every move is a write to the select value, one undo step (message Undo or Ctrl+Z).
+     Desktop drags or uses Card ⋯ → Move to ▸; phone shows one column at a time and long-press picks a card up, then a column chip moves it. -->
 <script lang="ts">
+	import { menu as menuLayer } from '$lib/client/modal';
 	import { onMount } from 'svelte';
-	import { del, patch, post, isNoReply, NO_REPLY } from '$lib/client/api';
+	import { SvelteMap } from 'svelte/reactivity';
+	import { del, post, ApiError, isNoReply, NO_REPLY } from '$lib/client/api';
 	import { isPhone } from '$lib/client/phone';
 	import { showError, showToast } from '$lib/client/toast.svelte';
+	import { undoLast } from '$lib/client/undo.svelte';
 	import ActionSheet from '$lib/components/ActionSheet.svelte';
-	import { asText, groupRows, type BoardColumn } from '$lib/dbvalues';
-	import type { DatabaseDTO, DbProp, DbRow } from '$lib/types';
+	import { asText, cardText, groupRows, uniqueOptions, type BoardColumn } from '$lib/dbvalues';
+	import type { DatabaseDTO, DbProp, DbRow, UndoRef } from '$lib/types';
 
 	let {
 		db,
@@ -18,6 +20,7 @@
 		cardProps,
 		canWrite,
 		filtered,
+		onsave,
 		onreload,
 		onopen,
 		ondelete,
@@ -28,6 +31,8 @@
 		canWrite: boolean;
 		/** the view has a filter or a sort: a write can change the set, so re-read it after one */
 		filtered: boolean;
+		/** the parent's queued cell write (it sends the revision this card was loaded with) */
+		onsave: (r: DbRow, p: DbProp, v: unknown) => Promise<{ undo?: UndoRef }>;
 		/** the parent's load(): re-reads the database through the view (and its 500-row window) */
 		onreload: () => Promise<unknown>;
 		onopen: (r: DbRow) => void;
@@ -35,7 +40,8 @@
 	} = $props();
 
 	const groupProp = $derived(db.props.find((p) => p.id === groupBy));
-	const columns = $derived(groupRows(db.rows, groupBy, groupProp?.config.options ?? []));
+	const groupOptions = $derived(uniqueOptions(groupProp?.config.options));
+	const columns = $derived(groupRows(db.rows, groupBy, groupOptions));
 	const chips = $derived(
 		cardProps.map((id) => db.props.find((p) => p.id === id)).filter(Boolean) as DbProp[],
 	);
@@ -71,43 +77,34 @@
 	/** the record's page exists or this viewer may make one; a view-only share cannot create it (D-V4-35) */
 	const canOpen = (r: DbRow) => canWrite || !!r.pageId;
 
-	/** write the grouped select value (null = "No value"); true when saved */
-	async function write(r: DbRow, value: string | null): Promise<boolean> {
-		try {
-			const out = await patch<{ values: Record<string, unknown> }>(`/api/database-records/${r.id}`, {
-				values: { [groupBy]: value },
-			});
-			r.values[groupBy] = out.values[groupBy] ?? null;
-			r.invalid = r.invalid?.filter((id) => id !== groupBy);
-			return true;
-		} catch (e) {
-			showError(e);
-			return false;
-		}
-	}
+	/** moves on their way: a second quick move starts from where the first one goes */
+	const moving = new SvelteMap<string, string | null>();
 	async function move(r: DbRow, value: string | null) {
-		const raw = (r.values[groupBy] as string | undefined) ?? null;
-		// the undo writes back only a value the property still accepts (a stale option id is flagged by D-19
-		// and PATCH would refuse it): unknown -> null, the "No value" column
-		const before = raw && groupProp?.config.options?.some((o) => o.id === raw) ? raw : null;
+		const raw = moving.has(r.id) ? moving.get(r.id) : ((r.values[groupBy] as string | undefined) ?? null);
 		menu = null;
 		moveOpen = false;
 		sheet = null;
 		picked = null;
-		if (raw === value) return;
+		if (raw === value || !groupProp) return;
 		const to =
 			value === null
 				? 'No value'
 				: (groupProp?.config.options?.find((o) => o.id === value)?.label ?? 'No value');
-		if (await write(r, value)) {
-			showToast(`Moved to ${to}`, {
-				undo: async () => {
-					// the toast can outlive a reload: write the row the board holds now, then re-read
-					const row = db.rows.find((x) => x.id === r.id) ?? r;
-					if (await write(row, before)) await onreload();
-				},
-			});
+		moving.set(r.id, value);
+		try {
+			const u = (await onsave(r, groupProp, value)).undo;
+			showToast(`Moved to ${to}`, { undo: u && (async () => void (await undoLast(u.id))) });
 			if (filtered) await onreload();
+		} catch (e) {
+			if (e instanceof ApiError && e.status === 409)
+				showToast('Changed elsewhere', {
+					kind: 'error',
+					ms: 8000,
+					actions: [{ label: 'Reload', run: () => location.reload() }],
+				});
+			else showError(e);
+		} finally {
+			if (moving.get(r.id) === value) moving.delete(r.id);
 		}
 	}
 	async function add(col: BoardColumn<DbRow>) {
@@ -239,9 +236,7 @@
 	});
 </script>
 
-<svelte:window
-	onkeydown={(e) => e.key === 'Escape' && ((menu = null), (moveOpen = false), (picked = null))}
-/>
+<svelte:window onkeydown={(e) => e.key === 'Escape' && (picked = null)} />
 
 <div class="board">
 	{#if picked}
@@ -254,7 +249,7 @@
 	{/if}
 
 	<div class="chipsbar" role="tablist" aria-label="Board columns">
-		{#each columns as c, i (c.option?.id ?? '')}
+		{#each columns as c, i (c.option ? `opt:${c.option.id}` : '__none')}
 			<button type="button" role="tab" class="chipbtn" aria-selected={current === i} onclick={() => choose(i)}
 				>{label(c)} {c.rows.length}</button
 			>
@@ -269,7 +264,7 @@
 		ontouchend={swEnd}
 		ontouchcancel={() => (swipeX = null)}
 	>
-		{#each columns as c, i (c.option?.id ?? '')}
+		{#each columns as c, i (c.option ? `opt:${c.option.id}` : '__none')}
 			<div
 				class="col"
 				role="group"
@@ -321,8 +316,10 @@
 						{#if chips.some((p) => asText(p.type, r.values[p.id] ?? null, p.config))}
 							<div class="chips">
 								{#each chips as p (p.id)}
-									{@const text = asText(p.type, r.values[p.id] ?? null, p.config)}
-									{#if text}<span class="chip">{text}</span>{/if}
+									{@const text = cardText(p.type, r.values[p.id] ?? null, p.config)}
+									{#if text}<span class="pv"
+											><span class="pn">{p.name}</span> <span class="chip">{text}</span></span
+										>{/if}
 								{/each}
 							</div>
 						{/if}
@@ -335,7 +332,12 @@
 							onclick={() => openMenu(r)}>⋯</button
 						>
 						{#if menu?.id === r.id}
-							<div class="cmenu" role="menu" aria-label="Card {title(r)}">
+							<div
+								class="cmenu"
+								role="menu"
+								aria-label="Card {title(r)}"
+								use:menuLayer={() => ((menu = null), (moveOpen = false))}
+							>
 								<button
 									type="button"
 									role="menuitem"
@@ -353,7 +355,7 @@
 										onclick={() => (moveOpen = !moveOpen)}>Move to ▸</button
 									>
 									{#if moveOpen}
-										{#each columns as col (col.option?.id ?? '')}
+										{#each columns as col (col.option ? `opt:${col.option.id}` : '__none')}
 											<button type="button" role="menuitem" onclick={() => move(r, col.option?.id ?? null)}
 												>Move to {label(col)}</button
 											>
@@ -387,6 +389,10 @@
 {/if}
 
 <style>
+	.pn {
+		color: var(--muted);
+		font-size: 11px;
+	}
 	.board {
 		margin-bottom: 4px;
 	}
@@ -643,6 +649,15 @@
 		}
 		.ct {
 			padding-right: 52px;
+		}
+	}
+	/* a long choice name ends in "…" in its tab */
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.chipbtn {
+			flex: none;
+			max-width: 75vw;
+			overflow: hidden;
+			text-overflow: ellipsis;
 		}
 	}
 </style>

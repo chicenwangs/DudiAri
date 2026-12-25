@@ -221,3 +221,18 @@ describe('repeating planner blocks', () => {
 		expect(parseQuickAdd('Lecture every fri 3pm /both', ctx)).toMatchObject({ ok: true, target: 'both' });
 	});
 });
+
+// review of PR 878: the series start and the edited date can be on different sides of a clock change
+it('"All" from a date past a clock change keeps the wall-clock times', () => {
+	const ny = 'America/New_York';
+	usersRepo.setPrefs(me, { timezone: ny });
+	const wall = (date: string, hhmm: string) => localToUtc(date, hhmm, ny);
+	const s = blocks.create(me, blocks.blockCreateSchema.parse({ label: 'Run', startAt: wall('2026-10-26', '10:00'), endAt: wall('2026-10-26', '11:00'), rrule: 'FREQ=WEEKLY;BYDAY=MO' })); // prettier-ignore
+	// clocks go back on 1 Nov: move the 2 Nov one eight days and two hours later, for every date
+	blocks.patch(me, `${s.id}@2026-11-02`, { startAt: wall('2026-11-10', '12:00'), endAt: wall('2026-11-10', '13:30'), scope: 'all' }); // prettier-ignore
+	const moved = blocks.getOwn(me, s.id)!;
+	expect([utcToLocal(moved.startAt, ny), utcToLocal(moved.endAt, ny)].map((t) => [t.date, t.time])).toEqual([
+		['2026-11-03', '12:00'],
+		['2026-11-03', '13:30'],
+	]);
+});

@@ -233,7 +233,11 @@ test('quick add palette: planner by default, /calendar big events, /both', async
 	// planner-only: block, no calendar item
 	expect(j.items.some((i) => i.title === 'e2e drive')).toBe(false);
 	const drive = j.blocks.find((b) => b.label === 'e2e drive');
-	expect(drive?.itemId).toBeNull();
+	// planner-only still has an item of its own, without a date
+	const own = (await api('GET', `/api/items/${drive?.itemId}`)).j as {
+		item: { title: string; date: string | null };
+	};
+	expect(own.item).toMatchObject({ title: 'e2e drive', date: null });
 	expect(drive?.startAt.slice(11, 16)).toBe('10:00'); // 18:00 KL
 	expect(drive?.endAt.slice(11, 16)).toBe('12:00');
 	// both: item + linked block
@@ -1060,6 +1064,7 @@ test('v2 P3 Pages: tree, slash menu, internal link survives rename, pin cap, arc
 	await page.goto(childUrl);
 	await expect(page.locator('.arch')).toContainText('Archived');
 	// Ctrl+K finds archived only with the toggle; finds a Keep note too
+	await page.waitForLoadState('networkidle'); // a key pressed before the page has started is lost
 	await page.keyboard.press('Control+k');
 	await page.keyboard.type('Legs');
 	await expect(page.getByRole('listbox', { name: 'Results' })).not.toContainText('Legs');
@@ -1586,15 +1591,12 @@ test('plan ahead "before bed": after today ends, Home opens on tomorrow', async 
 		if (i.time) await api('PATCH', `/api/items/${i.id}`, { time: null });
 	const hm = (m: number) =>
 		`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-	expect(
-		(
-			await api('POST', '/api/blocks', {
-				label: 'Done thing',
-				startAt: utc(d, hm(nowMin - 16)),
-				endAt: utc(d, hm(nowMin - 1)),
-			})
-		).s,
-	).toBe(201);
+	const done = await api('POST', '/api/blocks', {
+		label: 'Done thing',
+		startAt: utc(d, hm(nowMin - 16)),
+		endAt: utc(d, hm(nowMin - 1)),
+	});
+	expect(done.s).toBe(201);
 	await page.goto('/settings/preferences');
 	await page.getByLabel('Before bed').check();
 	await expect(page.locator('.toast')).toContainText('Saved');
@@ -1608,6 +1610,8 @@ test('plan ahead "before bed": after today ends, Home opens on tomorrow', async 
 	await page.getByLabel('Off').check();
 	await page.goto('/');
 	await expect(page.locator('.ahead')).toHaveCount(0);
+	// it sits at the real time: around 02:00 the Today test of planner-speed.spec.ts would find it
+	await api('DELETE', `/api/blocks/${(done.j as { block: { id: string } }).block.id}`);
 });
 
 test('owner test pass 2026-11-16: chips, popups, Keep, Pages undo + dark, pins, phone Today, storage', async ({
@@ -1722,10 +1726,14 @@ test('owner test pass 2026-11-16: chips, popups, Keep, Pages undo + dark, pins, 
 	await expect(page.locator('.pm p', { hasText: 'undo me' })).toHaveCount(2);
 	await page.keyboard.press('Control+z');
 	await expect(page.locator('.pm p', { hasText: 'undo me' })).toHaveCount(1);
+	// focus returns to the text on the next frame: on a slow machine Enter was pressed before it and got lost
+	await expect(page.getByRole('textbox', { name: 'Page content' })).toBeFocused();
 	await page.keyboard.press('Control+End');
 	await page.keyboard.press('Enter');
 	await page.keyboard.type('/code');
+	await expect(page.getByRole('listbox', { name: 'Insert block' })).toContainText('Code');
 	await page.keyboard.press('Enter');
+	await expect(page.locator('.pm pre')).toHaveCount(1);
 	await page.keyboard.type('x = 1');
 	await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
 	expect(await page.locator('.pm pre').evaluate((el) => getComputedStyle(el).color)).toBe('rgb(0, 0, 61)');

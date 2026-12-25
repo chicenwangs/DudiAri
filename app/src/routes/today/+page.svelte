@@ -2,6 +2,7 @@
      now (owner 2026-11-14). Hold a row ~0.5 s = delete with Undo. No "To do today" list (owner 2026-11-16).
      Glance + capture; planning stays on the PC. Works on desktop too. -->
 <script lang="ts">
+	import { showMore } from '$lib/client/showMore';
 	import GestureHint from '$lib/components/GestureHint.svelte';
 	import ActionSheet from '$lib/components/ActionSheet.svelte';
 	import SlippedList from '$lib/components/SlippedList.svelte';
@@ -26,11 +27,12 @@
 	import { calendarBus } from '$lib/client/bus.svelte';
 	import { shown } from '$lib/client/itemtypes.svelte';
 	import { openItem } from '$lib/client/peek.svelte';
-	import { entryColors } from '$lib/client/partner';
+	import { entryColors, theirClasses } from '$lib/client/partner';
+	import PartnerBadge from '$lib/components/PartnerBadge.svelte';
 	import { without } from '$lib/client/obj';
 	import { openAdd } from '$lib/client/mobile.svelte';
-	import { colorsFor } from '$lib/colors';
 	import StatusSquare from '$lib/components/StatusSquare.svelte';
+	import TodayWords from '$lib/components/TodayWords.svelte';
 	import { addDays, clock, isDate, nowLocalMinutes, prettyDate, utcToLocal } from '$lib/time';
 	import { get } from '$lib/client/api';
 	import { baseItemId } from '$lib/rrule';
@@ -96,7 +98,20 @@
 	); // prettier-ignore
 
 	// ---------- Now card ----------
-	const current = $derived(isToday ? entries.find((e) => e.start <= nowMin && nowMin < e.end) : undefined);
+	const rowData = (e: Entry) => (e.block ?? e.item) as ItemDTO;
+	// the Now card says who is busy: one row a person, mine and each partner's
+	const running = $derived.by(() => {
+		if (!isToday) return [];
+		const all = entries.filter((e) => e.start <= nowMin && nowMin < e.end);
+		const who = (e: Entry) => (rowData(e).theirs ? (rowData(e).owner?.name ?? '') : '');
+		return all.filter((e, i) => all.findIndex((o) => who(o) === who(e)) === i);
+	});
+	const current = $derived(running[0]);
+	/** "Free until" counts only my own */
+	const ownRunning = $derived(running.some((e) => !rowData(e).theirs));
+	const mineNext = $derived(
+		isToday ? entries.find((e) => e.start > nowMin && !rowData(e).theirs) : undefined,
+	);
 	const next = $derived(isToday ? entries.find((e) => e.start > nowMin) : undefined);
 	const fmt = (m: number) => clock(((m % 1440) + 1440) % 1440, h12);
 	const left = (m: number) =>
@@ -222,6 +237,18 @@
 	});
 	/** row nearest "now" (or the first upcoming); on other days the first row */
 	const nowKey = $derived(isToday ? (current ?? next ?? entries.at(-1))?.key : entries[0]?.key);
+	const ENTRY_CAP = 20;
+	let showAllEntries = $state(false);
+	// a derived, so a refresh of the same day does not collapse the list
+	const listDay = $derived(data.day);
+	$effect(() => {
+		void listDay;
+		showAllEntries = false;
+	});
+	// never cut off the row the list scrolls to
+	const shownCount = $derived(Math.max(ENTRY_CAP, entries.findIndex((e) => e.key === nowKey) + 1));
+	const visibleEntries = $derived(showAllEntries ? entries : entries.slice(0, shownCount));
+	const moreEntries = $derived(entries.length - visibleEntries.length);
 
 	// ---------- week strip + day swipe (#94, G3 / G7) ----------
 	const go = (d: string) => goto(`/today?d=${d}`, { keepFocus: true, noScroll: true });
@@ -302,32 +329,39 @@
 	>
 		{#if isToday}
 			<section class="now card" aria-label="Now">
-				{#if current}
-					{@const c = current.block ? entryColors(current.block) : colorsFor(current.item?.type)}
-					<span class="k">Now</span>
-					<div class="cur" style:--bg={c.bg} style:--fg={c.ink}>
-						<b>{current.label}</b>
-						<span>{fmt(current.start)} – {fmt(current.end)} · {left(current.end - nowMin)} left</span>
+				<span class="k">Now</span>
+				{#each running as r (r.key)}
+					{@const x = r.block ?? (r.item as ItemDTO)}
+					{@const c = entryColors(x)}
+					<div class={['cur', 'lt-row', ...theirClasses(x)]} style:--bg={c.bg} style:--fg={c.ink}>
+						<b
+							>{#if x.theirs && x.owner}<PartnerBadge owner={x.owner} />
+							{/if}{r.label}</b
+						>
+						<span>{fmt(r.start)} – {fmt(r.end)} · {left(r.end - nowMin)} left</span>
 					</div>
-				{:else}
-					<span class="k">Now</span>
-					<b>{next ? `Free until ${fmt(next.start)}` : 'Free for the rest of the day'}</b>
+				{/each}
+				{#if !ownRunning}
+					<b>{mineNext ? `Free until ${fmt(mineNext.start)}` : 'Free for the rest of the day'}</b>
 				{/if}
-				{#if next && current}<span class="hint">Next: {next.label} at {fmt(next.start)}</span>{/if}
+				{#if next && current}
+					{@const who = (next.block ?? next.item)?.owner}
+					<span class="hint">Next: {who ? `${who.name}'s ` : ''}{next.label} at {fmt(next.start)}</span>
+				{/if}
 			</section>
 		{/if}
 
 		<section class="card tl" aria-label="Timeline">
 			{#if entries.length}
 				<div class="wheel" bind:this={wheel}>
-					{#each entries as e (e.key)}
-						{@const c = e.block ? entryColors(e.block) : colorsFor(e.item?.type)}
+					{#each visibleEntries as e (e.key)}
+						{@const x = e.block ?? (e.item as ItemDTO)}
+						{@const c = entryColors(x)}
 						{@const past = isToday && e.end <= nowMin}
 						<div
 							class="ent"
 							class:past
 							class:live={current?.key === e.key}
-							class:theirs={(e.block ?? e.item)?.theirs}
 							data-now={e.key === nowKey ? '' : undefined}
 							style:--bg={c.bg}
 							style:--fg={c.ink}
@@ -341,11 +375,9 @@
 									>{fmt(e.end + (carry?.key === e.key ? carry.min : 0))}</span
 								></span
 							>
-							<div class="box">
-								{#if (e.block ?? e.item)?.theirs}
-									<span class="who" style:background={(e.block ?? e.item)?.owner?.color}
-										>{(e.block ?? e.item)?.owner?.initial}</span
-									>
+							<div class={['box', 'lt-row', ...theirClasses(x)]}>
+								{#if x.theirs && x.owner}
+									<PartnerBadge owner={x.owner} />
 								{:else if e.block}
 									{@const st = statusOf('blocks', e.key, e.block.status)}
 									<StatusSquare
@@ -361,13 +393,14 @@
 										oncycle={() => e.item && cycle('items', e.key, st, e.item.title, e.item.date)}
 									/>
 								{/if}
-								<button
-									class="t"
-									type="button"
-									disabled={!!(e.block ?? e.item)?.theirs || (!!e.block && !e.block.itemId)}
-									onclick={() => (e.item ? openItem(e.item.id) : e.block?.itemId && openItem(e.block.itemId))}
-									>{e.label}</button
-								>
+								<TodayWords
+									label={e.label}
+									block={x.theirs ? undefined : e.block}
+									minutes={e.end - e.start}
+									disabled={!!x.theirs || (!!e.block && !e.block.itemId)}
+									onopen={() =>
+										e.item ? openItem(e.item.id) : e.block?.itemId && openItem(e.block.itemId, e.block.id)}
+								/>
 								{#if rowOf(e)}<button
 										class="more"
 										type="button"
@@ -377,6 +410,14 @@
 							</div>
 						</div>
 					{/each}
+					{#if moreEntries > 0}
+						<button
+							class="morebtn"
+							type="button"
+							onclick={(e) => showMore(e.currentTarget, '.ent', () => (showAllEntries = true))}
+							>{moreEntries} more</button
+						>
+					{/if}
 				</div>
 			{:else}
 				<div class="empty lt-enter">
@@ -430,12 +471,14 @@
 	}
 	/* week strip (#94): tap a day, swipe for the next week */
 	.strip {
-		display: grid;
-		grid-template-columns: repeat(7, 1fr);
+		display: flex;
+		flex-wrap: wrap; /* one row while the seven days fit, two when big text no longer does */
+		overflow-wrap: normal;
 		gap: 4px;
 		touch-action: pan-y;
 	}
 	.strip button {
+		flex: 1 0 42px;
 		display: flex;
 		flex-direction: column;
 		align-items: center;
@@ -479,6 +522,16 @@
 		flex-direction: column;
 		gap: inherit;
 	}
+	/* 320 px: seven days need the side margins */
+	@media (max-width: 359px) {
+		.today {
+			padding-left: 4px;
+			padding-right: 4px;
+		}
+		.strip {
+			gap: 0;
+		}
+	}
 	.sub {
 		font-size: 13px;
 		font-weight: 600;
@@ -506,19 +559,9 @@
 		flex-direction: column;
 		gap: 2px;
 	}
-	.t {
-		min-height: 48px;
-		flex: 1;
-		min-width: 0;
-		overflow-wrap: anywhere;
-		text-align: left;
-		background: none;
-		border: 0;
-		color: inherit;
-		font: inherit;
-		font-size: 14px;
-		cursor: pointer;
-		padding: 0;
+	.cur b :global(.lt-who) {
+		margin-right: 8px;
+		vertical-align: text-bottom;
 	}
 	.more {
 		flex: none;
@@ -529,9 +572,6 @@
 		color: inherit;
 		font-size: 20px;
 		cursor: pointer;
-	}
-	.t:disabled {
-		cursor: default;
 	}
 	.tl {
 		position: relative;
@@ -568,7 +608,7 @@
 		font-weight: 700;
 	}
 	.tm {
-		width: 56px;
+		min-width: 56px;
 		flex: none;
 		font-size: 12px;
 		text-align: right;
@@ -585,21 +625,21 @@
 		padding: 8px 10px;
 		min-height: 44px;
 	}
-	.ent.theirs .box {
-		background: repeating-linear-gradient(135deg, var(--bg) 0 8px, transparent 8px 14px);
-		border: 1.5px dashed var(--fg);
-	}
-	.who {
-		width: 22px;
-		height: 22px;
-		border-radius: 50%;
-		color: #fff;
-		font-size: max(var(--fs-min), 11px);
-		display: grid;
-		place-items: center;
-	}
 	.empty {
 		text-align: center;
 		padding: 24px 0;
+	}
+	.morebtn {
+		min-height: 48px;
+		padding: 0 14px;
+		border-radius: 10px;
+		border: 1.5px solid var(--border);
+		background: var(--card);
+		color: var(--ink);
+		font: inherit;
+		font-size: 13px;
+		font-weight: 600;
+		cursor: pointer;
+		align-self: flex-start;
 	}
 </style>

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { freshDb } from './helpers';
 import * as usersRepo from '../../src/lib/server/repo/users';
 import * as items from '../../src/lib/server/repo/items';
+import { handle } from '../../src/lib/server/db';
 import * as blocks from '../../src/lib/server/repo/blocks';
 import { ApiFail } from '../../src/lib/server/http';
 import { purgeTrash } from '../../src/lib/server/purge';
@@ -97,11 +98,17 @@ describe('soft delete', () => {
 	it('purge relabels a surviving block of a purged secret item', () => {
 		const p = mk({ title: 'Therapy', private: true });
 		const b = blocks.create(me, { startAt: '2026-11-06T05:00:00Z', itemId: p.id, type: null });
-		const { batch } = blocks.softDelete(me, b.id);
 		items.softDelete(me, p.id);
-		items.restore(me, batch);
+		// only old data has this: before 4.2 a restored block could stay behind its trashed item
+		handle()
+			.sqlite.prepare('UPDATE blocks SET deleted_at = NULL, deleted_batch = NULL WHERE id = ?')
+			.run(b.id);
 		purgeTrash(Date.now() + 31 * 86_400_000);
-		expect(blocks.getOwn(me, b.id)).toMatchObject({ itemId: null, label: 'Block' });
+		// 4.2: the surviving block gets a new item, which must not carry the secret title either
+		const after = blocks.getOwn(me, b.id);
+		expect(after).toMatchObject({ label: 'Block' });
+		expect(after?.itemId).not.toBe(p.id);
+		expect(items.getOwn(me, after?.itemId as string)).toMatchObject({ title: 'Block', private: false });
 	});
 });
 

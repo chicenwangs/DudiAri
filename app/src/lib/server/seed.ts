@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { handle } from './db';
 import * as usersRepo from './repo/users';
 import * as calendarsRepo from './repo/calendars';
+import { adoptOrphans } from './repo/items';
 import { rebuildFts } from './search';
 import { nowUtcIso } from '$lib/time';
 
@@ -240,7 +241,8 @@ export function importSeed(dir: string, ownerUsername: string): ImportResult {
 				? sqlite.prepare(
 						`UPDATE ${t} SET ${cols
 							.filter((c) => !['id', 'created_at', 'created_by', 'started_at', 'completed_at'].includes(c))
-							.map((c) => `${c} = @${c}`)
+							// a file without a link must not unlink: every block has an item
+							.map((c) => (c === 'item_id' ? 'item_id = COALESCE(@item_id, item_id)' : `${c} = @${c}`))
 							.join(', ')} WHERE id = @id AND updated_at <= @updated_at AND deleted_at IS NULL`,
 					)
 				: null;
@@ -268,6 +270,7 @@ export function importSeed(dir: string, ownerUsername: string): ImportResult {
 			if (present !== rows.length)
 				throw new Error(`${t}: only ${present}/${rows.length} rows present after import`);
 		}
+		adoptOrphans();
 		rebuildFts(owner.id);
 	})();
 

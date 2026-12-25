@@ -2,7 +2,7 @@
 
 You run this service. You do not need the source code or its history. Everything to deploy, operate, upgrade, roll back and recover it is here plus the files in `deploy/` (also attached to every GitHub Release).
 
-**State:** latest release = **v4.1.0** (released & live 2026-12-11; reliability, offline, phone polish & hardening release; **no database migration** on top of v4.0.0 — schema stays at migration 0012). v3 adds the Android app, repeating items, reminder actions and offline; migrations 0009 + 0010 (§5). v3.1.x adds no migration. v4.0.0 adds migrations **0011 + 0012**, a public ICS feed, the daily digest and an Android-only microphone permission (§5, §8). v4.1.0 moves automatic pre-migrate backups to `data/pre-migrate/` and updates `restore.sh` rollback handling (§5).
+**State:** latest release = **v4.1.1** (2026-12-23, no database migration, schema stays at 0012). Before it: **v4.1.0**. v3 adds the Android app, repeating items, reminder actions and offline; migrations 0009 + 0010 (§5). v3.1.x adds no migration. v4.0.0 adds migrations **0011 + 0012**, a public ICS feed, the daily digest and an Android-only microphone permission (§5, §8). v4.1.0 moves automatic pre-migrate backups to `data/pre-migrate/` and updates `restore.sh` rollback handling (§5).
 
 Owner: Jeremy (`chicenwangs`). Target: Ubuntu homelab, Docker Compose, public at `https://planner.jeremyjosh.org` through a Cloudflare Tunnel. Learning goal: run it the way a company ops team would.
 
@@ -22,10 +22,10 @@ browser ──https──> Cloudflare edge ──tunnel──> cloudflared ─�
 
 | | |
 |---|---|
-| Image | `ghcr.io/chicenwangs/lifetracker:<version>` (private package; `docker login ghcr.io` with a GitHub PAT that has `read:packages`) |
+| Image | `ghcr.io/chicenwangs/lifetracker:<version>` (public, no login needed; the updater relies on that. The name stays `lifetracker`) |
 | Tags | `1.0.0` (exact, use this), `1.0` (moving minor), `sha-<short>` (exact commit). No `latest`. |
 | Versioning | SemVer. PATCH = fixes, MINOR = features, MAJOR = breaking (read the release notes). |
-| Release page | `github.com/chicenwangs/lifetracker/releases`: notes + this file + `deploy-vX.Y.Z.tar.gz` (flat: `compose.yaml`, `.env.example`, `tunnel.env.example`, `backup.sh`, `restore.sh`, this file). |
+| Release page | `github.com/chicenwangs/DudiAri/releases`: notes + this file + `deploy-vX.Y.Z.tar.gz` (flat: `compose.yaml`, `.env.example`, `tunnel.env.example`, `backup.sh`, `restore.sh`, this file). |
 | How a release is made | Dev pushes tag `vX.Y.Z` → GitHub Actions runs lint, type check, unit, desktop + phone e2e tests (and a CI Android build) → builds the image → pushes to GHCR → creates the Release. A red pipeline = no image. |
 | Contents | Built app, prod `node_modules`, SQL migrations, `scripts/reset-password.mjs`. **No personal data, no secrets.** |
 
@@ -75,7 +75,7 @@ Host prep (Ubuntu): Docker Engine + compose plugin, `sqlite3` (`apt install sqli
 
 ```bash
 sudo mkdir -p /opt/life-tracker && sudo chown $USER /opt/life-tracker && cd /opt/life-tracker
-gh release download vX.Y.Z -R chicenwangs/lifetracker -p 'deploy-*.tar.gz' && tar -xzf deploy-vX.Y.Z.tar.gz
+gh release download vX.Y.Z -R chicenwangs/DudiAri -p 'deploy-*.tar.gz' && tar -xzf deploy-vX.Y.Z.tar.gz
 cp .env.example .env && chmod 600 .env && nano .env      # APP_VERSION, ORIGIN, APP_SECRET, SETUP_TOKEN
 cp tunnel.env.example tunnel.env && chmod 600 tunnel.env # TUNNEL_TOKEN (Stage C); compose needs the file to exist
 mkdir -p data && sudo chown -R 1000:1000 data && sudo chmod 700 data
@@ -101,7 +101,16 @@ echo "$GHCR_PAT" | docker login ghcr.io -u chicenwangs --password-stdin
 
 ## 5. Operations
 
-**Upgrade:** read the release notes → `sudo ./backup.sh` → set `APP_VERSION=X.Y.Z` in `.env` → `docker compose pull app && docker compose up -d app` → watch `docker compose logs -f app` for `[boot] vX.Y.Z` → `curl -s https://planner.jeremyjosh.org/healthz` shows the new version.
+**Automatic updates (since 2026-12-22):** a timer runs `/usr/local/sbin/lt-auto-update` on the server every 5 minutes. **A published release deploys itself to production, majors included. Nobody approves it on the server.** It finds releases by repo ID (`repositories/1447937925`), then by the name `chicenwangs/DudiAri`.
+
+1. Checks the SHA-256 and the file paths of the deploy bundle, then pulls the image. If that fails, nothing changes and it tries again 5 minutes later.
+2. Stops the app, runs `backup.sh`, unpacks the bundle, sets `APP_VERSION`, runs `docker compose --profile tunnel up -d`.
+3. Waits up to 5 minutes for `/healthz` to show the new version.
+4. If that fails: old files, old version and the backup go back. That version is never tried again: fix it and release the next number, never re-tag.
+
+`/healthz` only proves that the app starts and the database opens. A release that starts with a broken feature stays live. What a release must keep for this to work: `docs/DEPLOYMENT.md` §What the updater needs.
+
+**Upgrade by hand (only when the timer is off):** read the release notes → `sudo ./backup.sh` → set `APP_VERSION=X.Y.Z` in `.env` → `docker compose pull app && docker compose up -d app` → watch `docker compose logs -f app` for `[boot] vX.Y.Z` → `curl -s https://planner.jeremyjosh.org/healthz` shows the new version.
 
 **v3.1.2 → v4.0.0:** **migrations 0011 + 0012** (forward-only: items `repeat_from_completion`, `ics_uid` + index; item types `on_calendar`; users `digest_time`; pages `is_template`, `cover_attachment_id`; reminders rebuild for `page_todo`). `sudo ./backup.sh` first (that backup is the rollback point), unpack `deploy-v4.0.0.tar.gz`, `APP_VERSION=4.0.0` → pull + up. First boot runs the two migrations (seconds). `/healthz` → `"version":"4.0.0"`. Rollback = `APP_VERSION=3.1.2` **and** `sudo ./restore.sh <that backup>` (3.1.2 cannot read the v4 schema). Android: install `life-tracker-4.0.0.apk`; it asks for `RECORD_AUDIO` on the first mic tap. New public route `GET /cal/<token>.ics` (§1) and the daily digest need no env var. Any v3.x goes straight to v4.0.0.
 

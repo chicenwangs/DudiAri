@@ -3,7 +3,8 @@
 	import { goto } from '$app/navigation';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { page } from '$app/state';
-	import { post, del } from '$lib/client/api';
+	import { prettyDay } from '$lib/time';
+	import { post, apiFetch, NO_UNDO } from '$lib/client/api';
 	import { createPage } from '$lib/client/newPage';
 	import { treeReveal } from '$lib/client/tree.svelte';
 	import NewPageMenu from '$lib/components/NewPageMenu.svelte';
@@ -38,7 +39,7 @@
 		showToast('Created page', {
 			undo: async () => {
 				try {
-					await del(`/api/pages/${id}`);
+					await apiFetch('DELETE', `/api/pages/${id}`, undefined, NO_UNDO);
 					// the new page is in Trash now: leave its route before the refresh can 404
 					if (page.url.pathname === `/pages/${id}`) await goto('/pages');
 					await invalidateAll();
@@ -66,8 +67,12 @@
 			: [],
 	);
 	const recent = $derived((data.recent ?? []) as { id: string; title: string; lastOpenedAt: string }[]);
+	/** "2 Dec" */
 	const shortDay = (iso: string) =>
-		new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+		prettyDay(iso, page.data.user?.timezone ?? 'Asia/Kuala_Lumpur')
+			.split(' ')
+			.slice(1, 3)
+			.join(' ');
 	const pinned = $derived(new Set(((page.data.pins ?? []) as { id: string }[]).map((p) => p.id)));
 	const tools = [
 		{ href: '/pages/graph', label: 'Knowledge graph', tip: 'Every page and its links' },
@@ -379,7 +384,7 @@
 		.foot a {
 			min-height: 48px;
 			flex-direction: column;
-			align-items: flex-start;
+			align-items: stretch; /* the title gets the row's width, so it can end in "…" */
 			justify-content: center;
 		}
 		.foot .tip {
@@ -436,7 +441,7 @@
 			scroll-snap-align: start;
 		}
 		.recent a {
-			width: 132px;
+			width: clamp(148px, 9.5em, 86vw); /* grows with big text, so words stay whole */
 			min-height: 88px;
 			box-sizing: border-box;
 			display: flex;

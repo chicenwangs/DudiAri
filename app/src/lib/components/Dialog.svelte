@@ -27,15 +27,11 @@
 		tabindex="-1"
 		use:backCloses={cancel}
 		use:modal={cancel}
-		onkeydown={(e) => {
-			if (e.key === 'Escape') {
-				e.preventDefault();
-				e.stopPropagation();
-				cancel();
-			}
-		}}
 	>
+		<!-- a held Enter never answers: the question opened under the key that is still down -->
+		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<form
+			onkeydown={(e) => e.key === 'Enter' && e.repeat && e.preventDefault()}
 			onsubmit={(e) => {
 				e.preventDefault();
 				ok();
@@ -65,15 +61,22 @@
 				</div>
 			{/if}
 			<div class="row">
-				<button class="btn" type="button" onclick={cancel}
-					>{d.kind === 'confirm' && d.cancel ? d.cancel : 'Cancel'}</button
+				<!-- svelte-ignore a11y_autofocus -->
+				<button
+					class="btn"
+					type="button"
+					autofocus={d.kind === 'confirm' && d.focusCancel}
+					onclick={() => {
+						if (d.kind === 'confirm') d.onCancel?.();
+						cancel();
+					}}>{d.kind === 'confirm' && d.cancel ? d.cancel : 'Cancel'}</button
 				>
 				<!-- svelte-ignore a11y_autofocus -->
 				<button
 					class="btn primary"
 					class:danger={(d.kind === 'confirm' || d.kind === 'scope') && d.danger}
 					type="submit"
-					autofocus={d.kind === 'confirm' || d.kind === 'scope'}>{d.ok}</button
+					autofocus={(d.kind === 'confirm' && !d.focusCancel) || d.kind === 'scope'}>{d.ok}</button
 				>
 			</div>
 		</form>

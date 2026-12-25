@@ -11,7 +11,16 @@ permissions:
   contents: read
 
 jobs:
+  # stops here, before anything is built or published, when docs/releases/<tag>.md is missing or wrong
+  notes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: node .github/release-notes.mjs "$GITHUB_REF_NAME" "$RUNNER_TEMP/title.txt" "$RUNNER_TEMP/notes.md"
+
   ci:
+    needs: notes
     uses: ./.github/workflows/ci.yml
 
   publish:
@@ -56,9 +65,10 @@ jobs:
           # flat bundle: extracts straight into /opt/life-tracker
           mkdir bundle && cp -a deploy/. bundle/ && cp docs/SERVICE-HANDOFF.md bundle/
           tar -C bundle -czf "deploy-${GITHUB_REF_NAME}.tar.gz" .
+          node .github/release-notes.mjs "$GITHUB_REF_NAME" "$RUNNER_TEMP/title.txt" "$RUNNER_TEMP/notes.md"
           gh release create "$GITHUB_REF_NAME" \
-            --title "$GITHUB_REF_NAME" \
-            --generate-notes \
+            --title "$(cat "$RUNNER_TEMP/title.txt")" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
             "deploy-${GITHUB_REF_NAME}.tar.gz" docs/SERVICE-HANDOFF.md
 
   apk:

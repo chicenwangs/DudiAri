@@ -128,9 +128,14 @@ test('C9 phone types table keeps Colour/Name/Quick add/Month calendar at 48 dp w
 	// D-V4-28: Order and Used are gone; Colour, Name, Quick add and Month calendar stay
 	await expect(page.locator('th.ord')).toBeHidden();
 	await expect(page.locator('th.used')).toBeHidden();
-	for (const h of ['Colour', 'Name', 'Quick add', 'Month calendar']) {
-		await expect(page.getByRole('columnheader', { name: h }), h).toBeVisible();
-	}
+	// a phone shows each type as a list row, without the column heads
+	for (const control of [
+		page.getByRole('combobox', { name: 'Colour of Work' }),
+		page.getByRole('textbox', { name: 'Name of Work' }),
+		page.getByRole('textbox', { name: 'Quick-add word for Work' }),
+		page.getByRole('switch', { name: 'Month calendar for Work' }),
+	])
+		await expect(control).toBeVisible();
 	await expect(page.getByText(HELPER, { exact: true })).toBeVisible();
 
 	// no horizontal scrollbar: not the table, not its card, not the page

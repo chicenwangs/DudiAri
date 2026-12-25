@@ -150,7 +150,7 @@ test('C1 one note per burst · C2 no unrelated row changes · C4 one submission 
 });
 
 test('C3 shield, then release: nothing under the sheet answers during the burst, ⋯ works after ~300 ms', async () => {
-	const title = `F378 shield ${P}`;
+	const title = `F378 shield ${P} ${Date.now()}`; // a retry must not find the row of the first try
 	const id = await make(title, '07:00'); // first row of the day: the wheel rests on it before and after the save
 	await page.goto(`/today?d=${DAY}`);
 	const more = page.getByRole('button', { name: `Actions for ${title}` });
@@ -160,9 +160,13 @@ test('C3 shield, then release: nothing under the sheet answers during the burst,
 	const sheet = await noteSheet();
 	await sheet.getByRole('textbox', { name: 'Note' }).fill(text);
 	const save = await centreOf(sheet.getByRole('button', { name: 'Save note' }));
+	// the page's clock stands still: on a slow machine the tap below came after the 250 ms shield
+	await page.evaluate(() => {
+		const now = Date.now();
+		Date.now = () => now;
+	});
 	await burst(save);
-	// the sheet's fade keeps the old dialog in the DOM ~190 ms after close: wait for the row to be exposed,
-	// then tap it at once, inside the 250 ms shield (the shield starts at close, before the fade ends)
+	// the sheet's fade keeps the old dialog in the DOM ~190 ms after close: wait for the row to be exposed, then tap it
 	await page.waitForFunction(() => !document.querySelector('[role="dialog"]'), undefined, { polling: 'raf' });
 	await tap(target);
 	await page.waitForTimeout(100);
@@ -170,6 +174,7 @@ test('C3 shield, then release: nothing under the sheet answers during the burst,
 	expect(new URL(page.url()).pathname).toBe('/today');
 	expect((await item(id)).status).toBe('todo');
 	// after the window: the same tap opens the row's actions
+	await page.evaluate(() => void (Date.now = () => Math.floor(performance.timeOrigin + performance.now())));
 	await page.waitForTimeout(300);
 	await tap(target);
 	const actions = page.getByRole('dialog', { name: `Actions for ${title}` });
@@ -179,7 +184,7 @@ test('C3 shield, then release: nothing under the sheet answers during the burst,
 });
 
 test('C6 Undo still works on a deliberate delete after the shield', async () => {
-	const title = `F378 undo ${P}`;
+	const title = `F378 undo ${P} ${Date.now()}`;
 	await make(title, '12:00');
 	await page.goto(`/today?d=${DAY}`);
 	const row = page.getByRole('group', { name: title, exact: true });

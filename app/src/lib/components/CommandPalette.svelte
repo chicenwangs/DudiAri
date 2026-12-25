@@ -4,9 +4,10 @@
 	import { modal } from '$lib/client/modal';
 	import { goto } from '$app/navigation';
 	import { get, post } from '$lib/client/api';
-	import { openItem } from '$lib/client/peek.svelte';
+	import { leavingSheet, openItem } from '$lib/client/peek.svelte';
 	import { showError } from '$lib/client/toast.svelte';
 	import { tick } from 'svelte';
+	import { prettyDate } from '$lib/time';
 	import { isPhone, finePointer } from '$lib/client/phone';
 
 	let { onquickadd }: { onquickadd?: () => void } = $props();
@@ -112,7 +113,12 @@
 					}),
 				);
 			const plan = r.items.map((i): Row =>
-				revive({ group: 'Planner', label: i.title, sub: i.date ?? 'no date', go: { item: i.id } }),
+				revive({
+					group: 'Planner',
+					label: i.title,
+					sub: i.date ? prettyDate(i.date) : 'no date',
+					go: { item: i.id },
+				}),
 			);
 			results = phone ? [...plan, ...notes, ...pages] : [...acts, ...pages, ...notes, ...plan];
 		} catch (e) {
@@ -123,15 +129,17 @@
 		if (!r) return;
 		open = false;
 		if (phone && r.go) remember(r);
-		if (r.go ? r.go.to : r.label !== 'Quick add') leave(); // a goto: its entry replaces the palette's Back entry
+		const away = r.go ? !!r.go.to : r.label !== 'Quick add';
+		// another screen: an open item sheet goes first. Counted before `open = false` takes the palette's layer
+		const run = away ? leavingSheet(() => void r.run()) : r.run;
+		if (away) leave(); // a goto: its entry replaces the palette's Back entry
 		try {
-			await r.run();
+			await run();
 		} catch (e) {
 			showError(e);
 		}
 	}
 	function onKey(e: KeyboardEvent) {
-		if (e.key === 'Escape') return void (open = false);
 		if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) return;
 		e.preventDefault();
 		if (e.key === 'ArrowDown') sel = Math.min(results.length - 1, sel + 1);

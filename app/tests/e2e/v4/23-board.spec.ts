@@ -404,7 +404,7 @@ test('C8 Undo still restores a move after the board reloaded in between', async 
 	expect(rows.database.rows[0]?.values[f.status]).toBe('o0');
 });
 
-test('C8 undoing a move whose stored option is stale does not 400; it clears the value', async ({ page }) => {
+test('C8 undoing a move whose stored option is stale puts the stored value back', async ({ page }) => {
 	const f = await mkDb(page, [['Stale', 'o0', 'p0', '']]);
 	await mkBoard(page, f, { groupBy: f.status, cardProps: [f.prio] });
 	// drop the option the record still stores: D-19 flags the value and the card joins "No value"
@@ -420,7 +420,7 @@ test('C8 undoing a move whose stored option is stale does not 400; it clears the
 	await page.getByRole('menuitem', { name: 'Move to ▸' }).click();
 	await page.getByRole('menuitem', { name: 'Move to Done' }).click();
 	await expect(cards(page, 'Done')).toHaveCount(1);
-	// the old value is no longer an option: Undo writes null instead of the dead id
+	// the old value is no longer an option: Undo restores the row exactly, still in No value
 	await toast(page, 'Moved to Done').getByRole('button', { name: 'Undo' }).click();
 	await expect(cards(page, 'No value')).toHaveCount(1);
 	await expect(cards(page, 'Done')).toHaveCount(0);
@@ -428,7 +428,7 @@ test('C8 undoing a move whose stored option is stale does not 400; it clears the
 	const rows = (await api(page, 'GET', `/api/databases/${f.dbId}?limit=500`)).j as {
 		database: { rows: { values: Record<string, unknown> }[] };
 	};
-	expect(rows.database.rows[0]?.values[f.status]).toBeUndefined();
+	expect(rows.database.rows[0]?.values[f.status]).toBe('o0');
 });
 
 test('C9 the view filter decides which cards exist and every count equals its visible cards', async ({

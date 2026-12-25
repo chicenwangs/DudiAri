@@ -12,7 +12,8 @@ test.beforeAll(async ({ browser }, info) => {
 		await browser.newContext({ viewport, isMobile, hasTouch, userAgent, deviceScaleFactor })
 	).newPage();
 	await signIn(page);
-	T = `Airplane tick ${info.project.name}`;
+	// a retry runs on the same database: a title of its own, or it finds the item of the first try too
+	T = `Airplane tick ${info.project.name} ${info.retry}`;
 });
 test.afterAll(() => page.context().close());
 
@@ -215,6 +216,24 @@ test('refused 4xx conflict copy shows error toast even when another note syncs (
 		});
 		return ((await r.json()) as { note: { id: string } }).note.id;
 	});
+	// the fake answers first: a flush may start as soon as the queue holds something
+	await page.route(`**/api/keep/notes/${existingId}`, (route) => {
+		if (route.request().method() === 'PATCH') {
+			return route.fulfill({ status: 409, contentType: 'application/json', body: '{"message":"conflict"}' });
+		}
+		return route.continue();
+	});
+	let copyPosts = 0;
+	let simulateOffline = false;
+	await page.route('**/api/keep/notes', (route) => {
+		if (route.request().method() === 'POST' && route.request().postData()?.includes('(offline copy)')) {
+			if (simulateOffline) return route.abort('internetdisconnected');
+			copyPosts++;
+			return route.fulfill({ status: 400, contentType: 'application/json', body: '{"message":"bad"}' });
+		}
+		return route.continue();
+	});
+
 	// seed localStorage queue with one valid new note and one stale edit whose conflict copy POST returns 400
 	await page.evaluate((id) => {
 		localStorage.setItem(
@@ -237,23 +256,6 @@ test('refused 4xx conflict copy shows error toast even when another note syncs (
 		);
 		window.dispatchEvent(new Event('lt:queue'));
 	}, existingId);
-
-	await page.route(`**/api/keep/notes/${existingId}`, (route) => {
-		if (route.request().method() === 'PATCH') {
-			return route.fulfill({ status: 409, contentType: 'application/json', body: '{"message":"conflict"}' });
-		}
-		return route.continue();
-	});
-	let copyPosts = 0;
-	let simulateOffline = false;
-	await page.route('**/api/keep/notes', (route) => {
-		if (route.request().method() === 'POST' && route.request().postData()?.includes('(offline copy)')) {
-			if (simulateOffline) return route.abort('internetdisconnected');
-			copyPosts++;
-			return route.fulfill({ status: 400, contentType: 'application/json', body: '{"message":"bad"}' });
-		}
-		return route.continue();
-	});
 
 	await page.context().setOffline(true);
 	await page.context().setOffline(false);
@@ -377,4 +379,56 @@ test('Delete pressed while initial note create is in flight keeps text typed dur
 		releaseCreate();
 		await page.unroute('**/api/keep/notes');
 	}
+});
+
+test('an offline tick or edit in the item sheet stays on screen when an older reload answers late', async ({
+	browser,
+}, info) => {
+	const { viewport, isMobile, hasTouch, userAgent, deviceScaleFactor } = info.project.use;
+	// no service worker: its own requests never reach page.route
+	const ctx = await browser.newContext({ viewport, isMobile, hasTouch, userAgent, deviceScaleFactor, serviceWorkers: 'block' }); // prettier-ignore
+	const p = await ctx.newPage();
+	await signIn(p);
+	const id = await p.evaluate(async (title) => {
+		const r = await fetch('/api/items', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ title, date: '2031-05-07' }),
+		});
+		return ((await r.json()) as { item: { id: string } }).item.id;
+	}, `Late answer ${info.project.name} ${info.retry}`);
+	const square = p.locator('button.sq').first();
+	const secret = p.getByLabel('Keep secret');
+
+	for (const what of ['tick', 'edit'] as const) {
+		await p.goto(`/item/${id}`);
+		await expect(square).toHaveAttribute('aria-label', /Not started/);
+		await p.locator('summary', { hasText: 'More' }).click(); // Keep secret lives there
+		let release = () => {};
+		const held = new Promise<void>((r) => (release = r));
+		let asked = 0;
+		await p.route('**/api/items/*/view', async (route) => {
+			const answer = await route.fetch();
+			asked++;
+			await held;
+			await route.fulfill({ response: answer });
+		});
+		// an edit saves; the reload behind it is slow
+		await secret.setChecked(what === 'tick');
+		await expect.poll(() => asked).toBeGreaterThan(0);
+		// the connection drops
+		await p.route(/\/api\/items\/[^/]+(\/cycle)?$/, (route) => route.abort('internetdisconnected'));
+		if (what === 'tick') await square.click();
+		else await secret.check();
+		await expect(p.locator('.toast')).toContainText('Waiting to sync');
+		const late = p.waitForResponse('**/api/items/*/view');
+		release();
+		await late;
+		await p.waitForTimeout(300);
+		if (what === 'tick') await expect(square).toHaveAttribute('aria-label', /In progress/);
+		else await expect(secret).toBeChecked();
+		await p.unrouteAll({ behavior: 'wait' });
+		await p.evaluate(() => localStorage.removeItem('lt_action_queue'));
+	}
+	await ctx.close();
 });

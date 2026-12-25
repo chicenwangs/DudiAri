@@ -412,7 +412,7 @@ describe('quickAdd server', () => {
 		expect(r.block).toMatchObject({
 			label: 'drive to kuching',
 			type: null, // no /type = No type (owner 2026-11-16)
-			itemId: null,
+			itemId: expect.stringMatching(/^itm_/), // 4.2: every block has an item
 			startAt: '2026-11-07T10:00:00Z',
 			endAt: '2026-11-07T11:00:00Z',
 		});

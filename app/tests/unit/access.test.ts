@@ -77,7 +77,7 @@ describe('what a grantee receives', () => {
 	it("hidden = 'none' drops the rest; no Blocks = no blocks", () => {
 		keys.redeem(b.id, keys.create(a, { types: ['Work'], hiddenAs: 'none', expiry: '7d' }).code);
 		const c = cal();
-		expect(c.items.map((i) => i.title)).toEqual(['Network lab']);
+		expect(c.items.map((i) => i.title).sort()).toEqual(['Busy', 'Network lab']); // Busy = the secret item
 		expect(c.blocks).toEqual([]);
 	});
 	it('overlap off (per grant or per user) hides them; revoke hides them', () => {
@@ -87,7 +87,7 @@ describe('what a grantee receives', () => {
 		expect(cal().items).toEqual([]);
 		grants.setInOverlap(b.id, g.id, true);
 		expect(getCalendar({ ...b, overlapOn: false }, D, '2026-11-11').items).toEqual([]);
-		expect(cal().items).toHaveLength(1);
+		expect(cal().items).toHaveLength(2); // the Dating item and the secret one as Busy
 		grants.removeGiven(a, g.id);
 		expect(cal().items).toEqual([]);
 	});

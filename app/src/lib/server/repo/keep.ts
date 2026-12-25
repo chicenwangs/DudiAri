@@ -8,6 +8,7 @@ import { ApiFail, bad, notFound } from '../http';
 import * as attachments from '../attachments';
 import * as fts from '../search';
 import { nowUtcIso } from '$lib/time';
+import type { Target } from '../undo';
 
 export const MAX_DEPTH = 4; // D-10
 export const TRASH_DAYS = 30; // D-17
@@ -184,8 +185,12 @@ function writeParts(ownerId: string, id: string, p: NoteInput, freshIds = false)
 				.run(id, b, maxPos(`SELECT max(position) AS m FROM keep_note_binders WHERE binder_id = ?`, b)); // new in a binder = on top
 	}
 	if (p.images) {
-		attachments.dropRefs('keep_note', id); // the file stays while anything else uses it; GC handles the rest
-		for (const a of p.images) attachments.addRef(ownerId, a, 'keep_note', id);
+		const had = db().prepare(`SELECT attachment_id AS a FROM attachment_refs WHERE source_type = 'keep_note' AND source_id = ? ORDER BY created_at, rowid`).all(id) as { a: string }[];
+		// rewritten only when they differ: a text save must not give every picture a new ref row
+		if (had.map((r) => r.a).join() !== [...new Set(p.images)].join()) {
+			attachments.dropRefs('keep_note', id); // the file stays while anything else uses it; GC handles the rest
+			for (const a of p.images) attachments.addRef(ownerId, a, 'keep_note', id);
+		}
 	}
 } // prettier-ignore
 
@@ -241,6 +246,8 @@ export function update(ownerId: string, id: string, p: NoteInput): NoteDTO {
 		// unpin on archive/trash: Trash is never in the pinned area (K-PIN), archive keeps it out of the way too
 		if (p.archived || p.trashed) set.pinned = 0;
 		const cols = Object.keys(set);
+		// a save stripped to nothing (someone else's owner-only fields) leaves revision and date alone
+		if (!cols.length && !p.items && !p.labels && !p.binders && !p.images) return get(ownerId, id);
 		db()
 			.prepare(`UPDATE keep_notes SET ${[...cols.map((c) => `${c} = @${c}`), 'updated_at = @now', 'revision = revision + 1'].join(', ')} WHERE id = @id`)
 			.run({ ...set, now, id }); // prettier-ignore
@@ -252,11 +259,13 @@ export function update(ownerId: string, id: string, p: NoteInput): NoteDTO {
 
 export const bulkSchema = z
 	.object({
-		ids: z.array(z.string().max(40)).min(1).max(200),
+		// 1000 = the whole list (keep.list), so one selection is always one entry
+		ids: z.array(z.string().max(40)).min(1).max(1000),
 		archived: z.boolean().optional(),
 		trashed: z.boolean().optional(),
 	})
-	.strict();
+	.strict()
+	.refine((p) => (p.archived === undefined) !== (p.trashed === undefined), 'give archived or trashed');
 
 export class BulkFail extends ApiFail {
 	constructor(public failedIds: string[]) {
@@ -268,6 +277,37 @@ export class BulkFail extends ApiFail {
 				: `${failedIds.length} selected notes could not be found.`,
 		);
 	}
+}
+
+/** #685: validate every id belongs to owner (and isn't trashed unless restoring), returning ids that actually change */
+export function bulkEligible(
+	ownerId: string,
+	ids: string[],
+	p: { archived?: boolean; trashed?: boolean },
+): string[] {
+	const unique = [...new Set(ids)];
+	if (!unique.length) return [];
+	const sql =
+		p.trashed === false
+			? `SELECT id, archived_at, deleted_at FROM keep_notes WHERE id = ? AND owner_id = ?`
+			: `SELECT id, archived_at, deleted_at FROM keep_notes WHERE id = ? AND owner_id = ? AND deleted_at IS NULL`;
+	const stmt = db().prepare(sql);
+	const failedIds: string[] = [];
+	const changed: string[] = [];
+	for (const id of unique) {
+		const row = stmt.get(id, ownerId) as
+			| { id: string; archived_at: string | null; deleted_at: string | null }
+			| undefined;
+		if (!row) {
+			failedIds.push(id);
+			continue;
+		}
+		const willChange =
+			p.trashed === undefined ? Boolean(row.archived_at) !== p.archived : Boolean(row.deleted_at) !== p.trashed;
+		if (willChange) changed.push(id);
+	}
+	if (failedIds.length) throw new BulkFail(failedIds);
+	return changed;
 }
 
 /** #685: atomic bulk archive/unarchive/trash/restore; throws BulkFail with every missing/unowned id */
@@ -422,3 +462,25 @@ export function purgeTrash(now: number = Date.now()): void {
 		db().prepare(`DELETE FROM keep_notes WHERE id = ?`).run(r.id);
 	}
 } // prettier-ignore
+
+// ---------- the rows an action touches, for the undo list ----------
+const targets = (t: Target['t'], sql: string, arg: string, cols?: string[]): Target[] =>
+	(db().prepare(sql).all(arg) as { id: string }[]).map((r) => ({ t, id: r.id, ...(cols && { cols }) }));
+
+export const exists = (ownerId: string, id: string): boolean =>
+	!!db().prepare(`SELECT 1 FROM keep_notes WHERE id = ? AND owner_id = ?`).get(id, ownerId);
+
+/** a note and everything that is part of it */
+export const noteRows = (id: string): Target[] => [
+	{ t: 'keep_notes', id },
+	...targets('keep_checklist_items', `SELECT id FROM keep_checklist_items WHERE note_id = ? ORDER BY position`, id), // prettier-ignore
+	...targets('keep_note_labels', `SELECT note_id || ':' || label_id AS id FROM keep_note_labels WHERE note_id = ?`, id), // prettier-ignore
+	...targets('keep_note_binders', `SELECT note_id || ':' || binder_id AS id FROM keep_note_binders WHERE note_id = ?`, id), // prettier-ignore
+	...targets('attachment_refs', `SELECT id FROM attachment_refs WHERE source_type = 'keep_note' AND source_id = ?`, id), // prettier-ignore
+];
+export const labelLinks = (id: string) =>
+	targets('keep_note_labels', `SELECT note_id || ':' || label_id AS id FROM keep_note_labels WHERE label_id = ?`, id); // prettier-ignore
+export const binderLinks = (id: string) =>
+	targets('keep_note_binders', `SELECT note_id || ':' || binder_id AS id FROM keep_note_binders WHERE binder_id = ?`, id); // prettier-ignore
+export const binderOrder = (ownerId: string) =>
+	targets('keep_binders', `SELECT id FROM keep_binders WHERE owner_id = ?`, ownerId, ['position']);

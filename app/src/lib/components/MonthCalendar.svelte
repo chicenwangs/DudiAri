@@ -21,6 +21,7 @@
 	import { typeName, typeOf, shownOnMonth } from '$lib/client/itemtypes.svelte';
 	import { colorsFor, typeClass } from '$lib/colors';
 	import { badge, entryColors, theirClasses } from '$lib/client/partner';
+	import { capSingleDayItems, DAY_EVENT_CAP, moreLinkOptions, watchMore } from '$lib/fc-cap';
 	import OverlapToggle from './OverlapToggle.svelte';
 	import SlotCommand from './SlotCommand.svelte';
 	import type { ItemDTO, Status } from '$lib/types';
@@ -73,32 +74,49 @@
 
 	/** the square just ticked: only it plays the pop, once (every re-feed re-creates all squares) */
 	let popId: string | null = null;
+	// #546: cap single-day events fed to FullCalendar so burst days never build thousands of hidden DOM nodes.
+	let extraByDay: Record<string, number> = {};
+	/** days shown whole after "N more" in the popover */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- feed() is called by hand; reactive would feed twice and drop focus
+	const opened = new Set<string>();
+	let more: ReturnType<typeof watchMore> | null = null;
+
+	function toEvent(i: ItemDTO, isMulti: boolean): EventInput | null {
+		const fc = itemToFc(i);
+		if (!fc) return null;
+		const c = entryColors(i);
+		return {
+			id: i.id,
+			title: i.title,
+			...fc,
+			allDay: true, // month grid: all chips are blocks; time shown in label (time kept on drag)
+			end: isMulti && (fc.allDay || i.endDate) ? fc.end : undefined,
+			editable: i.editable,
+			durationEditable: false,
+			backgroundColor: c.bg,
+			borderColor: c.line,
+			textColor: c.ink,
+			classNames: [
+				'lt-chip',
+				typeClass(i.type),
+				...(i.status === 'done' ? ['is-done'] : []),
+				...theirClasses(i),
+			],
+			extendedProps: { item: i },
+		};
+	}
 
 	function toEvents(list: ItemDTO[]): EventInput[] {
+		const { multi, kept, extraByDay: extra } = capSingleDayItems(shownOnMonth(list), DAY_EVENT_CAP, opened);
+		extraByDay = extra;
 		const out: EventInput[] = [];
-		for (const i of shownOnMonth(list)) {
-			const fc = itemToFc(i);
-			if (!fc) continue;
-			const c = entryColors(i);
-			out.push({
-				id: i.id,
-				title: i.title,
-				...fc,
-				allDay: true, // month grid: all chips are blocks; time shown in label (time kept on drag)
-				end: fc.allDay ? fc.end : i.endDate ? fc.end : undefined,
-				editable: i.editable,
-				durationEditable: false,
-				backgroundColor: c.bg,
-				borderColor: c.line,
-				textColor: c.ink,
-				classNames: [
-					'lt-chip',
-					typeClass(i.type),
-					...(i.status === 'done' ? ['is-done'] : []),
-					...theirClasses(i),
-				],
-				extendedProps: { item: i },
-			});
+		for (const i of multi) {
+			const ev = toEvent(i, true);
+			if (ev) out.push(ev);
+		}
+		for (const i of kept) {
+			const ev = toEvent(i, false);
+			if (ev) out.push(ev);
 		}
 		return out;
 	}
@@ -108,6 +126,7 @@
 		const c = colorsFor(it.type);
 		const wrap = document.createElement('div');
 		wrap.className = 'lt-inner';
+		wrap.dataset.ltId = it.id;
 		if (it.theirs && it.owner) {
 			// shared, read-only: badge + text, no square / link / delete
 			const t = document.createElement('span');
@@ -198,8 +217,7 @@
 			eventContent: content,
 			eventOrder: 'start,title',
 			dayHeaderFormat: { weekday: 'short' },
-			// #245: FullCalendar puts aria-expanded/aria-controls on the "+N more" anchor; role=button makes them valid
-			moreLinkDidMount: (a) => a.el.setAttribute('role', 'button'),
+			...moreLinkOptions,
 			dayCellClassNames: (a) => {
 				const d = a.date;
 				const s = makeDate(d.getFullYear(), d.getMonth() + 1, d.getDate());
@@ -242,6 +260,15 @@
 			},
 		});
 		cal.render();
+		more = watchMore(
+			el,
+			() => extraByDay,
+			(day) => {
+				opened.add(day);
+				feed();
+			},
+		);
+		more.sync();
 	});
 
 	// ---------- double-click a day -> command box (like dragging empty time on Week) ----------
@@ -269,17 +296,22 @@
 	}
 	const dayLabel = (d: string) => prettyDate(d).split(' ').slice(0, 3).join(' ');
 
-	onDestroy(() => cal?.destroy());
+	onDestroy(() => {
+		more?.stop();
+		cal?.destroy();
+	});
 
-	// re-feed on data change
-	$effect(() => {
+	function feed() {
 		const evs = toEvents(items);
 		if (!cal) return;
 		cal.batchRendering(() => {
 			cal?.removeAllEvents();
 			cal?.addEventSource(evs);
 		});
-	});
+		more?.sync();
+	}
+	// re-feed on data change
+	$effect(feed);
 	$effect(() => {
 		cal?.gotoDate(makeDate(year, month, 1));
 	});
@@ -601,6 +633,20 @@
 		color: var(--quiet);
 		font-weight: 600;
 		margin-left: 6px;
+	}
+	:global(.lt-more-note) {
+		display: block;
+		min-height: 24px;
+		margin: 6px 2px 2px;
+		padding: 0 10px;
+		border-radius: 6px;
+		border: 1px solid var(--border);
+		background: var(--card);
+		color: var(--ink);
+		font: inherit;
+		font-size: 12px;
+		font-weight: 600;
+		cursor: pointer;
 	}
 	.grid :global(.fc-event-dragging) {
 		box-shadow: 0 6px 16px rgb(0 0 0 / 0.2);

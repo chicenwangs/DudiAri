@@ -547,4 +547,22 @@
 			cursor: pointer;
 		}
 	}
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.nav {
+			flex-wrap: wrap;
+		}
+		.wk,
+		.cells {
+			grid-template-columns: repeat(7, minmax(0, 1fr));
+		}
+	}
+	/* small phones: seven days need the page's side margins */
+	@media (max-width: 399px) {
+		.cal {
+			margin: 0 -8px 4px;
+		}
+		.wk span {
+			padding: 4px 0;
+		}
+	}
 </style>

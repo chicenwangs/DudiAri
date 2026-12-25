@@ -103,4 +103,10 @@
 			overflow-x: auto;
 		}
 	}
+	/* the narrowest phones, big text: "Notifications" must fit on one line */
+	@media (max-width: 359px) {
+		.body :global(.panel h1) {
+			font-size: 18px;
+		}
+	}
 </style>

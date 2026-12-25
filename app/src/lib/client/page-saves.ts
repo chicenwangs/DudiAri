@@ -1,6 +1,7 @@
 // One save line per open page: title, text, icon and cover share one revision, so they must go out one at a time.
 import { ApiError, get, patch } from './api';
-import type { PageDTO, UndoRef } from '$lib/types';
+import { keepPageDraft, type PageDraft } from './offline';
+import type { PageDTO, UndoRef, ReminderDTO } from '$lib/types';
 
 type Fields = {
 	title?: string;
@@ -8,7 +9,12 @@ type Fields = {
 	coverAttachmentId?: string | null;
 	doc?: PageDTO['doc'];
 };
-type Saved = { page: PageDTO; undo?: UndoRef; todoCancelled?: string[] };
+type Saved = {
+	page: PageDTO;
+	undo?: UndoRef;
+	todoCancelled?: string[];
+	todoReminders?: Record<string, ReminderDTO[]>;
+};
 type Known = Pick<PageDTO, 'id' | 'revision' | 'title' | 'icon' | 'coverAttachmentId' | 'doc'>;
 export type SaveLine = ReturnType<typeof saveLine>;
 
@@ -32,6 +38,12 @@ export function saveLine(page: Known) {
 		lost = [];
 	};
 
+	/** title and text typed but not stored on the server: kept on this device for after sign-in */
+	function keep({ title, doc }: Fields): boolean {
+		if (title === undefined && !doc) return true;
+		return keepPageDraft(page.id, known.revision, { ...(title === undefined ? {} : { title, titleWas: known.title }), ...(doc ? { doc } : {}) }); // prettier-ignore
+	}
+
 	async function send(queue: Queue, fields: Fields, editSession?: string): Promise<Saved> {
 		const { saved } = queue;
 		// another visit's icon or cover save: same title and text, so only the revision moved for us
@@ -42,13 +54,27 @@ export function saveLine(page: Known) {
 			same(saved.doc, known.doc)
 		)
 			take(saved);
+		const seen = known;
+		const unanswered = lost;
 		try {
-			const body = { ...fields, revision: known.revision, ...(editSession ? { editSession } : {}) };
+			const body = {
+				...fields,
+				...(fields.title === undefined ? {} : { titleWas: seen.title }),
+				revision: seen.revision,
+				...(editSession ? { editSession } : {}),
+			};
 			const r = await patch<Saved>(url, body);
 			take((queue.saved = r.page));
+			// a rename can pass over text written elsewhere: that text is not on this screen, so the next
+			// text save still has to meet "changed elsewhere" (unless it was our own, sent with no answer)
+			if (fields.doc === undefined && r.page.revision > seen.revision + 1 && !same(r.page.doc, seen.doc))
+				[known, lost] = [{ ...seen, title: r.page.title }, unanswered];
+			// a title renamed elsewhere is not in the title box yet: a rename from here still has to meet it
+			if (fields.title === undefined) known = { ...known, title: seen.title };
 			return r;
 		} catch (e) {
 			const status = e instanceof ApiError ? e.status : -1;
+			if (status === 401) keep(fields);
 			if (status === 0 || status >= 500) lost.push(fields);
 			// #594: a 409 after a lost reply may be our own write
 			if (status !== 409 || !lost.length) throw e;
@@ -69,9 +95,23 @@ export function saveLine(page: Known) {
 			queue.tail = next.catch(() => {});
 			return next;
 		},
-		/** Undo puts fields back without a new revision: a refresh of the same revision is what we now know */
-		sync(fresh: Known) {
-			if (fresh.id === page.id && fresh.revision === known.revision) known = fresh;
+		keep,
+		/** text put back from an older revision: saving it must meet "changed elsewhere", not overwrite */
+		rebase({ revision, titleWas: title = known.title, doc }: PageDraft) {
+			// the text the draft was based on is unknown here: `doc` must match nothing, so no save takes over newer text
+			known = {
+				...known,
+				revision,
+				title,
+				...(doc && revision !== known.revision ? { doc: null as never } : {}),
+			};
+		},
+		/** Undo puts fields back without a new revision: a refresh of the same revision is what we now know.
+		 *  The title box follows every refresh unless it is being typed in, so what it saw does too */
+		sync(fresh: Known, typing = false) {
+			if (fresh.id !== page.id) return;
+			const title = typing ? known.title : fresh.title;
+			known = fresh.revision === known.revision ? { ...fresh, title } : { ...known, title };
 		},
 		/** resolves when nothing of this page is running or queued */
 		async idle() {

@@ -307,13 +307,13 @@ test('C1 desktop: hovering a top-level block shows its 24 × 24 ⋮⋮ handle in
 	expect(names.filter((n) => n === 'Move or edit cell two')).toHaveLength(0);
 });
 
-test('C2 desktop: the ⋮⋮ menu is exactly Delete · Duplicate · Turn into ▸, Colour ▸ only on a callout, no Move to page…; Esc returns focus to the handle and arrows + Enter work', async () => {
+test('C2 desktop: the ⋮⋮ menu is exactly Move up/down · Duplicate · Turn into ▸ · Delete, Colour ▸ only on a callout, no Move to page…; Esc returns focus to the handle and arrows + Enter work', async () => {
 	const id = await makePage(`Blind29 c2 ${stamp}`, [para('Alpha'), callout('Note body')]);
 	await page.goto(`/pages/${id}`);
 	await waitHandles(2);
 
 	let m = await openBlockMenu(0);
-	expect(await rows(m)).toEqual(['Delete', 'Duplicate', 'Turn into ▸']);
+	expect(await rows(m)).toEqual(['Move down Alt+↓', 'Duplicate', 'Turn into ▸', 'Delete']);
 	await expect(m.getByRole('menuitem', { name: /Move to page/ })).toHaveCount(0);
 	await expect(m.getByRole('menuitem', { name: 'Colour ▸' })).toHaveCount(0);
 
@@ -323,7 +323,8 @@ test('C2 desktop: the ⋮⋮ menu is exactly Delete · Duplicate · Turn into �
 
 	// the callout menu adds Colour ▸ after Turn into ▸, with the four tones only
 	m = await openBlockMenu(1);
-	expect(await rows(m)).toEqual(['Delete', 'Duplicate', 'Turn into ▸', 'Colour ▸']);
+	// a callout is followed by the editor's own empty paragraph, so it can also move down
+	expect(await rows(m)).toEqual(['Move up Alt+↑', 'Move down Alt+↓', 'Duplicate', 'Turn into ▸', 'Colour ▸', 'Delete']); // prettier-ignore
 	await m.getByRole('menuitem', { name: 'Turn into ▸' }).click();
 	const turn = m.getByRole('menu', { name: 'Turn into' });
 	await expect(turn).toBeVisible();
@@ -355,7 +356,7 @@ test('C2 desktop: the ⋮⋮ menu is exactly Delete · Duplicate · Turn into �
 	await page.keyboard.press('ArrowDown');
 	await expect(m.getByRole('menuitem', { name: 'Duplicate' })).toBeFocused();
 	await page.keyboard.press('ArrowUp');
-	await expect(m.getByRole('menuitem', { name: 'Delete' })).toBeFocused();
+	await expect(m.getByRole('menuitem', { name: /^Move down/ })).toBeFocused();
 	await page.keyboard.press('ArrowDown');
 	await page.keyboard.press('Enter');
 	await expect(m).toBeHidden();

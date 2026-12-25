@@ -2,11 +2,11 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { formEnhance } from '$lib/client/enhance';
-	import { prettyDate, utcToLocal } from '$lib/time';
+	import { prettyDate, prettyTime, utcToLocal } from '$lib/time';
 	let { data, form } = $props();
 	const when = (z: string) => {
 		const l = utcToLocal(z, data.user?.timezone ?? 'Asia/Kuala_Lumpur');
-		return `${prettyDate(l.date)} ${l.time}`;
+		return `${prettyDate(l.date)} ${prettyTime(l.time, data.user?.region === 'us')}`;
 	};
 </script>
 
@@ -48,3 +48,18 @@
 		</tbody>
 	</table>
 </div>
+
+<style>
+	/* phone: the rows are lists (app.css), so each date says what it is */
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		td:nth-child(2)::before {
+			content: 'Signed in ';
+		}
+		td:nth-child(3)::before {
+			content: 'Last seen ';
+		}
+		td:nth-child(4)::before {
+			content: 'Remember: ';
+		}
+	}
+</style>

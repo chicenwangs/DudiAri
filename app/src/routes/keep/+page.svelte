@@ -10,7 +10,9 @@
 	import { onMount } from 'svelte';
 	import { apiFetch, ApiError, del, get, patch, post } from '$lib/client/api';
 	import { queuedNotes, type Op } from '$lib/client/offline';
+	import { shareSeed, takeShare } from '$lib/client/share';
 	import { showError, showToast } from '$lib/client/toast.svelte';
+	import { keepFocus } from '$lib/client/modal';
 	import { undoLast } from '$lib/client/undo.svelte';
 	import KeepNote from '$lib/components/KeepNote.svelte';
 	import type { ChecklistItem, NoteDTO, UndoRef } from '$lib/types';
@@ -108,16 +110,25 @@
 
 	// ---------- open note ----------
 	let open = $state<DisplayNote | 'new' | null>(null);
-	let seed = $state<{ title: string; body: string } | undefined>(undefined);
+	type Seed = { title: string; body: string; cut?: boolean; id?: string; done?: () => void };
+	let seed = $state<Seed | undefined>(undefined);
+	let fresh = $state(0); // a second share replaces an open new note: its own editor (#732)
 	// an open note = one history entry: Back / edge swipe closes it and stays on Keep (owner 2026-11-14)
 	let pushed = false;
 	// #678: hide() clears `pushed` before calling history.back(), so remember to redo an in-flight refresh on popstate
 	let closingBack = false;
 	let refreshAfterBack = false;
-	function show(n: DisplayNote | 'new', initial?: { title: string; body: string }) {
+	function show(n: DisplayNote | 'new', initial?: Seed) {
 		seed = initial;
+		if (n === 'new') fresh++;
+		if (initial?.cut)
+			showToast('Shared text was too long for one note: only the first 20,000 characters are here', {
+				kind: 'error',
+			});
 		open = n;
-		if (!pushed) pushState('', { keepNote: n === 'new' ? 'new' : n.id });
+		// after a reload we can already be on a note's entry: a second one would make Back do nothing
+		if (!pushed && !history.state?.['sveltekit:states']?.keepNote)
+			pushState('', { keepNote: n === 'new' ? 'new' : n.id });
 		pushed = true;
 	}
 	function hide() {
@@ -135,27 +146,18 @@
 			pushed = false;
 		}
 	}
-	function parseShared(u: URL): { title: string; body: string } | undefined {
-		const rawTitle = u.searchParams.get('title');
-		const rawText = u.searchParams.get('text');
-		const rawUrl = u.searchParams.get('url');
-		if (!u.searchParams.has('share') && rawTitle === null && rawText === null && rawUrl === null)
-			return undefined;
-		const t = (rawTitle ?? '').trim();
-		let txt = (rawText ?? '').trim();
-		const link = (rawUrl ?? '').trim();
-		if (link && !txt.includes(link)) txt = txt ? `${txt}\n${link}` : link;
-		if (t) {
-			if (txt.startsWith(t))
-				txt = txt
-					.slice(t.length)
-					.replace(/^\r?\n/, '')
-					.trim();
-			return { title: t.slice(0, 200), body: txt };
-		}
-		const lines = txt.split(/\r?\n/);
-		const first = (lines.shift() ?? '').trim();
-		return { title: first.slice(0, 200), body: lines.join('\n').trim() };
+	function parseShared(u: URL): Seed | undefined {
+		const [title, text, url] = ['title', 'text', 'url'].map((k) => u.searchParams.get(k));
+		if (!u.searchParams.has('share') && title === null && text === null && url === null) return undefined;
+		return shareSeed(title ?? '', text ?? '', url ?? '');
+	}
+	// what the Android app holds (#732 #734): one note at a time, the next one when this one closes
+	async function openShare() {
+		if (location.pathname !== '/keep') return;
+		const s = await takeShare();
+		if (!s) return;
+		show('new', s);
+		if (!s.title && !s.body) s.done();
 	}
 	// Back closes it. popstate, not page.state: saving refreshes the page data, which drops page.state
 	onMount(() => {
@@ -169,6 +171,7 @@
 			}
 			// back onto the note's own entry or a layer above it = a sheet on top of it closed (#107): the note stays
 			const st = history.state?.['sveltekit:states'];
+			if (!st?.keepNote && !st?.layer) setTimeout(() => !open && void openShare()); // the next one waiting
 			if (pushed && !open && st?.keepNote) {
 				pushed = false;
 				history.back();
@@ -185,7 +188,9 @@
 		syncQueued();
 		addEventListener('popstate', pop);
 		addEventListener('lt:queue', syncQueued);
+		addEventListener('lt:share', openShare);
 		return () => {
+			removeEventListener('lt:share', openShare);
 			removeEventListener('popstate', pop);
 			removeEventListener('lt:queue', syncQueued);
 		};
@@ -224,10 +229,10 @@
 					const dn: DisplayNote = qOp ? mergeQueued(r.note, qOp) : r.note;
 					applyDeep(dn, r.access === 'owner' ? undefined : r.access);
 				})
-				.catch(() => {});
+				.catch(() => void setTimeout(() => !open && void openShare()));
 			return;
 		}
-		if (!isNew && !shared) return;
+		if (!isNew && !shared) return void setTimeout(() => !open && void openShare());
 		applyDeep('new');
 	});
 	const refresh = () => invalidateAll();
@@ -235,21 +240,32 @@
 	// ---------- select mode (bulk) ----------
 	let selecting = $state(false);
 	let picked = $state<string[]>([]);
+	// another list = nothing selected: what was picked may not be on screen, or not mine to change
+	const listKey = $derived(JSON.stringify([data.scope, data.binder, data.labelFilter, data.q]));
+	$effect(() => {
+		void listKey;
+		selecting = false;
+		picked = [];
+	});
 	async function bulk(p: { archived?: boolean; trashed?: boolean }, msg: string) {
-		const ids = [...picked];
-		if (!ids.length) return;
+		// a note still waiting to sync is not on the server yet
+		const ids = picked.filter((id) => !notes.find((n) => n.id === id)?._queuedKey);
+		const skipped = picked.length - ids.length;
+		const waiting = skipped ? ` · ${skipped} skipped, waiting to sync` : '';
+		if (!ids.length) return showToast(`Nothing done${waiting}`);
 		const titles = new Map(notes.map((n) => [n.id, n.title || 'Untitled note']));
 		try {
-			const r = await post<{ notes: NoteDTO[]; undo?: UndoRef }>('/api/keep/notes/bulk', { ids, ...p });
+			const { undo, count } = await post<{ undo?: UndoRef; count: number }>('/api/keep/notes/bulk', {
+				ids,
+				...p,
+			});
 			picked = [];
 			selecting = false;
 			await refresh();
-			const undoId = r.undo?.id;
-			showToast(`${msg} ${r.notes.length}`, {
-				undo: undoId
-					? async () => {
-							if (await undoLast(undoId)) await refresh();
-						}
+			if (!count) return showToast(`Nothing done${waiting}`);
+			showToast(`${msg} ${count}${waiting}`, {
+				undo: undo
+					? async () => void ((await undoLast(undo.id)) && (await refresh()))
 					: undefined,
 			});
 		} catch (e) {
@@ -397,17 +413,22 @@
 		const v = await askText(`Rename (empty = delete; notes are kept)`, { value: name, ok: 'Save' });
 		if (v === null) return;
 		try {
+			let undo: UndoRef | undefined;
 			if (v.trim()) {
 				await patch(`/api/keep/${kind}/${id}`, { name: v });
 				await refresh();
 			} else if (await askConfirm(`Delete "${name}"? Notes stay.`, { ok: 'Delete', danger: true })) {
-				await del(`/api/keep/${kind}/${id}`);
+				undo = (await del<{ undo: UndoRef }>(`/api/keep/${kind}/${id}`)).undo;
 				// #727: await filter-clearing navigation instead of calling refresh() against the old URL
 				if (kind === 'binders' && data.binder === id) await go({ binder: null });
 				else if (kind === 'labels' && data.labelFilter.includes(id))
 					await go({ label: data.labelFilter.filter((x: string) => x !== id) });
 				else await refresh();
 			}
+			if (undo)
+				showToast(`Deleted ${kind === 'binders' ? 'binder' : 'label'} "${name}"`, {
+					undo: async () => void ((await undoLast(undo.id)) && (await refresh())),
+				});
 		} catch (e) {
 			showError(e);
 		}
@@ -497,7 +518,7 @@
 		<a href="/keep?scope=trash" class:on={data.scope === 'trash'}>Trash</a>
 	</nav>
 
-	<section class="main">
+	<section class="main" use:keepFocus={'article.note'}>
 		<!-- top of the notes, not a grid child: an unplaced child lands below the notes (#224) -->
 		<GestureHint
 			id="keep"
@@ -578,6 +599,7 @@
 					<label class="pick"
 						><input
 							type="checkbox"
+							data-undo
 							checked={picked.includes(n.id)}
 							onchange={() =>
 								(picked = picked.includes(n.id) ? picked.filter((x) => x !== n.id) : [...picked, n.id])}
@@ -682,7 +704,7 @@
 </main>
 
 {#if open}
-	{#key open === 'new' ? 'new' : open.id}
+	{#key open === 'new' ? `new ${fresh}` : open.id}
 		<KeepNote
 			note={open === 'new' ? null : open}
 			seed={open === 'new' ? seed : undefined}
@@ -1024,6 +1046,17 @@
 		/* phone: Pin / Archive / Delete live inside the note; the card keeps ↑ ↓ only */
 		.acts:not(.trash) .wide {
 			display: none;
+		}
+	}
+	/* a long binder or label name ends in "…" inside its chip */
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.side a,
+		.lab {
+			display: block;
+			max-width: 75vw;
+			line-height: 45px; /* one line in the 48 dp chip, a long name ends in "…" */
+			overflow: hidden;
+			text-overflow: ellipsis;
 		}
 	}
 </style>
