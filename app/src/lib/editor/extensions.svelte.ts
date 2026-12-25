@@ -284,6 +284,8 @@ export const Callout = Node.create({
 			btn.addEventListener('mousedown', (e) => e.preventDefault());
 			btn.addEventListener('click', () => {
 				if (picker) return close();
+				// focus the trigger before mounting so use:menu records btn instead of the prior focus (e.g. title or editor.view.dom)
+				btn.focus();
 				dom.append(host);
 				picker = mount(IconPicker, {
 					target: host,

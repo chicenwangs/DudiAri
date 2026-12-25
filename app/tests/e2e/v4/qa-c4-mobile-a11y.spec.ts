@@ -72,6 +72,55 @@ test('IconPicker desktop popover traps Tab and closes on outside click', async (
 	}
 });
 
+test('Callout IconPicker toggles closed from trigger and closes on editor paragraph click', async ({
+	page,
+}) => {
+	const created = await api(page, 'POST', '/api/pages', {
+		parentId: null,
+		title: `QA C4 callout icon ${stamp()}`,
+	});
+	expect(created.s).toBe(201);
+	const pageId = (created.j as { page: { id: string } }).page.id;
+	const doc = {
+		type: 'doc',
+		content: [
+			{
+				type: 'callout',
+				attrs: { emoji: '💡', tone: 'yellow' },
+				content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Callout body' }] }],
+			},
+			{ type: 'paragraph', content: [{ type: 'text', text: 'Other paragraph' }] },
+		],
+	};
+	expect((await api(page, 'PATCH', `/api/pages/${pageId}`, { revision: 1, doc })).s).toBe(200);
+	try {
+		await page.goto(`/pages/${pageId}`);
+		const emojiBtn = page.getByRole('button', { name: 'Callout emoji' });
+		const dlg = page.getByRole('dialog', { name: 'Icon' });
+		const title = page.getByLabel('Page title');
+
+		// Open while focus is on Page title; clicking the trigger again toggles it closed
+		await title.focus();
+		await expect(title).toBeFocused();
+		await emojiBtn.click();
+		await expect(dlg).toBeVisible();
+		await emojiBtn.click();
+		await expect(dlg).toBeHidden();
+		await expect(emojiBtn).toBeFocused();
+
+		// Open while focus is inside the editor body; clicking another paragraph closes the picker
+		const other = page.locator('.pm > p', { hasText: 'Other paragraph' });
+		await other.click();
+		await expect(page.locator('.pm')).toBeFocused();
+		await emojiBtn.click();
+		await expect(dlg).toBeVisible();
+		await other.click();
+		await expect(dlg).toBeHidden();
+	} finally {
+		await api(page, 'DELETE', `/api/pages/${pageId}`);
+	}
+});
+
 test('MonthCalendar slotpop traps Tab, handles nested / menu Escape, and closes on Escape', async ({
 	page,
 }) => {

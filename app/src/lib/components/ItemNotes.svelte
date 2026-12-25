@@ -80,9 +80,6 @@
 		.editbtn {
 			opacity: 1;
 		}
-		.rendered {
-			padding-right: 64px;
-		}
 	}
 	@media (hover: none), (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
 		.editbtn {
