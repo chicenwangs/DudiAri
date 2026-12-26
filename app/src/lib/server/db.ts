@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
-import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { chmodSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import * as schema from './schema';
@@ -92,13 +92,35 @@ export function backupBeforeMigrate(h: Handle, folder: string, now = new Date())
 /** Forward-only. Folder = ./drizzle relative to process cwd (app/ in dev, /app in Docker). */
 export function migrateDb(h: Handle, folder = resolve(process.cwd(), 'drizzle')): void {
 	backupBeforeMigrate(h, folder);
+	const migrations = readMigrationFiles({ migrationsFolder: folder });
 	// Table rebuilds (DROP + RENAME) must run with FKs off, or dropping `items` fires ON DELETE SET NULL on
-	// blocks.item_id. The pragma is ignored inside a transaction, and drizzle wraps migrations in one, so set it here.
+	// blocks.item_id. The pragma is ignored inside a transaction, so toggle it outside and run all migrations
+	// plus foreign_key_check in a single transaction so a violation rolls back both DDL and __drizzle_migrations.
 	h.sqlite.pragma('foreign_keys = OFF');
 	try {
-		migrate(h.db, { migrationsFolder: folder });
-		const bad = h.sqlite.pragma('foreign_key_check') as unknown[];
-		if (bad.length) throw new Error(`migration left ${bad.length} foreign key violations`);
+		h.sqlite.transaction(() => {
+			h.sqlite.exec(`
+				CREATE TABLE IF NOT EXISTS "__drizzle_migrations" (
+					id SERIAL PRIMARY KEY,
+					hash text NOT NULL,
+					created_at numeric
+				)
+			`);
+			const lastDbMigration = h.sqlite
+				.prepare('SELECT id, hash, created_at FROM "__drizzle_migrations" ORDER BY created_at DESC LIMIT 1')
+				.get() as { id: number; hash: string; created_at: number } | undefined;
+			const record = h.sqlite.prepare(
+				'INSERT INTO "__drizzle_migrations" ("hash", "created_at") VALUES (?, ?)',
+			);
+			for (const migration of migrations) {
+				if (!lastDbMigration || Number(lastDbMigration.created_at) < migration.folderMillis) {
+					for (const stmt of migration.sql) h.sqlite.exec(stmt);
+					record.run(migration.hash, migration.folderMillis);
+				}
+			}
+			const bad = h.sqlite.pragma('foreign_key_check') as unknown[];
+			if (bad.length) throw new Error(`migration left ${bad.length} foreign key violations`);
+		})();
 	} finally {
 		h.sqlite.pragma('foreign_keys = ON');
 	}
