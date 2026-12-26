@@ -28,15 +28,29 @@ export const POST = api(async (e) => {
 			throw new ApiFail(400, 'bad_request', 'Choose a Markdown file first.');
 		// the client refuses over 1 MB before upload; the server re-checks the posted file itself
 		if (f.size > MAX_BYTES) throw new ApiFail(400, 'too_large', 'The file is over 1 MB.');
-		const parentId = String(fd.get('parentId') ?? '').trim() || null;
+		const rawParent = fd.get('parentId');
+		if (rawParent !== null && typeof rawParent !== 'string')
+			throw new ApiFail(400, 'bad_request', 'Invalid parent page.');
+		const parentId = rawParent?.trim() || null;
+		const rawMode = fd.get('mode');
+		if (rawMode !== null && rawMode !== '' && rawMode !== 'preview' && rawMode !== 'import')
+			throw new ApiFail(400, 'bad_request', 'Invalid import mode.');
 		const text = await f.text().catch(() => {
 			throw new ApiFail(400, 'bad_request', 'Could not read that file.');
 		});
-		if (String(fd.get('mode') ?? '') === 'import') return json(importMarkdown(u.id, f.name, text, parentId));
+		if (rawMode === 'import') return json(importMarkdown(u.id, f.name, text, parentId));
 		return json({ preview: previewMarkdown(u.id, f.name, text) });
-	} catch (e) {
-		if (e instanceof ApiFail) throw e;
-		console.error('[markdown-import]', e instanceof Error ? e.message : String(e));
+	} catch (err) {
+		if (err instanceof ApiFail) throw err;
+		if (
+			err &&
+			typeof err === 'object' &&
+			'code' in err &&
+			typeof (err as { code?: unknown }).code === 'string' &&
+			(err as { code: string }).code.startsWith('SQLITE_')
+		)
+			throw err;
+		console.error('[markdown-import]', err instanceof Error ? err.message : String(err));
 		throw new ApiFail(400, 'import_failed', 'Import failed. Details are in the server log.');
 	}
 });
