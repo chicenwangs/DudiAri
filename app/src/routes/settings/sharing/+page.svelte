@@ -28,6 +28,11 @@
 	let copied = $state(false);
 	let making = $state(false);
 	let redeeming = $state(false);
+	let redeemCode = $state('');
+	$effect(() => {
+		if (form?.redeemed) redeemCode = '';
+		else if (form?.typed !== undefined) redeemCode = form.typed;
+	});
 	let cancelling = $state<Record<string, boolean>>({});
 	let leaving = $state<Record<string, boolean>>({});
 	let removing = $state<Record<string, boolean>>({});
@@ -137,7 +142,7 @@
 					autocomplete="off"
 					spellcheck="false"
 					placeholder="Paste their code"
-					value={form?.typed ?? ''}
+					bind:value={redeemCode}
 				/>
 			</label>
 			<button class="btn primary" type="submit" disabled={redeeming}
