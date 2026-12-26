@@ -11,6 +11,7 @@
 	import { isPhone } from '$lib/client/phone';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { showError, showToast } from '$lib/client/toast.svelte';
+	import { copyText } from '$lib/client/clipboard';
 	import { revealTree } from '$lib/client/tree.svelte';
 	import type { PageNode } from '$lib/types';
 	import BottomSheet from './BottomSheet.svelte';
@@ -58,10 +59,13 @@ Rules:
 - Link one note to another with [[Exact note title]].
 - No HTML and no images. Reply with only the Markdown, in one code block.`;
 	async function copyPrompt() {
-		await navigator.clipboard?.writeText(PROMPT).catch(() => {});
-		copied = true;
-		showToast('Prompt copied');
-		setTimeout(() => (copied = false), 2000);
+		if (await copyText(PROMPT)) {
+			copied = true;
+			showToast('Prompt copied');
+			setTimeout(() => (copied = false), 2000);
+		} else {
+			showToast("Couldn't copy the prompt.", { kind: 'error' });
+		}
 	}
 	function usePasted() {
 		const t = pasted.trim();

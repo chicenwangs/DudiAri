@@ -136,8 +136,15 @@ async function request<T>(
 	} catch {
 		if (typeof window !== 'undefined')
 			window.dispatchEvent(new CustomEvent('lt:net', { detail: { ok: false } }));
-		// no network: say so plainly, never pretend it worked (FEATURES §10)
-		throw new ApiError(0, 'offline', "You're offline. Not saved.");
+		const online = typeof navigator !== 'undefined' && navigator.onLine;
+		// keep code 'offline' so queueing callers still queue; report honestly when the device is online
+		throw new ApiError(
+			0,
+			'offline',
+			online
+				? 'No reply from the server. It may have saved — check before trying again.'
+				: "You're offline. Not saved.",
+		);
 	}
 	if (res.status === 401) {
 		// #205: signed out on the server: this device's offline copies go too (the offline queue stays for after sign-in)

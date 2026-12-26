@@ -11,6 +11,7 @@
 	import { del, get, patch, post, apiFetch, ApiError, NO_UNDO, onSignedOut, apiRaw } from '$lib/client/api';
 	import { dropPageDraft, pageDraft } from '$lib/client/offline';
 	import { takeFocusTitle, takeStarterHint } from '$lib/client/newPage';
+	import { copyText } from '$lib/client/clipboard';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { openEditors, undoLast } from '$lib/client/undo.svelte';
 	import { saveLine, type SaveLine } from '$lib/client/page-saves';
@@ -832,11 +833,9 @@
 					type="button"
 					onclick={async () => {
 						menu = false;
-						try {
-							if (!navigator.clipboard) throw new Error('no clipboard');
-							await navigator.clipboard.writeText(location.href);
+						if (await copyText(location.href)) {
 							showToast('Link copied');
-						} catch {
+						} else {
 							// #638: never claim a copy that did not happen
 							showToast(
 								isApp() ? "Couldn't copy the link." : "Couldn't copy the link. Copy it from the address bar.",
@@ -1024,10 +1023,13 @@
 					<button
 						class="btn primary"
 						type="button"
-						onclick={() => {
-							navigator.clipboard?.writeText(mdExport ?? '');
-							copied = true;
-							setTimeout(() => (copied = false), 1500);
+						onclick={async () => {
+							if (await copyText(mdExport ?? '')) {
+								copied = true;
+								setTimeout(() => (copied = false), 1500);
+							} else {
+								showToast("Couldn't copy the Markdown.", { kind: 'error' });
+							}
 						}}>{copied ? 'Copied' : 'Copy'}</button
 					>
 				</div>

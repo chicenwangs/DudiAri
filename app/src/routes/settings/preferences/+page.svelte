@@ -1,7 +1,7 @@
 <!-- Theme (Light/Dark/Auto + schedule), timezone, planner defaults, plan-ahead. Each control saves on change. -->
 <script lang="ts">
 	import { invalidateAll } from '$lib/client/refresh';
-	import { apiFetch, patch } from '$lib/client/api';
+	import { apiFetch, isNoReply, patch } from '$lib/client/api';
 	import Duck from '$lib/components/Duck.svelte';
 	import {
 		lookState,
@@ -44,29 +44,65 @@
 		{ v: 'off', label: 'Off', hint: 'Home always opens on today.' },
 	];
 
+	let planSeq = 0;
 	async function pick(v: PlanMode) {
+		const seq = ++planSeq;
 		const prev = plan;
 		plan = v;
 		try {
 			await setPlanMode(v);
 			await invalidateAll();
-			showToast('Saved: plan the day');
+			if (seq === planSeq) showToast('Saved: plan the day');
 		} catch (e) {
+			if (seq !== planSeq) return;
+			if (isNoReply(e)) {
+				try {
+					await invalidateAll();
+					const saved = (data.user as App.SafeUser | undefined)?.planMode ?? null;
+					plan = saved;
+					if (saved === v) showToast('Saved: plan the day');
+					else showError(e);
+					return;
+				} catch {
+					/* fall through to honest no-reply error */
+				}
+			}
 			plan = prev;
 			showError(e);
 		}
 	}
 
-	/** generic save for the other prefs */
-	async function save(p: Record<string, unknown>) {
+	/** generic save for the other prefs; explicitly restores the DOM select on failure (#737) */
+	async function save(p: Record<string, unknown>, el?: HTMLSelectElement, prev?: string) {
+		const key = Object.keys(p)[0] ?? '';
 		try {
 			await patch('/api/me/prefs', p);
 			await invalidateAll();
 			if ('timezone' in p) themeState.tz = String(p.timezone);
 			showToast('timezone' in p ? 'Saved: timezone' : 'Saved');
 		} catch (e) {
+			if (isNoReply(e)) {
+				try {
+					await invalidateAll();
+					const savedVal = (data.user as unknown as Record<string, unknown> | null)?.[key];
+					const savedStr = savedVal == null ? '' : String(savedVal);
+					if (el) el.value = savedStr;
+					if (savedStr === String(p[key] ?? '')) {
+						if ('timezone' in p) themeState.tz = savedStr;
+						showToast('timezone' in p ? 'Saved: timezone' : 'Saved');
+						return;
+					}
+					showError(e);
+					return;
+				} catch {
+					showError(e);
+					return;
+				}
+			}
 			showError(e);
-			await invalidateAll(); // put the control back to what the server has
+			// #737: Svelte 5 skips rewriting an unchanged prop, so restore the DOM element explicitly
+			if (el && prev !== undefined) el.value = prev;
+			if (navigator.onLine) await invalidateAll().catch(() => {});
 		}
 	}
 	async function theme(p: Parameters<typeof saveTheme>[0]) {
@@ -175,7 +211,10 @@
 	</fieldset>
 	<label class="field">
 		<span class="label">Timezone</span>
-		<select value={u.timezone} onchange={(e) => save({ timezone: e.currentTarget.value })}>
+		<select
+			value={u.timezone}
+			onchange={(e) => save({ timezone: e.currentTarget.value }, e.currentTarget, u.timezone)}
+		>
 			{#each ZONES as z (z)}<option value={z}>{zoneLabel(z)}</option>{/each}
 		</select>
 		<span class="hint">Dates, times, the planner and Auto theme follow this.</span>
@@ -186,14 +225,20 @@
 	<h2>Planner defaults</h2>
 	<label class="field">
 		<span class="label">Region style</span>
-		<select value={u.region} onchange={(e) => save({ region: e.currentTarget.value })}>
+		<select
+			value={u.region}
+			onchange={(e) => save({ region: e.currentTarget.value }, e.currentTarget, u.region)}
+		>
 			<option value="my">Malaysia / UK: week starts Monday, 24 h clock, 16/11 = 16 Nov</option>
 			<option value="us">US: week starts Sunday, 12 h clock, 11/16 = 16 Nov</option>
 		</select>
 	</label>
 	<label class="field">
 		<span class="label">Quick add goes to</span>
-		<select value={u.qaTarget} onchange={(e) => save({ qaTarget: e.currentTarget.value })}>
+		<select
+			value={u.qaTarget}
+			onchange={(e) => save({ qaTarget: e.currentTarget.value }, e.currentTarget, u.qaTarget)}
+		>
 			<option value="timeline">Timeline (planner block)</option>
 			<option value="calendar">Calendar (item)</option>
 		</select>
@@ -205,7 +250,10 @@
 	</label>
 	<label class="field">
 		<span class="label">Default block length</span>
-		<select value={String(u.blockMin)} onchange={(e) => save({ blockMin: Number(e.currentTarget.value) })}>
+		<select
+			value={String(u.blockMin)}
+			onchange={(e) => save({ blockMin: Number(e.currentTarget.value) }, e.currentTarget, String(u.blockMin))}
+		>
 			{#each [15, 30, 45, 60, 90] as m (m)}<option value={String(m)}>{m} min</option>{/each}
 		</select>
 		<span class="hint">For a single typed time, and when you drop or schedule an item on the timeline.</span>
@@ -215,7 +263,8 @@
 		<select
 			aria-label="Default reminder on new items"
 			value={u.defaultReminder ?? ''}
-			onchange={(e) => save({ defaultReminder: e.currentTarget.value || null })}
+			onchange={(e) =>
+				save({ defaultReminder: e.currentTarget.value || null }, e.currentTarget, u.defaultReminder ?? '')}
 		>
 			<option value="">None</option>
 			{#each OFFSETS as o (o)}<option value={o}>{OFFSET_LABEL[o]}</option>{/each}

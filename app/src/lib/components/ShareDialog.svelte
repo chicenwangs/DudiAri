@@ -4,7 +4,7 @@
 	import { backCloses } from '$lib/client/layers';
 	import { modal } from '$lib/client/modal';
 	import { onMount } from 'svelte';
-	import { apiFetch, get, post } from '$lib/client/api';
+	import { apiFetch, get, isNoReply, post } from '$lib/client/api';
 	import { showError } from '$lib/client/toast.svelte';
 
 	type Share = { id: string; username: string; name: string; permission: 'view' | 'edit' };
@@ -14,28 +14,88 @@
 	let username = $state('');
 	let permission = $state<'view' | 'edit'>('view');
 	let err = $state('');
+	let adding = $state(false);
+	let removing = $state<Record<string, boolean>>({});
+	let rowSaving = $state<Record<string, boolean>>({});
 	const url = $derived(`/api/shares/${kind}/${id}`);
 	onMount(() => void get<{ shares: Share[] }>(url).then((r) => (list = r.shares), showError));
 
-	async function put(u: string, p: 'view' | 'edit') {
+	async function refreshShares() {
+		const r = await get<{ shares: Share[] }>(url);
+		list = r.shares;
+		return r.shares;
+	}
+
+	async function put(
+		u: string,
+		p: 'view' | 'edit',
+		el?: HTMLSelectElement,
+		prev?: 'view' | 'edit',
+		shareId?: string,
+	) {
+		if (shareId && (rowSaving[shareId] || removing[shareId])) return false;
 		err = '';
+		if (shareId) rowSaving = { ...rowSaving, [shareId]: true };
 		try {
 			list = (await post<{ shares: Share[] }>(url, { username: u, permission: p })).shares;
 			return true;
 		} catch (e) {
+			if (isNoReply(e)) {
+				try {
+					const fresh = await refreshShares();
+					const match = shareId ? fresh.find((s) => s.id === shareId) : fresh.find((s) => s.username === u);
+					if (el && match) el.value = match.permission;
+					err =
+						match?.permission === p
+							? ''
+							: e instanceof Error
+								? e.message
+								: "Couldn't confirm the change. Refreshed.";
+					return match?.permission === p;
+				} catch {
+					err = e instanceof Error ? e.message : 'Not saved';
+					return false;
+				}
+			}
+			// #793: revert the DOM select (Svelte 5 skips writing back an unchanged prop value)
+			if (el && prev) el.value = prev;
 			err = e instanceof Error ? e.message : 'Not shared';
 			return false;
+		} finally {
+			if (shareId) rowSaving = { ...rowSaving, [shareId]: false };
 		}
 	}
 	async function add(ev: SubmitEvent) {
 		ev.preventDefault();
-		if (username.trim() && (await put(username.trim(), permission))) username = '';
+		if (adding) return;
+		const trimmed = username.trim();
+		if (!trimmed) return;
+		adding = true;
+		try {
+			if (await put(trimmed, permission)) username = '';
+		} finally {
+			adding = false;
+		}
 	}
 	async function revoke(s: Share) {
+		if (removing[s.id] || rowSaving[s.id]) return;
+		removing = { ...removing, [s.id]: true };
+		err = '';
 		try {
 			list = (await apiFetch<{ shares: Share[] }>('DELETE', url, { shareId: s.id })).shares;
 		} catch (e) {
-			showError(e);
+			if (isNoReply(e)) {
+				try {
+					const fresh = await refreshShares();
+					if (fresh.some((x) => x.id === s.id)) showError(e);
+				} catch {
+					showError(e);
+				}
+			} else {
+				showError(e);
+			}
+		} finally {
+			removing = { ...removing, [s.id]: false };
 		}
 	}
 </script>
@@ -63,11 +123,13 @@
 			maxlength="64"
 			autocomplete="off"
 		/>
-		<select aria-label="Permission" bind:value={permission}>
+		<select aria-label="Permission" bind:value={permission} disabled={adding}>
 			<option value="view">Can view</option>
 			<option value="edit">Can edit</option>
 		</select>
-		<button class="btn sm primary" type="submit" disabled={!username.trim()}>Share</button>
+		<button class="btn sm primary" type="submit" disabled={adding || !username.trim()}
+			>{adding ? 'Sharing…' : 'Share'}</button
+		>
 	</form>
 	{#if err}<p class="alert" role="alert">{err}</p>{/if}
 	<ul>
@@ -77,12 +139,19 @@
 				<select
 					aria-label="Permission for {s.name}"
 					value={s.permission}
-					onchange={(e) => put(s.username, e.currentTarget.value as 'view' | 'edit')}
+					disabled={!!rowSaving[s.id] || !!removing[s.id]}
+					onchange={(e) =>
+						put(s.username, e.currentTarget.value as 'view' | 'edit', e.currentTarget, s.permission, s.id)}
 				>
 					<option value="view">Can view</option>
 					<option value="edit">Can edit</option>
 				</select>
-				<button class="btn sm" type="button" onclick={() => revoke(s)}>Remove</button>
+				<button
+					class="btn sm"
+					type="button"
+					disabled={!!removing[s.id] || !!rowSaving[s.id]}
+					onclick={() => revoke(s)}>{removing[s.id] ? 'Removing…' : 'Remove'}</button
+				>
 			</li>
 		{:else}<li class="hint">Private. Only you can open it.</li>{/each}
 	</ul>

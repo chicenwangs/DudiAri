@@ -3,6 +3,16 @@
 Caveman doc. Was P1-NOTES.md (renamed in v2 P1). Wins over REQUIREMENTS + TECHNICAL where they differ. History is in git log.
 Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items, databases, hardening, no migration; v4.1.0 2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
 
+## v4.4 (in progress, no migration)
+
+- **Settings and sharing buttons tell the truth (#737, #793, #794, #797, #802, #805, #828, #854, #855, #857, #860, #861, #862, plus #580, #601, #630, #638):**
+  - `formEnhance()` (`lib/client/enhance.ts`) blocks duplicate submits synchronously with a per-form `inFlight` flag, keeps `busy` on until `update()` finishes, and distinguishes offline vs lost replies (`result.status === undefined && navigator.onLine`) so lost replies show an uncertain-save notice and refresh via `invalidateAll()`.
+  - Settings › Sharing (`Make a code`, `Add calendar`, `Cancel`, `Leave`, `Remove`, `Shown/Hidden`), Users (`Save`, `Make invite code`, `Cancel`, `Disable`), Calendar feed (`Create feed link`, `Rotate`, `Turn off`, `Retry`), Account (`Save`, `Change password`, `Bring them into Keep`), Devices (`Sign out everywhere else`, `Revoke`), and `ShareDialog` (`Share`, permission change, `Remove`) all disable and show busy labels while running; Account keeps typed `displayName` drafts across offline submits.
+  - Shared `copyText()` helper (`lib/client/clipboard.ts`) ensures Sharing, Calendar feed, Users invite copy, Page Copy link, phone Markdown export, and Markdown import prompt never say "Copied" or leak unhandled rejections when clipboard writes fail.
+  - Preferences selects, ShareDialog permission select, Notifications toggles/daily agenda time, and Item types row controls explicitly restore the DOM value/checked state on normal failure (working around Svelte 5 skipping unchanged prop writes) and verify/refresh against the server on lost replies; clearing an Item type Name shows `"Name needed"` and restores the stored name.
+  - `saveTheme()` (`lib/client/prefs.svelte.ts`) serializes PATCHes with a sequence counter and committed snapshot so slow/failing earlier changes never roll back or overwrite newer choices.
+  - Settings › Sharing 20-code cap refusal (`makeMsg`) and sibling Account/Users/Devices messages use `role="alert"` / `role="status"`.
+
 ## v4.2 (in progress)
 
 - **One item sheet (#667, #670, #691, #693, #710, #756, #763, no new migration):** the same sheet from every tap, and as a page at `/item/<id>`. State and saving: `lib/client/item-view.svelte.ts`; parts: `Item*.svelte`.
