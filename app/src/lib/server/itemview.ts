@@ -11,8 +11,8 @@ export function itemView(me: App.SafeUser, rawId: string) {
 	const parent = it.parentId ? items.getOwn(me.id, it.parentId) : undefined;
 	const dto = { ...items.one(me.id, it), notes: it.notes };
 	// #296: only dates the rule really generates are occurrences; any other @date is a 404
-	if (occDate && it.rrule && it.date) {
-		if (!items.isOccurrence(it, occDate)) notFound();
+	if (occDate) {
+		if (!it.rrule || !it.date || !items.isOccurrence(it, occDate)) return notFound();
 		const span = it.endDate ? diffDays(it.date, it.endDate) : 0;
 		dto.id = `${it.id}@${occDate}`;
 		dto.seriesId = it.id;
