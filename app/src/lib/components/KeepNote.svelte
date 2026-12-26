@@ -243,12 +243,15 @@
 		await saving;
 	}
 	/** an Undo ran while the note is open: take the server's copy, or the next autosave writes the undone text back */
+	let reloadSeq = 0;
 	async function reload() {
-		if (!id || deleted || saveState === 'failed' || saveState === 'offline') return;
+		if (!id || gone || deleted || saveState === 'failed' || saveState === 'offline') return;
+		const reqId = id;
+		const seq = ++reloadSeq;
 		try {
-			const n = (await get<{ note: NoteDTO }>(`/api/keep/notes/${id}`)).note;
-			// typed while the undo ran: keep the old revision, so that save conflicts instead of overwriting
-			if (dirty || saving) return;
+			const n = (await get<{ note: NoteDTO }>(`/api/keep/notes/${reqId}`)).note;
+			// typed while the undo ran, or note closed/switched: keep the old revision
+			if (gone || seq !== reloadSeq || id !== reqId || dirty || saving) return;
 			revision = n.revision;
 			type = n.type;
 			title = n.title;
@@ -264,6 +267,7 @@
 			}
 			saveState = 'idle';
 		} catch (e) {
+			if (gone || seq !== reloadSeq || id !== reqId) return;
 			if (!(e instanceof ApiError && e.status === 404)) return showError(e);
 			deleted = true; // the undone step was "Add note"
 			onclose();
@@ -342,8 +346,10 @@
 			saveState = 'saved';
 			queuedFailed = false;
 			if (!id) return;
+			const reqId = id;
 			try {
-				revision = (await get<{ note: NoteDTO }>(`/api/keep/notes/${id}`)).note.revision;
+				const rev = (await get<{ note: NoteDTO }>(`/api/keep/notes/${reqId}`)).note.revision;
+				if (!gone && id === reqId && rev > revision) revision = rev;
 			} catch {
 				/* the next save reports it */
 			}
