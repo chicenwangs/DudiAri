@@ -17,6 +17,8 @@
 	let selSuggest = $state(0);
 	let suggestTimer: ReturnType<typeof setTimeout> | null = null;
 	let suggestSeq = 0;
+	let listSeq = 0;
+	let dead = false;
 	let username = $state('');
 	let permission = $state<'view' | 'edit'>('view');
 	let err = $state('');
@@ -27,17 +29,26 @@
 		try {
 			const qs = new URLSearchParams({ kind, id, q: term.trim() });
 			const r = await get<{ users: Suggestion[] }>(`/api/shares/suggest?${qs.toString()}`);
-			if (seq !== suggestSeq) return;
+			if (dead || seq !== suggestSeq) return;
 			suggestions = r.users;
 			selSuggest = 0;
 		} catch {
-			if (seq === suggestSeq) suggestions = [];
+			if (!dead && seq === suggestSeq) suggestions = [];
 		}
 	}
 	onMount(() => {
-		void get<{ shares: Share[] }>(url).then((r) => (list = r.shares), showError);
+		const seq = ++listSeq;
+		void get<{ shares: Share[] }>(url).then(
+			(r) => {
+				if (!dead && seq === listSeq) list = r.shares;
+			},
+			(e) => {
+				if (!dead && seq === listSeq) showError(e);
+			},
+		);
 		void loadSuggestions('');
 		return () => {
+			dead = true;
 			if (suggestTimer) clearTimeout(suggestTimer);
 		};
 	});
@@ -85,6 +96,8 @@
 		const prev = list;
 		try {
 			const next = (await post<{ shares: Share[] }>(url, { username: u, permission: p })).shares;
+			++listSeq;
+			if (dead) return true;
 			list = next;
 			const target = next.find((x) => x.username.toLowerCase() === u.toLowerCase());
 			const who = target?.name ?? u;
@@ -97,7 +110,7 @@
 			void loadSuggestions(username);
 			return true;
 		} catch (e) {
-			err = e instanceof Error ? e.message : 'Not shared';
+			if (!dead) err = e instanceof Error ? e.message : 'Not shared';
 			return false;
 		}
 	}
@@ -105,17 +118,21 @@
 		ev.preventDefault();
 		showSuggest = false;
 		if (username.trim() && (await put(username.trim(), permission, 'add'))) {
+			if (dead) return;
 			username = '';
 			void loadSuggestions('');
 		}
 	}
 	async function revoke(s: Share) {
 		try {
-			list = (await apiFetch<{ shares: Share[] }>('DELETE', url, { shareId: s.id })).shares;
+			const next = (await apiFetch<{ shares: Share[] }>('DELETE', url, { shareId: s.id })).shares;
+			++listSeq;
+			if (dead) return;
+			list = next;
 			showToast(`Removed ${s.name}`);
 			void loadSuggestions(username);
 		} catch (e) {
-			showError(e);
+			if (!dead) showError(e);
 		}
 	}
 </script>
