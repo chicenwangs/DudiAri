@@ -254,12 +254,12 @@ test('4.3 · Print route preserves rich content, honours options, hides chrome i
 		const deny = await p2.goto(`/pages/${rootId}/print`);
 		expect([403, 404]).toContain(deny?.status());
 
-		expect(
-			(await api(page, 'POST', `/api/shares/page/${rootId}`, { username, permission: 'view' })).s,
-		).toBe(200);
-		expect(
-			(await api(page, 'POST', `/api/shares/page/${childId}`, { username, permission: 'view' })).s,
-		).toBe(200);
+		expect((await api(page, 'POST', `/api/shares/page/${rootId}`, { username, permission: 'view' })).s).toBe(
+			200,
+		);
+		expect((await api(page, 'POST', `/api/shares/page/${childId}`, { username, permission: 'view' })).s).toBe(
+			200,
+		);
 		const ok = await p2.goto(`/pages/${rootId}/print?subpages=1`);
 		expect(ok?.status()).toBe(200);
 		await expect(p2.getByText(childTitle)).toBeVisible();
