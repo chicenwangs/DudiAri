@@ -196,8 +196,10 @@ test('C1 the desktop week bar ⋯ has one item, Print…, and the print page cro
 	await expect(menu.getByRole('menuitem')).toHaveText('Print…');
 	await menu.getByRole('menuitem').click();
 	await expect(page).toHaveURL(/\/print\?/);
-	// the note names the cropped hours
-	await expect(page.getByRole('group', { name: 'Print range' })).toContainText(/hours \d{2}:00–\d{2}:00/);
+	// the preview note names the cropped hours
+	await expect(page.getByRole('region', { name: 'Preview' })).toContainText(
+		/hours cropped to \d{2}:00–\d{2}:00/,
+	);
 	await expect(page.locator('section.sheet .ad').first()).toBeVisible();
 });
 
