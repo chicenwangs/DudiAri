@@ -16,6 +16,8 @@
 	import ShareDialog from './ShareDialog.svelte';
 	import ActionSheet from './ActionSheet.svelte';
 	import BottomSheet from './BottomSheet.svelte';
+	import ImageLightbox from './ImageLightbox.svelte';
+	import { pastedImages } from '$lib/attachments';
 	import { page } from '$app/state';
 	import { prettyDay, prettyInstant } from '$lib/time';
 	import { onDestroy, onMount, tick } from 'svelte';
@@ -119,6 +121,7 @@
 		Array.isArray(initPayload.binders) ? initPayload.binders : (start?.binders ?? []),
 	);
 	let images = $state(start?.images ?? []);
+	let viewing = $state<{ url: string; name: string } | null>(null);
 	let brokenImgs = $state<string[]>([]); // previews that failed to load: filename card (#312)
 	let saveState = $state<'idle' | 'saving' | 'saved' | 'failed' | 'offline'>(
 		initialOp ? (initialOp.failed ? 'failed' : 'offline') : initialQueuedKey ? 'offline' : 'idle',
@@ -726,26 +729,27 @@
 	// ---------- images ----------
 	let limits: { maxBytes: number; types: string[] } | null = null;
 	let uploading = $state(0);
-	async function addImages(files: FileList | null) {
+	async function addImages(files: FileList | File[] | null) {
 		if (!files?.length) return;
 		limits ??= await apiRaw('/api/attachments')
 			.then((r) => r.json())
 			.catch(() => null); // offline: skip the size pre-check, the upload below reports it (#311)
 		for (const f of Array.from(files)) {
-			const ext = (/\.([a-z0-9]+)$/i.exec(f.name)?.[1] ?? '').toLowerCase();
+			const name = f.name || 'image';
+			const ext = (/\.([a-z0-9]+)$/i.exec(name)?.[1] ?? '').toLowerCase();
 			if (!['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) {
-				showToast(`${f.name}: pick a png, jpg, gif or webp image.`, { kind: 'error' });
+				showToast(`${name}: pick a png, jpg, gif or webp image.`, { kind: 'error' });
 				continue;
 			}
 			if (limits && f.size > limits.maxBytes) {
-				showToast(`${f.name} is too big (max ${Math.round(limits.maxBytes / 1048576)} MB).`, {
+				showToast(`${name} is too big (max ${Math.round(limits.maxBytes / 1048576)} MB).`, {
 					kind: 'error',
 				});
 				continue;
 			}
 			uploading++;
 			try {
-				const r = await apiRaw(`/api/attachments?name=${encodeURIComponent(f.name)}`, {
+				const r = await apiRaw(`/api/attachments?name=${encodeURIComponent(name)}`, {
 					method: 'POST',
 					headers: { 'content-type': f.type || 'application/octet-stream' },
 					body: f,
@@ -761,6 +765,15 @@
 				uploading--;
 			}
 		}
+	}
+
+	function handlePaste(e: ClipboardEvent) {
+		if (shared) return;
+		if ((e.target as HTMLElement | null)?.closest('[aria-modal="true"]') !== noteEl) return;
+		const imgs = pastedImages(e.clipboardData);
+		if (!imgs.length) return;
+		e.preventDefault();
+		void addImages(imgs);
 	}
 
 	// ---------- voice note (card 13, app only) ----------
@@ -961,6 +974,7 @@
 	aria-modal="true"
 	bind:this={noteEl}
 	use:modal={close}
+	onpaste={handlePaste}
 	aria-label={title || 'Note'}
 	style:--note-bg={color ?? 'var(--card)'}
 	class:tinted={!!color}
@@ -1165,13 +1179,17 @@
 					{#if brokenImgs.includes(im.id)}
 						<span class="gone" title="Image unavailable">{im.name} · unavailable</span>
 					{:else}
-						<a href={im.url} target="_blank" rel="noopener"
+						<button
+							type="button"
+							class="img-open"
+							aria-label="View {im.name}"
+							onclick={() => (viewing = { url: im.url, name: im.name })}
 							><img
 								src={im.url}
 								alt={im.name}
 								loading="lazy"
 								onerror={() => (brokenImgs = [...brokenImgs, im.id])}
-							/></a
+							/></button
 						>
 					{/if}
 					{#if !shared}<button
@@ -1399,6 +1417,9 @@
 			<button class="btn primary" type="button" onclick={startDictation}>Continue</button>
 		</div>
 	</BottomSheet>
+{/if}
+{#if viewing}
+	<ImageLightbox src={viewing.url} alt={viewing.name} onclose={() => (viewing = null)} />
 {/if}
 <svelte:window onbeforeunload={(e) => (dirty || saving) && e.preventDefault()} />
 
@@ -1723,11 +1744,14 @@
 	figure {
 		margin: 0;
 		position: relative;
+		display: inline-flex;
+		align-items: flex-start;
+		gap: 4px;
 	}
 	figure .gone {
 		display: block;
 		max-width: 180px;
-		padding: 12px 36px 12px 12px;
+		padding: 12px;
 		border: 1.5px dashed var(--rule);
 		border-radius: 8px;
 		font-size: 13px;
@@ -1739,11 +1763,25 @@
 		border-radius: 8px;
 		display: block;
 	}
+	figure .img-open {
+		padding: 0;
+		border: 0;
+		border-radius: 8px;
+		background: transparent;
+		display: grid;
+		place-items: center;
+		cursor: zoom-in;
+	}
 	figure .mini {
-		position: absolute;
-		top: 4px;
-		right: 4px;
+		flex: none;
 		background: var(--card);
+	}
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		figure .img-open,
+		figure .mini {
+			min-width: 48px;
+			min-height: 48px;
+		}
 	}
 	.ptop,
 	.pbot {
