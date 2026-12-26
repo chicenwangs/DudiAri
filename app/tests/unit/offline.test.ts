@@ -1,6 +1,7 @@
 // #181: a queued offline op is kept when the server fails or the session expired; only a clear 4xx drops it.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+	closeQueue,
 	dropQueued,
 	enqueue,
 	enqueueAction,
@@ -12,6 +13,7 @@ import {
 	queuedNewNotes,
 	queuedNotes,
 	queuedOp,
+	resolveQueuedImages,
 	settleSignOut,
 	startQueueRetry,
 	syncedNote,
@@ -614,5 +616,378 @@ describe('entry changed while it was being sent', () => {
 		expect(calls[1]!.body).toMatchObject({ title: 'x', done: true });
 		expect(String(calls[1]!.body.editedAt) > '2026-01-02').toBe(true);
 		expect(queued()).toBe(0);
+	});
+});
+
+// QA Charter 2: #1, #2, #3, #4, #5, #6
+describe('QA Charter 2 offline data-loss fixes', () => {
+	const att = (id: string, name = `${id}.png`) => ({
+		id,
+		name,
+		mime: 'image/png',
+		size: 123,
+		url: `/api/attachments/${id}`,
+	});
+
+	it('#1: resolveQueuedImages preserves new-note images, respects deletions, and handles omitted/legacy refs', () => {
+		const a1 = att('att_1', 'cat.png');
+		const a2 = att('att_2', 'dog.png');
+		// New offline note with meta.images
+		expect(
+			resolveQueuedImages({
+				key: 'new_1',
+				noteId: null,
+				payload: { images: ['att_1'] },
+				meta: { images: [a1] },
+			}),
+		).toEqual([a1]);
+		// Existing note where att_2 was deleted offline -> must not resurrect att_2
+		expect(
+			resolveQueuedImages(
+				{
+					key: 'kn_1',
+					noteId: 'kn_1',
+					payload: { images: ['att_1'] },
+					meta: { images: [a1] },
+				},
+				[a1, a2],
+			),
+		).toEqual([a1]);
+		// Existing note where all images were deleted offline
+		expect(
+			resolveQueuedImages(
+				{
+					key: 'kn_1',
+					noteId: 'kn_1',
+					payload: { images: [] },
+					meta: { images: [] },
+				},
+				[a1, a2],
+			),
+		).toEqual([]);
+		// Partial op without payload.images keeps base server images
+		expect(
+			resolveQueuedImages(
+				{
+					key: 'kn_1',
+					noteId: 'kn_1',
+					payload: { title: 'Only title' },
+				},
+				[a1, a2],
+			),
+		).toEqual([a1, a2]);
+		// Legacy op without meta.images keeps attachment id usable
+		expect(
+			resolveQueuedImages({
+				key: 'new_legacy',
+				noteId: null,
+				payload: { images: ['att_old'] },
+			}),
+		).toEqual([{ id: 'att_old', name: 'Image', mime: '', size: 0, url: '/api/attachments/att_old' }]);
+	});
+
+	it('#2: POST /api/keep/notes includes op.editedAt and handles 409 safely without dropping conflict data', async () => {
+		// Case A: 409 with conflicting server body -> kept locally as failed
+		enqueue({
+			key: 'new_conflict',
+			noteId: null,
+			editedAt: '2026-12-25T10:00:00Z',
+			payload: { id: 'kn_conflict1', type: 'text', title: 'Mine', body: 'v1' },
+		});
+		let sentBody: Record<string, unknown> | null = null;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if ((init?.method ?? 'GET') === 'POST') {
+					sentBody = JSON.parse(String(init?.body));
+					return new Response('{"error":{"code":"conflict","message":"conflict"}}', { status: 409 });
+				}
+				return new Response(
+					JSON.stringify({
+						note: { id: 'kn_conflict1', type: 'text', title: 'Mine', body: 'v2-server', revision: 2 },
+					}),
+					{ status: 200 },
+				);
+			}),
+		);
+		const r1 = await flushQueue();
+		expect(sentBody).toMatchObject({ id: 'kn_conflict1', body: 'v1', editedAt: '2026-12-25T10:00:00Z' });
+		expect(r1).toMatchObject({ sent: 0, copyFailed: 1, plannerFailed: 0 });
+		expect(queuedOp('new_conflict')?.failed).toBe(true);
+		expect(queuedOp('new_conflict')?.payload.body).toBe('v1');
+
+		// Case B: 409 after reply drop where server already holds the exact note -> settles as synced
+		store.clear();
+		enqueue({
+			key: 'new_replayed',
+			noteId: null,
+			editedAt: '2026-12-25T10:00:00Z',
+			payload: { id: 'kn_replayed1', type: 'text', title: 'Same', body: 'v1', color: '#FAEDB8' },
+		});
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_url: string, init?: RequestInit) => {
+				if ((init?.method ?? 'GET') === 'POST') {
+					return new Response('{"error":{"code":"conflict","message":"conflict"}}', { status: 409 });
+				}
+				return new Response(
+					JSON.stringify({
+						note: {
+							id: 'kn_replayed1',
+							type: 'text',
+							title: 'Same',
+							body: 'v1',
+							color: '#FAEDB8',
+							revision: 1,
+						},
+					}),
+					{ status: 200 },
+				);
+			}),
+		);
+		const r2 = await flushQueue();
+		expect(r2).toMatchObject({ sent: 1, copyFailed: 0, plannerFailed: 0 });
+		expect(syncedNote('new_replayed')).toEqual({ id: 'kn_replayed1', revision: 1 });
+		expect(queued()).toBe(0);
+	});
+
+	it('#3: sameNoteContent detects metadata and checklist parentId mismatches and allows reordered/new IDs', async () => {
+		const baseServer = {
+			id: 'kn_meta',
+			type: 'checklist',
+			title: 'List',
+			body: '',
+			color: '#C9DAE7',
+			pinned: false,
+			archived: false,
+			trashed: false,
+			labels: ['l1', 'l2'],
+			binders: ['b1'],
+			images: [att('att_1')],
+			items: [
+				{ id: 'kci_1', text: 'Parent', checked: false, parentId: null },
+				{ id: 'kci_2', text: 'Child', checked: false, parentId: 'kci_1' },
+			],
+			revision: 2,
+		};
+
+		const diffs: Array<[string, Record<string, unknown>]> = [
+			['color', { color: '#FAEDB8' }],
+			['pinned', { pinned: true }],
+			['archived', { archived: true }],
+			['trashed', { trashed: true }],
+			['labels', { labels: ['l1'] }],
+			['binders', { binders: ['b1', 'b2'] }],
+			['images', { images: ['att_2'] }],
+			[
+				'parentId',
+				{
+					items: [
+						{ id: 't1', text: 'Parent', checked: false, parentId: null },
+						{ id: 't2', text: 'Child', checked: false, parentId: null },
+					],
+				},
+			],
+		];
+
+		for (const [field, override] of diffs) {
+			store.clear();
+			enqueue({
+				key: 'kn_meta',
+				noteId: 'kn_meta',
+				revision: 1,
+				attempted: true,
+				payload: {
+					type: 'checklist',
+					title: 'List',
+					body: '',
+					color: '#C9DAE7',
+					pinned: false,
+					archived: false,
+					trashed: false,
+					labels: ['l1', 'l2'],
+					binders: ['b1'],
+					images: ['att_1'],
+					items: [
+						{ id: 't1', text: 'Parent', checked: false, parentId: null },
+						{ id: 't2', text: 'Child', checked: false, parentId: 't1' },
+					],
+					...override,
+				},
+			});
+			let copies = 0;
+			vi.stubGlobal(
+				'fetch',
+				vi.fn(async (_url: string, init?: RequestInit) => {
+					const m = init?.method ?? 'GET';
+					if (m === 'PATCH') return new Response('{"message":"conflict"}', { status: 409 });
+					if (m === 'GET') return new Response(JSON.stringify({ note: baseServer }), { status: 200 });
+					copies++;
+					return new Response(JSON.stringify({ note: { id: 'kn_copy' } }), { status: 201 });
+				}),
+			);
+			const r = await flushQueue();
+			expect(r, `field ${field} should trigger copy`).toMatchObject({ sent: 0, copies: 1 });
+			expect(copies, `field ${field} should POST copy`).toBe(1);
+		}
+
+		// Equivalent content with reordered labels/duplicates and different checklist IDs should match
+		store.clear();
+		enqueue({
+			key: 'kn_meta',
+			noteId: 'kn_meta',
+			revision: 1,
+			attempted: true,
+			payload: {
+				type: 'checklist',
+				title: 'List',
+				body: '',
+				color: '#C9DAE7',
+				pinned: false,
+				archived: false,
+				trashed: false,
+				labels: ['l2', 'l1', 'l1'],
+				binders: ['b1'],
+				images: ['att_1'],
+				items: [
+					{ id: 'tmp_a', text: 'Parent', checked: false, parentId: null },
+					{ id: 'tmp_b', text: 'Child', checked: false, parentId: 'tmp_a' },
+				],
+			},
+		});
+		let copies = 0;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_url: string, init?: RequestInit) => {
+				const m = init?.method ?? 'GET';
+				if (m === 'PATCH') return new Response('{"message":"conflict"}', { status: 409 });
+				if (m === 'GET') return new Response(JSON.stringify({ note: baseServer }), { status: 200 });
+				copies++;
+				return new Response('{}', { status: 201 });
+			}),
+		);
+		const r = await flushQueue();
+		expect(r).toMatchObject({ sent: 1, copies: 0 });
+		expect(copies).toBe(0);
+	});
+
+	it('#4: serialized IndexedDB mirror prevents out-of-order put from resurrecting wiped entries', async () => {
+		const idbMap = new Map<string, string>();
+		const ops: string[] = [];
+		let openCount = 0;
+		const makeDb = () => ({
+			objectStoreNames: { contains: () => true },
+			createObjectStore: () => {},
+			close: () => {},
+			transaction: () => {
+				const tx = {
+					oncomplete: null as null | (() => void),
+					onerror: null as null | (() => void),
+					onabort: null as null | (() => void),
+					objectStore: () => ({
+						put: (val: string, key: string) => {
+							ops.push(`put:${key}`);
+							idbMap.set(key, val);
+							queueMicrotask(() => tx.oncomplete?.());
+						},
+						delete: (key: string) => {
+							ops.push(`delete:${key}`);
+							idbMap.delete(key);
+							queueMicrotask(() => tx.oncomplete?.());
+						},
+						get: (key: string) => {
+							const req = {
+								result: idbMap.get(key),
+								onsuccess: null as null | (() => void),
+								onerror: null as null | (() => void),
+							};
+							queueMicrotask(() => req.onsuccess?.());
+							return req;
+						},
+					}),
+				};
+				return tx;
+			},
+		});
+		vi.stubGlobal('indexedDB', {
+			open: () => {
+				const n = ++openCount;
+				const req = {
+					result: makeDb(),
+					onupgradeneeded: null as null | (() => void),
+					onsuccess: null as null | (() => void),
+					onerror: null as null | (() => void),
+				};
+				// First open resolves slower than later opens to simulate out-of-order IDB open
+				setTimeout(() => req.onsuccess?.(), n === 1 ? 30 : 2);
+				return req;
+			},
+		});
+		try {
+			// Write queued note, then wipe immediately on the same tick
+			enqueue({ key: 'kn_race', noteId: 'kn_race', revision: 1, payload: { body: 'secret' } });
+			wipe();
+			const restored = await hydrateOfflineQueue();
+			expect(restored).toBe(false);
+			expect(idbMap.get('lt_keep_queue')).toBeUndefined();
+			expect(ops.filter((o) => o === 'put:lt_keep_queue')).toHaveLength(0);
+			expect(queued()).toBe(0);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it('#5: flushQueue reports plannerFailed on 400/403/404/409 ActionOp failures and 0 when none fail', async () => {
+		for (const status of [400, 403, 404, 409]) {
+			store.clear();
+			enqueueAction({
+				key: `a_${status}`,
+				method: 'PATCH',
+				path: `/api/items/a_${status}`,
+				payload: { status: 'done' },
+			});
+			reply(status);
+			const r = await flushQueue();
+			expect(r, `status ${status}`).toMatchObject({ planner: 0, plannerFailed: 1 });
+			expect(queued()).toBe(0);
+		}
+		enqueueAction({ key: 'ok', method: 'PATCH', path: '/api/items/ok', payload: { status: 'done' } });
+		reply(200);
+		expect(await flushQueue()).toMatchObject({ planner: 1, plannerFailed: 0 });
+	});
+
+	it('#6: sign-out wipe or closeQueue racing an in-flight conflict-copy POST 4xx never re-persists failedOp', async () => {
+		for (const mode of ['wipe', 'close'] as const) {
+			store.clear();
+			closeQueue(false);
+			enqueue({
+				key: 'kn_signout',
+				noteId: 'kn_signout',
+				revision: 1,
+				payload: { title: 'Private', body: 'must not leak after sign out' },
+			});
+			vi.stubGlobal(
+				'fetch',
+				vi.fn(async (_url: string, init?: RequestInit) => {
+					if ((init?.method ?? 'GET') === 'PATCH') {
+						return new Response('{"message":"conflict"}', { status: 409 });
+					}
+					if (mode === 'wipe') wipe();
+					else closeQueue(true);
+					return new Response('{"message":"bad"}', { status: 400 });
+				}),
+			);
+			await flushQueue();
+			if (mode === 'wipe') {
+				expect(store.get('lt_keep_queue'), 'wipe leaves queue empty').toBeUndefined();
+			} else {
+				const saved = JSON.parse(store.get('lt_keep_queue') ?? '[]') as Array<{
+					failed?: boolean;
+					payload?: { title?: string };
+				}>;
+				expect(saved.some((o) => o.failed || o.payload?.title?.includes('(offline copy)'))).toBe(false);
+			}
+			closeQueue(false);
+		}
 	});
 });

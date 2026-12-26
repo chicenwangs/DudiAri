@@ -5,7 +5,7 @@
 import { ApiError, get, getTabUser, ownKey, patch, post } from './api';
 import { offlineStore } from './native';
 import { uid } from './uid';
-import type { ChecklistItem, NoteDTO } from '$lib/types';
+import type { AttachmentDTO, ChecklistItem, NoteDTO } from '$lib/types';
 
 const KEY = 'lt_keep_queue';
 const ACT_KEY = 'lt_action_queue';
@@ -70,26 +70,55 @@ function openIdb(): Promise<IDBDatabase | null> {
 		}
 	});
 }
+let idbChain: Promise<unknown> = Promise.resolve();
+const idbSeq = new Map<string, number>();
 function idbSet(k: string, v: string | null): void {
-	void openIdb().then((db) => {
-		if (!db) return;
-		try {
-			const tx = db.transaction(IDB_STORE, 'readwrite', { durability: 'strict' } as IDBTransactionOptions);
-			const st = tx.objectStore(IDB_STORE);
-			if (v === null) st.delete(k);
-			else st.put(v, k);
-			tx.oncomplete = () => db.close();
-			tx.onerror = () => db.close();
-		} catch {
-			db.close();
-		}
-	});
+	const seq = (idbSeq.get(k) ?? 0) + 1;
+	idbSeq.set(k, seq);
+	idbChain = idbChain
+		.catch(() => {})
+		.then(async () => {
+			if (idbSeq.get(k) !== seq) return;
+			const db = await openIdb();
+			if (!db) return;
+			if (idbSeq.get(k) !== seq) {
+				db.close();
+				return;
+			}
+			await new Promise<void>((resolve) => {
+				try {
+					const tx = db.transaction(IDB_STORE, 'readwrite', {
+						durability: 'strict',
+					} as IDBTransactionOptions);
+					const st = tx.objectStore(IDB_STORE);
+					if (v === null) st.delete(k);
+					else st.put(v, k);
+					tx.oncomplete = () => {
+						db.close();
+						resolve();
+					};
+					tx.onerror = () => {
+						db.close();
+						resolve();
+					};
+					tx.onabort = () => {
+						db.close();
+						resolve();
+					};
+				} catch {
+					db.close();
+					resolve();
+				}
+			});
+		});
 }
 function idbGet(k: string): Promise<string | null> {
-	return openIdb().then(
-		(db) =>
-			new Promise((resolve) => {
-				if (!db) return resolve(null);
+	const run = idbChain
+		.catch(() => {})
+		.then(async () => {
+			const db = await openIdb();
+			if (!db) return null;
+			return await new Promise<string | null>((resolve) => {
 				try {
 					const tx = db.transaction(IDB_STORE, 'readonly');
 					const req = tx.objectStore(IDB_STORE).get(k);
@@ -105,8 +134,10 @@ function idbGet(k: string): Promise<string | null> {
 					db.close();
 					resolve(null);
 				}
-			}),
-	);
+			});
+		});
+	idbChain = run;
+	return run;
 }
 function mirrorWrite(k: string, json: string | null): void {
 	const native = offlineStore();
@@ -290,17 +321,76 @@ export function pendingPatch(path: string): Record<string, unknown> | undefined 
 	return actions().find((o) => o.method === 'PATCH' && normPath(o.path) === target)?.payload;
 }
 
+/** resolve image IDs in a queued Keep op against meta.images and/or base server images */
+export function resolveQueuedImages(op: Op, base: AttachmentDTO[] = []): AttachmentDTO[] {
+	const p = op.payload as { images?: unknown };
+	const metaImgs = Array.isArray(op.meta?.images) ? (op.meta.images as AttachmentDTO[]) : [];
+	if (!Array.isArray(p.images)) return base;
+	const byId = new Map<string, AttachmentDTO>();
+	for (const img of base) if (img?.id) byId.set(img.id, img);
+	for (const img of metaImgs) if (img?.id) byId.set(img.id, img);
+	return p.images
+		.filter((id): id is string => typeof id === 'string' && id.length > 0)
+		.map(
+			(id) =>
+				byId.get(id) ?? {
+					id,
+					name: 'Image',
+					mime: '',
+					size: 0,
+					url: `/api/attachments/${id}`,
+				},
+		);
+}
+
+const sameIdSet = (a: unknown[], b: string[]): boolean => {
+	const sa = [...new Set(a.filter((x): x is string => typeof x === 'string'))].sort();
+	const sb = [...new Set(b)].sort();
+	return sa.length === sb.length && sa.every((x, i) => x === sb[i]);
+};
+
 /** #843 fallback when server restarted after commit: does the server note already match this queued edit? */
 function sameNoteContent(server: NoteDTO, payload: Record<string, unknown>): boolean {
 	if (typeof payload.title === 'string' && server.title !== payload.title) return false;
 	if (typeof payload.body === 'string' && server.body !== payload.body) return false;
 	if (typeof payload.type === 'string' && server.type !== payload.type) return false;
+	if ('color' in payload && payload.color !== undefined && (server.color ?? null) !== (payload.color ?? null))
+		return false;
+	if (typeof payload.pinned === 'boolean' && !!server.pinned !== payload.pinned) return false;
+	if (typeof payload.archived === 'boolean' && !!server.archived !== payload.archived) return false;
+	if (typeof payload.trashed === 'boolean' && !!server.trashed !== payload.trashed) return false;
+	if (Array.isArray(payload.labels) && !sameIdSet(payload.labels, server.labels ?? [])) return false;
+	if (Array.isArray(payload.binders) && !sameIdSet(payload.binders, server.binders ?? [])) return false;
+	if (
+		Array.isArray(payload.images) &&
+		!sameIdSet(
+			payload.images,
+			(server.images ?? []).map((img) => img.id),
+		)
+	)
+		return false;
 	if (Array.isArray(payload.items)) {
 		const a = payload.items as ChecklistItem[];
 		const b = server.items ?? [];
 		if (a.length !== b.length) return false;
+		const idxA = new Map<string, number>();
+		const idxB = new Map<string, number>();
+		for (let i = 0; i < a.length; i++) {
+			const ai = a[i];
+			const bi = b[i];
+			if (ai?.id) idxA.set(ai.id, i);
+			if (bi?.id) idxB.set(bi.id, i);
+		}
 		for (let i = 0; i < a.length; i++) {
 			if (a[i]?.text !== b[i]?.text || !!a[i]?.checked !== !!b[i]?.checked) return false;
+			const pa = a[i]?.parentId ?? null;
+			const pb = b[i]?.parentId ?? null;
+			if ((pa === null) !== (pb === null)) return false;
+			if (pa !== null && pb !== null) {
+				const pia = idxA.get(pa);
+				const pib = idxB.get(pb);
+				if (pia === undefined || pib === undefined || pia !== pib) return false;
+			}
 		}
 	}
 	return true;
@@ -332,7 +422,7 @@ const onTop =
 		return next;
 	};
 
-type Flushed = { sent: number; copies: number; copyFailed: number; planner: number };
+type Flushed = { sent: number; copies: number; copyFailed: number; planner: number; plannerFailed: number };
 let running: Promise<Flushed> | null = null;
 let again = false;
 export function flushQueue(): Promise<Flushed> {
@@ -346,7 +436,7 @@ async function flushAll(): Promise<Flushed> {
 	// #577: two tabs share one localStorage queue; the lock lets one flush at a time (the body re-reads the
 	// queue once it runs). No locks (http origin, old browser) = today's per-tab guard only.
 	const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
-	const total: Flushed = { sent: 0, copies: 0, copyFailed: 0, planner: 0 };
+	const total: Flushed = { sent: 0, copies: 0, copyFailed: 0, planner: 0, plannerFailed: 0 };
 	again = false;
 	for (let round = 0; round < 2 && (!round || again); round++) {
 		const r = await (locks ? locks.request('lt-flush', flushOnce) : flushOnce());
@@ -359,6 +449,7 @@ async function flushOnce(): Promise<Flushed> {
 	let copies = 0;
 	let copyFailed = 0;
 	let planner = 0;
+	let plannerFailed = 0;
 	for (const op of notes().filter((o) => !o.failed)) {
 		const idem = op.opId ? { 'x-idempotency-key': op.opId } : undefined;
 		const wasAttempted = !!op.attempted;
@@ -379,7 +470,10 @@ async function flushOnce(): Promise<Flushed> {
 			} else {
 				const r = await post<{ note?: { id: string; revision: number } }>(
 					'/api/keep/notes',
-					op.payload,
+					{
+						...op.payload,
+						...(op.editedAt ? { editedAt: op.editedAt } : {}),
+					},
 					idem,
 				);
 				if (r?.note?.id) saved = { id: r.note.id, revision: r.note.revision ?? 1 };
@@ -388,6 +482,19 @@ async function flushOnce(): Promise<Flushed> {
 			sent++;
 		} catch (e) {
 			if (keepForLater(e)) break; // offline / signed out / server down: keep the rest for next time (#181)
+			if (e instanceof ApiError && e.status === 409 && !op.noteId && typeof op.payload.id === 'string') {
+				try {
+					const latest = await get<{ note?: NoteDTO }>(`/api/keep/notes/${op.payload.id}`);
+					if (latest?.note && sameNoteContent(latest.note, op.payload)) {
+						syncedNotes.set(op.key, { id: latest.note.id, revision: latest.note.revision });
+						sent++;
+						write(settle(read(), op, undefined, onTop(latest.note)));
+						continue;
+					}
+				} catch {
+					/* fall through to failed local copy */
+				}
+			}
 			if (e instanceof ApiError && e.status === 409 && op.noteId) {
 				// #843: on a replayed op (reply was lost / app force-stopped mid-flush), verify before creating a copy
 				if (wasAttempted) {
@@ -422,9 +529,12 @@ async function flushOnce(): Promise<Flushed> {
 						noteId: null,
 						editedAt: op.editedAt,
 						failed: true,
+						meta: op.meta,
 						payload: { ...op.payload, title: copyTitle },
 					};
-					write([...settle(read(), op), failedOp]);
+					if (!closed && read().some((o) => sameEntry(o, op))) {
+						write([...settle(read(), op), failedOp]);
+					}
 					continue;
 				}
 			} else {
@@ -444,12 +554,13 @@ async function flushOnce(): Promise<Flushed> {
 			planner++;
 		} catch (e) {
 			if (keepForLater(e)) break;
-			// 400/403/404: item was deleted or invalid; drop from queue
+			// 400/403/404/409: item was deleted, conflicted, or invalid; drop from queue and surface count
+			plannerFailed++;
 		}
 		// the server drops an edit stamped before its last save, so a newer entry is stamped after this send
 		writeActions(settle(readActions(), op, undefined, (o) => ({ ...o, editedAt: nowIso() })));
 	}
-	return { sent, copies, copyFailed, planner };
+	return { sent, copies, copyFailed, planner, plannerFailed };
 }
 
 /** #619: retry the queue every 30 s (and when the tab becomes visible) while online. Returns the stop function. */
