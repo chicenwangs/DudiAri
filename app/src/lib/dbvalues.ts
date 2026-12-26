@@ -1,6 +1,7 @@
 // Database property values, filters and sorts (DESIGN §7, FEATURES PG-DB / PG-SORTFILTER). Pure, shared.
 // Operator list per type is written here first, as the spec asks.
 
+import { MAX_TITLE } from './page-rules';
 import { prettyDate } from './time';
 
 export const PROP_TYPES = [
@@ -103,7 +104,7 @@ export function checkValue(type: PropType, v: unknown, config: PropConfig = {}):
 	if (v === null || v === undefined || v === '') return { ok: true, value: type === 'checkbox' ? false : null };
 	switch (type) {
 		case 'title':
-			return typeof v === 'string' && v.length <= 300 ? { ok: true, value: v.trim() || null } : { ok: false, error: 'Title: text up to 300 characters.' };
+			return typeof v === 'string' && Array.from(v).length <= MAX_TITLE ? { ok: true, value: v.trim() || null } : { ok: false, error: 'Title: text up to 300 characters.' };
 		case 'text':
 			return typeof v === 'string' && v.length <= 10_000 ? { ok: true, value: v } : { ok: false, error: 'Text: up to 10,000 characters.' };
 		case 'number': {

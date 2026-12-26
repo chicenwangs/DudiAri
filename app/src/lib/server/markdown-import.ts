@@ -68,8 +68,8 @@ function stripHtml(s: string): string {
 }
 
 /** split text into text / [[wiki title]] / soft-break nodes, carrying any surrounding marks */
-function pushText(out: Node[], text: string, marks: Mark[]) {
-	const line = text.replace(/\r?\n$/, '');
+function pushText(out: Node[], text: string, marks: Mark[], keepTrailingBreak = false) {
+	const line = keepTrailingBreak ? text : text.replace(/\r?\n$/, '');
 	line.split(/\r?\n/).forEach((part, i) => {
 		if (i) out.push({ type: 'hardBreak' });
 		let at = 0;
@@ -88,11 +88,23 @@ function pushText(out: Node[], text: string, marks: Mark[]) {
 
 function inline(tokens: Token[] | undefined, marks: Mark[] = []): Node[] {
 	const out: Node[] = [];
-	for (const t of tokens ?? []) {
+	const list = tokens ?? [];
+	for (let idx = 0; idx < list.length; idx++) {
+		const t = list[idx];
+		if (!t) continue;
+		// keep a trailing line break when the very next token is visible inline content (e.g. `**a**\n**b**` or `a\n**b**`)
+		const next = list[idx + 1];
+		const nextHtml = next?.type === 'html' ? (next as Tokens.HTML).text.trim() : '';
+		const keepBreak =
+			!!next &&
+			next.type !== 'space' &&
+			next.type !== 'checkbox' &&
+			next.type !== 'br' &&
+			!(next.type === 'html' && (/^<br\s*\/?>$/i.test(nextHtml) || /^<!--[\s\S]*-->$/.test(nextHtml)));
 		switch (t.type) {
 			case 'text':
 			case 'escape':
-				pushText(out, (t as Tokens.Text).text ?? '', marks);
+				pushText(out, (t as Tokens.Text).text ?? '', marks, keepBreak);
 				break;
 			case 'strong':
 				out.push(...inline((t as Tokens.Strong).tokens, [...marks, { type: 'bold' }]));

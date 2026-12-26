@@ -335,6 +335,23 @@ const onTop =
 type Flushed = { sent: number; copies: number; copyFailed: number; planner: number };
 let running: Promise<Flushed> | null = null;
 let again = false;
+/** true while flushQueue() is actively sending queued ops in this tab */
+export const isFlushing = () => running !== null;
+let localChain: Promise<unknown> = Promise.resolve();
+/** serialize a direct queue reconcile (e.g. Undo after a lost close reply) with flushQueue */
+export async function withQueueLock<T>(fn: () => Promise<T>): Promise<T> {
+	const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+	if (locks) return locks.request('lt-flush', fn);
+	const prev = localChain;
+	let release = () => {};
+	localChain = new Promise<void>((r) => (release = r));
+	await prev;
+	try {
+		return await fn();
+	} finally {
+		release();
+	}
+}
 export function flushQueue(): Promise<Flushed> {
 	// asked while a flush runs (back online while the last requests still fail): go over what is left once more,
 	// only once: the answers of the flush itself ask too (lt:net)
@@ -344,12 +361,11 @@ export function flushQueue(): Promise<Flushed> {
 }
 async function flushAll(): Promise<Flushed> {
 	// #577: two tabs share one localStorage queue; the lock lets one flush at a time (the body re-reads the
-	// queue once it runs). No locks (http origin, old browser) = today's per-tab guard only.
-	const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+	// queue once it runs). Without Web Locks (http origin, old browser), withQueueLock serializes in-tab callers.
 	const total: Flushed = { sent: 0, copies: 0, copyFailed: 0, planner: 0 };
 	again = false;
 	for (let round = 0; round < 2 && (!round || again); round++) {
-		const r = await (locks ? locks.request('lt-flush', flushOnce) : flushOnce());
+		const r = await withQueueLock(flushOnce);
 		for (const k of Object.keys(total) as (keyof Flushed)[]) total[k] += r[k];
 	}
 	return total;
