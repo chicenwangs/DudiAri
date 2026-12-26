@@ -59,6 +59,7 @@
 		}
 	}
 	const onIndex = $derived(page.url.pathname === '/pages');
+	const onPrint = $derived(page.url.pathname.endsWith('/print'));
 	// phone All pages (wireframe MPages): search titles + 5 recent
 	let q = $state('');
 	const hits = $derived(
@@ -82,129 +83,133 @@
 	];
 </script>
 
-<div class="wrap" class:index={onIndex}>
-	{#if onIndex}
-		<section class="phonehead" aria-labelledby="all-h">
-			<h1 id="all-h">All pages</h1>
-			<label class="find"
-				><span class="sr-only">Search pages</span><input
-					type="search"
-					placeholder="Search pages"
-					bind:value={q}
-				/></label
-			>
-			<p class="hint">
-				In a page, type / for blocks and [[ to link a page. Tap Search in the top bar to search the text
-				inside pages.
-			</p>
-			{#if q.trim()}
-				<ul class="hits" aria-label="Matching pages">
-					{#each hits as n (n.id)}<li><a href="/pages/{n.id}">{n.title || 'Untitled'}</a></li>{:else}<li
-							class="hint"
-						>
-							No page title matches. Search (top bar) looks in the text too.
-						</li>{/each}
-				</ul>
-			{:else if recent.length}
-				<h2 class="lbl">Recent</h2>
-				<ul class="recent" aria-label="Recent pages">
-					{#each recent as r (r.id)}
-						<li>
-							<a href="/pages/{r.id}"
-								><b>{r.title || 'Untitled'}</b><span class="hint">{shortDay(r.lastOpenedAt)}</span></a
+{#if onPrint}
+	{@render children()}
+{:else}
+	<div class="wrap" class:index={onIndex}>
+		{#if onIndex}
+			<section class="phonehead" aria-labelledby="all-h">
+				<h1 id="all-h">All pages</h1>
+				<label class="find"
+					><span class="sr-only">Search pages</span><input
+						type="search"
+						placeholder="Search pages"
+						bind:value={q}
+					/></label
+				>
+				<p class="hint">
+					In a page, type / for blocks and [[ to link a page. Tap Search in the top bar to search the text
+					inside pages.
+				</p>
+				{#if q.trim()}
+					<ul class="hits" aria-label="Matching pages">
+						{#each hits as n (n.id)}<li><a href="/pages/{n.id}">{n.title || 'Untitled'}</a></li>{:else}<li
+								class="hint"
 							>
-						</li>
-					{/each}
-				</ul>
-				<h2 class="lbl">All</h2>
-			{/if}
-		</section>
-	{/if}
-	{#if !hidden}
-		<nav class="tree card" aria-label="Pages">
-			<div class="head">
-				<NewPageMenu {templates} pages={nodes} />
-				<button
-					class="mini db"
-					type="button"
-					aria-label="New database"
-					title="A table you can filter, or view as a board or calendar"
-					onclick={createDb}>+ Database</button
-				>
-				<button
-					class="mini"
-					type="button"
-					aria-label="Hide page list"
-					title="Hide page list"
-					onclick={() => (hidden = true)}>«</button
-				>
-			</div>
-			{#snippet branch(parent: string | null, depth: number)}
-				<ul role={depth ? 'group' : 'tree'} aria-label={depth ? undefined : 'Page tree'}>
-					{#each kids(parent) as n (n.id)}
-						{@const has = kids(n.id).length > 0}
-						<li role="treeitem" aria-expanded={has ? !!open[n.id] : undefined} aria-selected={n.id === cur}>
-							<div class="row" class:on={n.id === cur} style:padding-left="{depth * 14 + 4}px">
-								{#if has}
-									<button
-										class="mini tw"
-										type="button"
-										aria-label="{open[n.id] ? 'Collapse' : 'Expand'} {n.title || 'Untitled'}"
-										onclick={() => (open[n.id] = !open[n.id])}>{open[n.id] ? '▾' : '▸'}</button
-									>
-								{:else}<span class="tw"></span>{/if}
-								<a
-									href="/pages/{n.id}"
-									class:untitled={!n.title}
-									aria-current={n.id === cur ? 'page' : undefined}
-									><span class="t">{n.icon ? `${n.icon} ` : ''}{n.title || 'Untitled'}</span
-									>{#if pinned.has(n.id)}<svg
-											width="12"
-											height="12"
-											viewBox="0 0 24 24"
-											fill="none"
-											stroke="currentColor"
-											stroke-width="2"
-											role="img"
-											aria-label="Pinned to header"><path d="M12 17v5M9 10.8V4h6v6.8l3 3.2H6z" /></svg
-										>{/if}</a
+								No page title matches. Search (top bar) looks in the text too.
+							</li>{/each}
+					</ul>
+				{:else if recent.length}
+					<h2 class="lbl">Recent</h2>
+					<ul class="recent" aria-label="Recent pages">
+						{#each recent as r (r.id)}
+							<li>
+								<a href="/pages/{r.id}"
+									><b>{r.title || 'Untitled'}</b><span class="hint">{shortDay(r.lastOpenedAt)}</span></a
 								>
-								<button
-									class="mini add"
-									type="button"
-									aria-label="New page inside {n.title || 'Untitled'}"
-									title="New subpage"
-									onclick={() => create(n.id, true)}>+</button
-								>
-							</div>
-							{#if has && open[n.id]}{@render branch(n.id, depth + 1)}{/if}
-						</li>
-					{/each}
-				</ul>
-			{/snippet}
-			{#if nodes.length}{@render branch(null, 0)}{:else}<div class="hint">
-					<p>No pages yet. Pages are notes that can link to each other and nest. Tap New page to start.</p>
-					<button class="btn primary sm" type="button" onclick={() => create(null)}>New page</button>
-				</div>{/if}
-			<div class="foot">
-				{#each tools as t (t.href)}
-					<a href={t.href} title={t.tip} aria-current={page.url.pathname === t.href ? 'page' : undefined}
-						>{t.label}<span class="tip" aria-hidden="true">{t.tip}</span></a
+							</li>
+						{/each}
+					</ul>
+					<h2 class="lbl">All</h2>
+				{/if}
+			</section>
+		{/if}
+		{#if !hidden}
+			<nav class="tree card" aria-label="Pages">
+				<div class="head">
+					<NewPageMenu {templates} pages={nodes} />
+					<button
+						class="mini db"
+						type="button"
+						aria-label="New database"
+						title="A table you can filter, or view as a board or calendar"
+						onclick={createDb}>+ Database</button
 					>
-				{/each}
-			</div>
-		</nav>
-	{:else}
-		<button
-			class="mini show"
-			type="button"
-			aria-label="Show page list"
-			title="Show pages"
-			onclick={() => (hidden = false)}>»</button
-		>
-	{/if}
-	<section class="main">{@render children()}</section>
-</div>
+					<button
+						class="mini"
+						type="button"
+						aria-label="Hide page list"
+						title="Hide page list"
+						onclick={() => (hidden = true)}>«</button
+					>
+				</div>
+				{#snippet branch(parent: string | null, depth: number)}
+					<ul role={depth ? 'group' : 'tree'} aria-label={depth ? undefined : 'Page tree'}>
+						{#each kids(parent) as n (n.id)}
+							{@const has = kids(n.id).length > 0}
+							<li role="treeitem" aria-expanded={has ? !!open[n.id] : undefined} aria-selected={n.id === cur}>
+								<div class="row" class:on={n.id === cur} style:padding-left="{depth * 14 + 4}px">
+									{#if has}
+										<button
+											class="mini tw"
+											type="button"
+											aria-label="{open[n.id] ? 'Collapse' : 'Expand'} {n.title || 'Untitled'}"
+											onclick={() => (open[n.id] = !open[n.id])}>{open[n.id] ? '▾' : '▸'}</button
+										>
+									{:else}<span class="tw"></span>{/if}
+									<a
+										href="/pages/{n.id}"
+										class:untitled={!n.title}
+										aria-current={n.id === cur ? 'page' : undefined}
+										><span class="t">{n.icon ? `${n.icon} ` : ''}{n.title || 'Untitled'}</span
+										>{#if pinned.has(n.id)}<svg
+												width="12"
+												height="12"
+												viewBox="0 0 24 24"
+												fill="none"
+												stroke="currentColor"
+												stroke-width="2"
+												role="img"
+												aria-label="Pinned to header"><path d="M12 17v5M9 10.8V4h6v6.8l3 3.2H6z" /></svg
+											>{/if}</a
+									>
+									<button
+										class="mini add"
+										type="button"
+										aria-label="New page inside {n.title || 'Untitled'}"
+										title="New subpage"
+										onclick={() => create(n.id, true)}>+</button
+									>
+								</div>
+								{#if has && open[n.id]}{@render branch(n.id, depth + 1)}{/if}
+							</li>
+						{/each}
+					</ul>
+				{/snippet}
+				{#if nodes.length}{@render branch(null, 0)}{:else}<div class="hint">
+						<p>No pages yet. Pages are notes that can link to each other and nest. Tap New page to start.</p>
+						<button class="btn primary sm" type="button" onclick={() => create(null)}>New page</button>
+					</div>{/if}
+				<div class="foot">
+					{#each tools as t (t.href)}
+						<a href={t.href} title={t.tip} aria-current={page.url.pathname === t.href ? 'page' : undefined}
+							>{t.label}<span class="tip" aria-hidden="true">{t.tip}</span></a
+						>
+					{/each}
+				</div>
+			</nav>
+		{:else}
+			<button
+				class="mini show"
+				type="button"
+				aria-label="Show page list"
+				title="Show pages"
+				onclick={() => (hidden = false)}>»</button
+			>
+		{/if}
+		<section class="main">{@render children()}</section>
+	</div>
+{/if}
 
 <style>
 	.wrap {
