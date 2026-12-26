@@ -54,7 +54,14 @@
 		err = '';
 	}
 	function onUsernameKey(e: KeyboardEvent) {
-		if (!showSuggest || !suggestions.length) return;
+		if (!showSuggest) {
+			if (e.key === 'ArrowDown' && suggestions.length) {
+				e.preventDefault();
+				showSuggest = true;
+			}
+			return;
+		}
+		if (!suggestions.length) return;
 		if (e.key === 'Escape') {
 			e.preventDefault();
 			showSuggest = false;
@@ -135,7 +142,7 @@
 				aria-label="Username"
 				placeholder="Type a name or username"
 				bind:value={username}
-				onfocus={() => {
+				onclick={() => {
 					showSuggest = true;
 					void loadSuggestions(username);
 				}}

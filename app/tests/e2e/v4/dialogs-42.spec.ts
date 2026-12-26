@@ -130,7 +130,7 @@ test('#830 Remove in the share dialog keeps focus inside', async () => {
 	await page.goto(`/pages/${pg.id}`);
 	await page.getByRole('button', { name: 'Share', exact: true }).click();
 	const dlg = page.getByRole('dialog', { name: `Share ${pg.title}` });
-	await dlg.getByRole('textbox', { name: 'Username' }).fill('d42mate'); // made by #825
+	await dlg.getByLabel('Username').fill('d42mate'); // made by #825
 	await page.keyboard.press('Enter');
 	const remove = dlg.getByRole('button', { name: 'Remove' });
 	await remove.focus();
