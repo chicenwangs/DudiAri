@@ -23,6 +23,7 @@
 	import { lookState, themeState } from '$lib/client/prefs.svelte';
 	import Duck from '$lib/components/Duck.svelte';
 	import SpeechBubble from '$lib/components/SpeechBubble.svelte';
+	import FeatureOffBanner from '$lib/components/FeatureOffBanner.svelte';
 
 	let { data } = $props();
 	let planner: DayPlanner | undefined = $state();
@@ -145,6 +146,7 @@
 
 <svelte:head><title>Home · Life Tracker</title></svelte:head>
 
+<FeatureOffBanner feature="calendar" />
 <main class="home" class:duck={lookState.value === 'duck'}>
 	<div class="left">
 		{#if lookState.value === 'duck'}

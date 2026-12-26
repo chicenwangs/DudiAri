@@ -33,6 +33,7 @@
 	import { openAdd } from '$lib/client/mobile.svelte';
 	import StatusSquare from '$lib/components/StatusSquare.svelte';
 	import TodayWords from '$lib/components/TodayWords.svelte';
+	import FeatureOffBanner from '$lib/components/FeatureOffBanner.svelte';
 	import { addDays, clock, isDate, nowLocalMinutes, prettyDate, utcToLocal } from '$lib/time';
 	import { get } from '$lib/client/api';
 	import { baseItemId } from '$lib/rrule';
@@ -272,6 +273,7 @@
 
 <svelte:head><title>Today · Life Tracker</title></svelte:head>
 
+<FeatureOffBanner feature="calendar" />
 <main class="today">
 	<SlippedList items={data.slipped.items} total={data.slipped.total} refresh={invalidateAll} />
 	<header class="day">

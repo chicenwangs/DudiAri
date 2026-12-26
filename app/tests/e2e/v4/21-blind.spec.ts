@@ -94,6 +94,7 @@ async function signIn(p: Page) {
 	const skip = p.getByRole('button', { name: 'Skip tour' });
 	await skip.waitFor({ state: 'visible', timeout: 1000 }).catch(() => {});
 	if (await skip.isVisible().catch(() => false)) await skip.click();
+	expect((await api(p, 'PATCH', '/api/me/prefs', { features: { graph: true } })).status).toBe(200);
 }
 
 function dbRows<T>(sql: string): T[] {
@@ -299,6 +300,7 @@ test.afterEach(async () => {
 });
 
 test.afterAll(async () => {
+	await api(page, 'PATCH', '/api/me/prefs', { features: { graph: false } }).catch(() => {});
 	if (partner) await partner.context().close();
 	await page.context().close();
 });

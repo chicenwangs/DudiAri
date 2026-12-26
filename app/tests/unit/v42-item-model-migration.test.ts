@@ -200,7 +200,8 @@ describe('migration 0013', () => {
 	it('keeps every value of every row and gives each loose block its item', () => {
 		const { h } = oldDb('plain');
 		const before = dump(h);
-		migrateDb(h);
+		const m0013 = folder('m0013-plain', 14);
+		migrateDb(h, m0013);
 		const after = dump(h);
 		expectOnlyNewThings(before, after);
 
@@ -235,7 +236,7 @@ describe('migration 0013', () => {
 		expect(h.sqlite.pragma('foreign_key_check')).toEqual([]);
 		expect(h.sqlite.pragma('integrity_check', { simple: true })).toBe('ok');
 
-		migrateDb(h); // the next start: nothing left to do
+		migrateDb(h, m0013); // the next start: nothing left to do
 		expect(dump(h)).toEqual(after);
 		h.sqlite.close();
 	});
@@ -246,7 +247,7 @@ describe('migration 0013', () => {
 		h.sqlite.pragma('wal_checkpoint(TRUNCATE)');
 		const old = `${file}.old`;
 		copyFileSync(file, old);
-		migrateDb(h);
+		migrateDb(h, folder('m0013-compare', 14));
 		const compare = () =>
 			spawnSync(process.execPath, ['scripts/compare-db.mjs', old, file], { encoding: 'utf8' });
 		expect(compare().stdout).toContain('OK');
@@ -303,7 +304,7 @@ describe('migration 0013', () => {
 
 		vi.setSystemTime(new Date(NOW.getTime() + 60_000));
 		const h3 = openDb(file);
-		migrateDb(h3);
+		migrateDb(h3, folder('m0013-retry', 14));
 		expectOnlyNewThings(before, dump(h3));
 		h3.sqlite.close();
 	});
@@ -378,8 +379,9 @@ function views() {
 describe('nothing looks different', () => {
 	it('owner and partner get the same answers before and after', () => {
 		const { h } = oldDb('views');
-		// the new code needs the new column to read at all: add it alone, then take the answers
+		// the new code needs the new columns to read at all: add them alone, then take the answers
 		h.sqlite.exec('ALTER TABLE items ADD page_id text REFERENCES pages(id) ON DELETE SET NULL');
+		h.sqlite.exec('ALTER TABLE users ADD features_json text DEFAULT NULL');
 		const grant = (hidden: string, types: string) => h.sqlite.prepare('UPDATE grants SET hidden_as = ?, visible_types = ?').run(hidden, types); // prettier-ignore
 		const modes: [string, string][] = [
 			['busy', '["Work","Hobby","Blocks"]'],
@@ -391,6 +393,7 @@ describe('nothing looks different', () => {
 		const take = () => modes.map(([hidden, types]) => (grant(hidden, types), views()));
 		const before = take();
 		h.sqlite.exec('ALTER TABLE items DROP COLUMN page_id');
+		h.sqlite.exec('ALTER TABLE users DROP COLUMN features_json');
 		migrateDb(h);
 		expect(h.sqlite.prepare('SELECT count(*) AS n FROM blocks WHERE item_id IS NULL').get()).toEqual({
 			n: 0,

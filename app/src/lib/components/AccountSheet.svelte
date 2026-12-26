@@ -1,15 +1,19 @@
 <!-- Phone account sheet (#88): opened from the avatar. Everything the old More tab had that isn't a tab now. -->
 <script lang="ts">
 	import BottomSheet from './BottomSheet.svelte';
+	import { resolveFeatures } from '$lib/features';
 
 	let { user, onclose }: { user: App.SafeUser; onclose: () => void } = $props();
-	const LINKS = [
-		{ href: '/settings', label: 'Settings' },
-		{ href: '/pages/shared', label: 'Shared with me' },
-		{ href: '/keep?scope=archive', label: 'Keep archive' },
-		{ href: '/trash', label: 'Trash' },
-		{ href: '/settings/help', label: 'Help + tour' },
-	];
+	const features = $derived(resolveFeatures(user.features));
+	const LINKS = $derived(
+		[
+			{ href: '/settings', label: 'Settings', show: true },
+			{ href: '/pages/shared', label: 'Shared with me', show: features.pages },
+			{ href: '/keep?scope=archive', label: 'Keep archive', show: features.notes },
+			{ href: '/trash', label: 'Trash', show: true },
+			{ href: '/settings/help', label: 'Help + tour', show: true },
+		].filter((l) => l.show),
+	);
 </script>
 
 <BottomSheet label="Account" {onclose}>

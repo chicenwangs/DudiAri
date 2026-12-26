@@ -28,7 +28,9 @@
 	import BottomSheet from './BottomSheet.svelte';
 	import CommandInput from './CommandInput.svelte';
 	import QASlots from './QASlots.svelte';
+	import { defaultAddTab, resolveFeatures } from '$lib/features';
 
+	const features = $derived(resolveFeatures(page.data.user?.features));
 	const tz = $derived(page.data.user?.timezone ?? 'Asia/Kuala_Lumpur');
 	const ctx = $derived({
 		today: todayLocal(tz),
@@ -54,6 +56,9 @@
 		const noteText = note;
 		if (!syncedOpen) {
 			syncedOpen = true;
+			if (!features[addSheet.tab === 'plan' ? 'calendar' : addSheet.tab === 'note' ? 'notes' : 'pages']) {
+				addSheet.tab = defaultAddTab(features);
+			}
 			note = restoreAddDrafts(noteText);
 			return;
 		}
@@ -216,24 +221,30 @@
 	>
 		<div class="add">
 			<div class="tabs" role="tablist">
-				<button
-					type="button"
-					role="tab"
-					aria-selected={addSheet.tab === 'plan'}
-					onclick={() => (addSheet.tab = 'plan')}>Plan it</button
-				>
-				<button
-					type="button"
-					role="tab"
-					aria-selected={addSheet.tab === 'note'}
-					onclick={() => (addSheet.tab = 'note')}>Quick note</button
-				>
-				<button
-					type="button"
-					role="tab"
-					aria-selected={addSheet.tab === 'page'}
-					onclick={() => (addSheet.tab = 'page')}>Page</button
-				>
+				{#if features.calendar}
+					<button
+						type="button"
+						role="tab"
+						aria-selected={addSheet.tab === 'plan'}
+						onclick={() => (addSheet.tab = 'plan')}>Plan it</button
+					>
+				{/if}
+				{#if features.notes}
+					<button
+						type="button"
+						role="tab"
+						aria-selected={addSheet.tab === 'note'}
+						onclick={() => (addSheet.tab = 'note')}>Quick note</button
+					>
+				{/if}
+				{#if features.pages}
+					<button
+						type="button"
+						role="tab"
+						aria-selected={addSheet.tab === 'page'}
+						onclick={() => (addSheet.tab = 'page')}>Page</button
+					>
+				{/if}
 			</div>
 			{#if addSheet.tab === 'plan'}
 				<CommandInput

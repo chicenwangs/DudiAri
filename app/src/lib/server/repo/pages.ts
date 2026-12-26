@@ -44,6 +44,17 @@ const own = (ownerId: string, id: string): Row => {
 	return r as Row;
 };
 
+/** live (non-trashed) page count for an owner, excluding database record pages (Settings › Features confirmation) */
+export function countLive(ownerId: string): number {
+	return (
+		db()
+			.prepare(
+				`SELECT count(*) AS c FROM pages WHERE owner_id = ? AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM database_records r WHERE r.page_id = pages.id)`,
+			)
+			.get(ownerId) as { c: number }
+	).c;
+}
+
 /** sidebar tree: live, not archived, never a template (card 22, D-V4-34) */
 export function tree(ownerId: string): PageNode[] {
 	return (

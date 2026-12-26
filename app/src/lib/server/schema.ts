@@ -90,6 +90,8 @@ export const users = sqliteTable(
 		createdAt: text('created_at').notNull().default(nowZ),
 		/** v3.3 digest: local HH:MM send time, NULL = off. Its HH:MM CHECK is in drizzle/0011 SQL. */
 		digestTime: text('digest_time'),
+		/** 4.4 Settings › Features: NULL = existing account (all on); new accounts store graph:false. CHECK is in drizzle/0014 SQL. */
+		featuresJson: text('features_json'),
 	},
 	// v2 column CHECKs (theme_mode, tour_state, region, qa_target, block_min, hidden_types) are in drizzle/0003 SQL:
 	// adding them here makes drizzle-kit rebuild `users` and drop the hand-patched COLLATE NOCASE. Same for digest_time (0011).
