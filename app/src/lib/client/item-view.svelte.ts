@@ -80,6 +80,7 @@ export class ItemViewState {
 		onMount(async () => {
 			this.phone = isPhone();
 			if (!this.v) await this.load();
+			if (this.#gone) return;
 			const day = this.block && this.v ? utcToLocal(this.block.startAt, this.v.tz).date : '';
 			this.planDate = this.v ? (this.blockId ? day : this.#startDay(this.v)) : '';
 			await this.loadDay();
@@ -168,21 +169,26 @@ export class ItemViewState {
 		}
 	};
 	loadDay = async () => {
-		if (!this.planDate) return;
+		if (this.#gone || !this.planDate) return;
 		const n = ++this.#daySeq;
 		try {
 			const r = await get<{ blocks: BlockDTO[] }>(
 				`/api/calendar?from=${this.planDate}&to=${addDays(this.planDate, 1)}`,
 			);
-			if (n === this.#daySeq) this.dayBlocks = r.blocks;
+			if (this.#gone || n !== this.#daySeq) return;
+			this.dayBlocks = r.blocks;
 		} catch (e) {
-			if (n === this.#daySeq) showError(e);
+			if (this.#gone || n !== this.#daySeq) return;
+			showError(e);
 		}
 	};
 	changed = async () => {
+		if (this.#gone) return;
 		await nav;
+		if (this.#gone) return;
 		await Promise.all([this.load(), this.loadDay()]);
 		await nav; // #375: a fallback after Undo moves the address; the host refresh must see the new URL, not the deleted row's
+		if (this.#gone) return;
 		// #667: the item page of a deleted item must not be reloaded into a 404
 		if (this.props.peek || !this.missing) this.props.onchanged?.();
 	};
