@@ -9,6 +9,8 @@ export function peerSwipe(node: HTMLElement, opts: PeerSwipe) {
 	let sy = 0;
 	let dx = 0;
 	let axis: 'x' | 'y' | null = null;
+	let stepTimer: ReturnType<typeof setTimeout> | undefined;
+	let destroyed = false;
 	const tag = document.createElement('div');
 	tag.className = 'lt-peek';
 	tag.setAttribute('aria-hidden', 'true');
@@ -45,9 +47,11 @@ export function peerSwipe(node: HTMLElement, opts: PeerSwipe) {
 		if (axis === 'x' && Math.abs(dx) > node.clientWidth / 4) {
 			const n = dx < 0 ? 1 : -1;
 			set(-n * node.clientWidth, true);
-			setTimeout(async () => {
+			if (stepTimer !== undefined) clearTimeout(stepTimer);
+			stepTimer = setTimeout(async () => {
+				stepTimer = undefined;
 				await o.step(n);
-				set(0, false); // the new peer shows in place
+				if (!destroyed) set(0, false); // the new peer shows in place
 			}, 160);
 		} else if (dx) set(0, true);
 		axis = null;
@@ -61,6 +65,11 @@ export function peerSwipe(node: HTMLElement, opts: PeerSwipe) {
 			o = next;
 		},
 		destroy() {
+			destroyed = true;
+			if (stepTimer !== undefined) {
+				clearTimeout(stepTimer);
+				stepTimer = undefined;
+			}
 			node.removeEventListener('touchstart', start);
 			node.removeEventListener('touchmove', move);
 			node.removeEventListener('touchend', end);
