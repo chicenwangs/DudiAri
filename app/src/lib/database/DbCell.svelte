@@ -105,13 +105,15 @@
 			>
 		{/if}
 	{:else if prop.type === 'checkbox'}
-		<input
-			type="checkbox"
-			data-undo
-			aria-label={label}
-			checked={value === true}
-			onchange={(e) => save(e.currentTarget.checked)}
-		/>
+		<label class="chk">
+			<input
+				type="checkbox"
+				data-undo
+				aria-label={label}
+				checked={value === true}
+				onchange={(e) => save(e.currentTarget.checked)}
+			/>
+		</label>
 	{:else if prop.type === 'select'}
 		<select
 			aria-label={label}
@@ -215,16 +217,27 @@
 		min-width: 60px;
 		width: 100%;
 		flex: 1;
+		text-overflow: ellipsis;
+	}
+	.chk {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		cursor: pointer;
 	}
 	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
 		input:not([type='checkbox']),
 		select {
 			min-height: 48px;
 		}
+		.chk {
+			min-width: 48px;
+			min-height: 48px;
+		}
 		input[type='checkbox'] {
 			width: 24px;
 			height: 24px;
-			margin: 12px;
+			margin: 0;
 		}
 	}
 	select {

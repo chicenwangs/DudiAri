@@ -1,6 +1,6 @@
 // Blind tests for card 21 (2-hop local graph) on desktop, from its Done-when lines only:
 // C1 (Local graph in the second ⋯ menu group; offered on an archived page and on a page shared with
-// me; an unseen id stays 404), C2 (900 x 640 dialog, title, Depth 1 | 2, Open full graph, close; Back
+// me; an unseen id stays 404), C2 (900 x 640 dialog, title, Nearby | Two steps out, Open full graph, close; Back
 // closes it before the page and focus returns to ⋯), C5 (labels = icon + title, a node tap opens its
 // page and closes the dialog), C6 (tokens, both themes), C7 (no sigma "no width" console error),
 // C8 (loading, empty, error + Retry, offline), C9 (Open full graph + the full graph's Around scope),
@@ -392,7 +392,7 @@ test('C1 desktop: Local graph sits in the second menu group, is offered archived
 });
 
 // ---- C2 ----------------------------------------------------------------------------------------------------
-test('C2 desktop: a 900 x 640 dialog with title, Depth 1 | 2, Open full graph and close; Back closes it before the page and focus returns to the menu button', async () => {
+test('C2 desktop: a 900 x 640 dialog with title, Nearby | Two steps out, Open full graph and close; Back closes it before the page and focus returns to the menu button', async () => {
 	const centre = await makePage(PREFIX + 'C2 page', { icon: BOOKS });
 	const one = await makePage(PREFIX + 'C2 one hop');
 	await linkPage(centre.id, one.id);
@@ -406,13 +406,13 @@ test('C2 desktop: a 900 x 640 dialog with title, Depth 1 | 2, Open full graph an
 	expect(Math.round(box!.width)).toBe(900);
 	expect(Math.round(box!.height)).toBe(640);
 
-	// top bar: "Links around <icon><title>", a Depth 1 | 2 segmented control, Open full graph, close
+	// top bar: "Links around <icon><title>", a Nearby | Two steps out segmented control, Open full graph, close
 	const head = localDialog().getByRole('heading');
 	await expect(head).toContainText('Links around');
 	await expect(head).toContainText(centre.title);
 	await expect(head).toContainText(BOOKS);
-	const d1 = localDialog().getByRole('button', { name: 'Depth 1' });
-	const d2 = localDialog().getByRole('button', { name: 'Depth 2' });
+	const d1 = localDialog().getByRole('button', { name: 'Nearby' });
+	const d2 = localDialog().getByRole('button', { name: 'Two steps out' });
 	await expect(d1).toBeVisible();
 	await expect(d2).toBeVisible();
 	await expect(d2).toHaveAttribute('aria-pressed', 'true'); // D-V4-33: default 2
@@ -478,10 +478,10 @@ test('C5 desktop: a node label is icon + title, depth 2 adds the second hop and 
 	await expect(twinList().locator('li').filter({ hasText: one.title })).not.toContainText(BOOKS);
 	await expect(twinList()).toContainText(two.title);
 	await expect(twinList()).not.toContainText(three.title);
-	await localDialog().getByRole('button', { name: 'Depth 1' }).click();
+	await localDialog().getByRole('button', { name: 'Nearby' }).click();
 	await expect(twinList().locator('li')).toHaveCount(2);
 	await expect(twinList()).not.toContainText(two.title);
-	await localDialog().getByRole('button', { name: 'Depth 2' }).click();
+	await localDialog().getByRole('button', { name: 'Two steps out' }).click();
 	await expect(twinList().locator('li')).toHaveCount(3);
 
 	// tapping a node: decode a screenshot of the canvas, find the round ink dots, click them.
@@ -543,7 +543,7 @@ test('C6 desktop: the dialog colours come from tokens and it renders in both the
 	const check = async () => {
 		expect(await css(':root', 'backgroundColor')).toBe(await token('--card'));
 		expect(await css('h2', 'color')).toBe(await token('--ink'));
-		expect(await css('.seg .lb', 'color')).toBe(await token('--quiet'));
+		expect(await css('.depth-row .lb', 'color')).toBe(await token('--quiet'));
 		expect(await css('.x', 'color')).toBe(await token('--ink'));
 		expect(await css('.canvas', 'borderTopColor')).toBe(await token('--rule'));
 		expect(await css('.canvas', 'backgroundColor')).toBe(await token('--card'));
@@ -711,8 +711,10 @@ test('C9 desktop: Open full graph goes to /pages/graph and closes the dialog; th
 	const selected = page.getByRole('complementary', { name: 'Selected page' });
 	await expect(selected).toBeVisible();
 	await expect(selected.locator('b')).toHaveText(z.title);
-	await expect(page.getByLabel('Scope')).toBeEnabled();
-	await page.getByLabel('Scope').selectOption({ label: `Only near ${z.title}` });
+	await expect(page.getByRole('combobox', { name: 'Pages', exact: true })).toBeEnabled();
+	await page
+		.getByRole('combobox', { name: 'Pages', exact: true })
+		.selectOption({ label: `Only near ${z.title}` });
 	await page.getByRole('button', { name: 'Show as list instead' }).click();
 	const list = page.getByRole('list', { name: 'Pages and their links' });
 	await expect(list.locator('li')).toHaveCount(2);
@@ -735,13 +737,10 @@ test('C11 desktop: opening the dialog, changing depth, panning and tapping a nod
 	await openLocalGraph();
 	await graphReady();
 
-	await localDialog().getByRole('button', { name: 'Depth 1' }).click();
-	await expect(localDialog().getByRole('button', { name: 'Depth 1' })).toHaveAttribute(
-		'aria-pressed',
-		'true',
-	);
-	await localDialog().getByRole('button', { name: 'Depth 2' }).click();
-	await expect(localDialog().getByRole('button', { name: 'Depth 2' })).toHaveAttribute(
+	await localDialog().getByRole('button', { name: 'Nearby' }).click();
+	await expect(localDialog().getByRole('button', { name: 'Nearby' })).toHaveAttribute('aria-pressed', 'true');
+	await localDialog().getByRole('button', { name: 'Two steps out' }).click();
+	await expect(localDialog().getByRole('button', { name: 'Two steps out' })).toHaveAttribute(
 		'aria-pressed',
 		'true',
 	);

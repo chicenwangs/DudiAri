@@ -118,7 +118,7 @@
 	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
 		[role='option'] {
 			min-height: 48px; /* #228 */
-			justify-content: center;
+			justify-content: space-between;
 		}
 	}
 	.none {

@@ -182,10 +182,12 @@
 					{/each}
 				</ul>
 			{/snippet}
-			{#if nodes.length}{@render branch(null, 0)}{:else}<div class="hint">
-					<p>No pages yet. Pages are notes that can link to each other and nest. Tap New page to start.</p>
-					<button class="btn primary sm" type="button" onclick={() => create(null)}>New page</button>
-				</div>{/if}
+			<div class="tree-body">
+				{#if nodes.length}{@render branch(null, 0)}{:else}<div class="hint">
+						<p>No pages yet. Pages are notes that can link to each other and nest. Tap New page to start.</p>
+						<button class="btn primary sm" type="button" onclick={() => create(null)}>New page</button>
+					</div>{/if}
+			</div>
 			<div class="foot">
 				{#each tools as t (t.href)}
 					<a href={t.href} title={t.tip} aria-current={page.url.pathname === t.href ? 'page' : undefined}
@@ -222,12 +224,18 @@
 		position: sticky;
 		top: 80px;
 		max-height: calc(100vh - 100px);
-		overflow-y: auto;
+		overflow: hidden;
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
 	}
+	.tree-body {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+	}
 	.head {
+		flex: none;
 		display: flex;
 		align-items: center;
 		gap: 6px;
@@ -331,6 +339,7 @@
 		}
 	}
 	.foot {
+		flex: none;
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
@@ -496,6 +505,10 @@
 			position: static;
 			width: 100%;
 			max-height: none;
+			overflow: visible;
+		}
+		.tree-body {
+			overflow: visible;
 		}
 		.head .mini:last-child {
 			display: none; /* nothing to hide it for on a phone */

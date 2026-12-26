@@ -70,18 +70,15 @@
 				><input type="checkbox" bind:checked={showArchived} /> <span class="sw arch"></span>Archived pages ({archivedCount})</label
 			>
 		</fieldset>
-		<label class="scope"
-			>Pages <select
-				aria-label="Scope"
-				title={selected ? undefined : 'Select a page first'}
-				bind:value={around}
-			>
+		<div class="scope">
+			<label for="graph-scope">Pages</label>
+			<select id="graph-scope" title={selected ? undefined : 'Select a page first'} bind:value={around}>
 				<option value={false}>All pages</option>
 				<option value={true} disabled={!selected}
 					>Only near {sel ? sel.title || 'Untitled' : 'the selected page'}</option
 				>
-			</select></label
-		>
+			</select>
+		</div>
 		<button class="btn sm" type="button" aria-pressed={list} onclick={() => (list = !list)}
 			>{list ? 'Show graph' : 'Show as list instead'}</button
 		>
@@ -123,7 +120,7 @@
 								>{(n.icon ? `${n.icon} ` : '') + (n.title || 'Untitled')}</a
 							>
 							<span class="hint"
-								>{n.archived ? 'archived · ' : ''}{out} links out · {inn} in{n.parentId
+								>{n.archived ? 'archived · ' : ''}{out} link{out === 1 ? '' : 's'} out · {inn} in{n.parentId
 									? ` · in ${title(n.parentId)}`
 									: ''}</span
 							>
@@ -168,6 +165,21 @@
 	.top h1 {
 		margin: 0;
 		font-size: 22px;
+	}
+	.scope {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		max-width: 100%;
+	}
+	.scope label {
+		flex-shrink: 0;
+		white-space: nowrap;
+	}
+	.scope select {
+		min-width: 0;
+		max-width: 100%;
 	}
 	.show {
 		display: flex;
@@ -278,11 +290,31 @@
 		min-height: 24px;
 	}
 	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
-		.sel {
-			display: none;
+		.show label {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+			min-height: 48px;
+			padding: 0 4px;
 		}
-	}
-	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.show input[type='checkbox'] {
+			width: 20px;
+			height: 20px;
+			margin: 0;
+		}
+		.body {
+			flex-direction: column;
+		}
+		.sel {
+			width: 100%;
+			box-sizing: border-box;
+		}
+		.sel .btn,
+		.sel .lnk {
+			min-height: 48px;
+			display: inline-flex;
+			align-items: center;
+		}
 		.scope {
 			max-width: 100%;
 		}
