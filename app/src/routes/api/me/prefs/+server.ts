@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { api, bad, body, me } from '$lib/server/http';
 import * as users from '$lib/server/repo/users';
 import { USER_COLORS } from '$lib/colors';
-import { parseHours } from '$lib/hours';
+import { MIN_SPAN, parseHours } from '$lib/hours';
 import { MAX_TYPES } from '$lib/itemtypes';
 import { OFFSETS } from '$lib/remind';
 import { zTime } from '$lib/server/validate';
@@ -35,7 +35,13 @@ const schema = z
 		region: z.enum(['my', 'us']),
 		qaTarget: z.enum(['timeline', 'calendar']),
 		blockMin: z.union([z.literal(15), z.literal(30), z.literal(45), z.literal(60), z.literal(90)]),
-		visibleHours: z.string().regex(/^\d{1,2}-\d{1,2}$/),
+		visibleHours: z
+			.string()
+			.regex(/^\d{1,2}-\d{1,2}$/)
+			.refine((v) => {
+				const [s = -1, e = -1] = v.split('-').map(Number);
+				return s >= 0 && e <= 24 && e - s >= MIN_SPAN;
+			}, 'visible hours out of range'),
 		hiddenTypes: z.array(z.string().max(40)).max(MAX_TYPES + 1),
 		/** phone gesture hints dismissed (#104); the client sends the whole list */
 		hintsSeen: z.array(z.string().regex(/^[a-z-]{1,20}$/)).max(20),

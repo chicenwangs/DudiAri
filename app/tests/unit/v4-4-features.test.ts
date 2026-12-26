@@ -222,4 +222,16 @@ describe('PATCH /api/me/prefs features', () => {
 			graph: false,
 		});
 	});
+
+	it('rejects out-of-range or too-narrow visibleHours instead of resetting to 7-24', async () => {
+		const ok = await patchPrefs(aId, { visibleHours: '6-22' });
+		expect(ok.status).toBe(200);
+		expect((ok.json.user as App.SafeUser).visibleHours).toBe('6-22');
+
+		for (const bad of ['25-99', '20-5', '10-11']) {
+			const res = await patchPrefs(aId, { visibleHours: bad });
+			expect(res.status).toBe(400);
+			expect(usersRepo.safe(usersRepo.byId(aId)!).visibleHours).toBe('6-22');
+		}
+	});
 });
