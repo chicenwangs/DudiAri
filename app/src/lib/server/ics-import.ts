@@ -323,6 +323,8 @@ function skipTruncated(props: Prop[], out: IcsParse): void {
 /** real files nest 3 deep; every END looks through this list */
 const MAX_NESTING = 20;
 export function parseIcs(raw: string, tz: string): IcsParse {
+	if (!/BEGIN:(?:VCALENDAR|VEVENT)\b/i.test(raw.replace(/^\uFEFF/, '')))
+		bad('This does not look like a calendar (.ics) file.');
 	const out: IcsParse = { total: 0, events: [], skipped: [], repeating: 0, shortened: 0 };
 	const seen = new Set<string>();
 	let current: Prop[] | null = null;
@@ -375,11 +377,18 @@ export function parseIcs(raw: string, tz: string): IcsParse {
 	return out;
 }
 
+export interface IcsSample {
+	title: string;
+	date: string;
+	time: string | null;
+}
 export interface IcsPreview {
 	events: number;
 	repeating: number;
 	skipped: IcsSkipped[];
 	shortened: number;
+	/** first 5 importable events so the user can check what will be added */
+	sample: IcsSample[];
 	/** C2: importable UIDs that already have a live row in my calendar */
 	willUpdate: number;
 }
@@ -409,6 +418,7 @@ export function previewFor(meId: string, parsed: IcsParse): IcsPreview {
 		repeating: parsed.repeating,
 		skipped: parsed.skipped,
 		shortened: parsed.shortened,
+		sample: parsed.events.slice(0, 5).map((e) => ({ title: e.title, date: e.date, time: e.time })),
 		willUpdate: parsed.events.filter((e) => ids.has(e.uid)).length,
 	};
 }

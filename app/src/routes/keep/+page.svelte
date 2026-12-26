@@ -437,10 +437,15 @@
 
 	<section class="main" use:keepFocus={'article.note'}>
 		<!-- top of the notes, not a grid child: an unplaced child lands below the notes (#224) -->
-		<GestureHint
-			id="keep"
-			text="Swipe a note sideways to archive it. Hold a note to select it; hold and drag to reorder."
-		/>
+		{#if data.scope !== 'shared' && data.scope !== 'trash'}
+			<GestureHint
+				id="keep"
+				text="Swipe a note sideways to archive it. Hold a note to select it; hold and drag to reorder."
+			/>
+		{/if}
+		{#if data.scope === 'trash' && notes.length}
+			<p class="hint">Notes here are deleted for good after 30 days.</p>
+		{/if}
 		{#if data.q || data.labelFilter.length}
 			<p class="filters">
 				{#if data.q}Matching "{data.q}"{/if}

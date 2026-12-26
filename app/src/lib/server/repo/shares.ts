@@ -110,6 +110,33 @@ export function revoke(kind: Kind, userId: string, id: string, shareId: string):
 	return list(kind, userId, id);
 }
 
+/** suggest active household accounts by username/display name (never self, disabled, or internal fields) */
+export function suggestUsers(
+	userId: string,
+	q: string,
+	target?: { kind: Kind; id: string },
+): { username: string; name: string }[] {
+	if (target) need(target.kind, userId, target.id, 'owner');
+	const term = q.trim().slice(0, 64);
+	const args: unknown[] = [userId];
+	let where = 'u.id != ? AND u.password_hash IS NOT NULL';
+	if (term) {
+		const like = `%${term.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
+		where += ` AND (u.username LIKE ? ESCAPE '\\' OR u.display_name LIKE ? ESCAPE '\\')`;
+		args.push(like, like);
+	}
+	if (target) {
+		const t = T[target.kind];
+		where += ` AND NOT EXISTS (SELECT 1 FROM ${t.tbl} s WHERE s.${t.col} = ? AND s.grantee_id = u.id)`;
+		args.push(target.id);
+	}
+	return db()
+		.prepare(
+			`SELECT u.username, u.display_name AS name FROM users u WHERE ${where} ORDER BY u.display_name COLLATE NOCASE, u.username COLLATE NOCASE LIMIT 10`,
+		)
+		.all(...args) as { username: string; name: string }[];
+}
+
 /** "Shared with me": live pages + notes others gave me */
 export function sharedWithMe(userId: string) {
 	const pages = db()
