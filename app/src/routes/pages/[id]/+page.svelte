@@ -383,7 +383,7 @@
 					data.error?.message ?? `Request failed (${res.status})`,
 				);
 			}
-			const hasCols = res.headers.get('x-export-columns') === '1';
+			const hasCols = res.headers?.get?.('x-export-columns') === '1';
 			const body = await res.text();
 			if (phone) {
 				mdExportCols = hasCols;

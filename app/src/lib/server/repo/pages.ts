@@ -244,7 +244,7 @@ function check(n: unknown, depth: number, parentType = '', count = { blocks: 0, 
 	if (depth > 40) bad('Page is nested too deep.');
 	if (!n || typeof n !== 'object' || Array.isArray(n)) bad('bad block');
 	const node = n as { type?: unknown; attrs?: Record<string, unknown>; content?: unknown; marks?: unknown; text?: unknown };
-	const allowed = typeof node.type === 'string' ? NODES[node.type] : undefined;
+	const allowed = typeof node.type === 'string' && Object.hasOwn(NODES, node.type) ? NODES[node.type] : undefined;
 	if (!allowed) bad(`unknown block type: ${String(node.type).slice(0, 30)}`);
 	count.nodes++;
 	if (count.nodes > MAX_NODES) bad(`Too many nodes on this page (max ${MAX_NODES}).`);
@@ -293,7 +293,8 @@ function check(n: unknown, depth: number, parentType = '', count = { blocks: 0, 
 	if (node.marks !== undefined) {
 		if (!Array.isArray(node.marks)) bad('bad marks');
 		for (const m of node.marks as { type?: string; attrs?: Record<string, unknown> }[]) {
-			const ma = MARKS[m?.type ?? ''];
+			const mt = m && typeof m === 'object' && !Array.isArray(m) && typeof m.type === 'string' ? m.type : '';
+			const ma = Object.hasOwn(MARKS, mt) ? MARKS[mt] : undefined;
 			if (!ma) bad(`unknown mark: ${String(m?.type).slice(0, 20)}`);
 			for (const k of Object.keys(m.attrs ?? {})) if (!ma?.includes(k)) bad(`unknown attribute ${k}`);
 			if (m.type === 'link') {

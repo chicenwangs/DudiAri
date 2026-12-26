@@ -237,4 +237,31 @@ describe('4.3 · Page columns Markdown export', () => {
 		} as unknown as PageDTO;
 		expect(pageToMarkdown(fake, () => null)).toBe('first\n\nsecond');
 	});
+
+	it('rejects Object.prototype keys in block and mark type lookups', () => {
+		const pg = page('Proto guard');
+		expect(() =>
+			pages.update(me, pg.id, {
+				doc: { type: 'doc', content: [{ type: 'toString', attrs: { x: 1 } }] } as never,
+			}),
+		).toThrow(/unknown block type/);
+		expect(() =>
+			pages.update(me, pg.id, {
+				doc: { type: 'doc', content: [{ type: 'toString' }] } as never,
+			}),
+		).toThrow(/unknown block type/);
+		expect(() =>
+			pages.update(me, pg.id, {
+				doc: {
+					type: 'doc',
+					content: [
+						{
+							type: 'paragraph',
+							content: [{ type: 'text', text: 'hi', marks: [{ type: 'constructor', attrs: { x: 1 } }] }],
+						},
+					],
+				} as never,
+			}),
+		).toThrow(/unknown mark/);
+	});
 });
