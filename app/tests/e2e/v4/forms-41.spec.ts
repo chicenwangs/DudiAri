@@ -77,7 +77,21 @@ test('#580 the Change password button is disabled while the request runs', async
 	await page.fill('#np', 'a fine new password 1');
 	await page.fill('#cp', 'a fine new password 1');
 	const btn = page.getByRole('button', { name: 'Change password' });
-	await btn.click();
-	await expect(btn).toBeDisabled(); // a second click cannot race the session rotation
-	await expect(btn).toBeEnabled({ timeout: 15_000 }); // after the wrong-password answer
+	let release!: () => void;
+	const gate = new Promise<void>((ok) => (release = ok));
+	const pwPost = (url: URL) => url.pathname === '/settings/account' && url.search.includes('/password');
+	await page.route(pwPost, async (route) => {
+		if (route.request().method() !== 'POST') return route.continue();
+		await gate;
+		await route.continue();
+	});
+	try {
+		await btn.click();
+		await expect(btn).toBeDisabled(); // a second click cannot race the session rotation
+		release();
+		await expect(btn).toBeEnabled({ timeout: 15_000 }); // after the wrong-password answer
+	} finally {
+		release();
+		await page.unroute(pwPost);
+	}
 });

@@ -560,13 +560,22 @@ test('#277: dragging a block offline on /week keeps the moved time across an off
 	await page.goto('/week');
 	const ev = page.locator('.fc-event', { hasText: label }).first();
 	await expect(ev).toBeVisible();
+	await ev.scrollIntoViewIfNeeded();
+	await page.evaluate(() =>
+		document.fonts.ready.then(
+			() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
+		),
+	);
 	const beforeBox = await ev.boundingBox();
 	expect(beforeBox).not.toBeNull();
 
+	const dragX = beforeBox!.x + beforeBox!.width * 0.6;
+	const dragY = beforeBox!.y + Math.min(14, beforeBox!.height / 2);
+
 	await page.context().setOffline(true);
-	await page.mouse.move(beforeBox!.x + beforeBox!.width / 2, beforeBox!.y + beforeBox!.height / 2);
+	await page.mouse.move(dragX, dragY);
 	await page.mouse.down();
-	await page.mouse.move(beforeBox!.x + beforeBox!.width / 2, beforeBox!.y + beforeBox!.height / 2 + 60, {
+	await page.mouse.move(dragX, dragY + 60, {
 		steps: 8,
 	});
 	await page.mouse.up();
