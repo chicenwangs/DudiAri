@@ -183,14 +183,17 @@ export class ItemViewState {
 		}
 	};
 	changed = async () => {
-		if (this.#gone) return;
 		await nav;
-		if (this.#gone) return;
+		if (this.#gone) {
+			// A closed peek sheet skips refetching itself, but still notifies its host calendar
+			// so writes flushed on close (e.g. endTitle in onDestroy) do not leave the view stale.
+			if (this.props.peek) this.props.onchanged?.();
+			return;
+		}
 		await Promise.all([this.load(), this.loadDay()]);
 		await nav; // #375: a fallback after Undo moves the address; the host refresh must see the new URL, not the deleted row's
-		if (this.#gone) return;
-		// #667: the item page of a deleted item must not be reloaded into a 404
-		if (this.props.peek || !this.missing) this.props.onchanged?.();
+		// #667: the item page of a deleted item (or one already closed) must not be reloaded into a 404
+		if (this.props.peek || (!this.#gone && !this.missing)) this.props.onchanged?.();
 	};
 
 	/** planner opens on: next upcoming block of this item, else today (block time before it's due), else its date */

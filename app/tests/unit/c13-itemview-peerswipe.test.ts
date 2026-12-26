@@ -256,12 +256,12 @@ describe('ItemViewState (#6)', () => {
 		hooks.showErrorMock.mockReset();
 	});
 
-	async function createView(initial: View | null = sampleView, onchanged = vi.fn()) {
+	async function createView(initial: View | null = sampleView, onchanged = vi.fn(), peek = true) {
 		const { ItemViewState } = await import('../../src/lib/client/item-view.svelte');
 		const iv = new ItemViewState({
 			id: 'itm_1',
 			initial,
-			peek: true,
+			peek,
 			onchanged,
 		});
 		const destroy = () => {
@@ -340,14 +340,14 @@ describe('ItemViewState (#6)', () => {
 		expect(iv.dayBlocks).toEqual([{ id: 'blk_new' }]);
 	});
 
-	it('destroy before or during changed() prevents load(), loadDay(), and onchanged()', async () => {
+	it('destroy before or during changed() on a full page prevents load(), loadDay(), and onchanged()', async () => {
 		const loadDef = deferred<View>();
 		const dayDef = deferred<{ blocks: unknown[] }>();
 		hooks.getMock.mockImplementation((path: string) =>
 			path.includes('/view') ? loadDef.promise : dayDef.promise,
 		);
 
-		const { iv, destroy, onchanged } = await createView();
+		const { iv, destroy, onchanged } = await createView(sampleView, vi.fn(), false);
 		iv.planDate = '2031-06-04';
 		const p = iv.changed();
 		await Promise.resolve();
@@ -363,5 +363,31 @@ describe('ItemViewState (#6)', () => {
 		await iv.changed();
 		expect(hooks.getMock).not.toHaveBeenCalled();
 		expect(onchanged).not.toHaveBeenCalled();
+	});
+
+	it('destroy before or during changed() on a peek sheet skips refetching but still notifies host onchanged()', async () => {
+		const loadDef = deferred<View>();
+		const dayDef = deferred<{ blocks: unknown[] }>();
+		hooks.getMock.mockImplementation((path: string) =>
+			path.includes('/view') ? loadDef.promise : dayDef.promise,
+		);
+
+		const { iv, destroy, onchanged } = await createView(sampleView, vi.fn(), true);
+		iv.planDate = '2031-06-04';
+		const p = iv.changed();
+		await Promise.resolve();
+		destroy();
+		loadDef.resolve(sampleView);
+		dayDef.resolve({ blocks: [] });
+		await p;
+
+		expect(onchanged).toHaveBeenCalledTimes(1);
+
+		// Calling changed() after destroy does not refetch the closed sheet, but still notifies host calendar
+		hooks.getMock.mockClear();
+		onchanged.mockClear();
+		await iv.changed();
+		expect(hooks.getMock).not.toHaveBeenCalled();
+		expect(onchanged).toHaveBeenCalledTimes(1);
 	});
 });
