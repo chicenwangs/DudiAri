@@ -335,6 +335,8 @@ const onTop =
 type Flushed = { sent: number; copies: number; copyFailed: number; planner: number };
 let running: Promise<Flushed> | null = null;
 let again = false;
+/** true while flushQueue() is actively sending queued ops in this tab */
+export const isFlushing = () => running !== null;
 let localChain: Promise<unknown> = Promise.resolve();
 /** serialize a direct queue reconcile (e.g. Undo after a lost close reply) with flushQueue */
 export async function withQueueLock<T>(fn: () => Promise<T>): Promise<T> {

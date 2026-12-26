@@ -53,6 +53,7 @@
 	import {
 		dropQueued,
 		enqueue,
+		isFlushing,
 		isOffline,
 		noteQueued,
 		queuedOp,
@@ -759,9 +760,19 @@
 		const reopened = () => [...editors].find((e) => e.key() === noteKey());
 		let editor = reopened();
 		if (editor) return editor.takeBack(theirs);
+		const preOp = queuedOp(noteKey()) ?? queuedOp(localKey);
+		// normal offline queued edit OR a flushQueue() send is already in flight in this tab:
+		// update the queued entry immediately (flushOnce applies onTop() and sends the restored row next)
+		if (preOp && (!preOp.noteId || !preOp.attempted || isFlushing())) {
+			const r = fit({ type, items: rows(), body, ...preOp.payload }, theirs);
+			if (!r) return false;
+			enqueue({ ...preOp, editedAt: undefined, payload: { ...preOp.payload, ...r } });
+			onchanged();
+			return true;
+		}
 		let used = true;
 		let needRefresh = false;
-		await withQueueLock(async () => {
+		const run = async () => {
 			editor = reopened();
 			if (editor) {
 				used = editor.takeBack(theirs);
@@ -864,7 +875,9 @@
 					needRefresh = true;
 				}
 			}
-		});
+		};
+		if (preOp?.noteId && preOp.attempted) await withQueueLock(run);
+		else await run();
 		if (needRefresh) onchanged();
 		return used;
 	}
