@@ -93,29 +93,42 @@ export async function pushTo(
 	if (!pushEnabled()) return { sent: 0, failed: 0 };
 	const e = env();
 	const subs = db().prepare(`SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ? AND revoked_at IS NULL`).all(userId) as { id: string; endpoint: string; p256dh: string; auth: string }[]; // prettier-ignore
-	let sent = 0;
-	let failed = 0;
-	let error: string | undefined;
+	const liveSubs: typeof subs = [];
 	for (const s of subs) {
 		if (!pushHostOk(s.endpoint)) {
 			// rows saved before the host allowlist: never send, drop them
 			db().prepare(`UPDATE push_subscriptions SET revoked_at = ? WHERE id = ?`).run(nowUtcIso(), s.id);
 			continue;
 		}
-		try {
+		liveSubs.push(s);
+	}
+	const body = JSON.stringify(payload);
+	const options = {
+		vapidDetails: { subject: e.VAPID_SUBJECT ?? 'mailto:admin@localhost.invalid', publicKey: e.VAPID_PUBLIC_KEY as string, privateKey: e.VAPID_PRIVATE_KEY as string }, // prettier-ignore
+		TTL: 3600,
+		timeout: SEND_TIMEOUT_MS, // one slow endpoint must not hold the whole reminder queue
+		urgency: 'high' as const, // FCM 'normal' waits for a sleeping Android phone to wake: reminders came late or not at all
+	};
+	const results = await Promise.allSettled(
+		liveSubs.map(async (s) => {
 			await webpush.sendNotification(
 				{ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
-				JSON.stringify(payload),
-				{
-					vapidDetails: { subject: e.VAPID_SUBJECT ?? 'mailto:admin@localhost.invalid', publicKey: e.VAPID_PUBLIC_KEY as string, privateKey: e.VAPID_PRIVATE_KEY as string }, // prettier-ignore
-					TTL: 3600,
-					timeout: SEND_TIMEOUT_MS, // one slow endpoint must not hold the whole reminder queue
-					urgency: 'high', // FCM 'normal' waits for a sleeping Android phone to wake: reminders came late or not at all
-				},
+				body,
+				options,
 			);
+		}),
+	);
+	let sent = 0;
+	let failed = 0;
+	let error: string | undefined;
+	for (const [i, res] of results.entries()) {
+		const s = liveSubs[i];
+		if (!s) continue;
+		if (res.status === 'fulfilled') {
 			db().prepare(`UPDATE push_subscriptions SET last_success_at = ? WHERE id = ?`).run(nowUtcIso(), s.id);
 			sent++;
-		} catch (err) {
+		} else {
+			const err = res.reason;
 			const code = (err as { statusCode?: number }).statusCode;
 			if (code === 404 || code === 410)
 				db().prepare(`UPDATE push_subscriptions SET revoked_at = ? WHERE id = ?`).run(nowUtcIso(), s.id);
@@ -131,16 +144,34 @@ export async function pushTo(
 // ---------- reminders tick ----------
 type Claimed = { id: string; owner_id: string; source_type: Source; source_id: string; rule_kind: string; rel_value: number | null; rel_unit: string | null; due_at: string; attempts: number }; // prettier-ignore
 
+const DIGEST_PURGE_INTERVAL_MS = 60 * 60_000;
+const lastDigestPurgeAt = new WeakMap<object, number>();
+function maybePurgeDigest(now: number): void {
+	const conn = db();
+	const last = lastDigestPurgeAt.get(conn);
+	if (last === undefined || now < last || now - last >= DIGEST_PURGE_INTERVAL_MS) {
+		purgeDigest(now);
+		lastDigestPurgeAt.set(conn, now);
+	}
+}
+
 /**
  * Daily agenda digest (card 12, C5/C6, D-V4-13 / D-V4-19 / D-V4-30): one push per local day once the user's time
  * has come. The date is marked only when a live subscription took it; with none (or a failure) it stays unmarked
  * so /api/native can still set the Android alarm and the next tick retries. `send` is injectable for the tests.
  */
 export async function runDigests(now = Date.now(), send: typeof pushTo = pushTo): Promise<number> {
+	const realPush = send === pushTo;
+	if (realPush && !pushEnabled()) {
+		maybePurgeDigest(now);
+		return 0;
+	}
 	let sent = 0;
 	const disabled = new Set(usersRepo.disabledIds());
 	for (const u of usersRepo.list()) {
-		const date = disabled.has(u.id) ? null : digestDue(u, now);
+		if (disabled.has(u.id) || !u.digestTime || !u.notifyPlanner) continue;
+		if (realPush && subscriptionCount(u.id) === 0) continue;
+		const date = digestDue(u, now);
 		if (!date) continue;
 		const text = digestText(u, date) as string;
 		const res = await send(u.id, { title: text, route: '/today' }); // no body, no reminder row, no undo
@@ -151,18 +182,20 @@ export async function runDigests(now = Date.now(), send: typeof pushTo = pushTo)
 			console.error(`[job] digest push failed (retried next tick): ${res.error ?? 'push service error'}`);
 		}
 	}
-	purgeDigest(now);
+	maybePurgeDigest(now);
 	return sent;
 }
 
-export async function tick(now = Date.now()): Promise<number> {
-	const t = nowUtcIso(now);
+export async function tick(now?: number): Promise<number> {
+	const explicitNow = now !== undefined;
+	const tickNow = now ?? Date.now();
+	const t = nowUtcIso(tickNow);
 	// stuck = the process died mid-send. Count it as a try, so a send that kills the process can't loop forever.
 	db()
 		.prepare(
 			`UPDATE reminders SET attempts = attempts + 1, status = CASE WHEN attempts + 1 >= ? THEN 'missed' ELSE 'scheduled' END, last_error = 'stuck' WHERE status = 'processing' AND claimed_at < ?`,
 		) // prettier-ignore
-		.run(MAX_ATTEMPTS, nowUtcIso(now - STUCK_MS));
+		.run(MAX_ATTEMPTS, nowUtcIso(tickNow - STUCK_MS));
 	const claimed = db()
 		.transaction(() => db().prepare(`UPDATE reminders SET status = 'processing', claimed_at = ? WHERE id IN (SELECT id FROM reminders WHERE status = 'scheduled' AND due_at <= ? AND owner_id NOT IN (SELECT id FROM users WHERE password_hash IS NULL) ORDER BY due_at LIMIT 50) RETURNING *`).all(t, t) as Claimed[])(); // prettier-ignore
 	for (const r of claimed) {
@@ -178,7 +211,7 @@ export async function tick(now = Date.now()): Promise<number> {
 				{ minute: 60_000, hour: 3_600_000, day: 86_400_000, week: 604_800_000 }[r.rel_unit as 'minute'] *
 				r.rel_value;
 			const due = isoPlus(info.ref, -ms);
-			if (Date.parse(due) > now) {
+			if (Date.parse(due) > tickNow) {
 				db().prepare(`UPDATE reminders SET status = 'scheduled', due_at = ? WHERE id = ?`).run(due, r.id);
 				continue;
 			}
@@ -191,7 +224,7 @@ export async function tick(now = Date.now()): Promise<number> {
 			set('cancelled', ", last_error = 'kind turned off'");
 			continue;
 		}
-		const late = now - Date.parse(r.due_at) > LATE_MS;
+		const late = tickNow - Date.parse(r.due_at) > LATE_MS;
 		const res = await pushTo(r.owner_id, {
 			title: info.title,
 			body: late ? 'Missed reminder' : 'Reminder',
@@ -207,9 +240,9 @@ export async function tick(now = Date.now()): Promise<number> {
 		}
 		// in-app always gets it (inbox); "sent" = handed to the push service, never "delivered"
 		set(late ? 'missed' : 'sent', res.failed && !res.sent ? ", last_error = 'push failed, in-app only'" : '');
-		advanceRepeating(r.id, r.owner_id, now);
+		advanceRepeating(r.id, r.owner_id, tickNow);
 	}
-	await runDigests(now);
+	await runDigests(explicitNow ? tickNow : Date.now());
 	return claimed.length;
 }
 
