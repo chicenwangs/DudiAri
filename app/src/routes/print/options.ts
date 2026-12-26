@@ -94,8 +94,9 @@ export function parsePrintOptions(params: URLSearchParams, today: string, ws: 1 
 	const week = weekRange(today, ws);
 	const qf = params.get('from');
 	const qt = params.get('to');
-	const from = qf && isDate(qf) ? qf : week.from;
-	let last = qt && isDate(qt) && qt >= from ? qt : addDays(from, 6);
+	const validFrom = !!(qf && isDate(qf));
+	const from = validFrom ? (qf as string) : week.from;
+	let last = qt && isDate(qt) ? (qt >= from ? qt : validFrom ? from : addDays(from, 6)) : addDays(from, 6);
 	if (diffDays(from, last) >= MAX_PRINT_DAYS) last = addDays(from, MAX_PRINT_DAYS - 1);
 
 	const rawPaper = params.get('paper')?.trim().toLowerCase();

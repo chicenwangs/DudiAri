@@ -91,6 +91,12 @@ describe('print options: URL parsing and serialization', () => {
 		});
 	});
 
+	it('clamps an inverted valid from/to range to a 1-day range at from', () => {
+		const opts = parsePrintOptions(new URLSearchParams('from=2026-12-20&to=2026-12-10'), '2026-12-16', 1);
+		expect(opts.from).toBe('2026-12-20');
+		expect(opts.last).toBe('2026-12-20');
+	});
+
 	it('clamps ranges exceeding 42 days', () => {
 		const opts = parsePrintOptions(new URLSearchParams('from=2026-01-01&to=2026-12-31'), '2026-01-05', 1);
 		expect(opts.from).toBe('2026-01-01');
