@@ -486,4 +486,41 @@ describe('Databases', () => {
 			expect(checkValue('number', input).ok, String(input)).toBe(false);
 		}
 	});
+
+	it('clamps non-positive/non-finite limit & offset in get() and validates filter value types in checkConfig()', () => {
+		const { id } = dbs.create(me, { pageId: null, title: 'Guard DB' });
+		const d0 = dbs.get(me, id);
+		const t = d0.props[0]?.id as string;
+		const chk = prop(id, 'Done', 'checkbox');
+		const dt = prop(id, 'Due', 'date');
+		const sel = prop(id, 'Tag', 'select', ['a']);
+		dbs.addRecord(me, id, { [t]: 'r1' });
+		dbs.addRecord(me, id, { [t]: 'r2' });
+		dbs.addRecord(me, id, { [t]: 'r3' });
+
+		// negative/NaN/Infinity limit & offset clamped safely
+		expect(dbs.get(me, id, { limit: -5 }).rows).toHaveLength(1);
+		expect(dbs.get(me, id, { offset: Number.POSITIVE_INFINITY, limit: Number.NaN }).rows).toHaveLength(3);
+
+		// bad filter value types rejected
+		expect(() =>
+			dbs.patchView(me, d0.viewId, {
+				config: { filters: [{ prop: chk.id, op: 'is', value: 'yes' }] },
+			}),
+		).toThrow(/Checkbox filters/);
+		expect(() =>
+			dbs.patchView(me, d0.viewId, {
+				config: { filters: [{ prop: dt.id, op: 'is', value: 'not-a-date' }] },
+			}),
+		).toThrow(/Date filters/);
+		expect(() =>
+			dbs.patchView(me, d0.viewId, {
+				config: { filters: [{ prop: sel.id, op: 'is', value: 123 }] },
+			}),
+		).toThrow(/Filter value must be text/);
+
+		// non-finite position rejected
+		expect(dbs.propPatchSchema.safeParse({ position: Number.POSITIVE_INFINITY }).success).toBe(false);
+		expect(dbs.propPatchSchema.safeParse({ position: 2 }).success).toBe(true);
+	});
 });

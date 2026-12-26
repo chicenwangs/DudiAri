@@ -240,8 +240,9 @@ export function get(
 			return ae !== be ? (ae ? 1 : -1) : dir * compare(sp.type, av, bv, sp.config); // empties last both ways
 		});
 	}
-	const limit = Math.min(o.limit ?? 100, 500);
-	const offset = Math.max(0, o.offset ?? 0);
+	const rawLimit = o.limit !== undefined && Number.isFinite(o.limit) ? Math.trunc(o.limit) : 100;
+	const limit = Math.min(Math.max(1, rawLimit), 500);
+	const offset = Math.max(0, o.offset !== undefined && Number.isFinite(o.offset) ? Math.trunc(o.offset) : 0);
 	return { id: d.id, title: d.title, pageId: d.page_id, props: ps, views: vs, viewId: view?.id ?? '', rows: rows.slice(offset, offset + limit), total: rows.length }; // prettier-ignore
 }
 
@@ -273,7 +274,7 @@ export const propPatchSchema = z
 		type: z.enum(PROP_TYPES),
 		// no default: zod applies it through .partial(), and a rename would then store {} over the choices
 		config: zPropConfig,
-		position: z.number(),
+		position: z.number().finite(),
 		confirm: z.boolean(),
 	})
 	.partial()
@@ -496,18 +497,20 @@ export function checkTitleSeen(pageId: string, was: string, next: string): boole
 
 /** record page title edited on the page itself -> the title value follows */
 export function syncTitleFromPage(pageId: string, title: string): void {
-	const r = db().prepare(`SELECT r.id, r.database_id FROM database_records r WHERE r.page_id = ?`).get(pageId) as { id: string; database_id: string } | undefined; // prettier-ignore
-	if (!r) return;
-	const tp = db().prepare(`SELECT id FROM database_properties WHERE database_id = ? AND property_type = 'title'`).get(r.database_id) as { id: string } | undefined; // prettier-ignore
-	if (!tp) return;
-	const was = db().prepare(`SELECT value_json FROM database_values WHERE record_id = ? AND property_id = ?`).get(r.id, tp.id) as { value_json: string } | undefined; // prettier-ignore
-	if (was?.value_json === (title.trim() ? JSON.stringify(title.trim()) : undefined)) return;
-	// a table that has not seen the new title must not save its old one over it
-	db()
-		.prepare(`UPDATE database_records SET revision = revision + 1, updated_at = ? WHERE id = ?`)
-		.run(now(), r.id);
-	if (!title.trim()) db().prepare(`DELETE FROM database_values WHERE record_id = ? AND property_id = ?`).run(r.id, tp.id);
-	else db().prepare(`INSERT INTO database_values (record_id, property_id, value_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (record_id, property_id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`).run(r.id, tp.id, JSON.stringify(title.trim()), now()); // prettier-ignore
+	txImmediate(() => {
+		const r = db().prepare(`SELECT r.id, r.database_id FROM database_records r WHERE r.page_id = ?`).get(pageId) as { id: string; database_id: string } | undefined; // prettier-ignore
+		if (!r) return;
+		const tp = db().prepare(`SELECT id FROM database_properties WHERE database_id = ? AND property_type = 'title'`).get(r.database_id) as { id: string } | undefined; // prettier-ignore
+		if (!tp) return;
+		const was = db().prepare(`SELECT value_json FROM database_values WHERE record_id = ? AND property_id = ?`).get(r.id, tp.id) as { value_json: string } | undefined; // prettier-ignore
+		if (was?.value_json === (title.trim() ? JSON.stringify(title.trim()) : undefined)) return;
+		// a table that has not seen the new title must not save its old one over it
+		db()
+			.prepare(`UPDATE database_records SET revision = revision + 1, updated_at = ? WHERE id = ?`)
+			.run(now(), r.id);
+		if (!title.trim()) db().prepare(`DELETE FROM database_values WHERE record_id = ? AND property_id = ?`).run(r.id, tp.id);
+		else db().prepare(`INSERT INTO database_values (record_id, property_id, value_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (record_id, property_id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`).run(r.id, tp.id, JSON.stringify(title.trim()), now()); // prettier-ignore
+	});
 }
 
 /** for a record page: its database + values (record page shows them above the editor) */
@@ -535,8 +538,25 @@ function checkConfig(dbId: string, c: ViewConfig, type: DbView['type']) {
 	for (const f of c.filters ?? []) {
 		const p = ps.find((x) => x.id === f.prop);
 		if (!p || !OPS[p.type].includes(f.op)) bad('That filter does not fit the property type.');
-		if (!NO_VALUE_OPS.includes(f.op) && p?.type === 'number' && typeof f.value !== 'number')
-			bad('Number filters need a number.');
+		if (!NO_VALUE_OPS.includes(f.op) && p) {
+			if (p.type === 'number' && (typeof f.value !== 'number' || !Number.isFinite(f.value)))
+				bad('Number filters need a number.');
+			if (p.type === 'checkbox' && typeof f.value !== 'boolean') bad('Checkbox filters need true or false.');
+			if (
+				p.type === 'date' &&
+				(typeof f.value !== 'string' || (f.value !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(f.value)))
+			)
+				bad('Date filters need a YYYY-MM-DD date.');
+			if (
+				(p.type === 'select' ||
+					p.type === 'multi_select' ||
+					p.type === 'text' ||
+					p.type === 'title' ||
+					p.type === 'url') &&
+				typeof f.value !== 'string'
+			)
+				bad('Filter value must be text.');
+		}
 	}
 	if (c.sort && !ps.some((p) => p.id === c.sort?.prop)) bad('unknown sort property');
 	if (c.groupBy && ps.find((p) => p.id === c.groupBy)?.type !== 'select')
