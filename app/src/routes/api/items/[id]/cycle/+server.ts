@@ -15,7 +15,15 @@ export const POST = api(async (e) => {
 	const u = me(e);
 	const id = e.params.id ?? '';
 	// a bare POST (no body) is the old tick; a body must be {"seenDate": "YYYY-MM-DD"}
-	const raw = await e.request.json().catch(() => ({}));
+	const text = await e.request.text();
+	let raw: unknown = {};
+	if (text.trim()) {
+		try {
+			raw = JSON.parse(text);
+		} catch {
+			bad('Body must be JSON');
+		}
+	}
 	const parsed = cycleSchema.safeParse(raw);
 	const seenDate = parsed.success ? parsed.data.seenDate : bad('seenDate must be YYYY-MM-DD');
 	const cur = items.mustOwn(u.id, id);

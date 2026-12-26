@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit';
-import { api, body, me } from '$lib/server/http';
+import { api, ApiFail, body, me } from '$lib/server/http';
 import * as items from '$lib/server/repo/items';
 import * as reminders from '$lib/server/reminders';
 import { undoable } from '$lib/server/undo';
@@ -12,7 +12,8 @@ export const POST = api(async (e) => {
 		if (u.defaultReminder && row.date && !row.parentId) {
 			try {
 				reminders.add(u.id, 'planner_item', row.id, { offset: u.defaultReminder });
-			} catch {
+			} catch (err) {
+				if (!(err instanceof ApiFail && err.code === 'past')) throw err;
 				/* reminder time already passed: item creation still succeeds */
 			}
 		}

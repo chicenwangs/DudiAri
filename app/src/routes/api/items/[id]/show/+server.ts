@@ -15,7 +15,7 @@ export const POST = api(async (e) => {
 	const cur = items.mustOwn(u.id, raw);
 	// one date of a series stands for the whole series, but it has to be one of its dates
 	const { occDate } = splitOccId(raw);
-	if (occDate && cur.rrule && !items.isOccurrence(cur, occDate)) notFound();
+	if (occDate && (!cur.rrule || !items.isOccurrence(cur, occDate))) notFound();
 	const r = undoable(
 		u.id,
 		`Show "${cur.title}" on ${NAME[input.on]}`,
