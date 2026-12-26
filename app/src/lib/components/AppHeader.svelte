@@ -94,6 +94,7 @@
 	initTheme(user);
 	const dark = $derived(themeState.value === 'dark');
 	const auto = $derived(themeState.mode === 'auto');
+	const homeHref = $derived(features.calendar ? '/' : features.notes ? '/keep' : '/pages');
 	const themeTip = $derived(
 		auto
 			? `Auto: ${dark ? `dark until ${themeState.light}` : `light until ${themeState.dark}`}. Click for ${dark ? 'light' : 'dark'}.`
@@ -102,7 +103,7 @@
 </script>
 
 <header class="hdr" class:deep>
-	<a class="mark" href="/" aria-label="Life Tracker home"
+	<a class="mark" href={homeHref} aria-label="Life Tracker home"
 		>{#if lookState.value === 'duck'}<Duck size={40} blink />{:else}<AppIcon size={30} label="" />{/if}</a
 	>
 	{#if lookState.value === 'duck'}<div class="wavewrap"><Wave /></div>{/if}
