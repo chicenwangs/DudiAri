@@ -26,6 +26,8 @@ cleanup() {
     if [ -n "$old" ] && [ -f "$old" ]; then
       rm -f data/app.db data/app.db-wal data/app.db-shm
       mv "$old" data/app.db
+      [ -f "$old-wal" ] && mv "$old-wal" data/app.db-wal
+      [ -f "$old-shm" ] && mv "$old-shm" data/app.db-shm
       swapped=0
       echo "restore failed: old db put back" >&2
     fi
@@ -73,7 +75,12 @@ fi
 docker compose pull app || echo "warning: pull failed, using the local image" >&2
 docker compose stop app
 stopped=1
-if [ -f data/app.db ]; then old="data/app.db.pre-restore-$ts"; mv data/app.db "$old"; fi
+if [ -f data/app.db ]; then
+  old="data/app.db.pre-restore-$ts"
+  mv data/app.db "$old"
+  [ -f data/app.db-wal ] && mv data/app.db-wal "$old-wal"
+  [ -f data/app.db-shm ] && mv data/app.db-shm "$old-shm"
+fi
 rm -f data/app.db-wal data/app.db-shm
 swapped=1
 cp -T "$tmp/app.db" data/app.db
