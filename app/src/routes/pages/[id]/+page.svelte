@@ -104,6 +104,7 @@
 	});
 	// new page opened: take its title; a reload of the same page keeps what is being typed
 	let tt: ReturnType<typeof setTimeout> | null = null;
+	let coverRaf: number | null = null;
 	let titleDirty = false;
 	let titleEditId: string | null = null;
 	let pendingEditId: string | null = null;
@@ -133,6 +134,10 @@
 			if (tt) {
 				clearTimeout(tt);
 				tt = null;
+			}
+			if (coverRaf !== null) {
+				cancelAnimationFrame(coverRaf);
+				coverRaf = null;
 			}
 			blOpen = backlinks.length > 0 && backlinks.length <= 5;
 			starterHint = takeStarterHint(pg.id);
@@ -268,7 +273,7 @@
 		titleState = 'saving';
 		try {
 			const r = await to.save({ title: cutTitle(title) }, pendingEditId ?? undefined);
-			if (to !== shownLine) return true;
+			if (destroyed || to !== shownLine) return true;
 			serverTitle = r.page.title;
 			// more typed meanwhile: its own save is still to come (the text alone can't tell: it may be typed back)
 			if (n === titleSends && !tt) {
@@ -278,6 +283,7 @@
 			await refresh();
 			return true;
 		} catch (e) {
+			if (destroyed) return false;
 			if (to === shownLine) titleState = (e as { status?: number }).status === 409 ? 'conflict' : 'failed';
 			showError(e);
 			return false;
@@ -290,6 +296,14 @@
 	let destroyed = false;
 	onDestroy(() => {
 		destroyed = true;
+		if (tt) {
+			clearTimeout(tt);
+			tt = null;
+		}
+		if (coverRaf !== null) {
+			cancelAnimationFrame(coverRaf);
+			coverRaf = null;
+		}
 		sendLateTitle();
 	});
 	/** #591: Retry must resend a failed title save as well as any pending body save */
@@ -431,6 +445,12 @@
 		const noAnswer = e instanceof TypeError || (e instanceof ApiError && e.status === 0);
 		if (!noAnswer && !titleDirty && !editor?.dirty()) await invalidateAll().catch(() => {});
 	}
+	function focusFree(...allowed: (HTMLElement | null | undefined)[]): boolean {
+		if (document.querySelector('[aria-modal="true"]')) return false;
+		const a = document.activeElement;
+		if (!a || a === document.body || !document.contains(a)) return true;
+		return allowed.some((el) => !!el && (a === el || el.contains(a)));
+	}
 	async function pickIcon(icon: string | null) {
 		closeIcon();
 		try {
@@ -438,7 +458,7 @@
 			if (!r) return;
 			await invalidateAll();
 			await tick();
-			iconBtn?.focus(); // #583: invalidateAll replaces the empty "Add icon" button with the icon button
+			if (!destroyed && focusFree(iconBtn)) iconBtn?.focus(); // #583: invalidateAll replaces the empty "Add icon" button with the icon button
 			const u = r.undo;
 			showToast(icon ? 'Icon set' : 'Icon removed', {
 				undo: u && (async () => void ((await undoLast(u.id)) && (await invalidateAll()))),
@@ -450,8 +470,14 @@
 	}
 
 	// card 31 (D-V4-47): the cover is one journaled pages mutation; a failed upload/PATCH keeps the old cover
-	function focusCover(id: string | null) {
-		requestAnimationFrame(() => (id ? coverArea : coverBtn)?.focus());
+	function focusCover(pageId: string, id: string | null) {
+		if (coverRaf !== null) cancelAnimationFrame(coverRaf);
+		if (!focusFree(coverArea, coverBtn)) return;
+		coverRaf = requestAnimationFrame(() => {
+			coverRaf = null;
+			if (!destroyed && pg.id === pageId && focusFree(coverArea, coverBtn))
+				(id ? coverArea : coverBtn)?.focus();
+		});
 	}
 	function pickCover() {
 		if (!canEdit || !online || coverBusy) return;
@@ -474,7 +500,7 @@
 			showToast(u.label, {
 				undo: async () => void ((await undoLast(u.id)) && (await invalidateAll())),
 			});
-		if (open()) focusCover(id);
+		if (open()) focusCover(pageId, id);
 	}
 	async function uploadCover(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
