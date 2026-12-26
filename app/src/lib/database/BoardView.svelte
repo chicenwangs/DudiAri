@@ -4,7 +4,7 @@
      Desktop drags or uses Card ⋯ → Move to ▸; phone shows one column at a time and long-press picks a card up, then a column chip moves it. -->
 <script lang="ts">
 	import { menu as menuLayer } from '$lib/client/modal';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { del, post, ApiError, isNoReply, NO_REPLY } from '$lib/client/api';
 	import { isPhone } from '$lib/client/phone';
@@ -184,6 +184,7 @@
 		if (press) clearTimeout(press);
 		press = null;
 	};
+	onDestroy(stopPress);
 	function cardDown(e: PointerEvent, r: DbRow) {
 		if (e.pointerType === 'mouse') return;
 		const el = e.target as Element;
