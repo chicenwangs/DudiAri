@@ -52,16 +52,18 @@ function ownLive(userId: string, id: string): NoteDTO {
 	return notFound();
 }
 
+const cutChars = (s: string, max: number) => Array.from(s).slice(0, max).join('');
+
 function noteTitle(note: NoteDTO, fallback: string): string {
 	const t = note.title.trim();
-	if (t) return t.slice(0, 300);
+	if (t) return cutChars(t, 300);
 	const firstLine = note.body
 		.split('\n')
 		.map((l) => l.trim())
 		.find(Boolean);
-	if (firstLine) return firstLine.slice(0, 80);
+	if (firstLine) return cutChars(firstLine, 80);
 	const firstItem = note.items.map((i) => i.text.trim()).find(Boolean);
-	if (firstItem) return firstItem.slice(0, 80);
+	if (firstItem) return cutChars(firstItem, 80);
 	return fallback;
 }
 
@@ -240,6 +242,16 @@ export function planNote(
 			bad('Planner block must be at least 15 minutes.');
 	}
 	if ((p.showOn === 'planner' || p.showOn === 'both') && !p.startTime) bad('Pick a start time for Planner.');
+	let blockRange: { startAt: string; endAt: string } | undefined;
+	if (p.showOn === 'planner' || p.showOn === 'both') {
+		const startAt = localToUtc(p.date, p.startTime as string, u.timezone);
+		const endAt = p.endTime
+			? localToUtc(p.date, p.endTime, u.timezone)
+			: isoPlus(startAt, Math.max(15, u.blockMin) * 60_000);
+		if (Date.parse(endAt) <= Date.parse(startAt))
+			bad('That time falls in a daylight-saving clock jump. Pick another time.');
+		blockRange = { startAt, endAt };
+	}
 
 	const title = noteTitle(note, 'Note');
 	const notes = noteToItemNotes(note);
@@ -271,17 +283,13 @@ export function planNote(
 		const created: Target[] = [{ t: 'items', id: item.id }];
 
 		let block: blocksRepo.BlockRow | undefined;
-		if (p.showOn === 'planner' || p.showOn === 'both') {
-			const startAt = localToUtc(p.date, p.startTime as string, u.timezone);
-			const endAt = p.endTime
-				? localToUtc(p.date, p.endTime, u.timezone)
-				: isoPlus(startAt, Math.max(15, u.blockMin) * 60_000);
+		if (blockRange) {
 			block = blocksRepo.create(u.id, {
 				itemId: item.id,
-				label: title.slice(0, 200),
+				label: cutChars(title, 200),
 				type: p.type,
-				startAt,
-				endAt,
+				startAt: blockRange.startAt,
+				endAt: blockRange.endAt,
 			});
 			created.push({ t: 'blocks', id: block.id });
 		}

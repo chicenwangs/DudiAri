@@ -364,4 +364,36 @@ describe('Keep -> Plan this', () => {
 		expect(rStranger.status).toBe(404);
 		expect(keep.get(owner.id, n.id).title).toBe('Check me');
 	});
+
+	it('rejects DST spring-forward clock jump cleanly and truncates surrogate-pair emoji without lone surrogates', async () => {
+		const nyUser = { ...owner, timezone: 'America/New_York' };
+		const dstNote = keep.create(owner.id, { title: 'DST check', body: 'hi' });
+		const rDst = await call(nyUser, 'POST /api/keep/notes/[id]/plan', {
+			params: { id: dstNote.id },
+			body: { date: '2026-03-08', showOn: 'planner', startTime: '02:30', endTime: '03:00' },
+		});
+		expect(rDst.status).toBe(400);
+		expect(String((rDst.body as { error?: { message?: string } }).error?.message ?? '')).toMatch(
+			/daylight-saving/i,
+		);
+		expect(keep.get(owner.id, dstNote.id).title).toBe('DST check');
+
+		// Surrogate-pair emoji at 80-char body fallback and 200-char block label boundary
+		const emojiBody = keep.create(owner.id, { title: '', body: 'a'.repeat(79) + '🚀tail' });
+		const rPage = await call(owner, 'POST /api/keep/notes/[id]/page', { params: { id: emojiBody.id } });
+		expect(rPage.status).toBe(201);
+		const pageTitle = (rPage.body as { page: { title: string } }).page.title;
+		expect(pageTitle).toBe('a'.repeat(79) + '🚀');
+		expect(pageTitle.isWellFormed()).toBe(true);
+
+		const emojiTitle = keep.create(owner.id, { title: 'b'.repeat(199) + '🚀tail', body: 'x' });
+		const rPlan = await call(owner, 'POST /api/keep/notes/[id]/plan', {
+			params: { id: emojiTitle.id },
+			body: { date: '2030-05-10', showOn: 'planner', startTime: '10:00', endTime: '11:00' },
+		});
+		expect(rPlan.status).toBe(201);
+		const blockLabel = (rPlan.body as { block: { label: string } }).block.label;
+		expect(blockLabel).toBe('b'.repeat(199) + '🚀');
+		expect(blockLabel.isWellFormed()).toBe(true);
+	});
 });

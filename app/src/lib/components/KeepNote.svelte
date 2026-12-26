@@ -946,6 +946,10 @@
 	}
 	async function openPlan() {
 		if (movingOut || !id || queuedFailed || shared || start?.trashed) return;
+		if (uploading > 0) {
+			showToast('Wait for image upload to finish before moving this note.', { kind: 'error' });
+			return;
+		}
 		movingOut = true;
 		try {
 			await flush();
@@ -976,6 +980,10 @@
 	}
 	async function makePage() {
 		if (movingOut || !id || queuedFailed || shared || start?.trashed) return;
+		if (uploading > 0) {
+			showToast('Wait for image upload to finish before moving this note.', { kind: 'error' });
+			return;
+		}
 		movingOut = true;
 		try {
 			await flush();
