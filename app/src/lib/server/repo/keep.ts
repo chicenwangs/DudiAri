@@ -288,21 +288,47 @@ export function move(ownerId: string, id: string, before: string | null, binder?
 		own(ownerId, id);
 		const t = binder ? 'keep_note_binders' : 'keep_notes';
 		const keyCol = binder ? 'note_id' : 'id';
-		const scopeSql = binder ? 'binder_id = ?' : 'owner_id = ?';
+		const scopeSql = binder ? 'binder_id = ?' : 'owner_id = ? AND deleted_at IS NULL AND archived_at IS NULL';
 		const scopeArg = binder ?? ownerId;
 		if (binder) mine('keep_binders', ownerId, [binder]);
 		const pos = (nid: string) => (db().prepare(`SELECT position AS p FROM ${t} WHERE ${keyCol} = ? AND ${scopeSql}`).get(nid, scopeArg) as { p: number } | undefined)?.p; // prettier-ignore
+		if (pos(id) === undefined) notFound();
+		if (before === id) return;
+		const rebalance = () => {
+			const rows = db()
+				.prepare(`SELECT ${keyCol} AS id FROM ${t} WHERE ${scopeSql} AND ${keyCol} <> ? ORDER BY position ASC, ${keyCol} ASC`)
+				.all(scopeArg, id) as { id: string }[];
+			const ordered = rows.map((r) => r.id);
+			if (before) {
+				const idx = ordered.indexOf(before);
+				if (idx === -1) notFound();
+				ordered.splice(idx + 1, 0, id);
+			} else {
+				ordered.unshift(id);
+			}
+			const upd = db().prepare(`UPDATE ${t} SET position = ? WHERE ${keyCol} = ? AND ${scopeSql}`);
+			ordered.forEach((nid, i) => upd.run(i + 1, nid, scopeArg));
+		};
 		let p: number;
+		let needRebalance = false;
 		if (before) {
 			const b = pos(before);
-			if (b === undefined) notFound();
+			if (b === undefined) return notFound();
 			// next one above `before` (higher position = higher in the list)
 			const above = (db().prepare(`SELECT min(position) AS p FROM ${t} WHERE ${scopeSql} AND position > ? AND ${keyCol} <> ?`).get(scopeArg, b, id) as { p: number | null }).p; // prettier-ignore
-			p = above === null ? (b as number) + 1 : ((b as number) + above) / 2;
+			p = above === null ? b + 1 : (b + above) / 2;
+			if (!Number.isFinite(p) || p === b || (above !== null && p === above)) needRebalance = true;
 		} else {
-			p = ((db().prepare(`SELECT min(position) AS p FROM ${t} WHERE ${scopeSql}`).get(scopeArg) as { p: number | null }).p ?? 0) - 1; // prettier-ignore
+			const minPos = (db().prepare(`SELECT min(position) AS p FROM ${t} WHERE ${scopeSql}`).get(scopeArg) as { p: number | null }).p; // prettier-ignore
+			p = (minPos ?? 0) - 1;
+			if (!Number.isFinite(p) || (minPos !== null && p === minPos)) needRebalance = true;
 		}
-		db().prepare(`UPDATE ${t} SET position = ? WHERE ${keyCol} = ? AND ${scopeSql}`).run(p, id, scopeArg);
+		if (needRebalance) {
+			rebalance();
+		} else {
+			const res = db().prepare(`UPDATE ${t} SET position = ? WHERE ${keyCol} = ? AND ${scopeSql}`).run(p, id, scopeArg);
+			if (!res.changes) notFound();
+		}
 		if (!binder) db().prepare(`UPDATE keep_notes SET updated_at = ?, revision = revision + 1 WHERE id = ?`).run(nowUtcIso(), id);
 	});
 } // prettier-ignore
@@ -354,12 +380,30 @@ export function deleteLabel(ownerId: string, id: string): void {
 export function createBinder(ownerId: string, name: string): BinderDTO {
 	const id = newId('kb');
 	const now = nowUtcIso();
-	db().prepare(`INSERT INTO keep_binders (id, owner_id, name, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`)
-		.run(id, ownerId, name, maxPos(`SELECT max(position) AS m FROM keep_binders WHERE owner_id = ?`, ownerId), now, now); // prettier-ignore
-	return { id, name, count: 0 };
+	return txImmediate(() => {
+		if (
+			db()
+				.prepare(`SELECT 1 FROM keep_binders WHERE owner_id = ? AND name = ? COLLATE NOCASE`)
+				.get(ownerId, name)
+		)
+			bad('You already have that binder.', 'taken');
+		db().prepare(`INSERT INTO keep_binders (id, owner_id, name, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`)
+			.run(id, ownerId, name, maxPos(`SELECT max(position) AS m FROM keep_binders WHERE owner_id = ?`, ownerId), now, now); // prettier-ignore
+		return { id, name, count: 0 };
+	});
 }
 export function renameBinder(ownerId: string, id: string, name: string): void {
-	if (!db().prepare(`UPDATE keep_binders SET name = ?, updated_at = ? WHERE id = ? AND owner_id = ?`).run(name, nowUtcIso(), id, ownerId).changes) notFound(); // prettier-ignore
+	txImmediate(() => {
+		if (!db().prepare(`SELECT 1 FROM keep_binders WHERE id = ? AND owner_id = ?`).get(id, ownerId))
+			notFound();
+		if (
+			db()
+				.prepare(`SELECT 1 FROM keep_binders WHERE owner_id = ? AND name = ? COLLATE NOCASE AND id <> ?`)
+				.get(ownerId, name, id)
+		)
+			bad('You already have that binder.', 'taken');
+		db().prepare(`UPDATE keep_binders SET name = ?, updated_at = ? WHERE id = ? AND owner_id = ?`).run(name, nowUtcIso(), id, ownerId); // prettier-ignore
+	});
 }
 /** delete a binder: notes stay (K-BINDER) */
 export function deleteBinder(ownerId: string, id: string): void {
@@ -369,7 +413,8 @@ export function deleteBinder(ownerId: string, id: string): void {
 export function reorderBinders(ownerId: string, ids: string[]): void {
 	txImmediate(() => {
 		const all = binders(ownerId).map((b) => b.id);
-		if (ids.length !== all.length || ids.some((i) => !all.includes(i))) bad('send every binder id once');
+		if (ids.length !== all.length || new Set(ids).size !== ids.length || ids.some((i) => !all.includes(i)))
+			bad('send every binder id once');
 		ids.forEach((id, i) => db().prepare(`UPDATE keep_binders SET position = ? WHERE id = ?`).run(i, id));
 	});
 }
