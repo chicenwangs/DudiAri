@@ -661,7 +661,10 @@
 			mentionBusy = false;
 		}
 	}
+	let mentionSeq = 0;
 	async function mentionItems(q: string): Promise<MentionItem[]> {
+		const seq = ++mentionSeq;
+		const pid = page.id;
 		const t = q.trim();
 		if (!navigator.onLine) return (mentionLast = []); // the menu shows one line; nothing is sent
 		type Row = { id: string; title: string; icon: string | null; parent?: string | null; archived?: boolean };
@@ -672,13 +675,14 @@
 							`/api/pages/find?q=${encodeURIComponent(t)}`,
 						)
 					).hits
-						.filter((h) => h.id !== page.id)
+						.filter((h) => h.id !== pid)
 						.map((h) => ({ id: h.id, title: h.title, icon: h.icon, archived: !!h.archived }))
 				: (
 						await get<{ pages: { id: string; title: string; icon: string | null; parent: string | null }[] }>(
-							`/api/pages/recent?n=10&exclude=${encodeURIComponent(page.id)}`, // never a link to itself (D-V4-56)
+							`/api/pages/recent?n=10&exclude=${encodeURIComponent(pid)}`, // never a link to itself (D-V4-56)
 						)
 					).pages;
+			if (seq !== mentionSeq || page.id !== pid) return mentionLast;
 			const items: MentionItem[] = rows.map((h) => ({ ...h, run: (e, r) => insertMention(e, r, h) }));
 			if (t && page.access === 'owner') {
 				const title = t.slice(0, 300);
@@ -686,6 +690,7 @@
 			}
 			return (mentionLast = items);
 		} catch (err) {
+			if (seq !== mentionSeq || page.id !== pid) return mentionLast;
 			showError(err);
 			// the last good rows stay on screen; if they had a create row it keeps matching the visible
 			// "[[text, never the previous query's title (a click would create the wrong page)
