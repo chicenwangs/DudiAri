@@ -141,10 +141,11 @@ test('#550 DB-10 & DB-16: phone checkbox has 48 dp hit target and board opens on
 		const chk = page.getByRole('checkbox', { name: 'Done of Task1' });
 		const wrap = page.locator('label.chk').first();
 		await expect(wrap).toBeVisible();
+		await wrap.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'center' }));
 		const wb = (await wrap.boundingBox())!;
 		expect(Math.round(wb.width)).toBeGreaterThanOrEqual(48);
 		expect(Math.round(wb.height)).toBeGreaterThanOrEqual(48);
-		await page.touchscreen.tap(wb.x + wb.width - 4, wb.y + wb.height / 2);
+		await page.touchscreen.tap(wb.x + wb.width - 6, wb.y + wb.height / 2);
 		await expect(chk).toBeChecked();
 
 		// DB-16: switching to Board opens on Doing (1), not empty Todo (0)

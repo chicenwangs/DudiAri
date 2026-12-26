@@ -168,8 +168,17 @@
 	}
 	.scope {
 		display: inline-flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 6px;
+		max-width: 100%;
+	}
+	.scope label {
+		flex-shrink: 0;
+		white-space: nowrap;
+	}
+	.scope select {
+		min-width: 0;
 		max-width: 100%;
 	}
 	.show {
