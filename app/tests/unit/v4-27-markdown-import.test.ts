@@ -429,4 +429,24 @@ describe('card 27 · Markdown import', () => {
 			search: count('content_search'),
 		}).toEqual(marks);
 	});
+
+	it('#808 preview reports rootExists for live, archived and template pages, not trashed ones', () => {
+		const live = page('Exists Live');
+		const arch = page('Exists Archived');
+		pages.archive(me, arch.id);
+		const tpl = page('Exists Template');
+		pages.setTemplate(me, tpl.id, true);
+		const gone = page('Exists Trashed');
+		pages.trash(me, gone.id);
+
+		const flag = (name: string) =>
+			(md.previewMarkdown(me, `${name}.md`, 'hello\n') as md.Preview & { rootExists?: boolean }).rootExists;
+
+		expect(live.id).toBeTruthy();
+		expect(flag('Exists Live')).toBe(true);
+		expect(flag('Exists Archived')).toBe(true);
+		expect(flag('Exists Template')).toBe(true);
+		expect(flag('Exists Trashed')).toBe(false);
+		expect(flag('Never Existed')).toBe(false);
+	});
 });

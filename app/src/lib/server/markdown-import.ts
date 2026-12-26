@@ -37,6 +37,7 @@ export type Preview = {
 	empty: boolean;
 	pages: { title: string; depth: number }[];
 	links: { connect: number; text: number };
+	rootExists: boolean;
 };
 
 const textNode = (text: string, marks: Mark[] = []): Node => ({
@@ -500,8 +501,9 @@ function checkCount(parsed: Parsed): void {
 function previewOf(ownerId: string, parsed: Parsed): Preview {
 	const docs = parsed.pages.map((p) => p.doc);
 	const titles = walkWiki(docs);
+	const rootTitle = parsed.pages[0].title;
 	const planned = new Set(parsed.pages.map((p) => p.title));
-	const existing = pages.idsByTitle(ownerId, titles);
+	const existing = pages.idsByTitle(ownerId, [...titles, rootTitle]);
 	let connect = 0;
 	let text = 0;
 	for (const title of titles) {
@@ -513,12 +515,14 @@ function previewOf(ownerId: string, parsed: Parsed): Preview {
 		empty: parsed.empty,
 		pages: parsed.pages.map((p) => ({ title: p.title, depth: p.depth })),
 		links: { connect, text },
+		rootExists: existing.has(rootTitle),
 	};
 }
 
 export function previewMarkdown(ownerId: string, fileName: string, source: string): Preview {
 	const parsed = parseMarkdown(fileName, source);
-	if (parsed.empty) return { count: 0, empty: true, pages: [], links: { connect: 0, text: 0 } };
+	if (parsed.empty)
+		return { count: 0, empty: true, pages: [], links: { connect: 0, text: 0 }, rootExists: false };
 	checkCount(parsed);
 	for (const p of parsed.pages) checkPage(p);
 	return previewOf(ownerId, parsed);

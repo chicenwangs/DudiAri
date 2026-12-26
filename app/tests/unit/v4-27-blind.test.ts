@@ -472,6 +472,7 @@ describe('card 27 Markdown import, blind', () => {
 			empty: true,
 			pages: [],
 			links: { connect: 0, text: 0 },
+			rootExists: false,
 		});
 
 		const r = await posted(fileForm('Empty.md', '  \n\n\t ', 'import'));
@@ -484,5 +485,37 @@ describe('card 27 Markdown import, blind', () => {
 		const comment = await posted(fileForm('Empty.md', '<!-- just a comment -->', 'import'));
 		expect(comment.status).toBe(400);
 		expect(count('pages')).toBe(0);
+	});
+
+	it('rejects non-string FormData parentId/mode and unknown mode values with 400', async () => {
+		const mkReq = (mutate: (fd: FormData) => void) => {
+			const fd = new FormData();
+			fd.set('file', new File(['# Hello\n\nBody'], 'Hello.md', { type: 'text/markdown' }));
+			mutate(fd);
+			const url = 'http://localhost/api/pages/import';
+			return {
+				locals: { user: user(me) },
+				params: {},
+				url: new URL(url),
+				request: new Request(url, { method: 'POST', body: fd }),
+			} as unknown as RequestEvent;
+		};
+
+		const badParent = await posted(
+			mkReq((fd) => fd.set('parentId', new File(['x'], 'p.txt', { type: 'text/plain' }))),
+		);
+		expect(badParent.status).toBe(400);
+
+		const badModeFile = await posted(
+			mkReq((fd) => fd.set('mode', new File(['import'], 'm.txt', { type: 'text/plain' }))),
+		);
+		expect(badModeFile.status).toBe(400);
+
+		const badModeStr = await posted(mkReq((fd) => fd.set('mode', 'bogus')));
+		expect(badModeStr.status).toBe(400);
+
+		const defaultPreview = await posted(mkReq(() => {}));
+		expect(defaultPreview.status).toBe(200);
+		expect(defaultPreview.json.preview).toBeDefined();
 	});
 });

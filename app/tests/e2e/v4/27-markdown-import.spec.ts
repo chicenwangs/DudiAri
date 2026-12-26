@@ -265,4 +265,216 @@ test.describe('states', () => {
 		await page.context().setOffline(false);
 		await expect(dialog(page).getByRole('button', { name: 'Import 2 pages' })).toBeEnabled();
 	});
+
+	test('#796 Import button changes label to Importing… and disables Cancel while importing', async ({
+		page,
+	}) => {
+		const host = await mkPage(page, `Busy host ${stamp()}`);
+		const name = `busy${stamp()}`;
+		await openImport(page, host);
+		await file(page, `${name}.md`, '# A\n\n# B\n');
+		await expect(dialog(page).getByText('Will create 3 pages')).toBeVisible();
+		let release!: () => void;
+		const gate = new Promise<void>((r) => (release = r));
+		const pending: Promise<void>[] = [];
+		await page.route('**/api/pages/import', async (route) => {
+			if (route.request().method() === 'POST') {
+				const p = (async () => {
+					const resp = await route.fetch();
+					await gate;
+					await route.fulfill({ response: resp });
+				})();
+				pending.push(p);
+				await p;
+				return;
+			}
+			await route.continue();
+		});
+		try {
+			await dialog(page).getByRole('button', { name: 'Import 3 pages' }).click();
+			const busyBtn = dialog(page).getByRole('button', { name: 'Importing…' });
+			await expect(busyBtn).toBeVisible();
+			await expect(busyBtn).toBeDisabled();
+			await expect(busyBtn).toHaveAttribute('aria-busy', 'true');
+			await expect(dialog(page).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+		} finally {
+			release();
+			await Promise.allSettled(pending);
+			await page.unroute('**/api/pages/import');
+		}
+		await expect(page.getByRole('status').filter({ hasText: 'Imported 3 pages' })).toBeVisible();
+	});
+
+	test('#804 preview always matches the last file picked (stale response and stale error ignored)', async ({
+		page,
+	}) => {
+		const host = await mkPage(page, `Race host ${stamp()}`);
+		const s = stamp();
+		const slowName = `a-slow-${s}`;
+		const fastName = `b-fast-${s}`;
+		let releaseSlow!: () => void;
+		const slowGate = new Promise<void>((r) => (releaseSlow = r));
+		let slowSaw = false;
+		await page.route('**/api/pages/import', async (route) => {
+			const body = route.request().postData() ?? '';
+			if (body.includes(`${slowName}.md`)) {
+				slowSaw = true;
+				const resp = await route.fetch();
+				await slowGate;
+				await route.fulfill({ response: resp });
+				return;
+			}
+			await route.continue();
+		});
+		await openImport(page, host);
+		await file(page, `${slowName}.md`, '# Alpha Title\n');
+		await expect.poll(() => slowSaw).toBe(true);
+		await file(page, `${fastName}.md`, '# Beta One\n\n# Beta Two\n');
+		await expect(dialog(page).getByText('Will create 3 pages')).toBeVisible();
+		releaseSlow();
+		// give the stale response time to arrive if unguarded
+		await page.waitForTimeout(300);
+		await expect(dialog(page).getByText('Will create 3 pages')).toBeVisible();
+		const lines = await dialog(page).locator('.tline').allInnerTexts();
+		expect(lines.map((l) => l.replace('📄 ', '').trim())).toEqual([fastName, 'Beta One', 'Beta Two']);
+
+		// stale error after a valid newer preview must not wipe or mask the valid preview
+		let releaseErr!: () => void;
+		const errGate = new Promise<void>((r) => (releaseErr = r));
+		let errSaw = false;
+		await page.unroute('**/api/pages/import');
+		await page.route('**/api/pages/import', async (route) => {
+			const body = route.request().postData() ?? '';
+			if (body.includes('bad-slow.md')) {
+				errSaw = true;
+				await errGate;
+				await route.fulfill({
+					status: 400,
+					contentType: 'application/json',
+					body: '{"error":{"code":"too_many_pages","message":"Too many pages"}}',
+				});
+				return;
+			}
+			await route.continue();
+		});
+		await file(page, 'bad-slow.md', '# Bad\n');
+		await expect.poll(() => errSaw).toBe(true);
+		await file(page, `good-fast-${s}.md`, '# Good One\n');
+		await expect(dialog(page).getByText('Will create 2 pages')).toBeVisible();
+		releaseErr();
+		await page.waitForTimeout(300);
+		await expect(dialog(page).getByRole('alert')).toHaveCount(0);
+		await expect(dialog(page).getByText('Will create 2 pages')).toBeVisible();
+		await page.unroute('**/api/pages/import');
+	});
+
+	test('#808 second-tree note appears for archived and template pages, not trashed pages', async ({
+		page,
+	}) => {
+		const s = stamp();
+		const archTitle = `Arch root ${s}`;
+		const tplTitle = `Tpl root ${s}`;
+		const liveTitle = `Live root ${s}`;
+		const trashTitle = `Trash root ${s}`;
+		const archId = await mkPage(page, archTitle);
+		await api(page, 'POST', `/api/pages/${archId}/archive`, {});
+		const tplId = await mkPage(page, tplTitle);
+		await api(page, 'POST', `/api/pages/${tplId}/template`, { on: true });
+		await mkPage(page, liveTitle);
+		const trashId = await mkPage(page, trashTitle);
+		await api(page, 'DELETE', `/api/pages/${trashId}`);
+		const host = await mkPage(page, `Note host ${s}`);
+
+		await openImport(page, host);
+		for (const title of [archTitle, tplTitle, liveTitle]) {
+			await file(page, `${title}.md`, 'hello\n');
+			await expect(dialog(page).getByText('Will create 1 pages')).toBeVisible();
+			await expect(dialog(page).getByText('exists already — this import makes a second tree.')).toBeVisible();
+		}
+		await file(page, `${trashTitle}.md`, 'hello\n');
+		await expect(dialog(page).getByText('Will create 1 pages')).toBeVisible();
+		await expect(dialog(page).getByText('makes a second tree', { exact: false })).toHaveCount(0);
+	});
+
+	test('#801 lost reply while online verifies the committed import (no offline message, no duplicate, Undo shown)', async ({
+		page,
+	}) => {
+		const host = await mkPage(page, `Lost host ${stamp()}`);
+		const name = `lost${stamp()}`;
+		await openImport(page, host);
+		await file(page, `${name}.md`, '# Lost Child\n\nchild body\n');
+		await expect(dialog(page).getByText('Will create 2 pages')).toBeVisible();
+
+		// drop ONLY the import POST reply after it commits on the server
+		await page.evaluate(() => {
+			const real = window.fetch.bind(window);
+			let dropped = false;
+			window.fetch = async (input, init) => {
+				const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+				if (!dropped && init?.method === 'POST' && url.includes('/api/pages/import')) {
+					const fd = init.body as FormData | undefined;
+					if (fd?.get && fd.get('mode') === 'import') {
+						dropped = true;
+						await real(input, init);
+						throw new TypeError('Failed to fetch');
+					}
+				}
+				return real(input, init);
+			};
+		});
+
+		await dialog(page).getByRole('button', { name: 'Import 2 pages' }).click();
+		await expect(page.getByText("You're offline. Not saved.")).toHaveCount(0);
+		const toast = page.getByRole('status').filter({ hasText: 'Imported 2 pages' });
+		await expect(toast).toBeVisible();
+		await expect(toast.getByRole('button', { name: 'Undo' })).toBeVisible();
+		const all = await tree(page);
+		expect(all.filter((t) => t.title === name)).toHaveLength(1);
+	});
+
+	test('#801 lost reply + failed verify keeps idempotency key so retry never duplicates', async ({
+		page,
+	}) => {
+		const host = await mkPage(page, `Retry host ${stamp()}`);
+		const name = `retry${stamp()}`;
+		await openImport(page, host);
+		await file(page, `${name}.md`, '# Retry Child\n\nchild body\n');
+		await expect(dialog(page).getByText('Will create 2 pages')).toBeVisible();
+
+		await page.evaluate(() => {
+			const real = window.fetch.bind(window);
+			let dropPost = true;
+			let dropVerify = true;
+			window.fetch = async (input, init) => {
+				const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+				const method = (init?.method ?? 'GET').toUpperCase();
+				if (dropPost && method === 'POST' && url.includes('/api/pages/import')) {
+					const fd = init?.body as FormData | undefined;
+					if (fd?.get && fd.get('mode') === 'import') {
+						dropPost = false;
+						await real(input, init);
+						throw new TypeError('Failed to fetch');
+					}
+				}
+				if (dropVerify && method === 'GET' && url.includes('/api/pages/import')) {
+					dropVerify = false;
+					throw new TypeError('Failed to fetch');
+				}
+				return real(input, init);
+			};
+		});
+
+		await dialog(page).getByRole('button', { name: 'Import 2 pages' }).click();
+		await expect(dialog(page).getByRole('alert')).toContainText('No reply from the server');
+		await expect(dialog(page).getByRole('alert')).not.toContainText("You're offline. Not saved.");
+		// retry must replay the committed import rather than create a second copy
+		await dialog(page)
+			.getByRole('button', { name: /Retry|Import 2 pages/ })
+			.click();
+		const toast = page.getByRole('status').filter({ hasText: 'Imported 2 pages' });
+		await expect(toast).toBeVisible();
+		await expect(toast.getByRole('button', { name: 'Undo' })).toBeVisible();
+		const all = await tree(page);
+		expect(all.filter((t) => t.title === name)).toHaveLength(1);
+	});
 });

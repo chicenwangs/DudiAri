@@ -32,6 +32,41 @@ function toResponse(e: Entry): Response {
 	return new Response(e.body, { status: e.status, headers: e.headers });
 }
 
+function cacheKey(
+	userId: string | undefined,
+	method: string,
+	pathname: string,
+	rawKey: string | null,
+): string | null {
+	if (!userId || !rawKey || !['POST', 'PATCH', 'PUT', 'DELETE'].includes(method)) return null;
+	const key = rawKey.trim();
+	if (!KEY_RE.test(key)) return null;
+	return `${userId}:${method}:${pathname}:${key}`;
+}
+
+/** Read-only check for a committed (or in-flight) mutating request with the same X-Idempotency-Key. */
+export async function lookupIdempotency(
+	userId: string | undefined,
+	method: string,
+	pathname: string,
+	rawKey: string | null,
+): Promise<{ status: number; body: string } | null> {
+	const id = cacheKey(userId, method, pathname, rawKey);
+	if (!id) return null;
+	const now = Date.now();
+	const hit = cache.get(id);
+	if (hit) {
+		if (now - hit.at <= TTL_MS) return { status: hit.status, body: hit.body };
+		drop(id);
+	}
+	const pending = inflight.get(id);
+	if (pending) {
+		const done = await pending;
+		if (done) return { status: done.status, body: done.body };
+	}
+	return null;
+}
+
 export async function withIdempotency(
 	userId: string | undefined,
 	method: string,
@@ -39,11 +74,9 @@ export async function withIdempotency(
 	rawKey: string | null,
 	run: () => Promise<Response>,
 ): Promise<Response> {
-	if (!userId || !rawKey || !['POST', 'PATCH', 'PUT', 'DELETE'].includes(method)) return run();
-	const key = rawKey.trim();
-	if (!KEY_RE.test(key)) return run();
+	const id = cacheKey(userId, method, pathname, rawKey);
+	if (!id) return run();
 
-	const id = `${userId}:${method}:${pathname}:${key}`;
 	const now = Date.now();
 	const hit = cache.get(id);
 	if (hit) {

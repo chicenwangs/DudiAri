@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { json } from '@sveltejs/kit';
 import type { RequestEvent } from '@sveltejs/kit';
 import { api } from '../../src/lib/server/http';
+import { lookupIdempotency } from '../../src/lib/server/idempotency';
 
 function makeEvent(opts: { userId?: string; method?: string; path?: string; key?: string }): RequestEvent {
 	const headers = new Headers();
@@ -52,5 +53,33 @@ describe('API idempotency via X-Idempotency-Key', () => {
 		const r2 = await handler(makeEvent({ userId: 'u1', key }));
 		expect(r2.status).toBe(200);
 		expect(runs).toBe(2);
+	});
+
+	it('lookupIdempotency returns committed or in-flight result scoped to user and path (#801)', async () => {
+		let release!: () => void;
+		const gate = new Promise<void>((r) => (release = r));
+		const handler = api(async () => {
+			await gate;
+			return json({ pageIds: ['pg_1'], rootId: 'pg_1', count: 1 }, { status: 200 });
+		});
+
+		const key = `imp_${Date.now()}_lookup`;
+		expect(await lookupIdempotency('u1', 'POST', '/api/pages/import', key)).toBeNull();
+
+		const inflightReq = handler(makeEvent({ userId: 'u1', path: '/api/pages/import', key }));
+		const lookupP = lookupIdempotency('u1', 'POST', '/api/pages/import', key);
+		// other user never sees u1's entry
+		expect(await lookupIdempotency('u2', 'POST', '/api/pages/import', key)).toBeNull();
+		// wrong key format returns null
+		expect(await lookupIdempotency('u1', 'POST', '/api/pages/import', 'bad key!')).toBeNull();
+
+		release();
+		await inflightReq;
+		const hit = await lookupP;
+		expect(hit?.status).toBe(200);
+		expect(JSON.parse(hit!.body)).toEqual({ pageIds: ['pg_1'], rootId: 'pg_1', count: 1 });
+		// cached lookup also succeeds after completion
+		const hit2 = await lookupIdempotency('u1', 'POST', '/api/pages/import', key);
+		expect(JSON.parse(hit2!.body)).toEqual({ pageIds: ['pg_1'], rootId: 'pg_1', count: 1 });
 	});
 });
