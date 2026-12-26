@@ -225,7 +225,7 @@ test.describe('PR 892 · phone', () => {
 
 	test('#852 pasting an image into a Keep note on phone attaches and saves it', async () => {
 		const info = test.info();
-		const title = `Phone paste ${info.project.name}`;
+		const title = `Phone paste ${info.project.name} ${Date.now().toString(36)}`;
 		await page.goto('/keep');
 		await page.getByRole('button', { name: /New note/ }).click();
 		await page.getByPlaceholder('Title').fill(title);
@@ -238,7 +238,7 @@ test.describe('PR 892 · phone', () => {
 			el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
 		}, PNG_B64);
 		await expect(page.locator('figure img')).toHaveCount(1, { timeout: 8000 });
-		await expect(page.getByText('Saved').first()).toBeVisible({ timeout: 8000 });
+		await expect(page.locator('.state', { hasText: 'Saved' })).toBeVisible({ timeout: 8000 });
 
 		const saved = await page.evaluate(async (t) => {
 			const r = await fetch('/api/keep/notes');
