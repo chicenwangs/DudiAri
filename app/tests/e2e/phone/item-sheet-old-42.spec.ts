@@ -20,7 +20,12 @@ test('two people busy at once: both are shown, and "Free until" counts only my o
 	const made = await post(ana.p, 'make', [['types', 'Blocks'], ['types', 'None'], ['hiddenAs', 'busy'], ['expiry', '24h']]); // prettier-ignore
 	await post(me.p, 'redeem', [['code', /LT-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}/.exec(made)![0]]]);
 	const tag = stamp();
-	const at = (min: number) => new Date(Math.floor((Date.now() + min * 60_000) / 60_000) * 60_000).toISOString().replace('.000', ''); // prettier-ignore
+	// Anchor both the blocks and the browser clocks to midday MYT so CI runs near midnight never push
+	// "Free next" (+120 min) onto tomorrow and flip the Now card to "Free for the rest of the day".
+	const today = await me.p.evaluate(() => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10)); // prettier-ignore
+	const fixed = new Date(`${today}T12:00:00+08:00`);
+	await me.p.clock.setFixedTime(fixed);
+	const at = (min: number) => new Date(fixed.getTime() + min * 60_000).toISOString().replace('.000', ''); // prettier-ignore
 	const block = (p: typeof boss, label: string, from: number, to: number) =>
 		api(p, 'POST', '/api/blocks', { label: `${label} ${tag}`, startAt: at(from), endAt: at(to) });
 	// hers started first; mine is running too; hers comes before my next
@@ -37,6 +42,7 @@ test('two people busy at once: both are shown, and "Free until" counts only my o
 	const code = await post(ana.p, 'make', [['types', 'Blocks'], ['types', 'None'], ['hiddenAs', 'busy'], ['expiry', '24h']]); // prettier-ignore
 	await post(free.p, 'redeem', [['code', /LT-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}/.exec(code)![0]]]);
 	await block(free.p, 'Free next', 120, 150);
+	await free.p.clock.setFixedTime(fixed);
 	await free.p.goto('/today');
 	const mine = free.p.getByRole('region', { name: 'Now' });
 	await expect(mine.locator('.cur')).toContainText(`Hers now ${tag}`);
