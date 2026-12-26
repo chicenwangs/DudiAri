@@ -163,7 +163,7 @@ test('C2 the ⋮⋮ menu has exactly Move down · Duplicate · Turn into · Dele
 	await expect(menu).toBeVisible();
 	expect(
 		(await menu.getByRole('menuitem').allInnerTexts()).map((t) => t.trim().replace(/\s+/g, ' ')),
-	).toEqual(['Move down Alt+↓', 'Duplicate', 'Turn into ▸', 'Delete']);
+	).toEqual(['Move down Alt+↓', 'Duplicate', 'Turn into ▸', 'Columns ▸', 'Delete']);
 	for (const item of await menu.getByRole('menuitem').all()) {
 		const box = (await item.boundingBox())!;
 		expect(box.height).toBeGreaterThanOrEqual(24);
@@ -213,7 +213,7 @@ test('C2 the ⋮⋮ menu has exactly Move down · Duplicate · Turn into · Dele
 	await handleAt(page, 1).click();
 	expect(
 		(await menu.getByRole('menuitem').allInnerTexts()).map((t) => t.trim().replace(/\s+/g, ' ')),
-	).toEqual(['Move up Alt+↑', 'Move down Alt+↓', 'Duplicate', 'Turn into ▸', 'Colour ▸', 'Delete']); // prettier-ignore
+	).toEqual(['Move up Alt+↑', 'Move down Alt+↓', 'Duplicate', 'Turn into ▸', 'Columns ▸', 'Colour ▸', 'Delete']); // prettier-ignore
 	await menu.getByRole('menuitem', { name: 'Colour' }).click();
 	const tones = page.getByRole('menu', { name: 'Colour' }).getByRole('menuitem');
 	expect((await tones.allInnerTexts()).map((t) => t.trim())).toEqual(['Grey', 'Blue', 'Yellow', 'Red']);

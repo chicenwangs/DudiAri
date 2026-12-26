@@ -7,7 +7,7 @@ import * as pages from './repo/pages';
 import { level, needDb } from './repo/shares';
 import type { DatabaseDTO, PageDTO } from '$lib/types';
 
-export type ExportFile = { name: string; body: string };
+export type ExportFile = { name: string; body: string; hasColumns?: boolean };
 
 type Mark = { type: string; attrs?: Record<string, unknown> };
 type Node = {
@@ -224,6 +224,16 @@ function blocks(
 			case 'database':
 				out.push(databaseSnapshot(String(n.attrs?.databaseId ?? ''), dbOf));
 				break;
+			case 'columns': {
+				for (const col of n.content ?? []) {
+					if (col.type === 'column') out.push(...blocks(col.content, page, dbOf));
+					else out.push(...blocks([col], page, dbOf));
+				}
+				break;
+			}
+			case 'column':
+				out.push(...blocks(n.content, page, dbOf));
+				break;
 			case 'toc':
 				break; // no content of its own
 			default: {
@@ -254,10 +264,17 @@ function dbReader(viewer: string): (dbId: string) => DatabaseDTO | null {
 	};
 }
 
+const hasColumnsNode = (nodes: unknown[] | undefined): boolean =>
+	(nodes ?? []).some((n) => !!n && typeof n === 'object' && (n as { type?: unknown }).type === 'columns');
+
 /** one page -> one file */
 export function exportPage(ownerId: string, id: string, viewer: string): ExportFile {
 	const page = pages.get(ownerId, id, false, viewer); // no last_opened_at write (C6)
-	return { name: exportName(page.title), body: pageToMarkdown(page, dbReader(viewer)) };
+	return {
+		name: exportName(page.title),
+		body: pageToMarkdown(page, dbReader(viewer)),
+		hasColumns: hasColumnsNode(page.doc.content),
+	};
 }
 
 /** the page + every descendant the viewer can open, one file. The source body comes before the first `#` (the file
@@ -270,10 +287,13 @@ export function exportSubtree(ownerId: string, id: string, viewer: string): Expo
 		return `# ${page.title || 'Untitled'}${body ? `\n\n${body}` : ''}`;
 	};
 	const root = pages.get(ownerId, id, false, viewer);
+	let hasColumns = hasColumnsNode(root.doc.content);
 	const parts = [pageToMarkdown(root, dbOf)]; // no `# source title`: the file name carries it
 	for (const childId of pages.descendants(ownerId, id)) {
 		if (!level('page', viewer, childId)) continue; // a descendant the viewer cannot open is left out
-		parts.push(section(pages.get(ownerId, childId, false, viewer)));
+		const child = pages.get(ownerId, childId, false, viewer);
+		if (hasColumnsNode(child.doc.content)) hasColumns = true;
+		parts.push(section(child));
 	}
-	return { name: exportName(root.title), body: `${parts.filter(Boolean).join('\n\n')}\n` };
+	return { name: exportName(root.title), body: `${parts.filter(Boolean).join('\n\n')}\n`, hasColumns };
 }

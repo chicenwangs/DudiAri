@@ -313,7 +313,7 @@ test('C2 desktop: the ⋮⋮ menu is exactly Move up/down · Duplicate · Turn i
 	await waitHandles(2);
 
 	let m = await openBlockMenu(0);
-	expect(await rows(m)).toEqual(['Move down Alt+↓', 'Duplicate', 'Turn into ▸', 'Delete']);
+	expect(await rows(m)).toEqual(['Move down Alt+↓', 'Duplicate', 'Turn into ▸', 'Columns ▸', 'Delete']);
 	await expect(m.getByRole('menuitem', { name: /Move to page/ })).toHaveCount(0);
 	await expect(m.getByRole('menuitem', { name: 'Colour ▸' })).toHaveCount(0);
 
@@ -324,7 +324,7 @@ test('C2 desktop: the ⋮⋮ menu is exactly Move up/down · Duplicate · Turn i
 	// the callout menu adds Colour ▸ after Turn into ▸, with the four tones only
 	m = await openBlockMenu(1);
 	// a callout is followed by the editor's own empty paragraph, so it can also move down
-	expect(await rows(m)).toEqual(['Move up Alt+↑', 'Move down Alt+↓', 'Duplicate', 'Turn into ▸', 'Colour ▸', 'Delete']); // prettier-ignore
+	expect(await rows(m)).toEqual(['Move up Alt+↑', 'Move down Alt+↓', 'Duplicate', 'Turn into ▸', 'Columns ▸', 'Colour ▸', 'Delete']); // prettier-ignore
 	await m.getByRole('menuitem', { name: 'Turn into ▸' }).click();
 	const turn = m.getByRole('menu', { name: 'Turn into' });
 	await expect(turn).toBeVisible();
