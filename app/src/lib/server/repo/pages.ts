@@ -812,14 +812,18 @@ export function backlinks(ownerId: string, id: string, viewer = ownerId): Backli
 // ---------- pins (FEATURES §2, D-20: title = page title) ----------
 export function pins(userId: string): { id: string; title: string }[] {
 	return db()
-		.prepare(`SELECT p.id, p.title FROM page_shortcuts s JOIN pages p ON p.id = s.page_id WHERE s.user_id = ? AND p.owner_id = ? AND p.deleted_at IS NULL AND p.archived_at IS NULL ORDER BY s.slot`)
+		.prepare(`SELECT p.id, p.title FROM page_shortcuts s JOIN pages p ON p.id = s.page_id WHERE s.user_id = ? AND p.owner_id = ? AND p.deleted_at IS NULL AND p.archived_at IS NULL AND p.is_template = 0 ORDER BY s.slot`)
 		.all(userId, userId) as { id: string; title: string }[]; // prettier-ignore
 }
 /** full list in order (PUT): delete + insert in one txn so slot swaps never clash */
 export function setPins(userId: string, ids: string[]): void {
 	if (ids.length > MAX_PINS) bad(`You can pin ${MAX_PINS} pages. Unpin one first.`, 'pin_cap');
 	txImmediate(() => {
-		for (const id of ids) if (own(userId, id).archived_at) bad('Archived pages cannot be pinned.');
+		for (const id of ids) {
+			const row = own(userId, id);
+			if (row.archived_at) bad('Archived pages cannot be pinned.');
+			if (row.is_template) bad('Templates cannot be pinned.');
+		}
 		db().prepare(`DELETE FROM page_shortcuts WHERE user_id = ?`).run(userId);
 		const now = nowUtcIso();
 		[...new Set(ids)].forEach((id, i) => db().prepare(`INSERT INTO page_shortcuts (user_id, page_id, slot, created_at) VALUES (?, ?, ?, ?)`).run(userId, id, i, now)); // prettier-ignore
