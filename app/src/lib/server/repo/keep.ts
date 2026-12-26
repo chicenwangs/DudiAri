@@ -413,7 +413,8 @@ export function deleteBinder(ownerId: string, id: string): void {
 export function reorderBinders(ownerId: string, ids: string[]): void {
 	txImmediate(() => {
 		const all = binders(ownerId).map((b) => b.id);
-		if (ids.length !== all.length || ids.some((i) => !all.includes(i))) bad('send every binder id once');
+		if (ids.length !== all.length || new Set(ids).size !== ids.length || ids.some((i) => !all.includes(i)))
+			bad('send every binder id once');
 		ids.forEach((id, i) => db().prepare(`UPDATE keep_binders SET position = ? WHERE id = ?`).run(i, id));
 	});
 }

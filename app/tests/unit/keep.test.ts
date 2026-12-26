@@ -363,4 +363,13 @@ describe('Keep', () => {
 		expect(() => keep.move(me, mid.id, trashed.id)).toThrow(/Not found/);
 		expect(() => keep.move(me, archived.id, bottom.id)).toThrow(/Not found/);
 	});
+
+	it('reorderBinders rejects duplicate binder ids', () => {
+		const a = keep.createBinder(me, 'Alpha');
+		const b = keep.createBinder(me, 'Beta');
+		expect(() => keep.reorderBinders(me, [a.id, a.id])).toThrow(/send every binder id once/);
+		expect(keep.binders(me).map((x) => x.id)).toEqual([a.id, b.id]);
+		keep.reorderBinders(me, [b.id, a.id]);
+		expect(keep.binders(me).map((x) => x.id)).toEqual([b.id, a.id]);
+	});
 });
