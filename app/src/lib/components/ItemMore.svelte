@@ -4,7 +4,9 @@
 	import { colorsFor } from '$lib/colors';
 	import { baseItemId } from '$lib/rrule';
 	import { prettyDate, todayLocal, utcToLocal } from '$lib/time';
-	import { isOccurrence, PICK_DATE, RESCHEDULE, SKIP_LABEL } from '$lib/client/reschedule';
+	import { isOccurrence, PICK_DATE, RESCHEDULE, SKIP_LABEL, targetDate } from '$lib/client/reschedule';
+	import { shortDay } from '$lib/item-sheet';
+	import { themeState } from '$lib/client/prefs.svelte';
 	import { backCloses, closeInside } from '$lib/client/layers';
 	import { commit } from '$lib/client/commit';
 	import { removeItem } from '$lib/client/remove';
@@ -125,7 +127,9 @@
 				use:backCloses={() => (s.postponeOpen = false)}
 			>
 				{#each RESCHEDULE as a (a.kind)}
-					<button class="ra" type="button" onclick={() => s.postpone(a.kind)}>{a.label}</button>
+					<button class="ra" type="button" onclick={() => s.postpone(a.kind)}
+						>{a.label} · {shortDay(targetDate(a.kind, todayLocal(themeState.tz)))}</button
+					>
 				{/each}
 				<button class="ra" type="button" onclick={s.pickPostpone}>{PICK_DATE}</button>
 				{#if isOccurrence(it)}

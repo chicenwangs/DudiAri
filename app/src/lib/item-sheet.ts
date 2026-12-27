@@ -9,7 +9,7 @@ import {
 	prettyTime,
 	utcToLocal,
 } from './time';
-import { expandRRule, parseExdates, splitOccId } from './rrule';
+import { describeRRule, expandRRule, parseExdates, splitOccId } from './rrule';
 import type { BlockDTO, ReminderDTO } from './types';
 
 export type ViewBlock = BlockDTO & { exdates?: string[] };
@@ -79,6 +79,31 @@ export const shortDay = (date: string) => prettyDate(date).replace(/ \d{4}$/, ''
 export function shortHours(start: string, end: string, h12: boolean): string {
 	const one = (t: string) => (h12 ? prettyTime(t, true) : t.replace(/:00$/, ''));
 	return `${one(start)}–${one(end)}`;
+}
+
+/** the toast after a change in the item sheet: what changed, not just "Saved" */
+export function changedText(
+	p: Record<string, unknown>,
+	typeName: (key: string | null) => string | null,
+	h12 = false,
+) {
+	const str = (k: string) => p[k] as string | null;
+	if ('rrule' in p) {
+		const rule = str('rrule');
+		if (!rule) return 'Does not repeat';
+		const said = describeRRule(rule);
+		return `Repeats ${said.charAt(0).toLowerCase()}${said.slice(1)}`;
+	}
+	if ('title' in p) return 'Renamed';
+	if ('date' in p) return str('date') ? `Date: ${shortDay(str('date') as string)}` : 'Date removed';
+	if ('time' in p) return str('time') ? `Time: ${prettyTime(str('time') as string, h12)}` : 'Time removed';
+	if ('endDate' in p)
+		return str('endDate') ? `Last day: ${shortDay(str('endDate') as string)}` : 'Last day removed';
+	if ('type' in p) return `Type: ${typeName(str('type')) ?? 'No type'}`;
+	if ('private' in p) return p.private ? 'Kept secret' : 'No longer secret';
+	if ('repeatFromCompletion' in p)
+		return `Next one counts from ${p.repeatFromCompletion ? 'when you finish' : 'the scheduled date'}`;
+	return 'Saved';
 }
 
 /** the toast for one of several times ticked done */

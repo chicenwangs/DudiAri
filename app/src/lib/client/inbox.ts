@@ -48,6 +48,9 @@ async function check() {
 	try {
 		const r = await get<{ reminders: Hit[] }>('/api/reminders/inbox');
 		for (const h of r.reminders) {
+			// this answer was on its way while something else took the one toast slot (an Undo): wait for it to go.
+			// The server has already marked the reminder seen, so it is held, never dropped
+			while (toast.current) await new Promise((r) => setTimeout(r, 500));
 			if (h.more) setTimeout(check, 16_000);
 			showToast(`⏰ ${h.title}${h.late ? ' (missed)' : ''}${h.more ? ` · ${h.more} more` : ''}`, {
 				ms: 15_000,

@@ -5,6 +5,16 @@ Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items
 
 ## v4.2 (in progress)
 
+### Phone: move, add, types, words (no migration)
+- "Move…" on a row (Today, Week, Month) opens one sheet: Today, Tomorrow, Pick a date, Time (`MoveSheet.svelte`). A tapped Month block opens at that time.
+- An empty day in Week and Month has "+" (Add on that day); today says "Today" in the week list.
+- Settings > Item types: "+ New type" (the type bar's form, `NewTypeForm.svelte`), colour names, up/down on the phone. A type nothing uses: "Delete type <name>?" + Delete.
+- Hidden types: Today, Week and Month say "<names> hidden" + Show all; Week and Month have a "Types" filter (same saved setting, `HiddenTypes.svelte`).
+- Item sheet: the toast says what changed ("Repeats daily", "Date: Thu 3 Dec") instead of "Saved"; Postpone shows the date; "+1 week" is "Next week" everywhere.
+- Add sheet: the chosen tab is visible in the light theme. Page editor block sheet: "Turn into…" with Undo.
+- Today: "2 of 5 done" (own rows), a small tick when the last one is done.
+- A reminder that was on its way waits for the showing message (an Undo) to go.
+
 ### Planner views: the old bugs
 - Week ticks: toast with Undo; offline they wait to sync and stay on screen (#769).
 - Week ⋯ menu closes on Escape, outside click and Back.

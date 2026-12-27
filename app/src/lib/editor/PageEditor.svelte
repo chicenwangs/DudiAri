@@ -197,8 +197,8 @@
 		deletedWithUndo((view) => blockOps.deleteSelection(view, [i]));
 		afterOp();
 	}
-	/** a message with Undo for one block delete; it goes away as soon as the page changes again */
-	function deletedWithUndo(del: (view: Editor['view']) => unknown) {
+	/** a message with Undo for one block change; it goes away as soon as the page changes again */
+	function deletedWithUndo(del: (view: Editor['view']) => unknown, said = 'Block deleted') {
 		const ed = editor;
 		if (!ed) return;
 		ed.view.dispatch(closeHistory(ed.state.tr)); // its own undo step, apart from typing just before
@@ -206,7 +206,7 @@
 		del(ed.view);
 		const after = ed.state.doc;
 		if (after.eq(before)) return; // refused: nothing to undo
-		showToast('Block deleted', {
+		showToast(said, {
 			undo: () => void (!ed.isDestroyed && ed.state.doc.eq(after) && ed.commands.undo()),
 		});
 		const mine = toast.current;
@@ -951,6 +951,17 @@
 	let typing = $state(false);
 	let blockMenu = $state(false);
 	let colourMenu = $state(false);
+	/** the block the phone's "Turn into" sheet acts on */
+	let turnAt = $state<number | null>(null);
+	// closures over a plain number: the sheet closes (turnAt = null) before run() fires (#324)
+	const turnActions = (i: number) =>
+		TURN_KINDS.map((k) => ({
+			label: k.label,
+			run: () => {
+				deletedWithUndo(() => turn(i, k.kind), 'Block changed');
+				editor?.commands.focus();
+			},
+		}));
 	let toolsEl: HTMLDivElement | undefined = $state();
 	let toolsLeft = $state(false);
 	let toolsRight = $state(false);
@@ -1234,6 +1245,7 @@
 
 {#if blockMenu && editor}
 	{@const run = (f: () => unknown) => () => (f(), editor?.commands.focus())}
+	{@const blockAt = editor.state.doc.maybeChild(editor.state.selection.$from.index(0))}
 	<ActionSheet
 		title="Block"
 		actions={[
@@ -1251,6 +1263,10 @@
 				: []),
 			// card 18: the phone path for a callout's tone, only while it can be written
 			...(inCallout && editor.isEditable ? [{ label: 'Colour', run: () => (colourMenu = true) }] : []),
+			// Turn into would throw a database block's records link away, as on desktop
+			...(editor.isEditable && blockAt?.type.name !== 'database'
+				? [{ label: 'Turn into…', run: () => (turnAt = editor?.state.selection.$from.index(0) ?? null) }]
+				: []),
 			{ label: 'Move up', run: run(() => editor && blockOps.move(editor.view, -1)) },
 			{ label: 'Move down', run: run(() => editor && blockOps.move(editor.view, 1)) },
 			{ label: 'Duplicate', run: run(() => op('duplicate')) },
@@ -1258,6 +1274,9 @@
 		]}
 		onclose={() => (blockMenu = false)}
 	/>
+{/if}
+{#if turnAt !== null}
+	<ActionSheet title="Turn into" actions={turnActions(turnAt)} onclose={() => (turnAt = null)} />
 {/if}
 {#if colourMenu}
 	{@const run = (f: () => unknown) => () => (f(), editor?.commands.focus())}

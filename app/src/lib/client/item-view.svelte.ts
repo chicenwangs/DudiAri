@@ -2,7 +2,7 @@
 // The parts of the view (components/Item*.svelte) read and write it; repeat and postpone: item-schedule.svelte.ts.
 import { onDestroy, onMount, tick, untrack } from 'svelte';
 import { goto } from '$app/navigation';
-import { typeOf } from '$lib/client/itemtypes.svelte';
+import { typeName, typeOf } from '$lib/client/itemtypes.svelte';
 import { askScope, type RepeatScope } from '$lib/client/dialog.svelte';
 import { colorsFor } from '$lib/colors';
 import { addDays, examCountdown, utcToLocal } from '$lib/time';
@@ -16,7 +16,8 @@ import { showError, showToast } from '$lib/client/toast.svelte';
 import { isPhone } from '$lib/client/phone';
 import { ItemSchedule } from './item-schedule.svelte';
 import { ItemTimes } from './item-times.svelte';
-import { shownBlock } from '$lib/item-sheet';
+import { changedText, shownBlock } from '$lib/item-sheet';
+import { page } from '$app/state';
 import { grow, setCameFrom, takeCameFrom, type ItemViewProps, type View } from './item-view-parts';
 
 export { grow, type View };
@@ -233,7 +234,7 @@ export class ItemViewState {
 			}
 			const u = r.undo; // #293: touch has no Ctrl+Z
 			// toast before the refetch: a message raised meanwhile (e.g. a refused end date) must not be overwritten
-			showToast('Saved', {
+			showToast(changedText(p, typeName, page.data.user?.region === 'us'), {
 				undo: u ? async () => void ((await undoLast(u.id)) && (await this.changed())) : undefined,
 			});
 			await this.changed();
