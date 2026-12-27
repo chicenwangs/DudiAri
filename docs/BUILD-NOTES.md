@@ -7,8 +7,10 @@ Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items
 
 ### Review fixes (no migration)
 
-- Calendar feed: a subscriber gets the instants the app shows. `BYDAY`/`WKST` are written for the UTC date (Kuala Lumpur Monday 07:00 = `BYDAY=SU`). A date a clock change moved has its own `RECURRENCE-ID` event (dates from today -30 to +365; older ones keep the first date's offset). "1st Monday" whose UTC date is another day goes out as `RDATE` dates, no `RRULE`. `DTSTART` is the first date the rule holds. Only the rule parts the app reads are sent.
-- Importing our own feed back: the clock-change events are listed as skipped "duplicate UID"; `RDATE` dates are not read.
+- Calendar feed: a subscriber gets the instants the app shows. `BYDAY`/`WKST` are written for the UTC date (Kuala Lumpur Monday 07:00 = `BYDAY=SU`). Known limit, as in 4.1.1: after a clock change a date keeps the first date's UTC time (off by the change; TZID planned). One event per series. "1st Monday" whose UTC date is another day goes out as `RDATE` dates, no `RRULE`. `DTSTART` is the first date the rule holds. Only the rule parts the app reads are sent.
+- Importing our own feed back: `RDATE` dates are not read.
+- Offline, two dates of one series: both are saved. Deleting or separately editing one date leaves the series' `updated_at` alone, so a queued edit of another date still wins; a newer change of that date or of the series itself (times, rule, title) wins over the older offline one. After "All items" / "following" is sent, later queued edits of that series are stamped after it (the server answers `stale: true` when it kept its own). Not kept: a queued edit of a date that an earlier "All items" moved to another day, or "following" put in the new series.
+- A step moved from a "Keep secret" item to another item stays secret.
 - Item sheet: a time changed offline loads again once sent, and follows a date that became a row of its own; a field holding something typed is left first. A fast double tick on a date of a series ticks once, with Undo (planner square too).
 - Print: a sheet after an empty week moves to the next page whole.
 - Week and Home: 15 and 45 minute blocks show the whole title (Home 45: time beside the title).
@@ -21,7 +23,7 @@ Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items
 - Repeat rules may carry `WKST`, written only for every 2+ weeks on several days, never `MO`. A series moved across a week border keeps its dates. Read from calendar files, sent in the feed. Old rules list the same dates.
 - "This and following" on the first date left = the whole series; no old part without a date.
 - Portrait screens from 700 px: month on top, planner below.
-- "Not scheduled" also lists open items without a date whose blocks have all passed in the last 14 days (after the others, no repeating ones).
+- "Not scheduled" also lists open items without a date whose last block ended before today (your time zone) and within the last 14 days (after the others, no repeating ones). A block earlier today stays on the timeline only.
 - 30-minute and 1-hour blocks show title and time; the delete × is visible on light blocks in dark mode. Due chips carry a clock button. Offline, a new time for one date of a series shows at once.
 - Print says when it changed the range, uses light tints, draws no empty grid. A second fast tick on a repeating date does nothing.
 - `scripts/compare-db.mjs` allows 0013 + 0014.

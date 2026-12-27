@@ -14,6 +14,7 @@ export const PATCH = api(async (e) => {
 	const id = e.params.id ?? '';
 	const p = await body(e, blocks.blockPatchSchema);
 	const cur = blocks.mustOwn(u.id, id);
+	const stale = !!p.editedAt && cur.updatedAt > p.editedAt;
 	const verb = p.startAt || p.endAt ? 'Move' : p.label ? 'Rename' : 'Edit';
 	const targets = [
 		...familyTargets(cur.itemId),
@@ -30,7 +31,8 @@ export const PATCH = api(async (e) => {
 		};
 	});
 	recalcOwner(u.id);
-	return json({ block: blocks.toDTO(r.result, blocks.itemTypeOf(r.result)), undo: r.undo });
+	const block = blocks.toDTO(r.result, blocks.itemTypeOf(r.result));
+	return json({ block, undo: r.undo, ...(stale ? { stale } : {}) });
 });
 
 export const DELETE = api((e) => {

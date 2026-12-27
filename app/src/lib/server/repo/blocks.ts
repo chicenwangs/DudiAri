@@ -355,10 +355,11 @@ export const blockPatchSchema = z
 	.strict();
 export type BlockPatch = z.infer<typeof blockPatchSchema>;
 
-function addExdate(meId: string, cur: BlockRow, occDate: string, now: string) {
+/** no updated_at: one date leaving is not a change of the series, a queued edit of another date must still win */
+function addExdate(cur: BlockRow, occDate: string) {
 	const ex = parseExdates(cur.exdates);
 	if (!ex.includes(occDate)) ex.push(occDate);
-	db().update(blocks).set({ exdates: ex.sort(), updatedAt: now, updatedBy: meId }).where(eq(blocks.id, cur.id)).run(); // prettier-ignore
+	db().update(blocks).set({ exdates: ex.sort() }).where(eq(blocks.id, cur.id)).run();
 }
 
 /** the occurrence row of `occDate`, or 404 when the series has no such date (a detached date is not one) */
@@ -425,7 +426,7 @@ export function patch(meId: string, rawId: string, p: BlockPatch): BlockRow {
 		if (set.type !== undefined) itemTypesRepo.mustHave(meId, set.type);
 		if (eff === 'this')
 			return handle().sqlite.transaction(() => {
-				addExdate(meId, cur, occDate, nowUtcIso());
+				addExdate(cur, occDate);
 				return single(meId, cur, occ, set, set.rrule ?? null);
 			})();
 		// review: a new date at/before the series start = the whole series moves (the 'all' path below)
@@ -554,7 +555,7 @@ export function softDelete(
 		mustOccur(cur, occDate, tz);
 		const first = utcToLocal(cur.startAt, tz).date;
 		if (scope !== 'following') {
-			addExdate(meId, cur, occDate, now);
+			addExdate(cur, occDate);
 			return { batch: '' };
 		}
 		if (hasDateUpTo(first, cur.rrule, parseExdates(cur.exdates), addDays(occDate, -1))) {

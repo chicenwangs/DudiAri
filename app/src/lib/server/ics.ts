@@ -1,6 +1,6 @@
 // Read-only calendar feed (card 07, D-V4-08 / D-V4-25 / D-V4-37). Pure: no DB, no clock of its own.
 // One VEVENT per series. Timed values are UTC instants (no TZID / VTIMEZONE); all-day values are VALUE=DATE.
-// The rule is written in UTC dates; a date the clock change moved gets a RECURRENCE-ID event of its own.
+// The rule is written in UTC dates. Known limit: after a clock change a date keeps DTSTART's UTC time (TZID: later).
 import { addDays, diffDays, localToUtc, makeDate, todayLocal, toIsoZ } from '$lib/time';
 import { expandRRule, needsWkst, parseRRule, shiftWeek, type ParsedRRule } from '$lib/rrule';
 import type { ItemDTO } from '$lib/types';
@@ -202,20 +202,16 @@ function event(
 	if (rule && r.rrule) start = expandRRule(start, r.rrule, [], start, '9999-12-31')[0] ?? start;
 	const allDay = !r.time;
 	const span = r.date && r.endDate ? diffDays(r.date, r.endDate) : 0;
-	const head = ['BEGIN:VEVENT', `UID:${key}@lifetracker`, `DTSTAMP:${stamp}`];
-	const lines = [...head];
+	const lines = ['BEGIN:VEVENT', `UID:${key}@lifetracker`, `DTSTAMP:${stamp}`];
 	let startIso = '';
 	const min = input.blockMin?.(key) ?? DEFAULT_MIN;
-	const timed = (iso: string) => [
-		`DTSTART:${icsStamp(iso)}`,
-		`DTEND:${icsStamp(toIsoZ(Date.parse(iso) + min * 60_000))}`,
-	];
 	if (allDay) {
 		lines.push(`DTSTART;VALUE=DATE:${icsDate(start)}`);
 		if (r.endDate) lines.push(`DTEND;VALUE=DATE:${icsDate(addDays(start, span + 1))}`);
 	} else {
 		startIso = localToUtc(start, r.time as string, input.timezone);
-		lines.push(...timed(startIso));
+		const endIso = toIsoZ(Date.parse(startIso) + min * 60_000);
+		lines.push(`DTSTART:${icsStamp(startIso)}`, `DTEND:${icsStamp(endIso)}`);
 	}
 	const utcTimeSuffix = allDay ? '' : `T${icsStamp(startIso).slice(9)}`;
 	const exLines = new Set<string>();
@@ -260,21 +256,9 @@ function event(
 			);
 	lines.push(...exLines);
 	const notes = input.notes.get(key);
-	const tail = [`SUMMARY:${r.private ? 'Busy' : esc(r.title)}`];
-	if (!r.private && notes) tail.push(`DESCRIPTION:${esc(notes)}`);
-	tail.push('END:VEVENT');
-	lines.push(...tail);
-	if (rule && r.rrule && !allDay) {
-		// the rule repeats DTSTART's UTC time; the app repeats the local time. Say so for each date that differs.
-		// shortcut: only the dates of the feed's range; dates outside it keep DTSTART's offset
-		const today = todayLocal(input.timezone, now);
-		const end = maxDate > addDays(today, 365) ? maxDate : addDays(today, 365);
-		for (const d of expandRRule(start, r.rrule, r.exdates ?? [], addDays(today, -30), addDays(end, 1))) {
-			const real = localToUtc(d, r.time as string, input.timezone);
-			const ref = sameOffsetIso(start, startIso, d);
-			if (real !== ref) lines.push(...head, `RECURRENCE-ID:${icsStamp(ref)}`, ...timed(real), ...tail);
-		}
-	}
+	lines.push(`SUMMARY:${r.private ? 'Busy' : esc(r.title)}`);
+	if (!r.private && notes) lines.push(`DESCRIPTION:${esc(notes)}`);
+	lines.push('END:VEVENT');
 	return lines;
 }
 
