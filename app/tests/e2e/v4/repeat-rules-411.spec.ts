@@ -71,7 +71,7 @@ test('#694 "All items" on a later date of the item sheet keeps every date', asyn
 		const ask = page.getByRole('alertdialog', { name: /Edit repeating item/ });
 		await ask.getByRole('radio', { name: 'All items' }).check();
 		await ask.getByRole('button', { name: 'Save' }).click();
-		await expect(page.locator('.toast')).toContainText('Saved');
+		await expect(page.locator('.toast')).toContainText('Date: Sat 15 Mar');
 		expect(await dates(page, id, '2031-03-01', '2031-04-01')).toEqual(
 			[6, 7, 8, 9, 10, 13, 14, 15, 16].map((n) => `2031-03-${String(n).padStart(2, '0')}`),
 		);
@@ -87,7 +87,7 @@ test('#709 an end date that gives no date is refused with a message', async ({ p
 	try {
 		await page.goto(`/item/${id}`);
 		await page.getByLabel('Repeat ends').selectOption('until');
-		await expect(page.locator('.toast')).toContainText('Saved');
+		await expect(page.locator('.toast')).toContainText('until 3 Apr 2031');
 		const before = await rule(page, id);
 		await page.getByLabel('End date').fill('2031-03-04');
 		await page.getByLabel('End date').press('Tab');
@@ -109,7 +109,7 @@ test('#709 a planner block: the sheet says so before saving a repeat with no dat
 		await page.getByRole('group', { name: 'Saturday only' }).click();
 		const sheet = page.getByRole('dialog', { name: 'Item' });
 		await sheet.getByLabel('Repeat', { exact: true }).selectOption('FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR'); // prettier-ignore
-		await expect(page.locator('.toast')).toContainText('Saved');
+		await expect(page.locator('.toast')).toContainText('Repeats every weekday');
 		let sent = false;
 		page.on('request', (r) => (sent ||= r.method() === 'PATCH' && r.url().includes(id)));
 		await sheet.getByLabel('Repeat ends').selectOption('until');

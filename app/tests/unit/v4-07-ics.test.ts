@@ -153,7 +153,8 @@ it('C8 one VEVENT per series, DTSTART = seriesDate, RRULE subset, UNTIL and EXDA
 	expect(lines).toContain('DTSTART:20261113T100000Z'); // series date, not the occurrence
 	expect(lines).toContain('RRULE:FREQ=DAILY;INTERVAL=2;COUNT=5');
 	expect(lines).toContain('EXDATE:20261115T100000Z');
-	expect(lines).toContain('DTSTART;VALUE=DATE:20261113');
+	// 13 Nov is a Friday: a Monday and Wednesday series starts on the 16th, as the app shows it (#888)
+	expect(lines).toContain('DTSTART;VALUE=DATE:20261116');
 	expect(lines).toContain('RRULE:FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20270101');
 	expect(lines).toContain('EXDATE;VALUE=DATE:20261116');
 });

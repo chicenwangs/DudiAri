@@ -361,3 +361,59 @@ test('a reminder already on its way waits for the Undo toast to go', async () =>
 	await expect(toast()).toContainText('Late rem', { timeout: 10_000 });
 	await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
+
+test('phone Week and Month: a "Today" link while another week or month is shown, also at 320 px', async () => {
+	const size = page.viewportSize()!;
+	try {
+		for (const [url, bar, now] of [
+			[`/week?w=${year()}-03-07`, '.phone .pbar', '/week'],
+			[`/month?m=${year()}-03`, '.pm .bar', '/month'],
+		] as const) {
+			await page.setViewportSize(size);
+			await go(url);
+			const link = page.locator(bar).getByRole('link', { name: 'Today', exact: true });
+			await expect(link).toBeVisible();
+			await expectTargets48(page);
+			await page.setViewportSize({ width: 320, height: 640 });
+			const over = await page.locator(bar).evaluate((n) => {
+				const right = n.getBoundingClientRect().right;
+				return [...n.querySelectorAll('*')].filter((c) => c.getBoundingClientRect().right > right + 1).length;
+			});
+			expect(over, url).toBe(0);
+			expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+			await link.click();
+			await expect(page).toHaveURL(new RegExp(`${now}$`));
+			await expect(page.locator(bar).getByRole('link', { name: 'Today', exact: true })).toHaveCount(0);
+		}
+	} finally {
+		await page.setViewportSize(size);
+	}
+});
+
+test('Today: an item on the calendar and in the planner at one time counts once', async () => {
+	const day = `${year()}-08-08`;
+	const item = await api<{ item: { id: string } }>('POST', '/api/items', {
+		title: uniq('Both ways'),
+		date: day,
+		time: '10:00',
+	});
+	await api('POST', '/api/blocks', {
+		itemId: item.item.id,
+		startAt: `${day}T02:00:00Z`,
+		endAt: `${day}T03:00:00Z`,
+	});
+	await go(`/today?d=${day}`);
+	await expect(page.getByRole('group', { name: uniq('Both ways') })).toHaveCount(2); // the rows stay
+	await expect(page.getByText('0 of 1 done')).toBeVisible();
+});
+
+test('Move…: when only the time is taken away the message says so', async () => {
+	const title = uniq('No time');
+	const day = `${year()}-09-09`;
+	await api('POST', '/api/items', { title, date: day, time: '10:00' });
+	await go(`/today?d=${day}`);
+	const s = await moveSheet(title);
+	await s.getByLabel('Time').fill('');
+	await s.getByRole('button', { name: 'Move', exact: true }).click();
+	await expect(toast()).toContainText(`Time removed from "${title}"`);
+});

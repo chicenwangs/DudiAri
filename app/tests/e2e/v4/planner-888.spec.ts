@@ -80,12 +80,12 @@ test('Week: a click on a block opens the item sheet', async ({ page }) => {
 });
 
 /** what is cut or covered inside one block; [] = all of it can be read */
-const cut = (p: Page, block: string, title: string, time: string, x: string) =>
+const cut = (p: Page, block: string, title: string, time: string | null, x: string) =>
 	p.locator(block).evaluate(
 		(el, [title, time, x]) => {
 			const out: string[] = [];
 			const box = el.getBoundingClientRect();
-			for (const sel of [title!, time!]) {
+			for (const sel of time ? [title!, time] : [title!]) {
 				const n = el.querySelector<HTMLElement>(sel);
 				if (!n) {
 					out.push(`${sel} missing`);
@@ -107,18 +107,23 @@ const cut = (p: Page, block: string, title: string, time: string, x: string) =>
 		[title, time, x],
 	);
 
-for (const min of [30, 60])
-	test(`a ${min}-minute block shows title and time, on Week and Home`, async ({ page }) => {
+for (const min of [15, 30, 45, 60])
+	test(`a ${min}-minute block shows its title whole${min % 30 ? '' : ' and time'}, on Week and Home`, async ({
+		page,
+	}) => {
 		await signIn(page);
 		const label = `M${min}x${stamp()}`.slice(0, 7);
-		const day = min === 30 ? '2031-07-22' : '2031-07-23';
+		const day = `2031-07-${{ 15: '24', 30: '22', 45: '25', 60: '23' }[min]}`;
+		const timed = min % 30 === 0;
 		const b = await mkBlock(page, { label, ...at(day, min) });
 		await go(page, `/week?w=${day}`);
-		expect(await cut(page, `.wrap .lt-blk:has-text("${label}")`, '.lt-title', '.lt-time', '.lt-x')).toEqual(
-			[],
-		);
+		expect(
+			await cut(page, `.wrap .lt-blk:has-text("${label}")`, '.lt-title', timed ? '.lt-time' : null, '.lt-x'),
+		).toEqual([]);
 		await go(page, `/?d=${day}`);
-		expect(await cut(page, `.home .blk[aria-label^="${label},"]`, '.lbl', '.tm', '.bx')).toEqual([]);
+		expect(
+			await cut(page, `.home .blk[aria-label^="${label},"]`, '.lbl', timed ? '.tm' : null, '.bx'),
+		).toEqual([]);
 		await drop(page, b.itemId);
 	});
 
@@ -303,5 +308,162 @@ test('offline, a new time for one date of a series shows at once', async ({ page
 	await expect(page.locator('.toast')).toContainText('Waiting to sync');
 	await expect(start).toHaveValue('10:30');
 	await context.setOffline(false);
+	await dropBlock(page, b.id);
+});
+
+test('Print: an empty week does not push the next week across two pages', async ({ page }) => {
+	await signIn(page);
+	const b = await mkBlock(page, { label: 'Whole week', ...at('2034-03-15') });
+	await go(page, '/print?from=2034-03-06&to=2034-03-19');
+	await page.emulateMedia({ media: 'print' });
+	const sheets = page.locator('section.sheet');
+	await expect(sheets).toHaveCount(2);
+	await expect(sheets.first()).toContainText('Nothing planned in these days.');
+	// a sheet moves to the next page whole, it is never cut where the page ends
+	expect(await sheets.evaluateAll((els) => els.map((e) => getComputedStyle(e).breakInside))).toEqual(['avoid', 'avoid']); // prettier-ignore
+	const pdf = (await page.pdf({ preferCSSPageSize: true, printBackground: true })).toString('latin1');
+	expect(pdf.match(/\/Type\s*\/Page[^s]/g)).toHaveLength(2);
+	if (process.env.E2E_PDF) await page.pdf({ path: process.env.E2E_PDF, preferCSSPageSize: true });
+	await drop(page, b.itemId);
+});
+
+test('item sheet: after a change made offline to one date is sent, the sheet edits the new row', async ({
+	page,
+	context,
+}) => {
+	await signIn(page);
+	const label = `Sync ${stamp()}`;
+	const b = await mkBlock(page, { label, rrule: 'FREQ=WEEKLY', ...at('2033-09-05') });
+	const failed: string[] = [];
+	page.on('response', (r) => r.status() >= 400 && failed.push(`${r.status()} ${r.url()}`));
+	await go(page, '/?d=2033-09-12');
+	await page.getByRole('group', { name: label }).click();
+	const sheet = page.getByRole('dialog', { name: 'Item' });
+	const start = sheet.getByLabel('Start', { exact: true });
+	const end = sheet.getByLabel('End', { exact: true });
+	await expect(sheet.getByLabel('Day', { exact: true })).toHaveValue('2033-09-12');
+	await context.setOffline(true);
+	await start.fill('10:30');
+	await start.blur();
+	const ask = page.getByRole('alertdialog', { name: /repeating block/ });
+	await ask.getByText('This item', { exact: true }).click();
+	await ask.getByRole('button', { name: 'Save' }).click();
+	await expect(page.locator('.toast')).toContainText('Waiting to sync');
+	// an end still being typed while the queue is sent
+	await end.focus();
+	await page.keyboard.press('ArrowUp');
+	const typed = await end.inputValue();
+	expect(typed).not.toBe('11:00');
+	await context.setOffline(false);
+	await expect(page.locator('.toast')).toContainText('synced');
+	await expect(start).toHaveValue('10:30');
+	await expect(sheet.getByLabel('Day', { exact: true })).toHaveValue('2033-09-12');
+	await expect(end).toHaveValue(typed);
+	await expect(end).toBeFocused();
+	// left: it is saved on the new row, and the sheet loads and points at that row
+	const saved = page.waitForResponse((r) => r.request().method() === 'PATCH');
+	const reloaded = page.waitForResponse((r) => r.url().includes('/view'));
+	await end.blur();
+	expect((await saved).status()).toBe(200);
+	await reloaded;
+	const times = sheet.getByRole('list', { name: 'Times' });
+	await expect(times.getByRole('listitem')).toHaveCount(2);
+	await expect(start).toHaveValue('10:30');
+	await expect(end).toHaveValue(typed);
+	// and the next edit goes to the new row too
+	const again = page.waitForResponse((r) => r.request().method() === 'PATCH');
+	await start.fill('09:30');
+	await start.blur();
+	expect((await again).status()).toBe(200);
+	await expect(start).toHaveValue('09:30');
+	expect(failed).toEqual([]);
+	await dropBlock(page, b.id);
+});
+
+for (const which of ['planner square', 'row square'])
+	test(`item sheet: a fast double tick on a ${which} of a series ticks once`, async ({ page }) => {
+		await signIn(page);
+		const label = `Twice ${stamp()}`;
+		const day = which === 'row square' ? '2033-10-03' : '2033-11-07';
+		const b = await mkBlock(page, { label, rrule: 'FREQ=WEEKLY', ...at(day) });
+		const bad: string[] = [];
+		page.on('response', (r) => r.status() >= 400 && bad.push(`${r.status()} ${r.url()}`));
+		await go(page, `/?d=${day}`);
+		await page.getByRole('group', { name: label }).locator('.lbl').click();
+		const sheet = page.getByRole('dialog', { name: 'Item' });
+		const square =
+			which === 'row square'
+				? sheet.getByRole('list', { name: 'Times' }).getByRole('button', { name: /Activate to/ })
+				: sheet.locator(`.blk[aria-label^="${label},"] .sq`);
+		await square.evaluate((el: HTMLElement) => {
+			el.click();
+			el.click();
+		});
+		await page.waitForLoadState('networkidle');
+		await expect(page.locator('.toast')).toContainText(label);
+		await expect(page.locator('.toast').getByRole('button', { name: 'Undo' })).toBeVisible();
+		expect(bad).toEqual([]);
+		await drop(page, b.itemId);
+	});
+
+test('Week stats say "1 item"', async ({ page }) => {
+	await signIn(page);
+	const id = await mk(page, { title: `One ${stamp()}`, date: '2035-05-08' });
+	await api(page, 'PATCH', `/api/items/${id}`, { status: 'done' });
+	await go(page, '/week?w=2035-05-08');
+	await expect(page.locator('.wrap .stats')).toContainText('Completed1 item');
+	await expect(page.locator('.wrap .stats')).not.toContainText('1 items');
+	await drop(page, id);
+});
+
+test('desktop Week, Home and Month say which types are hidden, with "Show all"', async ({ page }) => {
+	await signIn(page);
+	try {
+		for (const url of ['/week?w=2035-06-04', '/?m=2035-06']) {
+			await go(page, url);
+			await page.getByRole('group', { name: 'Item types: show or hide' }).getByRole('button', { name: 'Work' }).click(); // prettier-ignore
+			const note = page.getByRole('status').filter({ hasText: 'Work hidden' });
+			await expect(note).toHaveCount(1);
+			await expect(note).toBeVisible();
+			const all = note.getByRole('button', { name: 'Show all' });
+			expect((await all.boundingBox())!.height).toBeLessThan(40);
+			await all.click();
+			await expect(note).toHaveCount(0);
+		}
+	} finally {
+		await api(page, 'PATCH', '/api/me/prefs', { hiddenTypes: [] });
+	}
+});
+
+test('item sheet: a sent offline change is loaded at once when nothing is being typed', async ({
+	page,
+	context,
+}) => {
+	await signIn(page);
+	const label = `Calm ${stamp()}`;
+	const b = await mkBlock(page, { label, rrule: 'FREQ=WEEKLY', ...at('2033-12-05') });
+	const failed: string[] = [];
+	page.on('response', (r) => r.status() >= 400 && failed.push(`${r.status()} ${r.url()}`));
+	await go(page, '/?d=2033-12-12');
+	await page.getByRole('group', { name: label }).click();
+	const sheet = page.getByRole('dialog', { name: 'Item' });
+	const start = sheet.getByLabel('Start', { exact: true });
+	await expect(sheet.getByLabel('Day', { exact: true })).toHaveValue('2033-12-12');
+	await context.setOffline(true);
+	await start.fill('10:30');
+	await start.blur();
+	const ask = page.getByRole('alertdialog', { name: /repeating block/ });
+	await ask.getByText('This item', { exact: true }).click();
+	await ask.getByRole('button', { name: 'Save' }).click();
+	await expect(page.locator('.toast')).toContainText('Waiting to sync');
+	await context.setOffline(false);
+	await expect(sheet.getByRole('list', { name: 'Times' }).getByRole('listitem')).toHaveCount(2);
+	await expect(sheet.getByLabel('Day', { exact: true })).toHaveValue('2033-12-12');
+	await expect(start).toHaveValue('10:30');
+	const saved = page.waitForResponse((r) => r.request().method() === 'PATCH');
+	await sheet.getByLabel('End', { exact: true }).fill('12:30');
+	await sheet.getByLabel('End', { exact: true }).blur();
+	expect((await saved).status()).toBe(200);
+	expect(failed).toEqual([]);
 	await dropBlock(page, b.id);
 });
