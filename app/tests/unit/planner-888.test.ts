@@ -1,10 +1,11 @@
 // 4.2 planner polish (PR 888 A): week start setting, week start of repeat rules, "this and following" on the
 // first date, open items whose block has passed, hidden hours on a clock-change day.
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshDb } from './helpers';
 import * as usersRepo from '../../src/lib/server/repo/users';
 import * as items from '../../src/lib/server/repo/items';
 import * as blocks from '../../src/lib/server/repo/blocks';
+import { handle } from '../../src/lib/server/db';
 import { PATCH } from '../../src/routes/api/me/prefs/+server';
 import {
 	expandRRule,
@@ -265,6 +266,27 @@ describe('an open item without a date whose block has passed', () => {
 		patchItem(a.itemId!, { status: 'done' });
 		block({ itemId: b.itemId, startAt: '2090-01-01T01:00:00Z' });
 		expect(listed()).toEqual([]);
+	});
+
+	// a fixed clock: 22:00 on 9 June in Los Angeles (10 June in UTC), 13:00 on 10 June in Kuala Lumpur
+	it.each([
+		['Asia/Kuala_Lumpur', '2031-06-10T05:30:00Z', '2031-06-10'],
+		['America/Los_Angeles', '2031-06-10T05:00:00Z', '2031-06-09'],
+	])('%s: listed once the day of its last block is over, not the same day', (tz, now, today) => {
+		handle().sqlite.prepare('UPDATE users SET timezone = ? WHERE id = ?').run(tz, me.id);
+		vi.useFakeTimers({ toFake: ['Date'] });
+		try {
+			vi.setSystemTime(new Date(now));
+			const on = (label: string, day: string, from: number, to: number) =>
+				block({ label, startAt: localToUtc(day, from, tz), endAt: localToUtc(day, to, tz) });
+			on('earlier today', today, 720, 780);
+			on('just after midnight', today, 0, 30);
+			on('yesterday', addDays(today, -1), 720, 780);
+			on('until midnight', addDays(today, -1), 1380, 1440);
+			expect(listed()).toEqual(['until midnight', 'yesterday']);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('is listed for 14 days, newest first, after the items that never had a time', () => {

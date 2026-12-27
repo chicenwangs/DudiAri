@@ -449,14 +449,18 @@ async function flushOnce(): Promise<Flushed> {
 		}
 		write(settle(read(), op, undefined, saved && onTop(saved)));
 	}
-	for (const op of waitingActions()) {
+	const actionsNow = waitingActions();
+	for (const op of actionsNow) {
 		const idem = op.opId ? { 'x-idempotency-key': op.opId } : undefined;
 		try {
 			if (op.method === 'PATCH') {
 				const result = await patch(op.path, { ...op.payload, editedAt: op.editedAt }, idem);
 				// before the entry goes: an open view loads what was saved first
-				if (typeof window !== 'undefined')
-					window.dispatchEvent(new CustomEvent('lt:synced', { detail: { path: op.path, result } }));
+				if (typeof window !== 'undefined') {
+					const detail = { path: op.path, payload: op.payload, result };
+					window.dispatchEvent(new CustomEvent('lt:synced', { detail }));
+				}
+				if (!(result as { stale?: boolean }).stale) stampAfter(op, actionsNow);
 			} else await post(op.path, op.payload, idem);
 			planner++;
 		} catch (e) {
@@ -471,6 +475,27 @@ async function flushOnce(): Promise<Flushed> {
 		writeActions(settle(readActions(), op, undefined, (o) => ({ ...o, editedAt: nowIso() })));
 	}
 	return { sent, copies, copyFailed, planner };
+}
+
+/** a path without the `@date` of one date of a series */
+const seriesPath = (p: string) => normPath(p).split('@')[0];
+/** "All items" / "following" just saved moved the series' updated_at: edits of its dates made later on this device
+ *  are not older than that change, so they are stamped after it */
+function stampAfter(sent: ActionOp, todo: ActionOp[]): void {
+	const { scope, rrule } = sent.payload;
+	if (scope === 'this' || (scope === undefined && rrule === undefined && normPath(sent.path).includes('@')))
+		return;
+	const later = new Set(
+		todo
+			.filter(
+				(o) => o !== sent && seriesPath(o.path) === seriesPath(sent.path) && o.editedAt >= sent.editedAt,
+			)
+			.map((o) => o.opId),
+	);
+	if (!later.size) return;
+	const now = nowIso();
+	for (const o of todo) if (later.has(o.opId)) o.editedAt = now;
+	writeActions(readActions().map((o) => (later.has(o.opId) ? { ...o, editedAt: now } : o)));
 }
 
 /** #619: retry the queue every 30 s (and when the tab becomes visible) while online. Returns the stop function. */

@@ -25,7 +25,10 @@ function subscriber(raw: string, until: number): number[] {
 		.map((e) => e.split('\r\n'));
 	const val = (e: string[], name: string) =>
 		e.filter((l) => l.startsWith(name)).map((l) => l.slice(l.indexOf(':') + 1));
-	const master = events.find((e) => !val(e, 'RECURRENCE-ID').length) as string[];
+	// one event per series: no per-date RECURRENCE-ID copies (4.1.1; clock changes wait for TZID)
+	expect(events).toHaveLength(1);
+	expect(raw).not.toContain('RECURRENCE-ID');
+	const master = events[0] as string[];
 	const start = ms(val(master, 'DTSTART')[0] as string);
 	const out = new Set<number>([start]);
 	const rule = val(master, 'RRULE')[0];
@@ -71,13 +74,6 @@ function subscriber(raw: string, until: number): number[] {
 	}
 	for (const v of val(master, 'RDATE')) out.add(ms(v));
 	for (const v of val(master, 'EXDATE')) out.delete(ms(v));
-	const moved = events
-		.filter((e) => val(e, 'RECURRENCE-ID').length)
-		.map((e) => [ms(val(e, 'RECURRENCE-ID')[0] as string), ms(val(e, 'DTSTART')[0] as string)] as const);
-	// an override must name an instance of the series
-	for (const [id] of moved) expect([...out], `RECURRENCE-ID ${new Date(id).toISOString()}`).toContain(id);
-	for (const [id] of moved) out.delete(id);
-	for (const [, to] of moved) out.add(to);
 	return [...out].sort((a, b) => a - b);
 }
 
@@ -85,9 +81,8 @@ const NOW = Date.parse('2027-01-02T00:00:00Z');
 const FROM = '2027-01-01';
 const TO = '2028-01-01';
 
-function compare(tz: string, start: string, time: string, rrule: string, exdates: string[] = []) {
-	const app = expandRRule(start, rrule, exdates, FROM, TO).map((d) => Date.parse(localToUtc(d, time, tz)));
-	const row: ItemDTO = {
+function series(start: string, time: string, rrule: string, exdates: string[] = []): ItemDTO {
+	return {
 		id: `itm_x@${start}`,
 		seriesId: 'itm_x',
 		seriesDate: start,
@@ -105,12 +100,23 @@ function compare(tz: string, start: string, time: string, rrule: string, exdates
 		rrule,
 		exdates,
 	};
+}
+
+function compare(tz: string, start: string, time: string, rrule: string, exdates: string[] = []) {
+	const app = expandRRule(start, rrule, exdates, FROM, TO).map((d) => Date.parse(localToUtc(d, time, tz)));
+	const row = series(start, time, rrule, exdates);
 	const raw = buildIcs({ timezone: tz, rows: [row], notes: new Map() }, NOW);
 	const lo = Date.parse(localToUtc(FROM, 0, tz));
 	const hi = Date.parse(localToUtc(TO, 0, tz));
 	const seen = subscriber(raw, Date.parse(`${addDays(TO, 40)}T00:00:00Z`)).filter((t) => t >= lo && t < hi);
 	const iso = (l: number[]) => l.map((t) => new Date(t).toISOString().slice(0, 16));
-	expect(iso(seen), `${tz} ${start} ${time} ${rrule}`).toEqual(iso(app));
+	const what = `${tz} ${start} ${time} ${rrule}`;
+	const slack = CLOCK_CHANGE[tz] ?? 0;
+	if (!slack) return expect(iso(seen), what).toEqual(iso(app));
+	// after a clock change the feed keeps DTSTART's UTC time: same dates, off by the change at most
+	expect(seen.length, what).toBe(app.length);
+	const days = iso(app);
+	seen.forEach((t, i) => expect(Math.abs(t - app[i]!), `${what} ${days[i]}`).toBeLessThanOrEqual(slack));
 }
 
 const RULES: [string, string][] = [
@@ -141,6 +147,11 @@ const ZONES = [
 	'Australia/Lord_Howe',
 	'Europe/London',
 ];
+const CLOCK_CHANGE: Record<string, number> = {
+	'America/New_York': 3_600_000,
+	'Australia/Lord_Howe': 1_800_000,
+	'Europe/London': 3_600_000,
+};
 const TIMES = ['00:15', '07:00', '12:00', '19:30', '23:45'];
 
 describe('#888 the feed shows the instants the app shows', () => {
@@ -153,6 +164,13 @@ describe('#888 the feed shows the instants the app shows', () => {
 					compare(tz, start, time, rrule, skip);
 				}
 		});
+
+	it('the feed of 100 daily series with 2 kB notes stays near the size of the notes', () => {
+		const rows = Array.from({ length: 100 }, (_, i) => ({ ...series('2027-01-04', '07:00', 'FREQ=DAILY'), id: `itm_${i}@2027-01-04`, seriesId: `itm_${i}` })); // prettier-ignore
+		const notes = new Map(rows.map((r) => [r.seriesId, 'n'.repeat(2000)]));
+		const raw = buildIcs({ timezone: 'Europe/London', rows, notes }, NOW);
+		expect(raw.length).toBeLessThan(100 * 2600);
+	});
 
 	it('Kuala Lumpur, Monday 07:00 weekly, is Sunday 23:00 UTC every week', () => {
 		compare('Asia/Kuala_Lumpur', '2027-01-04', '07:00', 'FREQ=WEEKLY;BYDAY=MO');

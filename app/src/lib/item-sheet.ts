@@ -59,6 +59,19 @@ export function occurrenceOf(b: ViewBlock, tz: string, today: string, wanted?: s
 	return onDate(b, next ?? first, tz);
 }
 
+/** the id the sheet shows once a change of `sent` is saved. `made` = the row the server answered with; a series
+ *  is named by the local day the sent start is on, else by the date that was sent */
+export function savedId(
+	made: Pick<ViewBlock, 'id' | 'rrule'>,
+	sent: string,
+	startAt: string | undefined,
+	tz: string,
+): string {
+	if (!made.rrule) return made.id;
+	const day = startAt ? utcToLocal(startAt, tz).date : splitOccId(sent).occDate;
+	return day ? `${made.id}@${day}` : made.id;
+}
+
 /** the time the sheet speaks about: the tapped one, else the first not over, else the last */
 export function shownBlock(
 	list: ViewBlock[],

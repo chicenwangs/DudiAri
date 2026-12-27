@@ -324,6 +324,17 @@ describe('what leaves a "Keep secret" item stays secret', () => {
 		expect(b.label).toBe('Block');
 		expect(blocks.patch(owner.id, block(step(false).s.id).id, { itemId: null }).label).toBe('x');
 	});
+	it('a step moved to another item', () => {
+		const open = make('Chores');
+		const moved = items.patch(owner.id, step().s.id, { parentId: open.id });
+		expect(moved).toMatchObject({ parentId: open.id, private: true });
+		expect(items.isSecret(moved)).toBe(true);
+		expect(items.patch(owner.id, step(false).s.id, { parentId: open.id }).private).toBe(false);
+		// named in the same edit, or not moved: as asked
+		expect(items.patch(owner.id, step().s.id, { parentId: open.id, private: false }).private).toBe(false);
+		const { parent, s } = step();
+		expect(items.patch(owner.id, s.id, { parentId: parent.id }).private).toBe(false);
+	});
 	it('a step made an item of its own', () => {
 		expect(items.patch(owner.id, step().s.id, { parentId: null }).private).toBe(true);
 		expect(items.patch(owner.id, step(false).s.id, { parentId: null }).private).toBe(false);

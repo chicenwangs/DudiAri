@@ -14,6 +14,7 @@ import {
 	doneText,
 	editBlock,
 	occurrenceOf,
+	savedId,
 	shortDay,
 	shortHours,
 	type ShowOn,
@@ -26,7 +27,7 @@ import type { ItemViewState } from './item-view.svelte';
 export const SHOW_NAME: Record<ShowOn, string> = { calendar: 'Calendar', planner: 'Planner', both: 'Both' };
 type Times = { startAt: string; endAt?: string };
 type Fields = Partial<ReturnType<typeof blockFields>>;
-type Synced = { path: string; result: unknown };
+type Synced = { path: string; payload: Fields & Partial<ViewBlock>; result: unknown };
 type Told = { reminders: { changed: number; dropped: number }; undo?: UndoRef };
 
 const count = (n: number, what: string) => (n ? ` · ${n} reminder${n === 1 ? '' : 's'} ${what}` : '');
@@ -62,27 +63,29 @@ export class ItemTimes {
 	}
 
 	/** a time changed offline was sent: load the item again, and follow a date that got a row of its own */
-	#land = async ({ path, result }: Synced) => {
+	#land = async ({ path, payload, result }: Synced) => {
 		const sent = decodeURIComponent(path.replace('/api/blocks/', ''));
 		const made = (result as { block?: ViewBlock }).block;
 		const v = this.view.v;
 		if (!v || !made || !v.blocks.some((b) => b.id === splitOccId(sent).id)) return;
-		let at: string | undefined;
-		if (made.id !== splitOccId(sent).id) {
-			at = made.rrule ? `${made.id}@${utcToLocal(made.startAt, v.tz).date}` : made.id;
-			this.#was[at] = sent;
-		}
+		// pinned: a load must not move the sheet to another date on its own
+		const shown = this.view.blockId?.includes('@') ? this.view.blockId : this.view.block?.id;
+		if (shown) this.view.blockId = shown;
+		let at = savedId(made, sent, payload.startAt, v.tz);
+		// no such date (the server kept its own): stay on the one that was sent
+		if (at !== sent && occurrenceOf(made, v.tz, v.today, at).id !== at) at = sent;
+		if (at !== sent) this.#was[at] = this.keyOf(sent);
 		this.#landing++;
 		try {
 			// the load can move a field to another row: one holding something typed is left first
 			const field = document.activeElement as HTMLInputElement | null;
 			if (field?.dataset.shown !== undefined && field.value !== field.dataset.shown) {
 				// until that load, an edit of a field that was drawn for the sent date goes to the new row
-				this.#keep([sent], { ...made, id: at ?? made.id }, this.view.loads);
+				this.#keep([sent], occurrenceOf(made, v.tz, v.today, at), this.view.loads);
 				await new Promise((r) => field.addEventListener('focusout', r, { once: true }));
 				await this.#edits.catch(() => {});
 			}
-			await this.view.load(true, this.view.block?.id === sent ? at : undefined);
+			await this.view.load(true, this.view.blockId === sent ? at : undefined);
 			await this.view.loadDay();
 		} finally {
 			if (!--this.#landing) this.#queue++;
@@ -207,7 +210,7 @@ export class ItemTimes {
 			onResult: (r) => {
 				const made = (r as { block?: ViewBlock }).block;
 				saved = true;
-				const at = made?.rrule ? `${made.id}@${utcToLocal(p.startAt, tz).date}` : made?.id;
+				const at = made && savedId(made, b.id, p.startAt, tz);
 				const id = at ?? b.id;
 				this.#keep([...ids, id], { ...b, ...p, id }, this.view.loads);
 				if (at) this.view.blockId = at;

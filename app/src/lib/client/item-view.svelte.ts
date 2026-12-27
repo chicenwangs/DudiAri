@@ -131,13 +131,18 @@ export class ItemViewState {
 		}
 	};
 
+	/** the `at` of a load that a newer one overtook still counts, unless another time was picked meanwhile */
+	#next: { from: string | null; to: string } | null = null;
+
 	/** `at`: the time to speak about from this load on */
 	load = async (quiet = false, at?: string): Promise<void> => {
 		const n = ++this.#loadSeq;
+		if (at) this.#next = { from: this.blockId, to: at };
 		try {
 			const r = await get<View>(`/api/items/${encodeURIComponent(this.viewId)}/view`);
 			if (n !== this.#loadSeq) return;
-			if (at) this.blockId = at;
+			if (this.#next && this.#next.from === this.blockId) this.blockId = this.#next.to;
+			this.#next = null;
 			this.v = r;
 			this.fromCompletion = !!r.item.repeatFromCompletion;
 			this.failed = false;

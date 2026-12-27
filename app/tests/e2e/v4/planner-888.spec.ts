@@ -467,3 +467,107 @@ test('item sheet: a sent offline change is loaded at once when nothing is being 
 	expect(failed).toEqual([]);
 	await dropBlock(page, b.id);
 });
+
+/** a weekly 10:00 block, its sheet open on `day`, then offline */
+async function offlineOn(page: Page, first: string, day: string) {
+	await signIn(page);
+	const label = `Late ${stamp()}`;
+	const b = await mkBlock(page, { label, rrule: 'FREQ=WEEKLY', ...at(first) });
+	await go(page, `/?d=${day}`);
+	await page.getByRole('group', { name: label }).click();
+	const sheet = page.getByRole('dialog', { name: 'Item' });
+	await expect(sheet.getByLabel('Day', { exact: true })).toHaveValue(day);
+	await page.context().setOffline(true);
+	return { b, sheet, field: (name: string) => sheet.getByLabel(name, { exact: true }) };
+}
+const answer = async (page: Page, which: 'This item' | 'All items') => {
+	const ask = page.getByRole('alertdialog', { name: /repeating block/ });
+	await expect(ask).toBeVisible();
+	await ask.getByText(which, { exact: true }).click();
+	await ask.getByRole('button', { name: 'Save' }).click();
+};
+const patched = (page: Page) => page.waitForRequest((r) => r.method() === 'PATCH');
+
+test('item sheet: after "All items" is sent while a field is typed, that field still works on the shown date', async ({
+	page,
+	context,
+}) => {
+	const { b, field } = await offlineOn(page, '2032-03-01', '2032-03-08');
+	await field('Start').fill('10:30');
+	await field('Start').blur();
+	await answer(page, 'All items');
+	await expect(page.locator('.toast')).toContainText('Waiting to sync');
+	await field('End').focus();
+	await page.keyboard.press('ArrowUp');
+	await context.setOffline(false);
+	await expect(page.locator('.toast')).toContainText('synced');
+	await field('End').blur();
+	const sent = patched(page);
+	await answer(page, 'This item');
+	const r = await sent;
+	expect(decodeURIComponent(r.url())).toContain(`${b.id}@2032-03-08`);
+	expect(r.postDataJSON().startAt).toBe('2032-03-08T02:30:00Z');
+	await dropBlock(page, b.id);
+});
+
+for (const [way, first, day, to] of [
+	['back', '2033-02-07', '2033-02-14', '2033-02-13'],
+	['forward', '2033-04-04', '2033-04-11', '2033-04-12'],
+] as const)
+	test(`item sheet: a day moved ${way} for all items, sent later, stays the shown date`, async ({
+		page,
+		context,
+	}) => {
+		const { b, field } = await offlineOn(page, first, day);
+		await field('Day').fill(to);
+		await field('Day').blur();
+		await answer(page, 'All items');
+		await expect(page.locator('.toast')).toContainText('Waiting to sync');
+		const loaded = page.waitForResponse((r) => r.url().includes('/view'));
+		await context.setOffline(false);
+		await loaded;
+		await page.waitForLoadState('networkidle');
+		await expect(field('Day')).toHaveValue(to);
+		await field('End').fill('12:30');
+		const sent = patched(page);
+		await field('End').blur();
+		await answer(page, 'This item');
+		expect(decodeURIComponent((await sent).url())).toContain(`${b.id}@${to}`);
+		await dropBlock(page, b.id);
+	});
+
+for (const [how, first, day, other, slow] of [
+	['', '2032-05-03', '2032-05-03', '2032-05-10', 0],
+	[', also when loading is slow', '2032-07-05', '2032-07-05', '2032-07-12', 1500],
+] as const)
+	test(`item sheet: two dates sent later, the sheet stays on the one it shows${how}`, async ({
+		page,
+		context,
+	}) => {
+		const { b, field } = await offlineOn(page, first, day);
+		await field('Start').fill('10:30');
+		await field('Start').blur();
+		await answer(page, 'This item');
+		await expect(page.locator('.toast')).toContainText('Waiting to sync');
+		// the other date, changed offline on another screen
+		await page.evaluate(
+			([id, d]) => {
+				const q = JSON.parse(localStorage.getItem('lt_action_queue')!);
+				const path = `/api/blocks/${id}@${d}`;
+				q.push({ ...q[0], key: path, path, opId: 'op_other_date_00000001', payload: { startAt: `${d}T03:00:00Z`, endAt: `${d}T04:00:00Z`, scope: 'this' } }); // prettier-ignore
+				localStorage.setItem('lt_action_queue', JSON.stringify(q));
+			},
+			[b.id, other] as const,
+		);
+		await page.route('**/view', async (route) => {
+			await new Promise((r) => setTimeout(r, slow));
+			await route.continue();
+		});
+		await context.setOffline(false);
+		await expect(page.locator('.toast')).toContainText('synced');
+		await page.waitForTimeout(slow * 2);
+		await page.waitForLoadState('networkidle');
+		await expect(field('Day')).toHaveValue(day);
+		await expect(field('Start')).toHaveValue('10:30');
+		await dropBlock(page, b.id);
+	});
