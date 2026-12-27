@@ -21,7 +21,7 @@ test('Today: + adds on the day you are looking at', async () => {
 	await plus().click();
 	const sheet = page.getByRole('dialog', { name: 'Add' });
 	await page.keyboard.type('plus day test 6pm');
-	await expect(sheet.locator('#qa-slots, .slots').first()).toContainText('15 Jan');
+	await expect(sheet.getByRole('button', { name: /^Day\b/ })).toContainText('15 Jan');
 	await page.goBack();
 });
 
@@ -30,7 +30,10 @@ test('Today: + really creates the item on the shown day (#290)', async () => {
 	await plus().click();
 	await page.keyboard.type('day290 probe /calendar');
 	const res = page.waitForResponse((r) => r.url().endsWith('/api/quickadd') && r.status() === 201);
-	await page.getByRole('dialog', { name: 'Add' }).getByRole('button', { name: 'Add', exact: true }).click();
+	await page
+		.getByRole('dialog', { name: 'Add' })
+		.getByRole('button', { name: /^Add to / })
+		.click();
 	expect((await (await res).json()).item.date).toBe('2030-02-20');
 	await page.goBack();
 });
@@ -39,7 +42,10 @@ test('Add: an expired /remind is reported in the toast (#291)', async () => {
 	await page.goto('/today?d=2019-01-01');
 	await plus().click();
 	await page.keyboard.type('remind291 probe 9am /calendar /remind 1d');
-	await page.getByRole('dialog', { name: 'Add' }).getByRole('button', { name: 'Add', exact: true }).click();
+	await page
+		.getByRole('dialog', { name: 'Add' })
+		.getByRole('button', { name: /^Add to / })
+		.click();
 	await expect(page.locator('.toast')).toContainText('already passed');
 	await page.goBack();
 });
@@ -58,9 +64,9 @@ test("Calendar on another week: + adds on that week's first day", async () => {
 	await page.goto('/week?w=2030-01-14');
 	await plus().click();
 	await page.keyboard.type('plus week test 6pm');
-	await expect(page.getByRole('dialog', { name: 'Add' }).locator('#qa-slots, .slots').first()).toContainText(
-		'14 Jan',
-	);
+	await expect(
+		page.getByRole('dialog', { name: 'Add' }).getByRole('button', { name: /^Day\b/ }),
+	).toContainText('14 Jan');
 	await page.goBack();
 });
 

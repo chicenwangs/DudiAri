@@ -41,7 +41,7 @@
 		{ h: 'Quick add (N)', p: ['"dentist fri 3pm", "exam 12 dec /deadline", "gym 7-8am /planner".', '/calendar puts it on the calendar, /planner blocks time, /both does both. /remind 1d 2h adds reminders.', 'Repeat: "gym every week", "class every mon,wed until 20 dec", "gym every day for 2 weeks". End with until <date> or for N days|weeks|months|years.'] },
 		{ h: 'Keep', p: ['Notes and checklists (nest 4 deep). Labels and binders to sort them; pin, archive, Trash for 30 days.', 'Share… on a note gives one person view or edit. Offline edits wait on this device and send when you are back.'] },
 		{ h: 'Pages', p: ['Type / for blocks: headings, lists, to-dos, tables, images, files, a database, a link to another page. Type [[ to link a page by its title.', 'Ctrl+K finds pages, notes and items. Graph shows how pages link. Share… on a page gives one person view or edit (only that page).'] },
-		{ h: 'Reminders', p: ['/remind 1w 3d 2d 1d 2h 15min in quick add, or on an item or note. They show inside the app; turn on push in Notifications to get them when it is closed.'] },
+		{ h: 'Reminders', p: ['/remind 15min, 1h, 2d, 1w or "at start" (up to 4 weeks) in quick add, or on an item or note. They show inside the app; turn on push in Notifications to get them when it is closed.'] },
 		{ h: 'Phone', p: ['Opens on Today. + adds a plan or a quick note. Week and Month are for reading; plan the week on a PC.', 'Install: the Android app (life-tracker-X.Y.Z.apk on the GitHub release) adds Today and Keep widgets and reminder alarms. Or Add to Home Screen in the browser menu.'] },
 	]; // prettier-ignore
 	// phone (#115): one section per tab, each gesture with its tap alternative; no keys, no left / right

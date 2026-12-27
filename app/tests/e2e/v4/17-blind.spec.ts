@@ -270,7 +270,8 @@ test('C2 desktop: opening the copy in the editor shows the same paragraphs, head
 
 // ---- C8 ----------------------------------------------------------------------------------------------------
 test('C8 desktop: the toast Undo trashes the copy through DELETE and Trash can restore it; a duplicate writes no journal row', async () => {
-	const src = await makePage(PREFIX + 'C8 source');
+	const c8 = `${PREFIX}C8 source ${test.info().retry}-${Date.now().toString(36)}`;
+	const src = await makePage(c8);
 	await page.goto(`/pages/${src.id}`);
 	const srcBefore = (
 		(await api(page, 'GET', `/api/pages/${src.id}`)).json as {
@@ -302,13 +303,13 @@ test('C8 desktop: the toast Undo trashes the copy through DELETE and Trash can r
 	await page.locator('.toast').getByRole('button', { name: 'Undo' }).click();
 	expect((await deleted).status()).toBe(200);
 	expect(journalCount()).toBe(journalBefore); // the toast Undo is a plain DELETE, also journal-free
-	await expect(treeLink('Copy of ' + PREFIX + 'C8 source')).toHaveCount(0);
+	await expect(treeLink('Copy of ' + c8)).toHaveCount(0);
 	expect((await api(page, 'GET', `/api/pages/${copy.id}`)).status).toBe(404);
 	expect((await api(page, 'GET', `/api/pages/${src.id}`)).status).toBe(200);
 
 	// restorable from Trash
 	await page.goto('/pages/trash');
-	const row = page.locator('.row', { hasText: 'Copy of ' + PREFIX + 'C8 source' });
+	const row = page.locator('.row', { hasText: 'Copy of ' + c8 });
 	await expect(row).toBeVisible();
 	await expect(row.getByRole('button', { name: 'Restore' })).toBeVisible();
 
@@ -317,7 +318,7 @@ test('C8 desktop: the toast Undo trashes the copy through DELETE and Trash can r
 	const copy2 = await duplicateUI(src.id);
 	await expect(page.locator('.toast')).toContainText('Duplicated');
 	expect(journalCount()).toBe(journalBefore);
-	await expect(treeLink('Copy of ' + PREFIX + 'C8 source')).toHaveCount(1);
+	await expect(treeLink('Copy of ' + c8)).toHaveCount(1);
 	expect((await api(page, 'GET', `/api/pages/${copy2.id}`)).status).toBe(200);
 	const srcAfter = (
 		(await api(page, 'GET', `/api/pages/${src.id}`)).json as {
@@ -370,6 +371,7 @@ test('C9 desktop: duplicating twice makes two independent copies; a failed dupli
 test('C11 desktop: Duplicate is disabled while the request runs (a double tap makes one copy); an empty page copies empty with the editor prompt', async () => {
 	const src = await makePage(PREFIX + 'C11 slow');
 	await page.goto(`/pages/${src.id}`);
+	await expect(page.getByLabel('Page title')).toHaveValue(PREFIX + 'C11 slow');
 	const dupUrl = `/api/pages/${src.id}/duplicate`;
 	const isDup = (url: URL) => url.pathname === dupUrl;
 	const handler = async (route: Route) => {

@@ -195,15 +195,21 @@ test.describe('a browser far from the account zone', () => {
 			startAt,
 			endAt: '2031-11-02T07:00:00Z',
 		});
-		await page.goto('/?d=2031-11-02');
-		const sheet = await openBlock(page, 'twice 42');
-		await sheet.locator('.title-btn').click();
-		await sheet.locator('#iv-title').fill('renamed 42');
-		await sheet.locator('#iv-title').press('Enter');
-		await expect(page.locator('.blk', { hasText: 'renamed 42' })).toBeVisible();
-		const cal = await api(page, 'GET', '/api/calendar?from=2031-11-02&to=2031-11-03');
-		expect(cal.blocks.find((b: { id: string }) => b.id === block.id).startAt).toBe(startAt);
-		await api(page, 'DELETE', `/api/blocks/${block.id}`);
+		try {
+			await page.goto('/?d=2031-11-02');
+			const sheet = await openBlock(page, 'twice 42');
+			await sheet.locator('.title-btn').click();
+			await sheet.locator('#iv-title').fill('renamed 42');
+			await sheet.locator('#iv-title').press('Enter');
+			const home = page
+				.getByRole('complementary', { name: 'Daily planner' })
+				.locator('.blk', { hasText: 'renamed 42' });
+			await expect(home).toBeVisible();
+			const cal = await api(page, 'GET', '/api/calendar?from=2031-11-02&to=2031-11-03');
+			expect(cal.blocks.find((b: { id: string }) => b.id === block.id).startAt).toBe(startAt);
+		} finally {
+			await api(page, 'DELETE', `/api/blocks/${block.id}`);
+		}
 	});
 
 	test('the sheet on the day the clock goes back: a new end stays the same day', async ({ page }) => {

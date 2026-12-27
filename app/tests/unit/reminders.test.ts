@@ -41,7 +41,7 @@ describe('reminders', () => {
 
 	it('bad offset, past time, no date, duplicate: clear errors', () => {
 		const i = item('2026-11-20');
-		expect(() => add(i.id, '5h')).toThrow(/isn't a reminder time/);
+		expect(() => add(i.id, '5w')).toThrow(/isn't a reminder time/);
 		expect(() => add(item('2026-11-13', '11:00').id, '2h')).toThrow(/already passed/);
 		const undated = items.create(me, items.itemCreateSchema.parse({ title: 'x' }));
 		expect(() => add(undated.id, '1d')).toThrow(/no date/);

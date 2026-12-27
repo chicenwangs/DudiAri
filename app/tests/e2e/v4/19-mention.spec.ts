@@ -484,11 +484,24 @@ test.describe('C12 loading and error states', () => {
 		await expect(options(page).filter({ hasText: `Delay target ${tag}` })).toHaveCount(1, { timeout: 5000 });
 		await page.unroute('**/api/pages/recent*');
 		// a failed search shows the usual error toast, no inline alert, and the rows stay
+		const settled = page.waitForResponse(
+			(r) =>
+				r.url().includes('/api/pages/find') && new URL(r.url()).searchParams.get('q') === 'Delay' && r.ok(),
+		);
 		await page.keyboard.type('Delay');
+		await settled;
 		await expect(options(page).filter({ hasText: `Delay target ${tag}` })).toHaveCount(1);
+		await expect(options(page).filter({ hasText: 'Create new page "Delay"' })).toHaveCount(1);
 		const before = await options(page).allInnerTexts(); // the match + the create row
+		const failed = page.waitForResponse(
+			(r) =>
+				r.url().includes('/api/pages/find') &&
+				new URL(r.url()).searchParams.get('q') === 'Delayx' &&
+				r.status() === 500,
+		);
 		await page.route('**/api/pages/find*', (r) => r.fulfill({ status: 500, body: '{}' }));
 		await page.keyboard.type('x');
+		await failed;
 		await expect(page.locator('.toast')).toContainText('Request failed (500)');
 		await expect(menu(page).locator('.alert, [role=alert]')).toHaveCount(0); // no inline alert or Retry in the picker
 		await expect(menu(page)).toBeVisible();

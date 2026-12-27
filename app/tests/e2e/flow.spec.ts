@@ -188,35 +188,44 @@ test('quick add palette: planner by default, /calendar big events, /both', async
 	await page.keyboard.type('ds quiz fri 2pm /ex');
 	await expect(dlg.getByRole('listbox')).toContainText('/deadline'); // v2: Exam shows as Deadline, /ex still finds it
 	await page.keyboard.press('Tab');
-	await expect(page.locator('#qa-slots')).toContainText('Deadline');
+	const chip = (name: string) =>
+		dlg.locator('.chips').getByRole('button', { name: new RegExp(`^${name}\\b`) });
+	const box = dlg.getByRole('combobox');
+	const clear = () => dlg.getByRole('button', { name: 'Clear', exact: true }).click();
+	await expect(chip('Type')).toContainText('Deadline');
 	// # is plain title text now (no course menu)
 	await page.keyboard.type('#ds');
 	await expect(dlg.getByRole('listbox')).toHaveCount(0);
-	await expect(page.locator('#qa-slots')).toContainText('Planner · default');
+	await expect(chip('Show on')).toContainText('Planner');
 	// time typed -> live timeline window beside the palette, draft follows the typing
 	const tl = page.locator('.tlp');
 	await expect(tl).toBeVisible();
 	await expect(tl.locator('.draft')).toContainText('14:00 – 15:00');
 	// problems only on Enter
-	await page.keyboard.press('Escape'); // clear text
+	await clear();
 	await expect(tl).toHaveCount(0);
 	await page.keyboard.type('call mum tommorow');
-	await expect(page.locator('#qa-err')).toHaveCount(0);
+	// a missing time is not refused with words: Add opens the Time field
+	await expect(dlg.getByRole('group', { name: 'Time', exact: true })).toHaveCount(0);
 	await page.keyboard.press('Enter');
-	await expect(page.locator('#qa-err')).toContainText('Planner entries need a time');
-	await page.keyboard.press('Escape'); // clear text
+	await expect(dlg.getByRole('group', { name: 'Time', exact: true })).toBeVisible();
+	await page.keyboard.press('Escape'); // the picker
+	await clear();
 	// big event -> calendar only
 	await page.keyboard.type('ds quiz fri 2pm /exam /calendar ');
 	await page.keyboard.press('Enter');
-	await expect(dlg.locator('.log')).toContainText('Added ds quiz to calendar');
+	await expect(page.locator('.toast')).toContainText('Added "ds quiz"');
+	await expect(box).toHaveValue('');
 	// filler -> planner only, snapped, typo day word
 	await page.keyboard.type('e2e drive tommorow 6:07pm to 8pm');
 	await page.keyboard.press('Enter');
-	await expect(dlg.locator('.log')).toContainText('Added e2e drive to planner');
+	await expect(page.locator('.toast')).toContainText('Added "e2e drive"');
+	await expect(box).toHaveValue('');
 	// both
 	await page.keyboard.type('/hobby e2e outing tmrw 2pm to 4pm /both ');
 	await page.keyboard.press('Enter');
-	await expect(dlg.locator('.log')).toContainText('Added e2e outing to calendar + planner');
+	await expect(page.locator('.toast')).toContainText('Added "e2e outing"');
+	await expect(box).toHaveValue('');
 	await page.keyboard.press('Escape');
 	await expect(dlg).toHaveCount(0);
 
@@ -258,21 +267,26 @@ test('planner drag box takes commands: typed time moves the box, /calendar optio
 	const box = page.locator('.planner .lt-slotcmd input');
 	await expect(box).toBeFocused();
 	await page.keyboard.type('e2e cmd block /hobby 5pm to 6:30pm');
-	await expect(page.locator('.planner .draft')).toContainText('17:00 – 18:30');
+	// the block's own label (the popup inside it says the same time)
+	await expect(page.locator('.planner .draft > .tm')).toContainText('17:00 – 18:30');
 	await page.keyboard.press('Enter');
 	await expect(page.locator('.blk[aria-label^="e2e cmd block,"]')).toHaveAttribute(
 		'aria-label',
 		/17:00 – 18:30/,
 	);
-	// calendar option via the toggle
+	// calendar option via the Show on chip
 	await page.mouse.move(gb.x + 150, y(19 * 60) + 2);
 	await page.mouse.down();
 	await page.mouse.move(gb.x + 150, y(20 * 60) - 2, { steps: 6 });
 	await page.mouse.up();
 	await page.keyboard.type('e2e cal from drag');
-	await page.locator('.planner .lt-slotcmd').getByRole('button', { name: 'Calendar' }).click();
-	await expect(page.locator('.planner .lt-slotcmd input')).toHaveValue('e2e cal from drag /calendar ');
-	await page.keyboard.press('Enter');
+	const slot = page.locator('.planner .lt-slotcmd');
+	await slot.getByRole('button', { name: /^Show on/ }).click();
+	await slot.getByRole('button', { name: /^Calendar/ }).click();
+	await expect(slot.getByRole('button', { name: /^Show on/ })).toContainText('Calendar');
+	await expect(box).toHaveValue('e2e cal from drag');
+	await box.press('Enter');
+	await expect(box).toHaveCount(0);
 	const d = await today();
 	const r = await api('GET', `/api/calendar?from=${d}&to=${plusDay(d, 1)}`);
 	const j = r.j as { items: { title: string; time: string | null }[] };
@@ -970,7 +984,7 @@ test('v2 P2 phone: opens on Today, Now card, + Add, Keep quick note, no sideways
 	// MOB-003: + Add -> Plan it makes a block
 	await ph.getByRole('button', { name: 'Add', exact: true }).click();
 	await ph.keyboard.type('stretch 23:00 to 23:30');
-	await ph.getByRole('button', { name: 'Add', exact: true }).last().click();
+	await ph.getByRole('button', { name: /^Add to / }).click();
 	await expect(ph.locator('.toast')).toContainText('Added "stretch"');
 	await ph.getByRole('dialog', { name: 'Add' }).getByRole('button', { name: 'Close' }).click();
 	await expect(ph.getByRole('dialog', { name: 'Add' })).toBeHidden();
@@ -1649,9 +1663,10 @@ test('owner test pass 2026-11-16: chips, popups, Keep, Pages undo + dark, pins, 
 	// N palette: no /type = No type; /remind shows in its own slot (#81)
 	await page.locator('button.opener').click();
 	await page.keyboard.type('e2e remind slot fri 3pm /remind 2h');
-	await expect(page.locator('#qa-slots')).toContainText('No type');
-	await expect(page.locator('#qa-slots')).toContainText('2 hours before');
-	await page.keyboard.press('Escape');
+	const qa = page.getByRole('dialog', { name: 'Quick add' });
+	await expect(qa.locator('[data-chip="type"]')).toHaveClass(/empty/);
+	await expect(qa.locator('[data-chip="remind"]')).toContainText('2 hours before');
+	await qa.getByRole('button', { name: 'Clear', exact: true }).click(); // a draft is kept otherwise
 	await page.keyboard.press('Escape');
 	await expect(page.getByRole('dialog', { name: 'Quick add' })).toHaveCount(0);
 
@@ -1677,8 +1692,8 @@ test('owner test pass 2026-11-16: chips, popups, Keep, Pages undo + dark, pins, 
 	const pop = page.getByRole('dialog', { name: 'New entry' });
 	await expect(pop.locator('input')).toBeFocused();
 	await page.keyboard.type('a very long entry title that scrolls the input sideways for sure /remind 1d');
-	await expect(pop).toContainText('No type');
-	await expect(pop).toContainText('1 day before');
+	await expect(pop.locator('[data-chip="type"]')).toHaveClass(/empty/);
+	await expect(pop.locator('[data-chip="remind"]')).toContainText('1 day before');
 	const scroll = await pop.evaluate((el) => [el.querySelector('.ghost')!.scrollLeft, el.querySelector('input')!.scrollLeft]); // prettier-ignore
 	expect(scroll[1]).toBeGreaterThan(0);
 	expect(scroll[0]).toBe(scroll[1]);
@@ -1781,8 +1796,7 @@ test('Home offline: tick and quick add are queued as Waiting to sync', async ({ 
 	await expect(qa).toBeVisible();
 	await h.keyboard.type(`${T} ${day} 09:00 /calendar `);
 	await h.keyboard.press('Enter');
-	await expect(qa.locator('.log')).toContainText(`Added ${T} to calendar`);
-	await h.keyboard.press('Escape');
+	await expect(h.locator('.toast')).toContainText(`Added "${T}"`);
 	await h.keyboard.press('Escape');
 	await expect(qa).toHaveCount(0);
 	await h.goto(`/?m=${day.slice(0, 7)}&d=${day}`, { waitUntil: 'networkidle' });

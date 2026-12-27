@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
 	import { backCloses } from '$lib/client/layers';
+	import TitleMarks from './add/TitleMarks.svelte';
 	import {
 		activeOptionToken,
 		ghostHint,
@@ -29,6 +30,9 @@
 		onkey,
 		oninput,
 		onblur,
+		tabs = false,
+		quiet = false,
+		marks = [],
 	}: {
 		value?: string;
 		ctx: QAContext;
@@ -43,6 +47,12 @@
 		onkey?: (e: KeyboardEvent) => boolean;
 		oninput?: () => void;
 		onblur?: () => void;
+		/** Tab moves on to the next control (a form), not swallowed */
+		tabs?: boolean;
+		/** no grey format hint: the fields below say it */
+		quiet?: boolean;
+		/** words to mark behind the text; kept = stays text */
+		marks?: { from: number; to: number; kept: boolean }[];
 	} = $props();
 
 	let input: HTMLInputElement | undefined = $state();
@@ -58,7 +68,7 @@
 	const parsed = $derived(parseQuickAdd(value, ctx));
 	const optTok = $derived(activeOptionToken(value));
 	const options = $derived(optTok ? optionsFor(optTok, ctx) : []);
-	const ghost = $derived(placeholder && !value ? '' : ghostHint(value, parsed, slotted, ctx));
+	const ghost = $derived(quiet || (placeholder && !value) ? '' : ghostHint(value, parsed, slotted, ctx));
 	const menuOpen = $derived(!menuHidden && options.length > 0);
 	const before = $derived(optTok ? parseQuickAdd(value.slice(0, value.length - optTok.length), ctx) : parsed);
 
@@ -152,7 +162,7 @@
 		} else if (e.key === 'Enter') {
 			e.preventDefault();
 			onenter();
-		} else if (e.key === 'Tab') {
+		} else if (e.key === 'Tab' && !tabs) {
 			e.preventDefault();
 		}
 	}
@@ -160,7 +170,8 @@
 
 <div class="iw {size}">
 	<div class="ghost" aria-hidden="true" bind:this={ghostEl}>
-		{#if placeholder && !value}{placeholder}{:else}<span class="typed">{value}</span>{ghost}{/if}
+		{#if placeholder && !value}{placeholder}{:else}<span class="typed"><TitleMarks {value} {marks} /></span
+			>{ghost}{/if}
 	</div>
 	<input
 		bind:this={input}
@@ -183,7 +194,10 @@
 		onkeyup={syncGhost}
 		onkeydown={onKey}
 		onscroll={() => (placeMenu(), syncGhost())}
-		onblur={() => onblur?.()}
+		onblur={() => {
+			if (tabs) menuHidden = true; // in a form the menu must not stay over the next control
+			onblur?.();
+		}}
 		onpointerdown={(e) => e.stopPropagation()}
 	/>
 	{#if menuOpen}

@@ -33,6 +33,8 @@ export type ActionOp = {
 	payload: Record<string, unknown>;
 	editedAt: string;
 	meta?: Record<string, unknown>;
+	/** a queued Add the server refused: why. Not sent again; the Add sheet takes it back */
+	failed?: string;
 };
 
 const nowIso = () => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -216,8 +218,9 @@ export const syncedNote = (key: string) => syncedNotes.get(key);
 
 const notes = () => read().filter(isMine);
 const actions = () => readActions().filter(isMine);
+const waitingActions = () => actions().filter((o) => !o.failed);
 
-export const queued = () => notes().filter((o) => !o.failed).length + actions().length;
+export const queued = () => notes().filter((o) => !o.failed).length + waitingActions().length;
 /** all queued Keep ops (both new drafts and pending edits on existing notes, #818) */
 export const queuedNotes = (): Op[] => notes();
 /** queued new notes waiting to sync (#547) */
@@ -282,6 +285,16 @@ export function enqueueAction(op: Omit<ActionOp, 'editedAt'> & { editedAt?: stri
 		if (op.meta) cur.meta = { ...cur.meta, ...op.meta };
 	} else q.push({ ...op, user: getTabUser() ?? undefined, opId, editedAt });
 	return writeActions(q);
+}
+
+/** why a queued Add was refused; null = none waits to be opened again */
+export const refusedAdd = () => actions().find((o) => o.failed)?.failed ?? null;
+/** a refused queued Add with everything that was typed, once: the sheet's draft from here on */
+export function takeRefusedAdd(): { draft: unknown; error: string } | null {
+	const op = actions().find((o) => o.failed);
+	if (!op) return null;
+	writeActions(readActions().filter((o) => o.opId !== op.opId));
+	return { draft: op.meta?.draft, error: op.failed as string };
 }
 
 /** pending offline PATCH fields for an item or block path (survives reloads while offline; #758 normalizes %40 vs @) */
@@ -436,7 +449,7 @@ async function flushOnce(): Promise<Flushed> {
 		}
 		write(settle(read(), op, undefined, saved && onTop(saved)));
 	}
-	for (const op of actions()) {
+	for (const op of waitingActions()) {
 		const idem = op.opId ? { 'x-idempotency-key': op.opId } : undefined;
 		try {
 			if (op.method === 'PATCH') await patch(op.path, { ...op.payload, editedAt: op.editedAt }, idem);
@@ -444,6 +457,10 @@ async function flushOnce(): Promise<Flushed> {
 			planner++;
 		} catch (e) {
 			if (keepForLater(e)) break;
+			if (op.meta?.draft) {
+				writeActions(settle(readActions(), op, { ...op, failed: (e as Error).message }));
+				continue;
+			}
 			// 400/403/404: item was deleted or invalid; drop from queue
 		}
 		// the server drops an edit stamped before its last save, so a newer entry is stamped after this send
@@ -519,7 +536,7 @@ export function dropPageDraft(id: string): void {
 // ---------- sign-out ----------
 /** the account of the latest signed-in page load: tabs of another account leave when it changes */
 export const LAST_USER_KEY = 'lt_last_user';
-const DRAFT_KEYS = ['lt_add_plan_draft', 'lt_add_note_draft', 'lt_qa_draft'];
+const DRAFT_KEYS = ['lt_add_plan_draft', 'lt_add_plan_fields', 'lt_add_note_draft', 'lt_qa_draft'];
 /** that account's unsent add drafts in this tab, nobody else's */
 export function dropDrafts(user: string | undefined): void {
 	try {

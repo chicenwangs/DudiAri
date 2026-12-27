@@ -1,6 +1,5 @@
 <!-- FR-H2..H7, H13. FullCalendar dayGridMonth (MIT plugins). Feeds local strings from lib/time (no FC tz tricks). -->
 <script lang="ts">
-	import { backCloses } from '$lib/client/layers';
 	import { dragStarted, dragStopped, duplicate } from '$lib/client/altdrag';
 	import { page } from '$app/state';
 	import TypeBar from './TypeBar.svelte';
@@ -9,15 +8,7 @@
 	import { Calendar, type EventInput } from '@fullcalendar/core';
 	import dayGridPlugin from '@fullcalendar/daygrid';
 	import interactionPlugin from '@fullcalendar/interaction';
-	import {
-		examCountdown,
-		fcDropToItem,
-		itemToFc,
-		makeDate,
-		monthLabel,
-		prettyDate,
-		prettyTime,
-	} from '$lib/time';
+	import { examCountdown, fcDropToItem, itemToFc, makeDate, monthLabel, prettyTime } from '$lib/time';
 	import { typeName, typeOf, shownOnMonth } from '$lib/client/itemtypes.svelte';
 	import { colorsFor, typeClass } from '$lib/colors';
 	import { badge, entryColors, theirClasses } from '$lib/client/partner';
@@ -280,22 +271,13 @@
 		slotCell?.classList.remove('lt-adding');
 		slotCell = cell;
 		cell.classList.add('lt-adding');
-		const W = 460;
-		const H = 300;
-		slot = {
-			key: ++slotSeq,
-			date,
-			x: Math.max(12, Math.min(ev.clientX + 12, window.innerWidth - W - 12)),
-			y: Math.max(12, Math.min(ev.clientY + 12, window.innerHeight - H - 12)),
-		};
+		slot = { key: ++slotSeq, date, x: ev.clientX, y: ev.clientY };
 	}
 	function closeDay() {
 		slotCell?.classList.remove('lt-adding');
 		slotCell = null;
 		slot = null;
 	}
-	const dayLabel = (d: string) => prettyDate(d).split(' ').slice(0, 3).join(' ');
-
 	onDestroy(() => {
 		more?.stop();
 		cal?.destroy();
@@ -372,24 +354,9 @@
 </section>
 
 {#if slot}
-	<div
-		class="slotpop card"
-		use:backCloses={closeDay}
-		style:left="{slot.x}px"
-		style:top="{slot.y}px"
-		role="dialog"
-		tabindex="-1"
-		aria-label="New entry"
-		onkeydown={(e) => e.key === 'Escape' && closeDay()}
-	>
-		<div class="sp-h">
-			<span>{dayLabel(slot.date)} · all day</span>
-			<button type="button" class="x" aria-label="Cancel" onclick={closeDay}>×</button>
-		</div>
-		{#key slot.key}
-			<SlotCommand date={slot.date} day ondone={closeDay} oncancel={closeDay} />
-		{/key}
-	</div>
+	{#key slot.key}
+		<SlotCommand date={slot.date} day at={slot} ondone={closeDay} oncancel={closeDay} />
+	{/key}
 {/if}
 
 <style>
@@ -668,45 +635,6 @@
 		box-shadow: 0 0 0 var(--accent);
 	}
 
-	/* double-click a day: same popup as the Week page */
-	.slotpop {
-		position: fixed;
-		z-index: 60;
-		width: min(460px, calc(100vw - 24px));
-		padding: 10px;
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
-		background: var(--raised);
-		border: 1.5px solid var(--card-edge);
-		box-shadow: -8px 8px 0 var(--accent);
-		animation: lt-pop 160ms var(--ease) both;
-		transform-origin: top left;
-	}
-	/* the popup is the palette frame; the box inside drops its own */
-	.slotpop :global(.sc) {
-		background: none;
-		border: 0;
-		box-shadow: none;
-		min-width: 0;
-	}
-	.sp-h {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		font-size: 12px;
-		font-weight: 600;
-		color: var(--quiet);
-	}
-	.x {
-		border: 0;
-		background: none;
-		color: var(--quiet);
-		font-size: 18px;
-		line-height: 1;
-		cursor: pointer;
-		padding: 0 4px;
-	}
 	.grid :global(.lt-adding) {
 		outline: 1.5px dashed var(--ink);
 		outline-offset: -3px;

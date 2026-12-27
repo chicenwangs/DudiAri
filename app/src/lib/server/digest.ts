@@ -29,7 +29,13 @@ export function digestCounts(me: App.SafeUser, date: string): DigestCounts {
 		seen.add(key);
 		return true;
 	});
-	const blocks = day.blocks.filter((b) => utcToLocal(b.startAt, me.timezone).date === date);
+	// done and hidden-type blocks are left out; a block goes by its item's type, like the planner's filter
+	const blocks = day.blocks.filter(
+		(b) =>
+			utcToLocal(b.startAt, me.timezone).date === date &&
+			b.status !== 'done' &&
+			!me.hiddenTypes.includes(b.itemType ?? b.type ?? 'None'),
+	);
 	let first: number | null = null;
 	const earlier = (m: number) => {
 		if (first === null || m < first) first = m;

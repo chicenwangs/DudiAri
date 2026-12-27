@@ -5,6 +5,21 @@ Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items
 
 ## v4.2 (in progress)
 
+### Planner views: the old bugs
+- Week ticks: toast with Undo; offline they wait to sync and stay on screen (#769).
+- Week ⋯ menu closes on Escape, outside click and Back.
+- Home due chips leave out hidden types (#706).
+- "+ new type" box is a top-layer popover, never clipped, always on screen (#707).
+- Phone Month follows an add, its Undo and a tick (#762).
+- Daily digest leaves out done blocks and blocks of hidden types (#766).
+- Text over 500 characters on the old quick-add body: a sentence, not the schema's words (#669).
+- In-app reminder check never runs twice at once, so no reminder is marked seen without being shown.
+- "Yearly on" follows Region: "2 Dec", or "Dec 2" for US.
+- Popup at the last hour (#663) and Escape in the Week popup (#714): right since the new Add form; tests keep it so.
+
+- **New Add, step 3: the computer (no migration):** the N palette, the drag popup (Home, Week) and the month day use one form (`add/AddDesk.svelte`: title, chips, picker under them) and send `{ add }`, with the offline queue and Undo from the answer. One timeline (`add/DayTrack.svelte`) for the phone Time picker and the palette. The popup is a top-layer popover, always on screen (#663). One tab draft for all of them (`lt_add_plan_draft` / `_fields`; the 4.1 `lt_qa_draft` is read once); a popup sets the draft's day, time and Show on aside. A refused queued add opens in the phone sheet or the palette, by layout (`watchRefused`). Gone: `QASlots`, `TimelinePreview`, `withTarget`, the chat log.
+- **New Add, step 2: the phone sheet (no migration):** title + one row per field, each row opens its picker (`components/add/`, state in `form.svelte.ts`, rules in `add-draft.ts`). + uses the quick-add setting, a tapped Month day = Calendar. Draft of all fields in sessionStorage (`lt_add_plan_fields`), removed on sign-out. A queued add the server refuses opens again with its fields (`takeRefusedAdd`). `backCloses`: a close that returns `STAY` keeps the layer and its history entry.
+- **New Add, step 1: server and logic, no screen yet (no migration):** `POST /api/quickadd` also takes `{ add: { key, title, date, start?, end?, on, type, rrule?, reminders: [{offset} | {at}], notes?, pageId? } }`: saved as sent, always with an `item`, one Undo that takes the reminders too. The old `{text}` form answers as before. The same `key` again gets the first answer from the in-memory reply store (24 h, gone on restart). The parser also answers `used` (typed characters it understood) and takes `keep` (word starts that stay text). `lib/add-draft.ts` turns text + picks + start into the body.
 - **One item sheet (#667, #670, #691, #693, #710, #756, #763, no new migration):** the same sheet from every tap, and as a page at `/item/<id>`. State and saving: `lib/client/item-view.svelte.ts`; parts: `Item*.svelte`.
   - Show on Calendar / Planner / Both is read from the item (date, block, both), never stored. `POST /api/items/[id]/show` changes it in one step with one Undo. `items.page_id` = one linked page.
   - Own planner blocks show the lines of the item's notes that fit, its page and "2 of 3" (`lib/block-notes.ts`, `BlockBody.svelte`, `client/block-words.ts`, `TodayWords.svelte`). Never on a partner's block.

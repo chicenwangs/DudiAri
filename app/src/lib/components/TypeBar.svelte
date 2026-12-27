@@ -6,6 +6,7 @@
 	import { typesState } from '$lib/client/itemtypes.svelte';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { colorsFor, typeClass } from '$lib/colors';
+	import { placePopup } from '$lib/add-draft';
 	import { contrast, inkFor, MAX_TYPES, RESERVED_SLUGS, slugify, TYPE_SWATCHES } from '$lib/itemtypes';
 
 	const full = $derived(typesState.list.length >= MAX_TYPES);
@@ -44,6 +45,33 @@
 					? `/${autoSlug} is taken`
 					: '',
 	);
+
+	/** top layer, so the card around the type bar cannot clip it */
+	function place(node: HTMLElement) {
+		node.showPopover();
+		node.querySelector('input')?.focus();
+		const stay = () => {
+			const r = (node.parentElement as HTMLElement).getBoundingClientRect();
+			const at = placePopup(
+				{ left: r.left, right: r.right, top: r.top - 6, bottom: r.bottom + 6 },
+				{ w: node.offsetWidth, h: node.offsetHeight },
+				{ w: innerWidth, h: innerHeight },
+			);
+			node.style.left = `${at.left}px`;
+			node.style.top = `${at.top}px`;
+		};
+		const seen = new ResizeObserver(stay);
+		seen.observe(node);
+		addEventListener('resize', stay);
+		addEventListener('scroll', stay, true);
+		return {
+			destroy() {
+				seen.disconnect();
+				removeEventListener('resize', stay);
+				removeEventListener('scroll', stay, true);
+			},
+		};
+	}
 
 	function reset() {
 		name = '';
@@ -100,11 +128,16 @@
 		>
 		{#if open}
 			<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-			<form class="pop card" onsubmit={add} onkeydown={(e) => e.key === 'Escape' && (open = false)}>
+			<form
+				class="pop card"
+				popover="manual"
+				use:place
+				onsubmit={add}
+				onkeydown={(e) => e.key === 'Escape' && (open = false)}
+			>
 				<label class="field"
 					><span class="label">Name</span>
-					<!-- svelte-ignore a11y_autofocus -->
-					<input bind:value={name} maxlength="30" required autofocus /></label
+					<input bind:value={name} maxlength="30" required /></label
 				>
 				<div class="field">
 					<span class="label">Colour</span>
@@ -203,9 +236,6 @@
 		background: var(--bg);
 		opacity: 1;
 	}
-	.new {
-		position: relative;
-	}
 	.plus {
 		width: 24px;
 		height: 24px;
@@ -221,10 +251,11 @@
 		cursor: not-allowed;
 	}
 	.pop {
-		position: absolute;
-		top: 30px;
-		left: 0;
-		z-index: 30;
+		position: fixed;
+		inset: auto;
+		margin: 0;
+		max-height: calc(100vh - 24px);
+		overflow-y: auto;
 		width: 280px;
 		padding: 14px;
 		display: flex;

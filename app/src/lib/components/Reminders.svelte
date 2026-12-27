@@ -6,7 +6,7 @@
 	import { ApiError, del, get, post } from '$lib/client/api';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
-	import { OFFSET_LABEL, OFFSETS } from '$lib/remind';
+	import { OFFSET_LABEL, OFFSETS, ruleLabel } from '$lib/remind';
 	import { page } from '$app/state';
 	import { addDays, prettyInstant } from '$lib/time';
 	import type { ReminderDTO, UndoRef } from '$lib/types';
@@ -111,9 +111,7 @@
 		<div class="row">
 			<span
 				>⏰ {fmt(r.dueAt)}{#if r.offset}
-					· {r.offset.replace(/ (\w+)$/, (_, u) => ` ${u}${r.offset?.startsWith('1 ') ? '' : 's'}`)} before{/if}{r.day
-					? ` · ${r.day}`
-					: ''}</span
+					· {ruleLabel(r.offset)}{/if}{r.day ? ` · ${r.day}` : ''}</span
 			>
 			<span class="hint">{r.status === 'scheduled' ? '' : r.status}</span>
 			<button

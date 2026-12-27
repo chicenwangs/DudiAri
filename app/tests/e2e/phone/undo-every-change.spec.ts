@@ -49,7 +49,7 @@ test('Add sheet: the message says day and time, and Undo removes the item', asyn
 	const sheet = page.getByRole('dialog', { name: 'Add' });
 	await page.keyboard.type(`${name} 3pm /calendar`);
 	const res = page.waitForResponse((r) => r.url().endsWith('/api/quickadd') && r.status() === 201);
-	await sheet.getByRole('button', { name: 'Add', exact: true }).click();
+	await sheet.getByRole('button', { name: /^Add to / }).click();
 	const id = (await (await res).json()).item.id as string;
 	await expect(page.locator('.toast')).toContainText(/15 Jan.*15:00/);
 	await toastUndo(page);

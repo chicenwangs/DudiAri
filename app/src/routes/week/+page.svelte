@@ -6,7 +6,9 @@
 	import GestureHint from '$lib/components/GestureHint.svelte';
 	import CalSwitch from '$lib/components/CalSwitch.svelte';
 	import { peerSwipe } from '$lib/client/peerSwipe';
-	import { backCloses } from '$lib/client/layers';
+	import { menu as menuLayer } from '$lib/client/modal';
+	import { cycleRow } from '$lib/client/rowOps';
+	import { without } from '$lib/client/obj';
 	import { shown } from '$lib/client/itemtypes.svelte';
 	import TypeBar from '$lib/components/TypeBar.svelte';
 	import ScheduleButton from '$lib/components/ScheduleButton.svelte';
@@ -16,29 +18,20 @@
 	import WeekCalendar from '$lib/components/WeekCalendar.svelte';
 	import PhoneWeek from '$lib/components/PhoneWeek.svelte';
 	import SlotCommand from '$lib/components/SlotCommand.svelte';
+	import { previewBlock, type AddFields } from '$lib/add-draft';
 	import WeekMap from '$lib/components/WeekMap.svelte';
 	import OverlapToggle from '$lib/components/OverlapToggle.svelte';
 	import { del } from '$lib/client/api';
 	import { blockScope, removeBlock, removeItem } from '$lib/client/remove';
 	import { undoLast } from '$lib/client/undo.svelte';
-	import type { UndoRef } from '$lib/types';
-	import type { QAParse } from '$lib/quickadd';
+	import { nextStatus, type Status, type UndoRef } from '$lib/types';
 	import { patch, post } from '$lib/client/api';
 	import { enqueueAction, isOffline, pendingPatch } from '$lib/client/offline';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { calendarBus } from '$lib/client/bus.svelte';
 	import { colorsFor } from '$lib/colors';
 	import { openItem } from '$lib/client/peek.svelte';
-	import {
-		addDays,
-		clock,
-		diffDays,
-		isoPlus,
-		localToUtc,
-		prettyDate,
-		prettyTime,
-		utcToLocal,
-	} from '$lib/time';
+	import { addDays, diffDays, isoPlus, localToUtc, prettyDate, utcToLocal } from '$lib/time';
 
 	let { data } = $props();
 	let side: HTMLElement | undefined = $state();
@@ -46,7 +39,6 @@
 	let dragging = $state<'block' | 'item' | null>(null);
 	let menu = $state(false);
 	let weekCal: WeekCalendar | undefined = $state();
-	let slotPopEl: HTMLDivElement | undefined = $state();
 	// empty-slot drag -> command box (same grammar as N; default planner, /calendar optional)
 	let slot = $state<{ key: number; date: string; start: number; end: number; x: number; y: number } | null>(
 		null,
@@ -99,7 +91,7 @@
 	const weekBlocks = $derived.by(() => {
 		void qTick;
 		return data.cal.blocks.map((b) => {
-			const p = pendingPatch(`/api/blocks/${b.id}`);
+			const p = pendingPatch(`/api/blocks/${encodeURIComponent(b.id)}`);
 			if (!p) return b;
 			return {
 				...b,
@@ -109,6 +101,28 @@
 			};
 		});
 	});
+	// ticks: shown at once, and from the queue while they wait to sync
+	let over = $state<Record<string, Status>>({});
+	const ticked = <T extends { id: string; status: Status }>(kind: 'items' | 'blocks', rows: T[]): T[] => {
+		void qTick;
+		return rows.map((r) => {
+			const s = over[r.id] ?? pendingPatch(`/api/${kind}/${encodeURIComponent(r.id)}`)?.status;
+			return s ? { ...r, status: s as Status } : r;
+		});
+	};
+	const weekItems = $derived(ticked('items', data.cal.items));
+	const tickedBlocks = $derived(ticked('blocks', weekBlocks));
+	async function cycle(kind: 'items' | 'blocks', id: string) {
+		// card 09 MUST 2: an item tick carries the series date it saw, so a replay cannot complete twice
+		const item = kind === 'items' ? weekItems.find((x) => x.id === id) : undefined;
+		const block = kind === 'blocks' ? tickedBlocks.find((x) => x.id === id) : undefined;
+		const cur = item ?? block;
+		if (!cur) return;
+		over[id] = nextStatus(cur.status);
+		const name = item?.title ?? block?.label ?? '';
+		await cycleRow(kind, id, cur.status, name, refresh, undefined, item?.date);
+		over = without(over, id); // a queued one shows from the queue
+	}
 	const weekCalData = $derived({ ...data.cal, blocks: weekBlocks });
 	// "16 Nov – 22 Nov" (phone week bar + swipe peek)
 	const noYear = (d: string) => prettyDate(d).split(' ').slice(1, 3).join(' ');
@@ -179,17 +193,7 @@
 	}
 
 	function createBlock(date: string, start: number, end: number, at: { x: number; y: number }) {
-		live = null;
-		const W = 460;
-		const H = 300;
-		slot = {
-			key: ++slotSeq,
-			date,
-			start,
-			end,
-			x: Math.max(12, Math.min(at.x + 12, window.innerWidth - W - 12)),
-			y: Math.max(12, Math.min(at.y + 12, window.innerHeight - H - 12)),
-		};
+		slot = { key: ++slotSeq, date, start, end, x: at.x, y: at.y };
 	}
 	// ---------- block -> Not scheduled ----------
 	function inside(el: HTMLElement | undefined, x: number, y: number) {
@@ -242,37 +246,16 @@
 
 	function closeSlot() {
 		slot = null;
-		live = null;
 		weekCal?.clearSlot();
 	}
-	/** #624: an empty-box blur closes only if no new slot opened meanwhile (destroying the old SlotCommand
-	 *  via {#key slot.key} fires blur after `slot` already holds the next key, so bind the instance's own key) */
-	function closeSlotIfStale(key: number) {
-		if (slot?.key !== key) return;
-		setTimeout(() => {
-			if (slot?.key === key && !slotPopEl?.contains(document.activeElement)) closeSlot();
-		}, 250);
-	}
-	// typed day/time moves the grid selection live (only within the shown week)
-	let live = $state<{ date: string; start: number; end: number; thin: boolean } | null>(null);
-	function onSlotParsed(p: QAParse) {
+	// the popup's day and time move the grid selection live (only within the shown week)
+	function onSlotFields(add: AddFields) {
 		if (!slot || !weekCal) return;
-		live = null;
-		if (p.startMinutes === null) return weekCal.clearSlot();
-		const thin = p.target === 'calendar';
-		const end = thin ? p.startMinutes + 30 : (p.endMinutes ?? p.startMinutes + 60);
-		live = { date: p.date, start: p.startMinutes, end, thin };
-		if (p.date >= data.from && p.date < data.to) weekCal.showSlot(p.date, p.startMinutes, end);
+		const p = previewBlock(add, add.date);
+		if (p.start !== undefined && p.end !== undefined && add.date >= data.from && add.date < data.to)
+			weekCal.showSlot(add.date, p.start, p.end);
 		else weekCal.clearSlot();
 	}
-	// #624: the stale blur of the previous slot can null `slot` while the header still renders it
-	const fmtSlot = (s: { date: string; start: number; end: number; thin?: boolean } | null) =>
-		!s
-			? ''
-			: `${prettyDate(s.date).split(' ').slice(0, 3).join(' ')} · ${clock(s.start, data.user?.region === 'us')}` +
-				(s.thin
-					? ' · calendar item'
-					: ` – ${s.end === 1440 ? prettyTime('24:00', data.user?.region === 'us') : clock(s.end, data.user?.region === 'us')}${s.end > 1440 ? ' (+1 day)' : ''}`);
 
 	$effect(() => {
 		void calendarBus.version;
@@ -359,7 +342,7 @@
 					onclick={() => (menu = !menu)}>⋯</button
 				>
 				{#if menu}
-					<div use:backCloses={() => (menu = false)} class="menu card" role="menu">
+					<div use:menuLayer={() => (menu = false)} class="menu card" role="menu">
 						<!-- owner review: pick a date range; hours crop to the first and last entry -->
 						<a
 							role="menuitem"
@@ -376,15 +359,11 @@
 				bind:this={weekCal}
 				from={data.from}
 				{tz}
-				items={shown(data.cal.items)}
-				blocks={shown(weekBlocks)}
+				items={shown(weekItems)}
+				blocks={shown(tickedBlocks)}
 				dragSource={side}
-				oncycleitem={(id) => {
-					// card 09 MUST 2: the tick carries the series date it saw, so a replay cannot complete twice
-					const seen = data.cal.items.find((i) => i.id === id)?.date;
-					wrap(() => post(`/api/items/${id}/cycle`, seen ? { seenDate: seen } : undefined)).catch(() => {});
-				}}
-				oncycleblock={(id) => wrap(() => post(`/api/blocks/${id}/cycle`)).catch(() => {})}
+				oncycleitem={(id) => cycle('items', id)}
+				oncycleblock={(id) => cycle('blocks', id)}
 				onmoveitem={moveItem}
 				onmoveblock={moveBlock}
 				oncreateblock={createBlock}
@@ -473,80 +452,26 @@
 </main>
 
 {#if slot}
-	<div
-		class="slotpop card"
-		bind:this={slotPopEl}
-		use:backCloses={closeSlot}
-		style:left="{slot?.x ?? 0}px"
-		style:top="{slot?.y ?? 0}px"
-		role="dialog"
-		tabindex="-1"
-		aria-label="New entry"
-		onkeydown={(e) => e.key === 'Escape' && closeSlot()}
-	>
-		<div class="sp-h">
-			<span>{fmtSlot(live ?? slot)}</span>
-			<button type="button" class="x" aria-label="Cancel" onclick={closeSlot}>×</button>
-		</div>
-		{#key slot.key}
-			{@const slotKey = slot.key}
-			<SlotCommand
-				date={slot.date}
-				start={slot.start}
-				end={slot.end}
-				onparsed={onSlotParsed}
-				onleave={() => closeSlotIfStale(slotKey)}
-				ondone={() => {
-					closeSlot();
-					refresh();
-				}}
-				oncancel={closeSlot}
-			/>
-		{/key}
-	</div>
+	{#key slot.key}
+		<SlotCommand
+			date={slot.date}
+			start={slot.start}
+			end={slot.end}
+			at={slot}
+			onfields={onSlotFields}
+			ondone={() => {
+				closeSlot();
+				refresh();
+			}}
+			oncancel={closeSlot}
+		/>
+	{/key}
 {/if}
-
-<svelte:window onclick={(e) => menu && !(e.target as HTMLElement).closest('.menu-wrap') && (menu = false)} />
 
 <style>
 	.types {
 		padding: 8px 20px;
 		border-bottom: 1px solid var(--rule);
-	}
-	.slotpop {
-		position: fixed;
-		z-index: 60;
-		width: min(460px, calc(100vw - 24px));
-		padding: 10px;
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
-		background: var(--raised);
-		border: 1.5px solid var(--card-edge);
-		box-shadow: -8px 8px 0 var(--accent);
-	}
-	/* the popup is the palette frame; the box inside drops its own */
-	.slotpop :global(.sc) {
-		background: none;
-		border: 0;
-		box-shadow: none;
-		min-width: 0;
-	}
-	.sp-h {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		font-size: 12px;
-		font-weight: 600;
-	}
-	.x {
-		border: 0;
-		background: none;
-		color: var(--quiet);
-		font-size: 18px;
-		line-height: 1;
-		cursor: pointer;
-		padding: 0 4px;
 	}
 	.phone {
 		display: none;
@@ -797,11 +722,6 @@
 	.round:active {
 		transform: translate(-2px, 2px);
 		box-shadow: 0 0 0 var(--accent);
-	}
-
-	.slotpop {
-		animation: lt-pop 160ms var(--ease) both;
-		transform-origin: top left;
 	}
 
 	.row {

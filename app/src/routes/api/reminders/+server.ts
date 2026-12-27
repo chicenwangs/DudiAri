@@ -15,7 +15,7 @@ export const GET = api((e) => {
 	return json({ reminders: rem.list(me(e).id, s as rem.Source, id) });
 });
 const schema = z
-	.object({ source: z.enum(SOURCES), sourceId: z.string().max(40), offset: z.string().max(10).optional(), at: z.string().max(25).optional() })
+	.object({ source: z.enum(SOURCES), sourceId: z.string().max(40), offset: z.string().max(20).optional(), at: z.string().max(25).optional() })
 	.strict(); // prettier-ignore
 export const POST = api(async (e) => {
 	const u = me(e);

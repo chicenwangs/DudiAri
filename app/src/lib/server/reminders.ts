@@ -5,7 +5,7 @@ import { handle } from './db';
 import { zIsoZ } from './validate';
 import { newId } from './crypto';
 import { bad, notFound } from './http';
-import { itemRef, offsetMs, parseOffset, type Unit } from '$lib/remind';
+import { itemRef, offsetMs, parseOffset, OFFSET_HELP, type Unit } from '$lib/remind';
 import { baseItemId, expandRRule, parseExdates } from '$lib/rrule';
 import {
 	addDays,
@@ -187,7 +187,7 @@ const dueOf = (
 	now = Date.now(),
 ): string | null => {
 	if (r.rule_kind === 'absolute') return r.at_time;
-	if (!r.rel_value || !r.rel_unit) return null;
+	if (r.rel_value === null || !r.rel_unit) return null; // 0 = at start
 	const ms = offsetMs(r.rel_value, r.rel_unit);
 	// card 09 (D-V4-10): a from-completion series has one scheduled date; the reminder follows that date only
 	if (info.repeat?.fromCompletion)
@@ -196,7 +196,7 @@ const dueOf = (
 	return info.ref ? isoPlus(info.ref, -ms) : null;
 };
 
-const toDTO = (r: Row): ReminderDTO => ({ id: r.id, kind: r.rule_kind, offset: r.rel_value && r.rel_unit ? `${r.rel_value} ${r.rel_unit}` : null, dueAt: r.due_at, status: r.status as ReminderDTO['status'] }); // prettier-ignore
+const toDTO = (r: Row): ReminderDTO => ({ id: r.id, kind: r.rule_kind, offset: r.rel_value !== null && r.rel_unit ? `${r.rel_value} ${r.rel_unit}` : null, dueAt: r.due_at, status: r.status as ReminderDTO['status'] }); // prettier-ignore
 
 /** card 30: the page's open to-do reminders, keyed by to-do node id (the chip map in the page load) */
 export function pageTodoReminders(ownerId: string, pageId: string): Record<string, ReminderDTO[]> {
@@ -284,8 +284,8 @@ export function syncPageTodos(
 
 export const addSchema = z
 	.object({
-		/** relative: one of 1w 3d 2d 1d 2h 15min before the item's time */
-		offset: z.string().max(10).optional(),
+		/** relative: before the item's time, "at start" to 4w (lib/remind.ts) */
+		offset: z.string().max(20).optional(),
 		/** absolute: a UTC Z instant */
 		at: zIsoZ.optional(), // real instant only (#287): Feb 30 / 99:99 would store an unrenderable dueAt
 	})
@@ -305,7 +305,7 @@ export function add(
 	let rel: { value: number; unit: Unit } | null = null;
 	if (p.offset) {
 		rel = parseOffset(p.offset);
-		if (!rel) bad(`"${p.offset}" isn't a reminder time. Use 1w, 3d, 2d, 1d, 2h or 15min.`, 'bad_offset');
+		if (!rel) bad(`"${p.offset}" isn't a reminder time. ${OFFSET_HELP}`, 'bad_offset');
 		if (!info?.ref) bad('This has no date yet, so "before" has nothing to count from. Give it a date, or pick an exact time.', 'no_ref'); // prettier-ignore
 	}
 	const rule = { rule_kind: rel ? ('relative' as const) : ('absolute' as const), rel_value: rel?.value ?? null, rel_unit: rel?.unit ?? null, at_time: p.at ?? null }; // prettier-ignore
@@ -451,7 +451,7 @@ export function advanceRepeating(id: string, ownerId: string, now = Date.now()):
 	if (rep.fromCompletion) return;
 	let nextDue: string | null;
 	if (r.rule_kind === 'relative') {
-		if (!r.rel_value || !r.rel_unit) return;
+		if (r.rel_value === null || !r.rel_unit) return;
 		const after = Math.max(now, r.due_at ? Date.parse(r.due_at) + 1000 : now);
 		nextDue = nextRepeatDue(rep, offsetMs(r.rel_value, r.rel_unit), after);
 	} else {
@@ -517,7 +517,7 @@ export function afterCompletion(ownerId: string, sourceId: string, now = Date.no
 		const k = ruleKey(r);
 		if (openRules.has(k) || seen.has(k)) continue;
 		seen.add(k);
-		if (r.rule_kind !== 'relative' || !r.rel_value || !r.rel_unit) continue;
+		if (r.rule_kind !== 'relative' || r.rel_value === null || !r.rel_unit) continue;
 		const due = isoPlus(itemRef(rep.date, rep.time, rep.tz), -offsetMs(r.rel_value, r.rel_unit));
 		if (Date.parse(due) <= now) continue;
 		const dup = db().prepare(`SELECT 1 FROM reminders WHERE source_type = ? AND source_id = ? AND due_at = ? AND status IN ('scheduled','processing')`).get('planner_item', sourceId, due); // prettier-ignore
@@ -664,7 +664,7 @@ function apply(
 				// kind) and the occurrence's other fired rows, so a second Done is a 404 (never id@date)
 				seenDate = rep.date;
 			} else if (rep && r.due_at) {
-				const ref = r.rule_kind === 'relative' && r.rel_value && r.rel_unit ? isoPlus(r.due_at, offsetMs(r.rel_value, r.rel_unit)) : r.due_at; // prettier-ignore
+				const ref = r.rule_kind === 'relative' && r.rel_value !== null && r.rel_unit ? isoPlus(r.due_at, offsetMs(r.rel_value, r.rel_unit)) : r.due_at; // prettier-ignore
 				const from = utcToLocal(ref, rep.tz).date;
 				const occ = expandRRule(rep.date, rep.rrule, rep.exdates, from, addDays(from, 400))[0];
 				if (occ) target = `${r.source_id}@${occ}`;

@@ -205,7 +205,7 @@ test('C4/C6/C8/C11 add Class: one type after the last, no undo toast, /class fil
 	await expect(page.getByRole('button', { name: /^Class$/ })).toBeVisible();
 	await page.locator('button.opener').click();
 	await page.keyboard.type('revision fri /class');
-	await expect(page.locator('#qa-slots')).toContainText('Class');
+	await expect(page.locator('[data-chip="type"]')).toContainText('Class');
 	await page.keyboard.press('Escape'); // clear the typed words; the next page leaves the palette behind
 
 	// C4/C6: an item of the new type is on Week but not on Month (Class is off the Month calendar)

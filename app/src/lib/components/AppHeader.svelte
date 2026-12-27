@@ -155,7 +155,7 @@
 			><span class="stext">Search</span>
 			{#if $finePointer}<kbd>{mod}+K</kbd>{/if}</button
 		>
-		<QuickAdd bind:this={qa} tz={user.timezone} />
+		<QuickAdd bind:this={qa} />
 		<button
 			class="theme"
 			type="button"
