@@ -504,9 +504,9 @@ test('C11 adding a preset writes one undo entry and shows no undo toast; the typ
 		.locator('tbody tr')
 		.filter({ has: page.locator('input[aria-label="Name of Class"]') });
 	await classRow.getByRole('button', { name: 'Delete', exact: true }).click();
-	const dialog = page.getByRole('dialog', { name: /Delete "Class"/ });
+	const dialog = page.getByRole('dialog', { name: 'Delete type Class?' }); // nothing uses it
 	await expect(dialog).toBeVisible();
-	await dialog.getByRole('button', { name: 'Delete and move' }).click();
+	await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
 	const toast = page.locator('.toast');
 	await expect(toast).toContainText('Deleted type "Class"');
 	await expect(toast.getByRole('button', { name: 'Undo' })).toBeVisible();

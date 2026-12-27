@@ -142,7 +142,7 @@ test('C4 a row opens the item sheet; ⋯ is the shared ActionSheet with the card
 			'Today',
 			'Tomorrow',
 			'Next weekday',
-			'+1 week',
+			'Next week',
 			'Pick date…',
 		]);
 		await sheet.getByRole('button', { name: 'Tomorrow', exact: true }).click();

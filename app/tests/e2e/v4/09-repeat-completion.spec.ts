@@ -95,7 +95,7 @@ test('C1 the radios show only for a qualifying daily/monthly rule; C3 the summar
 		await page.goto(`/item/${daily}`);
 		await expect(page.getByLabel('Scheduled date')).toBeChecked(); // the default
 		await page.getByLabel('When I finish it').check();
-		await expect(page.locator('.toast')).toContainText('Saved');
+		await expect(page.locator('.toast')).toContainText('counts from when you finish');
 		await expect(page.locator('.rfc-sum')).toHaveText('Every 3 days, counted from when you finish');
 		expect((await api(page, 'GET', `/api/items/${daily}`)).j.item.repeatFromCompletion).toBe(true);
 
@@ -106,7 +106,7 @@ test('C1 the radios show only for a qualifying daily/monthly rule; C3 the summar
 
 		// C3: the existing Repeat ends control still works on the same rule — and COUNT stops it qualifying
 		await page.getByLabel('Repeat ends').selectOption('count');
-		await expect(page.locator('.toast')).toContainText('Saved');
+		await expect(page.locator('.toast')).toContainText('Repeats ');
 		await expect(group()).toHaveCount(0);
 		expect((await api(page, 'GET', `/api/items/${daily}`)).j.item.repeatFromCompletion).toBeFalsy();
 	} finally {
@@ -184,7 +184,7 @@ test('C2/C12 editing a from-completion series never asks this/following/all; a f
 		// C2: the whole row is edited — no scope dialog
 		await page.getByLabel('Date', { exact: true }).fill('2032-06-08');
 		await page.getByLabel('Date', { exact: true }).press('Tab');
-		await expect(page.locator('.toast')).toContainText('Saved');
+		await expect(page.locator('.toast')).toContainText('Date: ');
 		expect(await page.getByText(/Edit repeating item/).count()).toBe(0);
 		expect((await api(page, 'GET', `/api/items/${id}`)).j.item).toMatchObject({
 			date: '2032-06-08',

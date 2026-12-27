@@ -69,7 +69,7 @@ test('⋯ actions: Done, Move…, Delete by tap', async () => {
 	const sheet = page.getByRole('dialog', { name: `Actions for Row menu ${P}` });
 	await expect(sheet.getByRole('button')).toContainText(['Done', 'Move…', 'Delete']);
 	await sheet.getByRole('button', { name: 'Move…' }).click();
-	await expect(page.getByRole('dialog', { name: 'Item' })).toBeVisible(); // the item sheet edits day + time
+	await expect(page.getByRole('dialog', { name: `Move Row menu ${P}` })).toBeVisible(); // day + time pickers
 });
 
 test('Week: hold a row and drop it on another day', async () => {

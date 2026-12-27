@@ -79,7 +79,7 @@ test('Repeat ends "On date" keeps the series; an end before the start is refused
 	await page.goto(`/item/${id}`);
 	await page.getByLabel('Repeat ends').selectOption('until');
 	await expect.poll(rule).toBe('FREQ=DAILY;UNTIL=2031-02-03'); // start + 30 days
-	await expect(page.locator('.toast')).toContainText('Saved'); // one toast slot: this save's toast first
+	await expect(page.locator('.toast')).toContainText('Repeats '); // one toast slot: this save's toast first
 	await page.getByLabel('End date').fill('2030-12-01');
 	await page.getByLabel('End date').press('Tab');
 	await expect(page.locator('.toast')).toContainText('on or after the start');
@@ -120,7 +120,7 @@ test('Item sheet: tick and edit show an Undo snackbar; an offline tick waits to 
 	await page.goto(`/item/${one}`);
 	await page.locator('summary', { hasText: 'More' }).click(); // 4.2 sheet
 	await page.getByLabel('Keep secret').check();
-	await expect(toast).toContainText('Saved');
+	await expect(toast).toContainText('Kept secret');
 	expect((await get(one)).private).toBe(true);
 	await toast.getByRole('button', { name: 'Undo' }).click();
 	await expect.poll(async () => (await get(one)).private).toBe(false);

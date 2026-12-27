@@ -29,9 +29,9 @@ test('Move on a repeating block asks which dates', async ({ page }) => {
 			.getByRole('button', { name: 'Actions for Repeat move probe' })
 			.click();
 		await page.getByRole('button', { name: 'Move…' }).click();
-		const box = page.getByRole('alertdialog');
-		await box.getByLabel('New start time (HH:MM)').fill('11:00');
-		await box.getByRole('button', { name: 'Move' }).click();
+		const box = page.getByRole('dialog', { name: 'Move Repeat move probe' });
+		await box.getByLabel('Time').fill('11:00');
+		await box.getByRole('button', { name: 'Move', exact: true }).click();
 		const scope = page.getByRole('alertdialog', { name: /Move repeating block/ });
 		await expect(scope).toBeVisible();
 		await scope.getByRole('radio', { name: 'All items' }).check();

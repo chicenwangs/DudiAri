@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { expectTargets48, noDesktopHints, signIn, swipe } from './helpers';
 
 const RUN = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
-const LIST = ['Today', 'Tomorrow', 'Next weekday', '+1 week', 'Pick date…'];
+const LIST = ['Today', 'Tomorrow', 'Next weekday', 'Next week', 'Pick date…'];
 
 /** JSON fetch as the page's user */
 const api = (page: Page, m: string, p: string, b?: unknown) =>

@@ -8,7 +8,7 @@ import { HINTS, expectTargets48, noDesktopHints, setHints, swipe } from './helpe
 const PW = 'good pass phrase';
 const RESET_PW = 'reset pass phrase 1';
 const PREFIX = 'Blind04P ';
-const LIST5 = ['Today', 'Tomorrow', 'Next weekday', '+1 week', 'Pick date…'];
+const LIST5 = ['Today', 'Tomorrow', 'Next weekday', 'Next week', 'Pick date…'];
 
 let page: Page;
 let P = '';

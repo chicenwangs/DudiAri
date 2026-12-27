@@ -47,7 +47,7 @@ describe('C2 next weekday', () => {
 		expect(targetDate('plusWeek', '2026-12-28')).toBe('2027-01-04');
 		// D-V4-04: no tz argument, and the card fixes the order of the shared list
 		expect(targetDate.length).toBe(2);
-		expect(RESCHEDULE.map((r) => r.label)).toEqual(['Today', 'Tomorrow', 'Next weekday', '+1 week']);
+		expect(RESCHEDULE.map((r) => r.label)).toEqual(['Today', 'Tomorrow', 'Next weekday', 'Next week']);
 	});
 });
 

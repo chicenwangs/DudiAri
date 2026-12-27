@@ -42,7 +42,7 @@ test('#694 "All items" on a later date of the item sheet keeps every date', asyn
 		const ask = page.getByRole('alertdialog', { name: /Edit repeating item/ });
 		await ask.getByRole('radio', { name: 'All items' }).check();
 		await ask.getByRole('button', { name: 'Save' }).click();
-		await expect(page.locator('.toast')).toContainText('Saved');
+		await expect(page.locator('.toast')).toContainText('Date: ');
 		const j = (await api(page, 'GET', '/api/calendar?from=2032-03-01&to=2032-04-01')).j;
 		expect((j.items as { seriesId?: string; date: string }[]).filter((i) => i.seriesId === id).map((i) => i.date)).toEqual(
 			[4, 5, 6, 7, 8, 11, 12, 13, 14].map((n) => `2032-03-${String(n).padStart(2, '0')}`),
@@ -60,7 +60,7 @@ test('#709 an end date that gives no date is refused with a message', async ({ p
 	try {
 		await page.goto(`/item/${id}`);
 		await page.getByLabel('Repeat ends').selectOption('until');
-		await expect(page.locator('.toast')).toContainText('Saved');
+		await expect(page.locator('.toast')).toContainText('Repeats ');
 		const before = await rule();
 		await page.getByLabel('End date').fill('2032-03-02');
 		await page.getByLabel('End date').blur();

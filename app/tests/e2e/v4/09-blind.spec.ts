@@ -153,10 +153,10 @@ test('C1 desktop: the radio row shows for daily/monthly without BYDAY/UNTIL/COUN
 	// flag it, then change the rule to weekly in the normal Repeat select: the flag is cleared in the same edit
 	await page.goto(`/item/${daily.id}`);
 	await finish().check();
-	await expect(toast()).toContainText('Saved');
+	await expect(toast()).toContainText('counts from when you finish');
 	await expect.poll(async () => !!(await getItem(daily.id)).repeatFromCompletion).toBe(true);
 	await page.getByLabel('Repeat', { exact: true }).selectOption({ index: 2 }); // the builder's weekly preset (BYDAY)
-	await expect(toast()).toContainText('Saved');
+	await expect(toast()).toContainText('Repeats weekly');
 	await expect(group()).toHaveCount(0);
 	await expect.poll(async () => !!(await getItem(daily.id)).repeatFromCompletion).toBe(false);
 	expect((await getItem(daily.id)).title).toBe(`${PREFIX}C1 daily`);
@@ -174,7 +174,7 @@ test('C2 desktop: When I finish saves true, Scheduled date saves false, the flag
 	const before = undoCount();
 
 	await finish().check();
-	await expect(toast()).toContainText('Saved');
+	await expect(toast()).toContainText('counts from when you finish');
 	await expect.poll(async () => !!(await getItem(item.id)).repeatFromCompletion).toBe(true);
 	expect(undoCount()).toBe(before + 1); // one PATCH == one journal entry
 	await expect(page.locator('[role="alertdialog"]')).toHaveCount(0);
@@ -188,7 +188,7 @@ test('C2 desktop: When I finish saves true, Scheduled date saves false, the flag
 	// editing another field edits the whole row: no this/following/all dialog
 	await page.getByLabel('Time', { exact: true }).fill('14:00');
 	await page.getByLabel('Time', { exact: true }).press('Tab');
-	await expect(toast()).toContainText('Saved');
+	await expect(toast()).toContainText('Time: 14:00');
 	await expect(page.locator('[role="alertdialog"]')).toHaveCount(0);
 	await expect.poll(async () => (await getItem(item.id)).time).toBe('14:00');
 	expect((await getItem(item.id)).date).toBe('2031-03-11');
@@ -228,7 +228,7 @@ test('C3 desktop: the summary reads "Daily, counted from when you finish" / "Eve
 	// the end controls still work on a from-completion rule; COUNT makes it unsupported, clearing and hiding the row
 	await page.goto(`/item/${three.id}`);
 	await page.getByLabel('Repeat ends', { exact: true }).selectOption('count');
-	await expect(toast()).toContainText('Saved');
+	await expect(toast()).toContainText('Repeats ');
 	await expect.poll(async () => (await getItem(three.id)).time).toBe('09:00');
 	await expect.poll(async () => !!(await getItem(three.id)).repeatFromCompletion).toBe(false);
 	await expect(group()).toHaveCount(0);
@@ -286,7 +286,7 @@ test('C5/C6 desktop: ticking "Water plants every 3 days" files a done copy today
 	await page.goto(`/item/${item.id}`);
 	await expect(group()).toBeVisible();
 	await finish().check();
-	await expect(toast()).toContainText('Saved');
+	await expect(toast()).toContainText('counts from when you finish');
 	await expect.poll(async () => !!(await getItem(item.id)).repeatFromCompletion).toBe(true);
 
 	const sq = page.locator('button.sq').first();
