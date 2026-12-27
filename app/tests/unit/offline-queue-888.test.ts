@@ -263,6 +263,42 @@ describe('a date that all items moved: the next edit of it follows', () => {
 	});
 });
 
+describe('tick a date, then change its Repeat (the sheet asks no scope): it follows the row of that date', () => {
+	const rules = [{ rrule: 'FREQ=DAILY' }, { rrule: null }];
+	it.each(rules)('items %j, as online', async (p) => {
+		const on = itemSeries('On');
+		const row = items.patch(me.id, `${on.id}@${D2}`, { status: 'done' });
+		items.patch(me.id, row.id, items.itemPatchSchema.parse(p));
+		const off = itemSeries('Off');
+		queue('items', `${off.id}@${D2}`, { status: 'done' }, 10);
+		queue('items', `${off.id}@${D2}`, p, 11);
+		await sync(20);
+		expect(queued()).toBe(0);
+		expect(shownItems('Off')).toEqual(shownItems('On'));
+		expect(shownItems('Off').length).toBe(p.rrule ? 24 : 4);
+	});
+
+	it.each(rules)('blocks %j, as online', async (p) => {
+		const on = series('On');
+		const row = blocks.patch(me.id, `${on.id}@${D2}`, { status: 'done' });
+		blocks.patch(me.id, row.id, blocks.blockPatchSchema.parse(p));
+		const off = series('Off');
+		queue('blocks', `${off.id}@${D2}`, { status: 'done' }, 10);
+		queue('blocks', `${off.id}@${D2}`, p, 11);
+		await sync(20);
+		expect(queued()).toBe(0);
+		expect(shownBlocks('Off')).toEqual(shownBlocks('On'));
+	});
+
+	it('"All items" of that date still goes to the series', async () => {
+		const s = itemSeries();
+		queue('items', `${s.id}@${D2}`, { status: 'done' }, 10);
+		queue('items', `${s.id}@${D2}`, { time: '08:00', scope: 'all' }, 11);
+		await sync(20);
+		expect(shownItems()).toEqual(all4('08:00 todo', '10:00 done', '08:00 todo', '08:00 todo'));
+	});
+});
+
 describe('the first date has its own row already, "This item" is sent by the series id', () => {
 	it('is saved, as online; sent again after a restart it does nothing twice', async () => {
 		const s = itemSeries();
