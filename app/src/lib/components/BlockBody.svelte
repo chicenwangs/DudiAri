@@ -30,9 +30,8 @@
 
 {#snippet title()}
 	<span class="lbl"
-		>{#if b.rrule}<span class="rep" title="Repeats" aria-label="Repeats"
-				>↻
-			</span>{/if}{b.label}{#if short && lines[0]}<span class="bnline">{` · ${lines[0]}`}</span>{/if}</span
+		>{#if b.rrule}<span class="rep" title="Repeats" aria-label="Repeats">↻&nbsp;</span
+			>{/if}{b.label}{#if short && lines[0]}<span class="bnline">{` · ${lines[0]}`}</span>{/if}</span
 	>
 {/snippet}
 {#snippet when()}
@@ -49,9 +48,12 @@
 			</div>
 			{#if chip}<PageChip page={chip} big={!beside} />{/if}
 		</div>
-	{:else}
+	{:else if height >= 34}
 		{@render title()}
-		{#if height >= 34}<div class="bnhead">{@render when()}</div>{/if}
+		<div class="bnhead">{@render when()}</div>
+	{:else}
+		<!-- no room for two lines: the time sits beside the title, or not at all -->
+		<div class="bnhead">{@render title()}{@render when()}</div>
 	{/if}
 </div>
 {#if short && chip}<PageChip page={chip} big={false} />{/if}

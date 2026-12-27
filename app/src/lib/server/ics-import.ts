@@ -3,7 +3,7 @@
 // understand skips that event with a plain-words reason instead of importing something wrong.
 import { TZDate } from '@date-fns/tz';
 import { addDays, diffDays, isDate, toIsoZ, utcToLocal } from '$lib/time';
-import { endsBeforeFirst, formatRRule, parseRRule, shiftWd, sortWds, type ParsedRRule } from '$lib/rrule';
+import { endsBeforeFirst, formatRRule, parseRRule, shiftWeek, type ParsedRRule } from '$lib/rrule';
 import { undoable, type Target, type UndoRef } from './undo';
 import { bad } from './http';
 import { recalcOwner } from './reminders';
@@ -185,7 +185,7 @@ function ruleReason(parts: string[]): string {
 function shiftRRule(r: ParsedRRule, shift: number): { rule: ParsedRRule } | { reason: string } {
 	if (!shift) return { rule: r };
 	if (r.freq === 'WEEKLY' && r.byday?.length) {
-		return { rule: { ...r, byday: sortWds(r.byday.map((tok) => shiftWd(tok, shift))) } };
+		return { rule: shiftWeek(r, shift) };
 	}
 	if (r.freq === 'MONTHLY' && r.byday?.length) {
 		// rrule.ts treats bare monthly BYDAY as 1st weekday, and multi/ordinal tokens cannot be shifted without drift

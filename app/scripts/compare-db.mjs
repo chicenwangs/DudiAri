@@ -18,8 +18,9 @@ const problems = [];
 const bad = (m) => problems.push(m);
 
 // ---------- the allow list for 0013 ----------
-const NEW_COLUMNS = { items: ['page_id'] }; // empty on every row
-const MIGRATION_ROWS = 1; // in __drizzle_migrations
+// 4.2 is 0013 and 0014 (users.week_start) in one step
+const NEW_COLUMNS = { items: ['page_id'], users: ['week_start'] }; // empty on every row
+const MIGRATION_ROWS = 2; // in __drizzle_migrations
 // + one item per block that had none, and that block's item_id (checked below)
 
 const objects = (db) =>
@@ -50,7 +51,7 @@ const newObjects = new Map(objects(b).map((o) => [`${o.type} ${o.name}`, o]));
 for (const o of oldObjects) {
 	const now = newObjects.get(`${o.type} ${o.name}`);
 	if (!now) bad(`schema: ${o.type} ${o.name} is missing`);
-	// items gains a column, so its text differs; its columns and rows are compared below
+	// a table that gains a column has another text; its columns and rows are compared below
 	else if (now.sql !== o.sql && !(o.type === 'table' && NEW_COLUMNS[o.name])) bad(`schema: ${o.type} ${o.name} changed`); // prettier-ignore
 	newObjects.delete(`${o.type} ${o.name}`);
 }

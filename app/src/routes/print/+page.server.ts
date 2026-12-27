@@ -2,19 +2,24 @@
 // the earliest start and latest end across the whole range, so empty mornings and evenings are not printed.
 import type { PageServerLoad } from './$types';
 import { agenda } from '$lib/server/agenda';
-import { addDays, clipToDay, diffDays, isDate, todayLocal, weekRange } from '$lib/time';
+import { addDays, clipToDay, diffDays, isDate, todayLocal, weekRange, weekStartDay } from '$lib/time';
 
 const MAX_DAYS = 42;
 
 export const load: PageServerLoad = ({ locals, url }) => {
 	const me = locals.user as App.SafeUser;
-	const ws = me.region === 'us' ? 7 : 1;
-	const week = weekRange(todayLocal(me.timezone), ws);
+	const week = weekRange(todayLocal(me.timezone), weekStartDay(me));
 	const qf = url.searchParams.get('from');
 	const qt = url.searchParams.get('to'); // inclusive last day
 	const from = qf && isDate(qf) ? qf : week.from;
 	let last = qt && isDate(qt) && qt >= from ? qt : addDays(from, 6);
-	if (diffDays(from, last) >= MAX_DAYS) last = addDays(from, MAX_DAYS - 1);
+	// never change the range without saying so
+	let note =
+		qt && isDate(qt) && qt < from ? 'The end date is before the start date, so 7 days are shown.' : '';
+	if (diffDays(from, last) >= MAX_DAYS) {
+		last = addDays(from, MAX_DAYS - 1);
+		note = `You can print ${MAX_DAYS} days at most, so the range ends early.`;
+	}
 	const to = addDays(last, 1);
 	const cal = agenda(me, from, to, { maxDays: MAX_DAYS });
 	// #599: /week hides the blocks of hidden types; print must too (agenda() also feeds digest, widgets and
@@ -42,5 +47,5 @@ export const load: PageServerLoad = ({ locals, url }) => {
 		}
 	const startH = Number.isFinite(lo) ? Math.floor(lo / 60) : 8;
 	const endH = Number.isFinite(hi) ? Math.min(24, Math.max(startH + 1, Math.ceil(hi / 60))) : 18;
-	return { from, last, to, tz: me.timezone, startH, endH, blocks, items, maxDays: MAX_DAYS };
+	return { from, last, to, tz: me.timezone, startH, endH, blocks, items, maxDays: MAX_DAYS, note };
 };

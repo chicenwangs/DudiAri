@@ -395,8 +395,8 @@
 		>
 			<h2>Not scheduled <span class="n">{data.notBlocked.length}</span></h2>
 			<span class="hint">
-				{#if dragging === 'block'}Drop here to take it off the timeline{:else}Items with a date but no time
-					slot. Drag one onto the grid to give it a time.{/if}
+				{#if dragging === 'block'}Drop here to take it off the timeline{:else}All-day items of this week with
+					no time, and items with no date. Drag one onto the grid to give it a time.{/if}
 			</span>
 			{#each visibleNotBlocked as i (i.id)}
 				{@const c = colorsFor(i.type)}
@@ -431,7 +431,7 @@
 					>
 				</div>
 			{:else}
-				<span class="muted">Every all-day item this week has time blocked.</span>
+				<span class="muted">Nothing waits for a time.</span>
 			{/each}
 			{#if moreNotBlocked > 0}
 				<button

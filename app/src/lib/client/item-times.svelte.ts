@@ -4,6 +4,7 @@ import { askConfirm } from '$lib/client/dialog.svelte';
 import { ApiError, post, sendLast } from '$lib/client/api';
 import { blockScope, removeBlock } from '$lib/client/remove';
 import { change } from '$lib/client/rowOps';
+import { pendingPatch } from '$lib/client/offline';
 import { showError, showToast } from '$lib/client/toast.svelte';
 import { undoLast } from '$lib/client/undo.svelte';
 import { baseItemId } from '$lib/rrule';
@@ -28,16 +29,31 @@ export class ItemTimes {
 	/** the shown time's row is open for editing, in the list */
 	rowOpen = $state(false);
 	busy = false;
+	#queue = $state(0);
 	constructor(view: ItemViewState) {
 		this.view = view;
+		$effect(() => {
+			const bump = () => this.#queue++;
+			addEventListener('lt:queue', bump);
+			return () => removeEventListener('lt:queue', bump);
+		});
 	}
+
+	/** a time as it will be: a change still waiting to sync shows at once, also on one date of a series */
+	waiting = (b: ViewBlock): ViewBlock => {
+		void this.#queue;
+		const p = pendingPatch(`/api/blocks/${encodeURIComponent(b.id)}`) as Partial<ViewBlock> | undefined;
+		if (!p) return b;
+		const { startAt = b.startAt, endAt = b.endAt, status = b.status } = p;
+		return { ...b, startAt, endAt, status };
+	};
 
 	/** every time of the item as a row, a repeating one as one of its dates, in order */
 	readonly rows: ViewBlock[] = $derived.by(() => {
 		const { v, blockId } = this.view;
 		if (!v) return [];
 		return v.blocks
-			.map((b) => occurrenceOf(b, v.tz, v.today, blockId))
+			.map((b) => this.waiting(occurrenceOf(b, v.tz, v.today, blockId)))
 			.sort((a, b) => a.startAt.localeCompare(b.startAt));
 	});
 
@@ -151,7 +167,8 @@ export class ItemTimes {
 			this.#keep(ids, b, loads);
 		}
 		this.view.planDate = utcToLocal(p.startAt, tz).date;
-		await this.view.loadDay();
+		// offline there is no day to read, and its error would cover "Waiting to sync"
+		if (saved) await this.view.loadDay();
 	};
 
 	/** the page is going away with a field still being typed */

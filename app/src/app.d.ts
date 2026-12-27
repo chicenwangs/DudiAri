@@ -17,6 +17,8 @@ declare global {
 			planMode: 'night' | 'morning' | 'off' | null;
 			tourState: 'new' | 'skipped' | 'done';
 			region: 'my' | 'us';
+			/** first day of the week; null = from region */
+			weekStart: 'mon' | 'sun' | null;
 			qaTarget: 'timeline' | 'calendar';
 			blockMin: number;
 			visibleHours: string;

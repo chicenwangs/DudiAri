@@ -76,7 +76,27 @@ const TICK_TEXT: Record<Status, string> = { todo: 'Not started', doing: 'Started
  * #379: the list re-renders on this tick, so a touch burst is shielded from the raise until 250 ms after it;
  * there is no second raise after the refresh (a deliberate double-tap inside the window counts once).
  */
+const ticking = new Set<string>();
 export async function cycleRow(
+	kind: 'items' | 'blocks',
+	id: string,
+	cur: Status,
+	name: string,
+	refresh: Refresh,
+	onResult?: (r: { item?: { id: string } }) => void,
+	seenDate?: string | null,
+): Promise<'ok' | 'queued' | 'failed'> {
+	// one date of a series: the first tick gives it a row of its own, a second one would find no date
+	if (id.includes('@') && ticking.has(id)) return 'ok';
+	ticking.add(id);
+	try {
+		return await tickRow(kind, id, cur, name, refresh, onResult, seenDate);
+	} finally {
+		ticking.delete(id);
+	}
+}
+
+async function tickRow(
 	kind: 'items' | 'blocks',
 	id: string,
 	cur: Status,

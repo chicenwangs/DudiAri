@@ -9,7 +9,12 @@
 	import { hhmm, localToUtc, nowLocalMinutes, todayLocal, isoPlus } from '$lib/time';
 	import type { UndoRef } from '$lib/types';
 
-	let { itemId, title, date }: { itemId: string; title: string; date?: string | null } = $props();
+	let {
+		itemId,
+		title,
+		date,
+		icon = false,
+	}: { itemId: string; title: string; date?: string | null; icon?: boolean } = $props();
 	const tz = $derived(page.data.user?.timezone ?? 'Asia/Kuala_Lumpur');
 	const len = $derived(page.data.user?.blockMin ?? 60);
 	let open = $state(false);
@@ -49,6 +54,7 @@
 	<button
 		type="button"
 		class="sb"
+		class:icon
 		aria-expanded={open}
 		aria-label="Schedule {title}"
 		title="Schedule: block time without dragging"
@@ -56,7 +62,16 @@
 			e.stopPropagation();
 			if (open) open = false;
 			else show();
-		}}>Schedule…</button
+		}}
+		>{#if icon}<svg
+				width="14"
+				height="14"
+				viewBox="0 0 16 16"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="1.6"
+				aria-hidden="true"><circle cx="8" cy="8" r="6.5" /><path d="M8 4.5V8l2.5 1.5" /></svg
+			>{:else}Schedule…{/if}</button
 	>
 	{#if open}
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -100,8 +115,23 @@
 		color: var(--ink);
 		cursor: pointer;
 	}
+	.sb.icon {
+		width: 24px;
+		height: 24px;
+		padding: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		border: 0;
+		background: none;
+		color: inherit;
+	}
+	.sb.icon:hover {
+		background: rgb(0 0 0 / 0.12);
+	}
 	.pop {
 		position: absolute;
+		color: var(--ink);
 		top: 28px;
 		right: 0;
 		z-index: 40;

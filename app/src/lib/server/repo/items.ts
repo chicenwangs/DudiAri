@@ -10,7 +10,7 @@ import * as calendarsRepo from './calendars';
 import * as itemTypesRepo from './itemtypes';
 import { level, need } from './shares';
 import { itemIdsOn } from './blocks';
-import { addDays, diffDays, nowUtcIso, todayLocal, DEFAULT_TZ } from '$lib/time';
+import { addDays, diffDays, isoPlus, nowUtcIso, todayLocal, DEFAULT_TZ } from '$lib/time';
 import {
 	baseItemId,
 	endsBeforeFirst,
@@ -20,6 +20,7 @@ import {
 	parseExdates,
 	parseRRule,
 	qualifiesFromCompletion,
+	hasDateUpTo,
 	moveSeries,
 	retargetRRule,
 	splitOccId,
@@ -815,7 +816,8 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 			// #596: cut before the earlier of the two, or the old and new halves overlap on the days between
 			const cut = addDays(newDate && newDate < targetOcc ? newDate : targetOcc, -1);
 			// review: a new date at/before the series start = the whole series moves (the all path below)
-			if (cut >= cur.date) {
+			// (no date left before it = the whole series too: never an old part without any date)
+			if (hasDateUpTo(cur.date, cur.rrule, parseExdates(cur.exdates), cut)) {
 				// #155: the new half keeps what is left of a COUNT and the dates the user already deleted (#694)
 				let newRule = fields.rrule !== undefined ? fields.rrule : (cur.rrule as string);
 				let newStart = newDate;
@@ -866,7 +868,8 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 	// #694: an edit of all items made on a later date gives that date's days: move the series by as much
 	// ("following" that falls through to here moves the series start to the new date itself)
 	const occ = (series && occDate) || cur.date;
-	const back = series && occDate && scope !== 'following' ? diffDays(occDate, cur.date as string) : 0;
+	const later = scope === 'following' && fields.date !== undefined && fields.date !== occDate; // a new date
+	const back = series && occDate && !later ? diffDays(occDate, cur.date as string) : 0;
 	const shifted = (d: string | null) => d && addDays(d, back);
 	let date = fields.date !== undefined ? shifted(fields.date) : cur.date;
 	let endDate = fields.endDate !== undefined ? shifted(fields.endDate) : cur.endDate;
@@ -993,11 +996,12 @@ export function softDelete(
 			addExdate(meId, cur, targetOcc, now);
 			return { batch };
 		}
-		if (scope === 'following' && targetOcc > cur.date) {
+		const before = addDays(targetOcc, -1);
+		if (scope === 'following' && hasDateUpTo(cur.date, cur.rrule, parseExdates(cur.exdates), before)) {
 			db()
 				.update(items)
 				.set({
-					rrule: withUntil(cur.rrule, addDays(targetOcc, -1)),
+					rrule: withUntil(cur.rrule, before),
 					updatedAt: now,
 					updatedBy: meId,
 				})
@@ -1172,20 +1176,35 @@ export function trashBlocks(meId: string) {
 export function unscheduled(meId: string): ItemRow[] {
 	const cals = myCalendarIds(meId);
 	if (!cals.length) return [];
-	return db()
+	const own = and(inArray(items.calendarId, cals), live, isNull(items.date), isNull(items.parentId));
+	const block = sql`SELECT 1 FROM blocks b WHERE b.item_id = ${items.id} AND b.deleted_at IS NULL`;
+	const now = nowUtcIso();
+	const since = isoPlus(now, -14 * 86_400_000);
+	// still open, and every block of it is over: else only search finds it. Only the last 14 days, so that
+	// years of unticked blocks do not come back as tasks
+	const passed = db()
 		.select()
 		.from(items)
 		.where(
 			and(
-				inArray(items.calendarId, cals),
-				live,
-				isNull(items.date),
-				isNull(items.parentId),
-				sql`NOT EXISTS (SELECT 1 FROM blocks b WHERE b.item_id = ${items.id} AND b.deleted_at IS NULL)`,
+				own,
+				or(eq(items.status, 'todo'), eq(items.status, 'doing')),
+				sql`EXISTS (${block} AND b.end_at > ${since})`,
+				sql`NOT EXISTS (${block} AND (b.rrule IS NOT NULL OR b.end_at > ${now}))`,
 			),
 		)
+		.orderBy(
+			desc(sql`(SELECT MAX(b.end_at) FROM blocks b WHERE b.item_id = items.id AND b.deleted_at IS NULL)`),
+		)
+		.limit(SLIPPED_CAP)
+		.all();
+	const never = db()
+		.select()
+		.from(items)
+		.where(and(own, sql`NOT EXISTS (${block})`))
 		.orderBy(asc(items.createdAt))
 		.all();
+	return [...never, ...passed];
 }
 
 /** FR-H12: dated today (or spanning today), not done, top-level (includes repeating occurrences, #72),

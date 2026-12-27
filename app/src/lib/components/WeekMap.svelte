@@ -4,6 +4,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import type { HeatDay } from '$lib/types';
+	import { weekStartDay } from '$lib/time';
 
 	let {
 		year,
@@ -36,7 +37,7 @@
 		'December',
 	];
 	const DOW =
-		page.data.user?.region === 'us'
+		weekStartDay(page.data.user) === 7
 			? ['S', 'M', 'T', 'W', 'T', 'F', 'S']
 			: ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
@@ -98,13 +99,13 @@
 		{/each}
 	</div>
 	<div class="legend" aria-hidden="true">
-		<span>Blocked</span>
+		<span>Planned hours: 0</span>
 		<span class="c l0 sw"></span><span class="c l1 sw"></span><span class="c l2 sw"></span><span
 			class="c l3 sw"
 		></span><span class="c l4 sw"></span>
-		<span>6 h+</span>
+		<span>6 or more</span>
 		<span class="sp"></span>
-		<i class="dot inl"></i><span>not blocked</span>
+		<i class="dot inl"></i><span>All-day item with no time</span>
 	</div>
 </section>
 
@@ -233,6 +234,7 @@
 	}
 	.legend {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 4px;
 		font-size: max(var(--fs-min), 11px);

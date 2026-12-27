@@ -26,6 +26,7 @@ import {
 	formatRRule,
 	parseExdates,
 	parseRRule,
+	hasDateUpTo,
 	moveSeries,
 	splitOccId,
 	withUntil,
@@ -425,12 +426,15 @@ export function patch(meId: string, rawId: string, p: BlockPatch): BlockRow {
 				addExdate(meId, cur, occDate, nowUtcIso());
 				return single(meId, cur, occ, set, set.rrule ?? null);
 			})();
+		// review: a new date at/before the series start = the whole series moves (the 'all' path below)
+		let beforeStart = false;
 		if (eff === 'following' && occDate > first) {
 			const moved = set.startAt ? utcToLocal(set.startAt, tz).date : occDate;
 			// #596: cut before the earlier of the two, or the old and new halves overlap
 			const cut = addDays(occDate < moved ? occDate : moved, -1);
-			// review: a new date at/before the series start = the whole series moves (the 'all' path below)
-			if (cut >= first)
+			beforeStart = cut < first;
+			// no date left before it = the whole series too: never an old part without any date
+			if (hasDateUpTo(first, cur.rrule, parseExdates(cur.exdates), cut))
 				return handle().sqlite.transaction(() => {
 					const rule = cur.rrule as string;
 					const earliest = moved < occDate ? moved : occDate;
@@ -444,7 +448,7 @@ export function patch(meId: string, rawId: string, p: BlockPatch): BlockRow {
 				})();
 		}
 		// all (or following from the first date): move the series by what this occurrence moved
-		const base = eff === 'following' && occDate > first ? cur : occ;
+		const base = beforeStart ? cur : occ;
 		// by wall clock: the series start may be on the other side of a clock change from the date that moved
 		const shift = (iso: string, from: string, to: string) => {
 			const f = utcToLocal(from, tz);
@@ -551,7 +555,7 @@ export function softDelete(
 			addExdate(meId, cur, occDate, now);
 			return { batch: '' };
 		}
-		if (occDate > first) {
+		if (hasDateUpTo(first, cur.rrule, parseExdates(cur.exdates), addDays(occDate, -1))) {
 			db().update(blocks).set({ rrule: withUntil(cur.rrule, addDays(occDate, -1)), updatedAt: now, updatedBy: meId }).where(eq(blocks.id, id)).run(); // prettier-ignore
 			return { batch: '' };
 		}

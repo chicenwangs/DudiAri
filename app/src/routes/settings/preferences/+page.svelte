@@ -93,6 +93,11 @@
 		[ids[i], ids[i + d]] = [ids[i + d] as string, ids[i] as string];
 		void setPins(ids, 'Pins reordered');
 	}
+	const WEEK = [
+		{ v: null, label: 'From region' },
+		{ v: 'mon', label: 'Monday' },
+		{ v: 'sun', label: 'Sunday' },
+	] as const;
 	const LOOKS: { v: Look; label: string }[] = [
 		{ v: 'classic', label: 'Classic' },
 		{ v: 'duck', label: 'Duck Pond' },
@@ -191,6 +196,23 @@
 			<option value="us">US: week starts Sunday, 12 h clock, 11/16 = 16 Nov</option>
 		</select>
 	</label>
+	<fieldset class="field">
+		<legend class="label">Week starts on</legend>
+		<div class="row">
+			{#each WEEK as w (w.label)}
+				<label class="opt">
+					<input
+						type="radio"
+						name="week-start"
+						checked={u.weekStart === w.v}
+						onchange={() => save({ weekStart: w.v })}
+					/>
+					{w.label}
+				</label>
+			{/each}
+		</div>
+		<span class="hint">Week, Month and print use this. Repeating items keep their dates.</span>
+	</fieldset>
 	<label class="field">
 		<span class="label">Quick add goes to</span>
 		<select value={u.qaTarget} onchange={(e) => save({ qaTarget: e.currentTarget.value })}>

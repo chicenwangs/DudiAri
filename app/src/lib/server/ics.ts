@@ -1,7 +1,7 @@
 // Read-only calendar feed (card 07, D-V4-08 / D-V4-25 / D-V4-37). Pure: no DB, no clock of its own.
 // One VEVENT per series. Timed values are UTC instants (no TZID / VTIMEZONE); all-day values are VALUE=DATE.
 import { addDays, diffDays, localToUtc, makeDate, todayLocal, toIsoZ } from '$lib/time';
-import { expandRRule, parseRRule, type ParsedRRule } from '$lib/rrule';
+import { expandRRule, needsWkst, parseRRule, type ParsedRRule } from '$lib/rrule';
 import type { ItemDTO } from '$lib/types';
 
 const PRODID = '-//Life Tracker//Calendar feed//EN';
@@ -226,6 +226,7 @@ function event(
 				`UNTIL=${allDay ? icsDate(effUntil) : untilStamp(start, startIso, effUntil, r.time as string, input.timezone)}`,
 			);
 		else if (rule.count) parts.push(`COUNT=${rule.count}`);
+		if (needsWkst(rule)) parts.push(`WKST=${rule.wkst}`);
 		lines.push(`RRULE:${parts.join(';')}`);
 		for (const d of adj.rdates)
 			lines.push(allDay ? `RDATE;VALUE=DATE:${icsDate(d)}` : `RDATE:${icsDate(d)}${utcTimeSuffix}`);

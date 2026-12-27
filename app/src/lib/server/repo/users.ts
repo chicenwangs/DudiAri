@@ -36,6 +36,7 @@ export function safe(u: UserRow): App.SafeUser {
 		notifyPages: u.notifyPages,
 		/** card 12: local HH:MM of the daily digest, null = off */
 		digestTime: u.digestTime ?? null,
+		weekStart: u.weekStart ?? null,
 	};
 }
 
@@ -127,7 +128,7 @@ export type Prefs = Partial<
 		UserRow,
 		| 'overlapOn' | 'displayName' | 'color' | 'theme' | 'themeMode' | 'themeLightStart' | 'themeDarkStart'
 		| 'planMode' | 'tourState' | 'timezone' | 'region' | 'qaTarget' | 'blockMin' | 'visibleHours' | 'hiddenTypes' | 'hintsSeen' | 'defaultReminder'
-		| 'notifyPlanner' | 'notifyKeep' | 'notifyPages' | 'digestTime'
+		| 'notifyPlanner' | 'notifyKeep' | 'notifyPages' | 'digestTime' | 'weekStart'
 	>
 >; // prettier-ignore
 export function setPrefs(id: string, prefs: Prefs): void {

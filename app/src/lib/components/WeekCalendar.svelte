@@ -26,6 +26,7 @@
 		minutesOf,
 		prettyTime,
 		utcToLocal,
+		weekStartDay,
 	} from '$lib/time';
 	import type { BlockDTO, ItemDTO, Status } from '$lib/types';
 
@@ -198,6 +199,12 @@
 		};
 	}
 
+	/** 30-minute and 1-hour blocks have their own tighter lines */
+	function blockSize(b: BlockDTO): string[] {
+		const min = (Date.parse(b.endAt) - Date.parse(b.startAt)) / 60_000;
+		return min < 45 ? ['lt-short'] : min <= 60 ? ['lt-hour'] : [];
+	}
+
 	function events(): EventInput[] {
 		const {
 			multi,
@@ -234,6 +241,7 @@
 				textColor: c.ink,
 				classNames: [
 					'lt-blk',
+					...blockSize(b),
 					typeClass(blockType(b)),
 					...(b.status === 'done' ? ['is-done'] : []),
 					...theirClasses(b),
@@ -273,7 +281,7 @@
 			plugins: [timeGridPlugin, interactionPlugin],
 			initialView: 'timeGridWeek',
 			initialDate: from,
-			firstDay: us ? 0 : 1,
+			firstDay: weekStartDay(page.data.user) % 7, // 0 = Sunday
 			headerToolbar: false,
 			height: 'auto',
 			contentHeight: 'auto',
@@ -756,6 +764,34 @@
 	}
 	.wk :global(.lt-time) {
 		font-size: max(var(--fs-min), 11px);
+	}
+	/* the delete × sits at the top right: the title ends before it */
+	.wk :global(.lt-blk .lt-inner:has(.lt-x) .lt-title) {
+		padding-right: 16px;
+	}
+	.wk :global(.lt-blk.lt-short .lt-title),
+	.wk :global(.lt-blk.lt-hour .lt-title) {
+		display: block;
+		min-height: 0;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+	/* the one-line row is as tall as its 11 px words */
+	.wk :global(.lt-blk .bnhead) {
+		font-size: 11px;
+	}
+	/* 24 px: two lines of 11 px */
+	.wk :global(.lt-blk.lt-short) {
+		padding: 0 4px;
+	}
+	.wk :global(.lt-short .lt-title),
+	.wk :global(.lt-short .lt-time) {
+		font-size: 11px;
+		line-height: 11px;
+	}
+	.wk :global(.lt-short .bnhead) {
+		height: 11px;
+		line-height: 11px;
 	}
 	.wk :global(.is-done .lt-title) {
 		text-decoration: line-through;

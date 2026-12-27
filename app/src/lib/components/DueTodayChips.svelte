@@ -17,26 +17,25 @@
 </script>
 
 <div class="due">
-	<span class="cap">{label.toUpperCase()} · DRAG ONTO GRID OR SCHEDULE…</span>
+	<span class="cap">{label}. Drag to the grid.</span>
 	{#each visible as i (i.id)}
 		{@const c = colorsFor(i.type)}
-		<a
-			class="chip"
-			href="/item/{i.id}"
-			draggable="true"
-			style:background={c.bg}
-			style:color={c.ink}
-			title="Drag onto the planner to block time"
-			onclick={(e) => {
-				e.preventDefault();
-				openItem(i.id);
-			}}
-			ondragstart={(e) => {
-				e.dataTransfer?.setData('application/x-lt-item', i.id);
-				e.dataTransfer?.setData('text/plain', i.title);
-				if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
-			}}>{i.title}</a
-		><ScheduleButton itemId={i.id} title={i.title} date={i.date} />
+		<span class="chip" style:background={c.bg} style:color={c.ink}>
+			<a
+				href="/item/{i.id}"
+				draggable="true"
+				title="Drag onto the planner to block time"
+				onclick={(e) => {
+					e.preventDefault();
+					openItem(i.id);
+				}}
+				ondragstart={(e) => {
+					e.dataTransfer?.setData('application/x-lt-item', i.id);
+					e.dataTransfer?.setData('text/plain', i.title);
+					if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
+				}}>{i.title}</a
+			><ScheduleButton itemId={i.id} title={i.title} date={i.date} icon />
+		</span>
 	{:else}
 		<span class="muted none">Nothing due.</span>
 	{/each}
@@ -51,6 +50,7 @@
 
 <style>
 	.due {
+		position: relative;
 		padding: 10px 16px;
 		display: flex;
 		gap: 6px;
@@ -66,22 +66,39 @@
 		margin-right: 4px;
 	}
 	.chip {
-		height: 26px;
-		padding: 0 10px;
+		height: 28px;
+		padding: 0 2px 0 10px;
 		border-radius: 6px;
 		font-size: 12px;
 		font-weight: 600;
 		display: flex;
 		align-items: center;
-		cursor: grab;
+		gap: 4px;
 		max-width: 100%;
+	}
+	.chip a {
+		color: inherit;
+		line-height: 26px;
+		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+		cursor: grab;
 	}
+	/* not a filter: that makes a stacking context, and the planner then covers the popover */
 	.chip:hover {
+		box-shadow: inset 0 0 0 100px rgb(0 0 0 / 0.03);
+	}
+	/* the popover hangs under the whole strip, so it never leaves the screen */
+	.chip :global(.sched) {
+		position: static;
+	}
+	.chip :global(.pop) {
+		top: 100%;
+		font-weight: 400;
+	}
+	.chip a:hover {
 		text-decoration: none;
-		filter: brightness(0.97);
 	}
 	.morebtn {
 		height: 26px;

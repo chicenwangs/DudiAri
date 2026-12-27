@@ -34,7 +34,10 @@ export class ItemViewState {
 	planDate = $state('');
 	/** the time the sheet speaks about: the tapped one, then the one last edited */
 	blockId = $state<string | null>(null);
-	readonly block = $derived.by(() => (this.v ? shownBlock(this.v.blocks, this.v.tz, this.v.today, this.blockId) : null)); // prettier-ignore
+	readonly block: BlockDTO | null = $derived.by(() => {
+		const b = this.v ? shownBlock(this.v.blocks, this.v.tz, this.v.today, this.blockId) : null;
+		return b && this.times.waiting(b);
+	});
 	/** counts loads, so parts with data of their own (reminders) reload with the item */
 	loads = $state(0);
 	dayBlocks = $state<BlockDTO[]>([]);

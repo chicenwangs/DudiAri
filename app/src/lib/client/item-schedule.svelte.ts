@@ -96,6 +96,8 @@ export class ItemSchedule {
 				bymonthday: this.cFreq === 'MONTHLY' && this.cMonthKind === 'day' ? dNum : undefined,
 				until: p?.until,
 				count: p?.count,
+				// the rule's own week: without it an imported series would move
+				wkst: p?.wkst,
 			}),
 		);
 	};

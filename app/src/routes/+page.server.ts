@@ -3,7 +3,7 @@ import { getCalendar } from '$lib/server/calendar';
 import * as itemsRepo from '$lib/server/repo/items';
 import { itemIdsOn, withDetails } from '$lib/server/repo/blocks';
 import { baseItemId } from '$lib/rrule';
-import { addDays, isDate, localToUtc, monthGridRange, todayLocal } from '$lib/time';
+import { addDays, isDate, localToUtc, monthGridRange, todayLocal, weekStartDay } from '$lib/time';
 import { itemSpans, planDay } from '$lib/planahead';
 
 export const load: PageServerLoad = ({ locals, url }) => {
@@ -24,7 +24,7 @@ export const load: PageServerLoad = ({ locals, url }) => {
 	const mm = m && /^\d{4}-(0[1-9]|1[0-2])$/.test(m) ? m : day.slice(0, 7);
 	const year = Number(mm.slice(0, 4));
 	const month = Number(mm.slice(5, 7));
-	const range = monthGridRange(year, month, me.region === 'us' ? 7 : 1);
+	const range = monthGridRange(year, month, weekStartDay(me));
 	const month_ = getCalendar(me, range.from, range.to);
 	const inMonth = day >= range.from && day < range.to;
 	// Reuse month_ when the selected day falls inside it: avoids two extra full range + step-count passes

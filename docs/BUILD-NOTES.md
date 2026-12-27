@@ -5,6 +5,16 @@ Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items
 
 ## v4.2 (in progress)
 
+### Planner polish, week start, portrait Home (migration 0014)
+- Settings > Preferences "Week starts on": From region (default, as before) / Monday / Sunday. `users.week_start`, NULL = from region; `weekStartDay()` in `lib/time.ts`. Week, Month, Home, Print, database calendar. Native date boxes follow the browser; typed words ("next Friday") still count Monday weeks.
+- Repeat rules may carry `WKST`, written only for every 2+ weeks on several days, never `MO`. A series moved across a week border keeps its dates. Read from calendar files, sent in the feed. Old rules list the same dates.
+- "This and following" on the first date left = the whole series; no old part without a date.
+- Portrait screens from 700 px: month on top, planner below.
+- "Not scheduled" also lists open items without a date whose blocks have all passed in the last 14 days (after the others, no repeating ones).
+- 30-minute and 1-hour blocks show title and time; the delete × is visible on light blocks in dark mode. Due chips carry a clock button. Offline, a new time for one date of a series shows at once.
+- Print says when it changed the range, uses light tints, draws no empty grid. A second fast tick on a repeating date does nothing.
+- `scripts/compare-db.mjs` allows 0013 + 0014.
+
 ### Planner views: the old bugs
 - Week ticks: toast with Undo; offline they wait to sync and stay on screen (#769).
 - Week ⋯ menu closes on Escape, outside click and Back.

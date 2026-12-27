@@ -68,7 +68,7 @@
 	}
 	const fmt = (d: string) => `${WD[weekdayOf(d) - 1]} ${Number(d.slice(8))}`;
 	function apply() {
-		if (!from || !last || last < from) return;
+		if (!from || !last) return;
 		void goto(`/print?from=${from}&to=${last}`, { replaceState: true, keepFocus: true });
 	}
 </script>
@@ -80,9 +80,12 @@
 	<label>From <input type="date" bind:value={from} onchange={apply} /></label>
 	<label>To <input type="date" bind:value={last} min={from} onchange={apply} /></label>
 	<span class="note"
-		>{prettyDate(data.from)} – {prettyDate(data.last)} · hours {hourText(data.startH)}–{hourText(data.endH)},
-		cropped to your first and last entry · up to {data.maxDays} days</span
+		>{prettyDate(data.from)} – {prettyDate(data.last)}. Shows hours {hourText(data.startH)}–{hourText(
+			data.endH,
+		)}
+		(first to last entry). Up to {data.maxDays} days.</span
 	>
+	{#if data.note}<span class="warn" role="status">{data.note}</span>{/if}
 	<span class="grow"></span>
 	<a class="btn sm" href="/week">Back</a>
 	<button class="btn sm primary" type="button" onclick={() => window.print()}>Print</button>
@@ -93,49 +96,52 @@
 		<header>
 			<b>{prettyDate(days[0] ?? '')} – {prettyDate(days[days.length - 1] ?? '')}</b>
 		</header>
-		<div class="grid" style:--n={days.length}>
-			<div class="corner"></div>
-			{#each days as d (d)}<div class="dh">{fmt(d)}</div>{/each}
+		{#if days.every((d) => !itemsOn(d).length && !piecesOn(d).length)}
+			<p class="nothing">Nothing planned in these days.</p>
+		{:else}
+			<div class="grid" style:--n={days.length}>
+				<div class="corner"></div>
+				{#each days as d (d)}<div class="dh">{fmt(d)}</div>{/each}
 
-			<div class="lab">All day</div>
-			{#each days as d (d)}
-				<div class="ad">
-					{#each itemsOn(d) as i (i.id)}
-						{@const c = colorsFor(i.type)}
-						<span class="chip" style:background={c.bg} style:color={c.ink} class:done={i.status === 'done'}
-							>{i.time ? `${t12(i.time)} ` : ''}{i.title}</span
-						>
-					{/each}
+				<div class="lab">All day</div>
+				{#each days as d (d)}
+					<div class="ad">
+						{#each itemsOn(d) as i (i.id)}
+							{@const c = colorsFor(i.type)}
+							<span class="chip" style:--c={c.bg} class:done={i.status === 'done'}
+								>{i.time ? `${t12(i.time)} ` : ''}{i.title}</span
+							>
+						{/each}
+					</div>
+				{/each}
+
+				<div class="hrs">
+					{#each hours as h (h)}<span style:top="{((h - data.startH) / (data.endH - data.startH)) * 100}%"
+							>{hourText(h)}</span
+						>{/each}
 				</div>
-			{/each}
-
-			<div class="hrs">
-				{#each hours as h (h)}<span style:top="{((h - data.startH) / (data.endH - data.startH)) * 100}%"
-						>{hourText(h)}</span
-					>{/each}
+				{#each days as d (d)}
+					<div class="col">
+						{#each hours as h (h)}<i style:top="{((h - data.startH) / (data.endH - data.startH)) * 100}%"
+							></i>{/each}
+						{#each piecesOn(d) as p (p.b.id)}
+							{@const c = colorsFor(blockType(p.b))}
+							<div
+								class="blk"
+								class:done={p.b.status === 'done'}
+								style:top="{p.top}%"
+								style:height="{p.h}%"
+								style:left="calc({(p.lane / p.lanes) * 100}% + 2px)"
+								style:width="calc({100 / p.lanes}% - 4px)"
+								style:--c={c.bg}
+							>
+								<b>{p.b.label}</b><small>{p.time}</small>
+							</div>
+						{/each}
+					</div>
+				{/each}
 			</div>
-			{#each days as d (d)}
-				<div class="col">
-					{#each hours as h (h)}<i style:top="{((h - data.startH) / (data.endH - data.startH)) * 100}%"
-						></i>{/each}
-					{#each piecesOn(d) as p (p.b.id)}
-						{@const c = colorsFor(blockType(p.b))}
-						<div
-							class="blk"
-							class:done={p.b.status === 'done'}
-							style:top="{p.top}%"
-							style:height="{p.h}%"
-							style:left="calc({(p.lane / p.lanes) * 100}% + 2px)"
-							style:width="calc({100 / p.lanes}% - 4px)"
-							style:background={c.bg}
-							style:color={c.ink}
-						>
-							<b>{p.b.label}</b><small>{p.time}</small>
-						</div>
-					{/each}
-				</div>
-			{/each}
-		</div>
+		{/if}
 	</section>
 {:else}
 	<p class="note">Nothing in this range.</p>
@@ -230,6 +236,8 @@
 		line-height: 1.3;
 		padding: 1px 5px;
 		border-radius: 4px;
+		background: color-mix(in srgb, var(--c) 25%, #fff);
+		border-left: 3px solid var(--c);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -263,7 +271,18 @@
 		line-height: 1.25;
 		display: flex;
 		flex-direction: column;
-		box-shadow: inset 3px 0 0 rgb(0 0 0 / 0.18);
+		background: color-mix(in srgb, var(--c) 25%, #fff);
+		border: 1px solid var(--c);
+		border-left-width: 4px;
+	}
+	.nothing {
+		margin: 0;
+		font-size: 12px;
+		color: #555;
+	}
+	.warn {
+		font-size: 13px;
+		font-weight: 600;
 	}
 	.blk small {
 		font-size: 9.5px;
@@ -291,6 +310,10 @@
 			min-height: 194mm;
 			display: flex;
 			flex-direction: column;
+		}
+		.sheet:has(.nothing) {
+			min-height: 0;
+			break-after: auto;
 		}
 		.sheet:last-of-type {
 			break-after: auto;
