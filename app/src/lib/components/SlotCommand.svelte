@@ -40,7 +40,7 @@
 	const form = new AddForm(
 		deskBox(
 			(): AddStart => (day ? { kind: 'month', date } : { kind: 'range', date, start, end }),
-			() => gone || ondone(),
+			(_, more) => gone || more || ondone(),
 		),
 	);
 	form.restore();

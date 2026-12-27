@@ -21,9 +21,9 @@
 	let stored = true;
 	const box = deskBox(
 		() => undefined,
-		(text) => {
+		(text, more) => {
 			history.push(text);
-			desk?.focus();
+			if (!more) desk?.focus();
 		},
 	);
 	const form = new AddForm(box);

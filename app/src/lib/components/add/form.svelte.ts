@@ -49,12 +49,12 @@ export interface AddBox {
 	readonly keys: typeof DRAFT_KEYS | null;
 	/** it brings its own day, time and Show on: a stored draft's are set aside */
 	readonly ownStart?: boolean;
-	/** saved, or waiting in the queue */
-	added?: (text: string) => void;
+	/** saved, or waiting in the queue. `more` = typed or picked on meanwhile: the form is still in use */
+	added?: (text: string, more: boolean) => void;
 }
 
 /** a box of its own, for the computer */
-export function deskBox(from: () => AddStart | undefined, added?: (text: string) => void): AddBox {
+export function deskBox(from: () => AddStart | undefined, added?: AddBox['added']): AddBox {
 	let text = $state('');
 	return {
 		get text() {
@@ -94,6 +94,8 @@ export class AddForm {
 	busy = $state(false);
 	#sent: Saved['sent'];
 	#aside: AddPicks = {};
+	/** the stored draft as this form last wrote it */
+	#stored = '';
 	#box: AddBox;
 
 	constructor(box: AddBox) {
@@ -164,6 +166,10 @@ export class AddForm {
 		this.picker = null;
 		this.tried = false;
 	}
+	#inStore() {
+		const keys = this.#box.keys;
+		return keys ? JSON.stringify([readDraft(keys.text), readDraft(keys.fields)]) : '';
+	}
 	/** false = not stored */
 	persist() {
 		const keys = this.#box.keys;
@@ -171,10 +177,12 @@ export class AddForm {
 		const fields: Saved = { picks: { ...this.#aside, ...this.picks }, keep: this.keep, sent: this.#sent };
 		const json = this.dirty || Object.keys(this.#aside).length ? JSON.stringify(fields) : '';
 		const text = writeDraft(keys.text, this.text);
-		return writeDraft(keys.fields, json) && text;
+		const ok = writeDraft(keys.fields, json) && text;
+		this.#stored = this.#inStore();
+		return ok;
 	}
-	#drop() {
-		const keys = this.#box.keys;
+	#drop(mine = true) {
+		const keys = mine && this.#box.keys;
 		this.#box.text = '';
 		this.keep = [];
 		this.#sent = undefined;
@@ -207,11 +215,24 @@ export class AddForm {
 		const added = `Added "${fields.title}"`;
 		const text = this.text;
 		// "Show on" chosen by hand stays for the next add while the form is open
+		const picked = JSON.stringify(this.picks);
 		const done = () => {
-			this.picks = this.picks.on ? { on: this.picks.on } : {};
-			this.picker = null;
-			this.#drop();
-			this.#box.added?.(text);
+			// only what was sent goes, and never the draft of a form opened since
+			const typedOn = this.text !== text;
+			const pickedOn = JSON.stringify(this.picks) !== picked;
+			const mine = this.#inStore() === this.#stored;
+			if (!pickedOn) this.picks = this.picks.on ? { on: this.picks.on } : {};
+			if (typedOn || pickedOn) {
+				if (!typedOn) this.text = '';
+				this.#sent = undefined;
+				this.tried = false;
+				this.problem = '';
+				if (mine) this.persist();
+			} else {
+				this.picker = null;
+				this.#drop(mine);
+			}
+			this.#box.added?.(text, typedOn || pickedOn);
 		};
 		try {
 			const r = await post<{ warnings?: string[]; undo?: { id: string } }>('/api/quickadd', body);
