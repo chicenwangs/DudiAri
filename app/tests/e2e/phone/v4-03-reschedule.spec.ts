@@ -5,7 +5,7 @@ import { expectTargets48, noDesktopHints, signIn } from './helpers';
 
 const RUN = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 const DAY = '2035-03-05';
-const LIST = ['Today', 'Tomorrow', 'Next weekday', '+1 week', 'Pick date…'];
+const LIST = ['Today', 'Tomorrow', 'Next weekday', 'Next week', 'Pick date…'];
 
 /** JSON fetch as the page's user */
 const api = (page: Page, m: string, p: string, b?: unknown) =>
@@ -99,7 +99,7 @@ test('C7 a linked block on another day is still named in the Today sheet toast',
 		await row.getByRole('button', { name: `Actions for ${title}` }).click();
 		await page
 			.getByRole('dialog', { name: `Actions for ${title}` })
-			.getByRole('button', { name: 'Tomorrow', exact: true })
+			.getByRole('button', { name: /^Tomorrow( ·|$)/ })
 			.click();
 		const toast = page.locator('.toast');
 		await expect(toast).toContainText('Planner block stays on');
@@ -126,7 +126,7 @@ test('C12/C15 Tomorrow in the Today sheet moves the row off the day and Undo bri
 		await row.getByRole('button', { name: `Actions for ${title}` }).click();
 		await page
 			.getByRole('dialog', { name: `Actions for ${title}` })
-			.getByRole('button', { name: 'Tomorrow', exact: true })
+			.getByRole('button', { name: /^Tomorrow( ·|$)/ })
 			.click();
 		await expect(page.locator('.toast')).toContainText('Moved');
 		await expect(row).toHaveCount(0);
@@ -153,7 +153,7 @@ test('C5 Ctrl+Z after a postpone that detached the shown occurrence closes the i
 		await sheet.getByRole('button', { name: /Postpone/ }).click();
 		await sheet
 			.getByRole('group', { name: 'Postpone' })
-			.getByRole('button', { name: 'Tomorrow', exact: true })
+			.getByRole('button', { name: /^Tomorrow( ·|$)/ })
 			.click();
 		await expect(page).not.toHaveURL(/%40|@/); // detached into its own row
 		await page.keyboard.press('Control+z');
@@ -180,14 +180,19 @@ test('C12 the item sheet has the list on phone; C5/C6 a postponed occurrence fol
 		await sheet.getByRole('button', { name: /Postpone/ }).click();
 		const list = sheet.getByRole('group', { name: 'Postpone' });
 		await expect(list).toBeVisible();
-		expect(await list.getByRole('button').allInnerTexts()).toEqual([...LIST, 'Skip this one']);
+		expect(await list.getByRole('button').allInnerTexts()).toEqual([
+			// the item sheet's buttons end in the date each move lands on
+			...LIST.slice(0, -1).map((l) => expect.stringMatching(new RegExp(`^${l} · \\w{3} \\d{1,2} \\w{3}$`))),
+			'Pick date…',
+			'Skip this one',
+		]);
 		for (const b of await list.getByRole('button').all()) {
 			const box = await b.boundingBox();
 			expect(box?.height ?? 0).toBeGreaterThanOrEqual(48); // C12: 48 dp rows
 		}
 		await noDesktopHints(page);
 
-		await list.getByRole('button', { name: 'Tomorrow', exact: true }).click();
+		await list.getByRole('button', { name: /^Tomorrow( ·|$)/ }).click();
 		// C6: no scope dialog; the sheet follows the detached row
 		await expect(sheet.getByLabel('Date', { exact: true })).toHaveValue(day);
 		// C5 / D-V4-16: Undo deleted the row the sheet shows -> the sheet closes

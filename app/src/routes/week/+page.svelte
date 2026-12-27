@@ -17,6 +17,7 @@
 	import { onMount, untrack } from 'svelte';
 	import WeekCalendar from '$lib/components/WeekCalendar.svelte';
 	import PhoneWeek from '$lib/components/PhoneWeek.svelte';
+	import HiddenTypes from '$lib/components/HiddenTypes.svelte';
 	import SlotCommand from '$lib/components/SlotCommand.svelte';
 	import { previewBlock, type AddFields } from '$lib/add-draft';
 	import WeekMap from '$lib/components/WeekMap.svelte';
@@ -277,6 +278,7 @@
 		text="Swipe sideways for the week before or after. Hold a plan and drag it onto another day; ⋯ moves it by tap."
 	/>
 	<OverlapToggle />
+	<HiddenTypes filter />
 	<div class="pbar">
 		<a class="btn sm" href="/week?w={addDays(data.from, -7)}" aria-label="Previous week">‹</a>
 		<strong>{weekLabel(data.from)}</strong>

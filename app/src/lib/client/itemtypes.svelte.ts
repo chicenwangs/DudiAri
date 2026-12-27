@@ -1,4 +1,6 @@
 // The signed-in user's item types (from the root layout load). Every list, legend, picker and colour reads this.
+import { patch } from '$lib/client/api';
+import { showError } from '$lib/client/toast.svelte';
 import { defaultTypes, monthHidden } from '$lib/itemtypes';
 import type { ItemTypeDTO } from '$lib/types';
 
@@ -11,6 +13,24 @@ export function initTypes(list: ItemTypeDTO[], hidden: string[]) {
 	typesState.list = list;
 	typesState.hidden = hidden;
 }
+
+/** show or hide types; saved per user, put back if the save is refused */
+export async function setHidden(next: string[]) {
+	const prev = typesState.hidden;
+	typesState.hidden = next;
+	try {
+		await patch('/api/me/prefs', { hiddenTypes: next });
+	} catch (e) {
+		typesState.hidden = prev;
+		showError(e);
+	}
+}
+export const toggleType = (key: string) =>
+	setHidden(
+		typesState.hidden.includes(key)
+			? typesState.hidden.filter((k) => k !== key)
+			: [...typesState.hidden, key],
+	);
 
 export const typeOf = (key: string | null | undefined) =>
 	key ? typesState.list.find((t) => t.key === key) : undefined;

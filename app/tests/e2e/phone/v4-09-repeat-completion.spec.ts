@@ -59,7 +59,7 @@ test('C11 the radios are 48 dp rows; the sheet stays open; Back closes it first'
 
 		// switching keeps the sheet open, like the other repeat fields
 		await sheet.getByLabel('Scheduled date').check();
-		await expect(page.locator('.toast')).toContainText('Saved');
+		await expect(page.locator('.toast')).toContainText('counts from the scheduled date');
 		await expect(sheet).toBeVisible();
 		await expect(summary).toHaveCount(0);
 		expect((await api(page, 'GET', `/api/items/${id}`)).j.item.repeatFromCompletion).toBeFalsy();

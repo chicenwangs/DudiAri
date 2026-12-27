@@ -67,7 +67,10 @@ const klToday = () =>
 const addDays = (date: string, n: number) =>
 	new Date(Date.parse(`${date}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
-const LIST5 = ['Today', 'Tomorrow', 'Next weekday', '+1 week', 'Pick date…'];
+const LIST5 = ['Today', 'Tomorrow', 'Next weekday', 'Next week', 'Pick date…'];
+/** the item sheet's postpone list: each move says its date */
+const dated = (l: string) => new RegExp(`^${l} · \\w{3} \\d{1,2} \\w{3}$`);
+const SHEET5 = [dated('Today'), dated('Tomorrow'), dated('Next weekday'), dated('Next week'), 'Pick date…'];
 const taller48 = async (el: Locator) =>
 	(await el.evaluateAll((ns) => ns.map((n) => n.getBoundingClientRect().height))).every((h) => h >= 48);
 
@@ -87,7 +90,7 @@ test('C12 phone: the set lives in ItemView and the Today row ⋯ sheet (Skip whe
 	await page.getByRole('button', { name: 'Postpone ▾' }).click();
 	const list = page.getByRole('group', { name: 'Postpone' });
 	await expect(list).toBeVisible();
-	await expect(list.getByRole('button')).toHaveText(LIST5);
+	await expect(list.getByRole('button')).toHaveText(SHEET5);
 	expect(await taller48(list.getByRole('button'))).toBe(true);
 	await noDesktopHints(page);
 	await page.goBack();
@@ -154,7 +157,7 @@ test('C15 offline: a postpone queues and syncs; Skip shows the offline toast, ch
 	await page.getByRole('button', { name: 'Postpone ▾' }).click();
 	await page
 		.getByRole('group', { name: 'Postpone' })
-		.getByRole('button', { name: 'Tomorrow', exact: true })
+		.getByRole('button', { name: /^Tomorrow( ·|$)/ })
 		.click();
 	const toast = page.locator('.toast');
 	await expect(toast).toContainText('Waiting to sync');

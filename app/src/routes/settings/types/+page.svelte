@@ -7,7 +7,8 @@
 	import { del, patch, post } from '$lib/client/api';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
-	import { MAX_TYPES, TYPE_PRESETS, TYPE_SWATCHES } from '$lib/itemtypes';
+	import { colourName, MAX_TYPES, TYPE_PRESETS, TYPE_SWATCHES } from '$lib/itemtypes';
+	import NewTypeForm, { blankType } from '$lib/components/NewTypeForm.svelte';
 	import BottomSheet from '$lib/components/BottomSheet.svelte';
 	import type { ItemTypeDTO, UndoRef } from '$lib/types';
 
@@ -35,6 +36,10 @@
 			showError(e);
 		}
 	}
+
+	// ---------- new type: the type bar's form (the phone has no type bar) ----------
+	let newOpen = $state(false);
+	let draft = $state(blankType());
 
 	// ---------- delete + move ----------
 	let deleting = $state<ItemTypeDTO | null>(null);
@@ -140,7 +145,7 @@
 							onchange={(e) => save(t, { bg: e.currentTarget.value })}
 						>
 							{#each [...new Set([t.bg, ...TYPE_SWATCHES])] as s (s)}<option value={s} style:background={s}
-									>{s}</option
+									>{colourName(s)}</option
 								>{/each}
 						</select>
 					</td>
@@ -246,10 +251,27 @@
 			class="btn sm"
 			type="button"
 			disabled={full}
+			aria-expanded={newOpen}
+			onclick={() => (newOpen = !newOpen)}>+ New type</button
+		>
+		<button
+			class="btn sm"
+			type="button"
+			disabled={full}
 			aria-expanded={presetOpen}
 			onclick={() => (presetOpen = !presetOpen)}>+ Add a preset ▾</button
 		>
 		{#if full}<span class="hint">Remove a type to add more</span>{/if}
+		{#if newOpen && !full && !isPhone()}
+			<div
+				class="presets newtype card"
+				role="dialog"
+				aria-label="New type"
+				use:menu={() => (newOpen = false)}
+			>
+				<NewTypeForm bind:draft ondone={() => (newOpen = false)} />
+			</div>
+		{/if}
 		{#if presetOpen && !full && !isPhone()}
 			<!-- inside the relative wrapper: the menu hangs under the button, never at the viewport's corner -->
 			<div class="presets card" use:menu={() => (presetOpen = false)}>
@@ -263,7 +285,12 @@
 			{@render presetRows()}
 		</BottomSheet>
 	{/if}
-	<p class="hint">New types: the + at the end of the type bar on Home or Week.</p>
+	{#if newOpen && !full && isPhone()}
+		<BottomSheet label="New type" onclose={() => (newOpen = false)}>
+			<h2>New type</h2>
+			<NewTypeForm bind:draft ondone={() => (newOpen = false)} />
+		</BottomSheet>
+	{/if}
 </section>
 
 {#if deleting}
@@ -277,17 +304,23 @@
 		aria-modal="true"
 		aria-labelledby="del-h"
 	>
-		<h2 id="del-h">Delete "{t.name}"?</h2>
-		<p>{t.used ?? 0} items and blocks use it. Move them to:</p>
-		<select bind:value={moveTo} aria-label="Move them to">
-			<option value="">No type</option>
-			{#each types.filter((x) => x.id !== t.id) as x (x.id)}<option value={x.key}>{x.name}</option>{/each}
-		</select>
+		{#if t.used}
+			<h2 id="del-h">Delete "{t.name}"?</h2>
+			<p>{t.used === 1 ? '1 item or block uses it' : `${t.used} items and blocks use it`}. Move them to:</p>
+			<select bind:value={moveTo} aria-label="Move them to">
+				<option value="">No type</option>
+				{#each types.filter((x) => x.id !== t.id) as x (x.id)}<option value={x.key}>{x.name}</option>{/each}
+			</select>
+		{:else}
+			<h2 id="del-h">Delete type {t.name}?</h2>
+		{/if}
 		<div class="row">
 			<button class="btn sm" type="button" onclick={() => (deleting = null)}>Cancel</button>
-			<button class="btn sm primary" type="button" onclick={remove}>Delete and move</button>
+			<button class="btn sm primary" type="button" onclick={remove}
+				>{t.used ? 'Delete and move' : 'Delete'}</button
+			>
 		</div>
-		<span class="hint">You can undo for 5 s.</span>
+		<span class="hint">You can undo for 5 seconds.</span>
 	</div>
 {/if}
 
@@ -361,6 +394,10 @@
 		display: flex;
 		flex-direction: column;
 	}
+	.newtype {
+		min-width: 280px;
+		padding: 14px;
+	}
 	.preset {
 		display: flex;
 		align-items: center;
@@ -429,8 +466,6 @@
 		}
 		/* five columns inside 344 px. Hidden cells stay in the row (visibility, not display:none) so the other
 		   cells keep their column, the <col> widths below land on the right columns, and header and body agree. */
-		th.ord,
-		td.ord,
 		th.used,
 		td.used,
 		th.counts,
@@ -446,31 +481,42 @@
 			line-height: 0;
 		}
 		/* their controls must not keep the row tall or take focus (the Used cell holds text only) */
-		.ord > *,
 		.counts > *,
 		.shares > * {
 			display: none;
 		}
-		col.ord,
 		col.used,
 		col.counts,
 		col.shares {
 			width: 0;
 		}
+		col.ord {
+			width: 15%;
+		}
 		.col-colour {
-			width: 16%;
+			width: 14%;
 		}
 		.col-name {
-			width: 32.5%;
+			width: 27%;
 		}
 		.col-slug {
-			width: 17.5%;
+			width: 15%;
 		}
 		.col-month {
-			width: 17%;
+			width: 14%;
 		}
 		.col-del {
-			width: 17%;
+			width: 15%;
+		}
+		/* the buttons stay, the column head does not (D-V4-28) */
+		th.ord {
+			visibility: hidden;
+			font-size: 0;
+		}
+		/* up over down, each 48 dp */
+		.ord .mini {
+			width: 48px;
+			height: 48px;
 		}
 		/* every row has Delete now (built-ins too): keep it inside its 17% cell at 48 dp */
 		.del {
@@ -534,7 +580,6 @@
 			display: block;
 		}
 		thead,
-		.ord,
 		td.used,
 		td.counts,
 		td.shares {
@@ -551,8 +596,11 @@
 			display: block;
 			border: 0;
 		}
+		tr:not(.extra) > td.ord {
+			display: flex;
+		}
 		.color {
-			width: 64px;
+			width: 8.5em; /* the longest colour name */
 		}
 		td:has(> input:not([type])),
 		.slug {

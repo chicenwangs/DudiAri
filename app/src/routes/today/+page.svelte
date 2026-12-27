@@ -6,8 +6,10 @@
 	import GestureHint from '$lib/components/GestureHint.svelte';
 	import ActionSheet from '$lib/components/ActionSheet.svelte';
 	import SlippedList from '$lib/components/SlippedList.svelte';
-	import { askDate, askText } from '$lib/client/dialog.svelte';
+	import { askDate } from '$lib/client/dialog.svelte';
 	import { cycleRow, deleteRow, moveRow, toggleDone } from '$lib/client/rowOps';
+	import MoveSheet from '$lib/components/MoveSheet.svelte';
+	import HiddenTypes from '$lib/components/HiddenTypes.svelte';
 	import {
 		isOccurrence,
 		PICK_DATE,
@@ -169,13 +171,7 @@
 			},
 		};
 	}
-	async function moveByTime(e: Entry, r: NonNullable<ReturnType<typeof rowOf>>) {
-		if (e.item && !e.block) return openItem(e.item.id); // the item sheet edits day and time
-		const t = await askText('New start time (HH:MM)', { value: fmt(e.start), ok: 'Move' });
-		const m = t && /^(\d{1,2}):(\d{2})$/.exec(t);
-		if (!m) return;
-		return moveRow(r, { minutes: Number(m[1]) * 60 + Number(m[2]) - e.start }, refreshDay);
-	}
+	let moving = $state<ItemDTO | BlockDTO | null>(null);
 	const actionsFor = (e: Entry) => {
 		const r = rowOf(e);
 		if (!r) return [];
@@ -197,7 +193,7 @@
 			item && isOccurrence(item) ? [{ label: SKIP_LABEL, run: () => skipRow(item, refreshDay) }] : [];
 		return [
 			{ label: r.status === 'done' ? 'Not done' : 'Done', run: () => toggleDone(r, refreshDay) },
-			{ label: 'Move…', run: () => moveByTime(e, r) },
+			{ label: 'Move…', run: () => (moving = r) },
 			...move,
 			...skip,
 			{ label: 'Delete', danger: true, run: () => deleteRow(r, refreshDay) },
@@ -219,6 +215,23 @@
 		if (!d || !isDate(d)) return;
 		await rescheduleTo(item, d, refreshDay, { blockDay: await linkedBlockDay(item.id) });
 	}
+
+	// ---------- "2 of 5 done": my own rows of the day; one small tick when the last one is ----------
+	const mine = $derived(
+		entries
+			.filter((e) => !rowData(e).theirs && !rowData(e).busy)
+			.map((e) => statusOf(e.block ? 'blocks' : 'items', e.key, rowData(e).status)),
+	);
+	const doneCount = $derived(mine.filter((s) => s === 'done').length);
+	const allDone = $derived(mine.length > 0 && doneCount === mine.length);
+	let seen: { day: string; all: boolean } | null = null;
+	let pop = $state(false);
+	$effect(() => {
+		// only when it happens on screen: a day that is already done does not tick again
+		if (seen?.day === data.day && seen.all !== allDone) pop = allDone;
+		else if (seen?.day !== data.day) pop = false;
+		seen = { day: data.day, all: allDone };
+	});
 
 	// ---------- wheel ----------
 	let wheel: HTMLDivElement | undefined = $state();
@@ -301,6 +314,7 @@
 		/>
 		{#if !isToday}<a class="btn sm" href="/today">Today</a>{/if}
 	</header>
+	<HiddenTypes />
 	<GestureHint
 		id="today"
 		text="Swipe sideways for other days. Swipe a plan right = done, left = delete; hold to move it. ⋯ does the same by tap."
@@ -352,6 +366,12 @@
 		{/if}
 
 		<section class="card tl" aria-label="Timeline">
+			{#if mine.length}
+				<p class="count">
+					{doneCount} of {mine.length} done
+					{#if allDone}<span class="alldone" class:pop aria-hidden="true">✓</span>{/if}
+				</p>
+			{/if}
 			{#if entries.length}
 				<div class="wheel" bind:this={wheel}>
 					{#each visibleEntries as e (e.key)}
@@ -432,6 +452,9 @@
 	</div>
 	{#if acting}
 		<ActionSheet title={acting.label} actions={actionsFor(acting)} onclose={() => (acting = null)} />
+	{/if}
+	{#if moving}
+		<MoveSheet row={moving} {tz} refresh={refreshDay} onclose={() => (moving = null)} />
 	{/if}
 </main>
 
@@ -575,6 +598,33 @@
 	}
 	.tl {
 		position: relative;
+	}
+	.count {
+		margin: 0;
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--quiet);
+	}
+	.alldone {
+		display: inline-block;
+		margin-left: 6px;
+		color: var(--ink);
+		font-weight: 800;
+	}
+	/* app.css stops all animation for prefers-reduced-motion */
+	.alldone.pop {
+		animation: tick 450ms var(--ease) both;
+	}
+	@keyframes tick {
+		0% {
+			transform: scale(0);
+		}
+		60% {
+			transform: scale(1.6);
+		}
+		100% {
+			transform: scale(1);
+		}
 	}
 	.wheel {
 		height: min(52vh, 420px);

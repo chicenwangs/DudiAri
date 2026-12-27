@@ -16,7 +16,7 @@ export const RESCHEDULE: { kind: RescheduleKind; label: string }[] = [
 	{ kind: 'today', label: 'Today' },
 	{ kind: 'tomorrow', label: 'Tomorrow' },
 	{ kind: 'nextWeekday', label: 'Next weekday' },
-	{ kind: 'plusWeek', label: '+1 week' },
+	{ kind: 'plusWeek', label: 'Next week' },
 ];
 export const PICK_DATE = 'Pick date…';
 export const SKIP_LABEL = 'Skip this one';

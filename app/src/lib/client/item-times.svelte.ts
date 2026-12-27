@@ -8,7 +8,17 @@ import { pendingPatch } from '$lib/client/offline';
 import { showError, showToast } from '$lib/client/toast.svelte';
 import { undoLast } from '$lib/client/undo.svelte';
 import { baseItemId } from '$lib/rrule';
-import { blockFields, doneText, editBlock, occurrenceOf, type ShowOn, type ViewBlock } from '$lib/item-sheet';
+import { page } from '$app/state';
+import {
+	blockFields,
+	doneText,
+	editBlock,
+	occurrenceOf,
+	shortDay,
+	shortHours,
+	type ShowOn,
+	type ViewBlock,
+} from '$lib/item-sheet';
 import { utcToLocal } from '$lib/time';
 import type { Status, UndoRef } from '$lib/types';
 import type { ItemViewState } from './item-view.svelte';
@@ -151,7 +161,9 @@ export class ItemTimes {
 		this.#keep(ids, { ...b, ...p }, Infinity);
 		let saved = false;
 		// a start sent alone moves a repeat with its length: always send the end that was shown
-		await change(b, { ...p, ...(scope ? { scope } : {}) }, 'Saved', this.view.changed, {
+		const now = blockFields({ ...b, ...p }, tz);
+		const said = `Time: ${shortDay(now.day)}, ${shortHours(now.start, now.end, page.data.user?.region === 'us')}`;
+		await change(b, { ...p, ...(scope ? { scope } : {}) }, said, this.view.changed, {
 			onResult: (r) => {
 				const made = (r as { block?: ViewBlock }).block;
 				saved = true;

@@ -21,6 +21,11 @@ export const RESERVED_SLUGS = ['calendar', 'cal', 'both', 'planner', 'plan', 'ti
 /** picker swatches for new types (curated, readable with navy or white text). Partner teal #0F766E left out. */
 export const TYPE_SWATCHES = ['#CED3EE', '#D3EECE', '#FAEDB8', '#EECFD4', '#B84A44', '#C9DAE7', '#E5D4F5', '#F7D9B8', '#BFE3DC', '#E6E7F0', '#3D5A80', '#6D28D9']; // prettier-ignore
 
+/** what a colour is called in pickers: a hex code says nothing */
+const COLOUR_NAMES = ['Periwinkle', 'Mint', 'Butter', 'Pink', 'Brick', 'Sky', 'Lilac', 'Peach', 'Teal', 'Grey', 'Navy', 'Violet']; // prettier-ignore
+export const colourName = (bg: string) =>
+	COLOUR_NAMES[TYPE_SWATCHES.indexOf(bg.toUpperCase())] ?? 'Custom colour';
+
 /** card 14 (O-1 item 6, D-V4-21): one-tap starter types, in menu order. Each fills one free slot and never
  *  overwrites. Colours follow board D-T1; Study takes the next unused swatch (#C9DAE7). */
 export const TYPE_PRESETS = [

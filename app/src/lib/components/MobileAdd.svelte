@@ -295,7 +295,9 @@
 		cursor: pointer;
 	}
 	.tabs button[aria-selected='true'] {
-		background: var(--pill);
+		/* --pill is white in the light theme, the sheet's own colour */
+		border-color: var(--ink);
+		background: var(--pill-card);
 		color: var(--pill-ink);
 		font-weight: 600;
 	}

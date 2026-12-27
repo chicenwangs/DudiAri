@@ -50,13 +50,15 @@ const seriesDates = async (page: Page, id: string, from: string, to: string) =>
 	(await api(page, 'GET', `/api/calendar?from=${from}&to=${to}`)).j.items
 		.filter((i: { seriesId?: string }) => i.seriesId === id)
 		.map((i: { date: string }) => i.date);
-/** owner-local date n days from now (the app's "Today"/"+1 week" clock; project timezone KL) */
+/** owner-local date n days from now (the app's "Today"/"Next week" clock; project timezone KL) */
 const plusDays = (page: Page, n: number) =>
 	page.evaluate((days) => {
 		const d = new Date(Date.now() + days * 86_400_000);
 		return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 	}, n);
 const tomorrow = (page: Page) => plusDays(page, 1);
+
+const dated = (l: string) => expect.stringMatching(new RegExp(`^${l} · \\w{3} \\d{1,2} \\w{3}$`));
 
 test('C3 the item sheet offers exactly the five reschedule items in order; C8 Skip only on an occurrence', async ({
 	page,
@@ -69,10 +71,10 @@ test('C3 the item sheet offers exactly the five reschedule items in order; C8 Sk
 		await postpone(page);
 		await expect(menu(page)).toBeVisible();
 		expect(await menu(page).getByRole('button').allInnerTexts()).toEqual([
-			'Today',
-			'Tomorrow',
-			'Next weekday',
-			'+1 week',
+			dated('Today'),
+			dated('Tomorrow'),
+			dated('Next weekday'),
+			dated('Next week'),
 			'Pick date…',
 			'Skip this one',
 		]);
@@ -80,10 +82,10 @@ test('C3 the item sheet offers exactly the five reschedule items in order; C8 Sk
 		await page.goto(`/item/${plain}`);
 		await postpone(page);
 		expect(await menu(page).getByRole('button').allInnerTexts()).toEqual([
-			'Today',
-			'Tomorrow',
-			'Next weekday',
-			'+1 week',
+			dated('Today'),
+			dated('Tomorrow'),
+			dated('Next weekday'),
+			dated('Next week'),
 			'Pick date…',
 		]);
 	} finally {
@@ -92,7 +94,9 @@ test('C3 the item sheet offers exactly the five reschedule items in order; C8 Sk
 	}
 });
 
-test('C4/C5 +1 week keeps the time, moves a multi-day end date, and Undo restores both', async ({ page }) => {
+test('C4/C5 Next week keeps the time, moves a multi-day end date, and Undo restores both', async ({
+	page,
+}) => {
 	await signIn(page);
 	const id = await mkItem(page, {
 		title: 'C4 span',
@@ -106,7 +110,9 @@ test('C4/C5 +1 week keeps the time, moves a multi-day end date, and Undo restore
 		await page.goto(`/item/${id}`);
 		await postpone(page);
 		const sent = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().endsWith(`/api/items/${id}`));
-		await menu(page).getByRole('button', { name: '+1 week', exact: true }).click();
+		await menu(page)
+			.getByRole('button', { name: /^Next week( ·|$)/ })
+			.click();
 		// C3: one PATCH with the new date and the shifted end date (both counted from today)
 		expect((await sent).postDataJSON()).toEqual({ date: day, endDate: end });
 		await expect(page.locator('.toast')).toContainText('Moved "C4 span" to');
@@ -134,7 +140,9 @@ test('C6 postponing an occurrence detaches that one date; the sheet follows it a
 	try {
 		await page.goto(`/item/${id}@2032-05-10`);
 		await postpone(page);
-		await menu(page).getByRole('button', { name: 'Tomorrow', exact: true }).click();
+		await menu(page)
+			.getByRole('button', { name: /^Tomorrow( ·|$)/ })
+			.click();
 		// no scope dialog: the sheet moves to the detached row, address included
 		await expect(page).not.toHaveURL(/@|%40/);
 		await expect(page.getByRole('heading', { level: 1, name: 'C6 series' })).toBeVisible();
@@ -175,7 +183,9 @@ test('C7 one toast names the earliest linked planner block day; the blocks stay 
 	try {
 		await page.goto(`/item/${id}`);
 		await postpone(page);
-		await menu(page).getByRole('button', { name: 'Today', exact: true }).click();
+		await menu(page)
+			.getByRole('button', { name: /^Today · / })
+			.click();
 		const toast = page.locator('.toast');
 		await expect(toast).toContainText('Planner block stays on Tue 4 May 2027');
 		await expect(toast).not.toContainText('Thu 6 May 2027'); // several blocks: the earliest by start is named
@@ -303,7 +313,9 @@ test('C13 a refused postpone shows the server message and leaves the date unchan
 	await page.goto(`/item/${id}`);
 	expect((await drop(page, id)).s).toBe(200); // deleted behind the open sheet
 	await postpone(page);
-	await menu(page).getByRole('button', { name: 'Today', exact: true }).click();
+	await menu(page)
+		.getByRole('button', { name: /^Today · / })
+		.click();
 	const alert = page.getByRole('alert');
 	await expect(alert).toContainText('Not found');
 	await expect(page.getByLabel('Date', { exact: true })).toHaveValue('2027-06-01');
@@ -333,7 +345,9 @@ test('C15 offline: a postpone queues with "Waiting to sync" and lands when onlin
 		await page.goto(`/item/${id}`);
 		await context.setOffline(true);
 		await postpone(page);
-		await menu(page).getByRole('button', { name: 'Tomorrow', exact: true }).click();
+		await menu(page)
+			.getByRole('button', { name: /^Tomorrow( ·|$)/ })
+			.click();
 		await expect(page.locator('.toast')).toContainText('Waiting to sync');
 		await context.setOffline(false);
 		await expect

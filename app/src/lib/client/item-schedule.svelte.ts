@@ -12,6 +12,8 @@ import {
 	splitOccId,
 } from '$lib/rrule';
 import { change } from '$lib/client/rowOps';
+import { changedText } from '$lib/item-sheet';
+import { typeName } from '$lib/client/itemtypes.svelte';
 import { addDays, isDate, utcToLocal, weekdayOf } from '$lib/time';
 import type { ItemDTO } from '$lib/types';
 import { isOccurrence, reschedule, rescheduleTo, skipRow, type RescheduleKind } from '$lib/client/reschedule';
@@ -71,7 +73,8 @@ export class ItemSchedule {
 			if (this.seriesStart && endsBeforeFirst(this.seriesStart, rule)) return void showToast(NO_DATE);
 			const block = this.subject?.block;
 			// a planner time's rule is about the whole series, so it does not ask which dates
-			if (block) await change(block, { rrule: rule }, 'Saved', this.view.changed);
+			if (block)
+				await change(block, { rrule: rule }, changedText({ rrule: rule }, typeName), this.view.changed);
 			else await this.view.save({ rrule: rule });
 		});
 		return this.#repeatQ;

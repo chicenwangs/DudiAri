@@ -6,6 +6,7 @@ Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items
 ## v4.2 (in progress)
 
 ### Planner polish, week start, portrait Home (migration 0014)
+
 - Settings > Preferences "Week starts on": From region (default, as before) / Monday / Sunday. `users.week_start`, NULL = from region; `weekStartDay()` in `lib/time.ts`. Week, Month, Home, Print, database calendar. Native date boxes follow the browser; typed words ("next Friday") still count Monday weeks.
 - Repeat rules may carry `WKST`, written only for every 2+ weeks on several days, never `MO`. A series moved across a week border keeps its dates. Read from calendar files, sent in the feed. Old rules list the same dates.
 - "This and following" on the first date left = the whole series; no old part without a date.
@@ -15,7 +16,19 @@ Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items
 - Print says when it changed the range, uses light tints, draws no empty grid. A second fast tick on a repeating date does nothing.
 - `scripts/compare-db.mjs` allows 0013 + 0014.
 
+### Phone: move, add, types, words (no migration)
+
+- "Move…" on a row (Today, Week, Month) opens one sheet: Today, Tomorrow, Pick a date, Time (`MoveSheet.svelte`). A tapped Month block opens at that time.
+- An empty day in Week and Month has "+" (Add on that day); today says "Today" in the week list.
+- Settings > Item types: "+ New type" (the type bar's form, `NewTypeForm.svelte`), colour names, up/down on the phone. A type nothing uses: "Delete type <name>?" + Delete.
+- Hidden types: Today, Week and Month say "<names> hidden" + Show all; Week and Month have a "Types" filter (same saved setting, `HiddenTypes.svelte`).
+- Item sheet: the toast says what changed ("Repeats daily", "Date: Thu 3 Dec") instead of "Saved"; Postpone shows the date; "+1 week" is "Next week" everywhere.
+- Add sheet: the chosen tab is visible in the light theme. Page editor block sheet: "Turn into…" with Undo.
+- Today: "2 of 5 done" (own rows), a small tick when the last one is done.
+- A reminder that was on its way waits for the showing message (an Undo) to go.
+
 ### Planner views: the old bugs
+
 - Week ticks: toast with Undo; offline they wait to sync and stay on screen (#769).
 - Week ⋯ menu closes on Escape, outside click and Back.
 - Home due chips leave out hidden types (#706).

@@ -40,6 +40,11 @@ test('Week starts on: Week, Month, Home and Print follow the setting', async ({ 
 		await page.setViewportSize({ width: 412, height: 915 });
 		await go(page, '/month?m=2031-07');
 		await expect(page.locator('.pm .grid .cell').first()).toHaveAttribute('aria-label', /^Sun 29 Jun/);
+		await go(page, '/month?m=2031-07&d=2031-07-06');
+		await page.locator('.pm .grid .cell[aria-label^="Sun 6 Jul"]').click();
+		await expect(page.locator('.pm').getByRole('link', { name: 'Week', exact: true })).toHaveAttribute('href', '/week?w=2031-07-06'); // prettier-ignore
+		await go(page, '/today?d=2031-07-09');
+		await expect(page.getByRole('navigation', { name: 'This week' }).getByRole('button').first()).toHaveAttribute('aria-label', /\b6 Jul/); // prettier-ignore
 	} finally {
 		await api(page, 'PATCH', '/api/me/prefs', { weekStart: null });
 	}
