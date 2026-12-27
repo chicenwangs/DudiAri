@@ -448,6 +448,59 @@ test('an add answered late does not close the box opened after it', async () => 
 	await page.unroute('**/api/quickadd');
 });
 
+/** the next add is answered only after `release()` */
+async function hold() {
+	let release = () => {};
+	const held = new Promise<void>((r) => (release = r));
+	await page.route('**/api/quickadd', async (route) => (await held, route.continue()));
+	const answered = page.waitForResponse('**/api/quickadd');
+	return async () => {
+		release();
+		await answered;
+		await expect(page.getByText(/^Added/).first()).toBeVisible();
+		await page.unroute('**/api/quickadd');
+	};
+}
+
+test('what is typed or picked while an add is on its way stays, in the palette and the popup', async () => {
+	await openPalette();
+	await title(palette()).fill(`${uniq('first')} 7pm`);
+	let release = await hold();
+	await title(palette()).press('Enter');
+	await title(palette()).fill('the next one');
+	await release();
+	await expect(title(palette())).toHaveValue('the next one');
+	await page.reload({ waitUntil: 'networkidle' });
+	await page.keyboard.press('n');
+	await expect(title(palette())).toHaveValue('the next one');
+	await palette().getByRole('button', { name: 'Clear' }).click();
+	await page.keyboard.press('Escape');
+
+	await dblDay('2031-03-24');
+	await title(popup()).fill(uniq('second'));
+	release = await hold();
+	await title(popup()).press('Enter');
+	await title(popup()).fill('and another');
+	await release();
+	await expect(title(popup())).toHaveValue('and another');
+});
+
+test('a late answer leaves the draft of the form opened since alone', async () => {
+	await dblDay('2031-03-24');
+	await title(popup()).fill(uniq('slow'));
+	const release = await hold();
+	await title(popup()).press('Enter');
+	await title(popup()).press('Escape');
+	await expect(popup()).toBeHidden();
+	await page.keyboard.press('n');
+	await title(palette()).fill('a new draft');
+	await release();
+	await expect(title(palette())).toHaveValue('a new draft');
+	await page.reload({ waitUntil: 'networkidle' });
+	await page.keyboard.press('n');
+	await expect(title(palette())).toHaveValue('a new draft');
+});
+
 test('24 px targets and 200 % text at 1024 x 700', async () => {
 	await page.setViewportSize({ width: 1024, height: 700 });
 	await openPalette();

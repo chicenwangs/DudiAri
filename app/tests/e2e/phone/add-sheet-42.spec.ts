@@ -332,6 +332,22 @@ test('the draft keeps every field over closing and a reload, and is gone after t
 	await page.goBack();
 });
 
+test('what is typed while an add is on its way stays', async () => {
+	await open();
+	await title().fill(`going ${run()} 3pm`);
+	let release = () => {};
+	const held = new Promise<void>((r) => (release = r));
+	await page.route('**/api/quickadd', async (route) => (await held, route.continue()));
+	await submit().click();
+	await title().fill('the next one');
+	release();
+	await expect(page.locator('.toast')).toContainText('Added');
+	await page.unroute('**/api/quickadd');
+	await expect(title()).toHaveValue('the next one');
+	await sheet().getByRole('button', { name: 'Clear' }).click();
+	await page.goBack();
+});
+
 test('a lost answer sent again makes one item: the same key on every retry', async () => {
 	await open();
 	const name = `lost ${run()}`;
