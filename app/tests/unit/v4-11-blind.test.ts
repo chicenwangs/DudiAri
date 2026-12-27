@@ -246,7 +246,7 @@ it('C5 RRULE is imported only when parseRRule accepts it; a UTC UNTIL is convert
 			rule('minutely', 'FREQ=MINUTELY'),
 			rule('weekno', 'FREQ=WEEKLY;BYWEEKNO=20'),
 			rule('bymonth', 'FREQ=MONTHLY;BYMONTH=3;BYMONTHDAY=1'),
-			rule('wkst', 'FREQ=WEEKLY;BYDAY=MO;WKST=SU'),
+			rule('wkst', 'FREQ=WEEKLY;BYDAY=MO;WKST=XX'),
 			rule('interval', 'FREQ=DAILY;INTERVAL=100'),
 			rule('count', 'FREQ=DAILY;COUNT=1000'),
 			rule('monthday', 'FREQ=MONTHLY;BYMONTHDAY=32'),

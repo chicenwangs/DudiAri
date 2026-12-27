@@ -1,0 +1,302 @@
+// 4.2 planner polish (PR 888 A), on the computer: week start, portrait Home, short blocks, due strip, print.
+/* eslint-disable @typescript-eslint/no-explicit-any -- test answers are read loosely */
+import { expect, test, type Page } from '@playwright/test';
+import { api as call, stamp } from '../hardening-3-setup';
+import { signIn } from '../phone/helpers';
+
+// routes are cut here: nothing may be answered from the service worker's copy
+test.use({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } });
+
+const api = <T = any>(p: Page, m: string, url: string, body?: unknown) =>
+	call<T>(p, m, url, body).then((r) => {
+		expect(r.status, `${m} ${url}: ${r.text}`).toBeLessThan(300);
+		return r.json;
+	});
+const mk = async (p: Page, body: Record<string, unknown>) => (await api(p, 'POST', '/api/items', body)).item.id as string; // prettier-ignore
+const mkBlock = async (p: Page, body: Record<string, unknown>) => (await api(p, 'POST', '/api/blocks', body)).block; // prettier-ignore
+const drop = (p: Page, id: string) => call(p, 'DELETE', `/api/items/${id}?scope=all`);
+const dropBlock = (p: Page, id: string) => call(p, 'DELETE', `/api/blocks/${id}?scope=all`);
+const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }).format(new Date());
+const go = (p: Page, url: string) => p.goto(url, { waitUntil: 'networkidle' });
+/** 10:00 in Kuala Lumpur, `min` minutes long */
+const at = (day: string, min = 60) => ({ startAt: `${day}T02:00:00Z`, endAt: new Date(Date.parse(`${day}T02:00:00Z`) + min * 60_000).toISOString().slice(0, 19) + 'Z' }); // prettier-ignore
+
+test('Week starts on: Week, Month, Home and Print follow the setting', async ({ page }) => {
+	await signIn(page);
+	await go(page, '/settings/preferences');
+	const set = page.getByRole('group', { name: 'Week starts on' });
+	await expect(set.getByRole('radio', { name: 'From region' })).toBeChecked();
+	await set.getByRole('radio', { name: 'Sunday' }).check();
+	await expect(page.locator('.toast')).toContainText('Saved');
+	try {
+		await go(page, '/week?w=2031-07-09');
+		await expect(page.locator('.wrap h1')).toHaveText('6 – 12 July 2031');
+		await expect(page.locator('.wrap .fc-col-header-cell').first()).toContainText('Sun');
+		await expect(page.locator('.wm .hd span').nth(1)).toHaveText('S');
+		await go(page, '/?m=2031-07');
+		await expect(page.locator('.cal .fc-col-header-cell').first()).toContainText(/sun/i);
+		await go(page, '/print');
+		await expect(page.locator('section.sheet .dh, section.sheet header b').first()).toContainText('Sun');
+		await page.setViewportSize({ width: 412, height: 915 });
+		await go(page, '/month?m=2031-07');
+		await expect(page.locator('.pm .grid .cell').first()).toHaveAttribute('aria-label', /^Sun 29 Jun/);
+	} finally {
+		await api(page, 'PATCH', '/api/me/prefs', { weekStart: null });
+	}
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await go(page, '/week?w=2031-07-09');
+	await expect(page.locator('.wrap h1')).toHaveText('7 – 13 July 2031');
+});
+
+test('portrait screen: month on top, planner below, each full width', async ({ page }) => {
+	await signIn(page);
+	for (const size of [
+		{ width: 1080, height: 1920 },
+		{ width: 768, height: 1024 },
+	]) {
+		await page.setViewportSize(size);
+		await go(page, '/?desktop');
+		const cal = (await page.locator('.home .left').boundingBox())!;
+		const day = (await page.locator('.home .right').boundingBox())!;
+		expect(day.y).toBeGreaterThanOrEqual(cal.y + cal.height);
+		expect(day.width).toBeCloseTo(cal.width, 0);
+		expect(cal.width).toBeGreaterThan(size.width - 60);
+	}
+});
+
+test('Week: a click on a block opens the item sheet', async ({ page }) => {
+	await signIn(page);
+	const label = `Click ${stamp()}`;
+	const b = await mkBlock(page, { label, ...at('2031-07-15') });
+	await go(page, '/week?w=2031-07-15');
+	await page.locator('.wrap .lt-blk .lt-title', { hasText: label }).click();
+	await expect(page.getByRole('dialog', { name: 'Item' })).toBeVisible();
+	await drop(page, b.itemId);
+});
+
+/** what is cut or covered inside one block; [] = all of it can be read */
+const cut = (p: Page, block: string, title: string, time: string, x: string) =>
+	p.locator(block).evaluate(
+		(el, [title, time, x]) => {
+			const out: string[] = [];
+			const box = el.getBoundingClientRect();
+			for (const sel of [title!, time!]) {
+				const n = el.querySelector<HTMLElement>(sel);
+				if (!n) {
+					out.push(`${sel} missing`);
+					continue;
+				}
+				const r = n.getBoundingClientRect();
+				const clip = n.closest<HTMLElement>('.bnhead')?.getBoundingClientRect() ?? box;
+				if (r.top < clip.top - 1 || r.bottom > Math.min(clip.bottom, box.bottom) + 1) out.push(`${sel} cut in height`); // prettier-ignore
+				if (n.scrollHeight > n.clientHeight + 1 && n.clientHeight) out.push(`${sel} cut lines`);
+				if (sel === time && n.scrollWidth > n.clientWidth + 1) out.push(`${sel} cut in width`);
+			}
+			const t = el.querySelector<HTMLElement>(title!)!;
+			const del = el.querySelector(x!)!.getBoundingClientRect();
+			const r = t.getBoundingClientRect();
+			const end = r.right - parseFloat(getComputedStyle(t).paddingRight);
+			if (end > del.left + 1 && r.top < del.bottom && r.bottom > del.top) out.push('× covers the title');
+			return out;
+		},
+		[title, time, x],
+	);
+
+for (const min of [30, 60])
+	test(`a ${min}-minute block shows title and time, on Week and Home`, async ({ page }) => {
+		await signIn(page);
+		const label = `M${min}x${stamp()}`.slice(0, 7);
+		const day = min === 30 ? '2031-07-22' : '2031-07-23';
+		const b = await mkBlock(page, { label, ...at(day, min) });
+		await go(page, `/week?w=${day}`);
+		expect(await cut(page, `.wrap .lt-blk:has-text("${label}")`, '.lt-title', '.lt-time', '.lt-x')).toEqual(
+			[],
+		);
+		await go(page, `/?d=${day}`);
+		expect(await cut(page, `.home .blk[aria-label^="${label},"]`, '.lbl', '.tm', '.bx')).toEqual([]);
+		await drop(page, b.itemId);
+	});
+
+test('the delete × on a light block can be seen in dark mode', async ({ page }) => {
+	await signIn(page);
+	const label = `Dark ${stamp()}`;
+	const b = await mkBlock(page, { label, type: 'Work', ...at('2031-07-29') });
+	await api(page, 'PATCH', '/api/me/prefs', { themeMode: 'dark' });
+	try {
+		await go(page, '/?d=2031-07-29');
+		const blk = page.locator(`.home .blk[aria-label^="${label},"]`);
+		await blk.hover();
+		const ratio = await blk.locator('.bx svg').evaluate((svg) => {
+			const rgb = (c: string) => {
+				const x = document.createElement('canvas').getContext('2d')!;
+				x.fillStyle = c;
+				x.fillRect(0, 0, 1, 1);
+				return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3);
+			};
+			const lum = (c: string) => {
+				const [r, g, b] = rgb(c).map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)); // prettier-ignore
+				return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+			};
+			const a = lum(getComputedStyle(svg.querySelector('circle')!).fill);
+			const bb = lum(getComputedStyle(svg).color);
+			return (Math.max(a, bb) + 0.05) / (Math.min(a, bb) + 0.05);
+		});
+		expect(ratio).toBeGreaterThanOrEqual(3);
+	} finally {
+		await api(page, 'PATCH', '/api/me/prefs', { themeMode: 'auto' });
+		await drop(page, b.itemId);
+	}
+});
+
+test('due strip: one header, a clock button inside each chip', async ({ page }) => {
+	await signIn(page);
+	const name = `Strip ${stamp()}`;
+	const id = await mk(page, { title: name, date: today() });
+	await go(page, `/?d=${today()}`);
+	const due = page.locator('.due');
+	await expect(due.locator('.cap')).toHaveText('Due today. Drag to the grid.');
+	await expect(due).not.toContainText('Schedule…');
+	const button = due.locator('.chip', { hasText: name }).getByRole('button', { name: `Schedule ${name}` });
+	const box = (await button.boundingBox())!;
+	expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(24);
+	await button.focus();
+	await page.keyboard.press('Enter');
+	const book = page.getByRole('button', { name: 'Block time' });
+	await expect(book).toBeVisible();
+	const pop = (await page.locator('.due .pop').boundingBox())!;
+	expect(pop.x).toBeGreaterThanOrEqual(0);
+	expect(pop.x + pop.width).toBeLessThanOrEqual(1440);
+	// the pointer rests on the chip's popover: the planner must not paint over it
+	await book.click();
+	await expect(page.locator('.toast')).toContainText(`Blocked "${name}"`);
+	await drop(page, id);
+});
+
+test('Print says what it changed, and draws no empty grid', async ({ page }) => {
+	await signIn(page);
+	const note = page.getByRole('group', { name: 'Print range' }).getByRole('status');
+	await go(page, '/print?from=2033-03-07&to=2033-03-01');
+	await expect(note).toHaveText('The end date is before the start date, so 7 days are shown.');
+	await expect(page.locator('section.sheet')).toContainText('Nothing planned in these days.');
+	await expect(page.locator('section.sheet .grid')).toHaveCount(0);
+	await go(page, '/print?from=2033-03-07&to=2033-06-30');
+	await expect(note).toHaveText('You can print 42 days at most, so the range ends early.');
+	await go(page, '/print?from=2033-03-07&to=2033-03-13');
+	await expect(note).toHaveCount(0);
+	// typed in the boxes, the reversed range answers too
+	await page.getByLabel('To', { exact: true }).fill('2033-03-02');
+	await expect(note).toContainText('before the start date');
+	const b = await mkBlock(page, { label: 'Ink', type: 'Work', ...at('2033-03-08') });
+	await go(page, '/print?from=2033-03-07&to=2033-03-13');
+	const fill = await page.locator('section.sheet .blk').evaluate((el) => {
+		const x = document.createElement('canvas').getContext('2d')!;
+		x.fillStyle = getComputedStyle(el).backgroundColor;
+		x.fillRect(0, 0, 1, 1);
+		return Math.min(...[...x.getImageData(0, 0, 1, 1).data].slice(0, 3));
+	});
+	expect(fill).toBeGreaterThan(190); // a light tint, not solid ink
+	await drop(page, b.itemId);
+});
+
+test('Week at the end of year 9999 is a page, not an error', async ({ page }) => {
+	await signIn(page);
+	const errors: string[] = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	for (const size of [
+		{ width: 1440, height: 900 },
+		{ width: 412, height: 915 },
+	]) {
+		await page.setViewportSize(size);
+		for (const w of ['9999-12-31', '9999-12-27']) {
+			const r = await page.goto(`/week?w=${w}`, { waitUntil: 'networkidle' });
+			expect(r?.status()).toBe(200);
+			await expect(page.locator(size.width > 700 ? '.wrap h1' : '.phone .pbar')).toContainText('Dec');
+		}
+	}
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await api(page, 'PATCH', '/api/me/prefs', { weekStart: 'sun' }).catch(() => {});
+	expect((await page.goto('/week?w=9999-12-31'))?.status()).toBe(200);
+	await api(page, 'PATCH', '/api/me/prefs', { weekStart: null }).catch(() => {});
+	expect(errors).toEqual([]);
+});
+
+test('Month "+N more" opens the day with everything on it', async ({ page }) => {
+	await signIn(page);
+	const ids: string[] = [];
+	for (let i = 0; i < 7; i++) ids.push(await mk(page, { title: `More ${i}`, date: '2033-04-06' }));
+	await go(page, '/?m=2033-04');
+	const cell = page.locator('.cal [data-date="2033-04-06"]');
+	await cell.locator('.fc-daygrid-more-link').click();
+	const pop = page.locator('.fc-popover');
+	await expect(pop).toContainText('6');
+	for (let i = 0; i < 7; i++) await expect(pop).toContainText(`More ${i}`);
+	for (const id of ids) await drop(page, id);
+});
+
+test('a fast second click on a repeat square logs no error', async ({ page }) => {
+	await signIn(page);
+	const name = `Fast ${stamp()}`;
+	const id = await mk(page, { title: name, date: '2033-05-04', rrule: 'FREQ=WEEKLY;COUNT=2' });
+	const bad: string[] = [];
+	page.on('console', (m) => m.type() === 'error' && bad.push(m.text()));
+	page.on('response', (r) => r.status() >= 400 && bad.push(`${r.status()} ${r.url()}`));
+	await go(page, '/?m=2033-05');
+	const square = page.locator('.cal [data-date="2033-05-04"] .lt-sq');
+	await square.evaluate((el: HTMLElement) => {
+		el.click();
+		el.click();
+	});
+	await expect(page.locator('.toast')).toContainText(name);
+	await page.waitForLoadState('networkidle');
+	expect(bad).toEqual([]);
+	await drop(page, id);
+});
+
+test('plain words: repeat sign, mini month legend, Not scheduled hint', async ({ page }) => {
+	await signIn(page);
+	const label = `Sign ${stamp()}`;
+	const b = await mkBlock(page, { label, rrule: 'FREQ=WEEKLY', ...at('2033-06-07') });
+	await go(page, '/?d=2033-06-07');
+	const text = await page.locator(`.home .blk[aria-label^="${label},"] .lbl`).evaluate((el) => (el as HTMLElement).innerText); // prettier-ignore
+	expect(text.replace(/\u00a0/g, ' ')).toContain(`↻ ${label}`);
+	await go(page, '/week?w=2033-06-07');
+	await expect(page.locator('.wm .legend')).toContainText('Planned hours');
+	await expect(page.locator('.wm .legend')).toContainText('All-day item with no time');
+	await expect(page.locator('.notsch .hint')).toContainText('items with no date');
+	await dropBlock(page, b.id);
+});
+
+test('an open item whose only block has passed is in Not scheduled', async ({ page }) => {
+	await signIn(page);
+	const label = `Lost ${stamp()}`;
+	const day = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10); // listed for 14 days
+	const b = await mkBlock(page, { label, ...at(day) });
+	await go(page, '/week?w=2033-07-04');
+	const list = page.getByRole('region', { name: 'Not scheduled' });
+	await expect(list.getByRole('link', { name: label })).toBeVisible();
+	await api(page, 'PATCH', `/api/items/${b.itemId}`, { status: 'done' });
+	await go(page, '/week?w=2033-07-04');
+	await expect(list.getByRole('link', { name: label })).toHaveCount(0);
+	await drop(page, b.itemId);
+});
+
+test('offline, a new time for one date of a series shows at once', async ({ page, context }) => {
+	await signIn(page);
+	const label = `Off ${stamp()}`;
+	const b = await mkBlock(page, { label, rrule: 'FREQ=WEEKLY', ...at('2033-08-01') });
+	await go(page, '/?d=2033-08-08');
+	await page.getByRole('group', { name: label }).click();
+	const sheet = page.getByRole('dialog', { name: 'Item' });
+	const start = sheet.getByLabel('Start', { exact: true });
+	await expect(sheet.getByLabel('Day', { exact: true })).toHaveValue('2033-08-08');
+	await context.setOffline(true);
+	await start.fill('10:30');
+	await start.blur();
+	const ask = page.getByRole('alertdialog', { name: /repeating block/ });
+	await ask.getByText('This item', { exact: true }).click();
+	await ask.getByRole('button', { name: 'Save' }).click();
+	await expect(page.locator('.toast')).toContainText('Waiting to sync');
+	await expect(start).toHaveValue('10:30');
+	await context.setOffline(false);
+	await dropBlock(page, b.id);
+});

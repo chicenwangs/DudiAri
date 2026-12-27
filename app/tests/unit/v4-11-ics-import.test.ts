@@ -252,7 +252,7 @@ it('C5 also refuses out-of-range INTERVAL and COUNT instead of importing a parti
 	const file = ics([
 		...event(['UID:r-int', 'SUMMARY:A', 'DTSTART:20260101T090000', 'RRULE:FREQ=DAILY;INTERVAL=100']),
 		...event(['UID:r-count', 'SUMMARY:B', 'DTSTART:20260101T090000', 'RRULE:FREQ=DAILY;COUNT=1000']),
-		...event(['UID:r-wkst', 'SUMMARY:C', 'DTSTART:20260101T090000', 'RRULE:FREQ=WEEKLY;WKST=SU']),
+		...event(['UID:r-wkst', 'SUMMARY:C', 'DTSTART:20260101T090000', 'RRULE:FREQ=WEEKLY;WKST=XX']),
 	]);
 	const p = parseIcs(file, TZ);
 	expect(p.skipped.map((s) => s.reason)).toEqual([
