@@ -32,6 +32,8 @@ const schema = z
 		tourState: z.enum(['new', 'skipped', 'done']),
 		timezone: z.string().max(64).refine(isZone, 'unknown timezone'),
 		region: z.enum(['my', 'us']),
+		/** null = from region */
+		weekStart: z.enum(['mon', 'sun']).nullable(),
 		qaTarget: z.enum(['timeline', 'calendar']),
 		blockMin: z.union([z.literal(15), z.literal(30), z.literal(45), z.literal(60), z.literal(90)]),
 		visibleHours: z.string().regex(/^\d{1,2}-\d{1,2}$/),

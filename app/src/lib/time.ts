@@ -79,11 +79,16 @@ export function monthOf(date: string): { year: number; month: number } {
 	const [y, m] = parts(date);
 	return { year: y, month: m };
 }
-/** Monday-start 6-week grid around month. to = exclusive. */
-/** first day of the week holding `date`: ws 1 = Monday (default), 7 = Sunday (region US) */
+/** the account's first day of the week: its own setting, else what Region says (US = Sunday) */
+export function weekStartDay(u?: { region?: 'my' | 'us'; weekStart?: 'mon' | 'sun' | null } | null): 1 | 7 {
+	if (u?.weekStart) return u.weekStart === 'sun' ? 7 : 1;
+	return u?.region === 'us' ? 7 : 1;
+}
+/** first day of the week holding `date`: ws 1 = Monday (default), 7 = Sunday */
 export function weekStartOf(date: string, ws: 1 | 7 = 1): string {
 	return addDays(date, -((weekdayOf(date) - ws + 7) % 7));
 }
+/** 6-week grid around month. to = exclusive. */
 export function monthGridRange(year: number, month: number, ws: 1 | 7 = 1): { from: string; to: string } {
 	const from = weekStartOf(makeDate(year, month, 1), ws);
 	return { from, to: addDays(from, 42) };

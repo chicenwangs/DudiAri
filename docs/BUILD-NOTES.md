@@ -5,7 +5,45 @@ Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items
 
 ## v4.2 (in progress)
 
+### Review fixes (no migration)
+
+- Calendar feed: a subscriber gets the instants the app shows. `BYDAY`/`WKST` are written for the UTC date (Kuala Lumpur Monday 07:00 = `BYDAY=SU`). Known limit, as in 4.1.1: after a clock change a date keeps the first date's UTC time (off by the change; TZID planned). One event per series. "1st Monday" whose UTC date is another day goes out as `RDATE` dates, no `RRULE`. `DTSTART` is the first date the rule holds. Only the rule parts the app reads are sent.
+- Importing our own feed back: `RDATE` dates are not read.
+- Offline, two dates of one series: both are saved. Deleting or separately editing one date leaves the series' `updated_at` alone; a newer change of that date or of the series itself (times, rule, title) wins over the older offline one.
+  - A queued edit joins only the last entry of its series, and only for the same dates (this / following / all); anything else waits behind it, in order. An entry already sent is never changed.
+  - A saved edit answers `queued: { before, after, now?, own? }` (nothing when the server kept its own row): later entries made after `before` are stamped `after`, the server's time, never the device's; a date that moved or got its own row is followed.
+  - Not saved: an edit of another date after an offline "All items" day move; a date "following" put into the new series; later edits when an answer is lost and the server restarts before the re-send; a first edit stamped by a slow device clock before the last server change.
+- A step moved from a "Keep secret" item to another item stays secret.
+- Item sheet: a time changed offline loads again once sent, and follows a date that became a row of its own; a field holding something typed is left first. A fast double tick on a date of a series ticks once, with Undo (planner square too).
+- Print: a sheet after an empty week moves to the next page whole.
+- Week and Home: 15 and 45 minute blocks show the whole title (Home 45: time beside the title).
+- Phone: "Today" link on Week and Month; "2 of 5 done" counts an item on calendar and planner at one time once; "Time removed from …".
+- Desktop Week, Home, Month: "<names> hidden" + Show all beside the type bar. Week stats say "1 item".
+
+### Planner polish, week start, portrait Home (migration 0014)
+
+- Settings > Preferences "Week starts on": From region (default, as before) / Monday / Sunday. `users.week_start`, NULL = from region; `weekStartDay()` in `lib/time.ts`. Week, Month, Home, Print, database calendar. Native date boxes follow the browser; typed words ("next Friday") still count Monday weeks.
+- Repeat rules may carry `WKST`, written only for every 2+ weeks on several days, never `MO`. A series moved across a week border keeps its dates. Read from calendar files, sent in the feed. Old rules list the same dates.
+- "This and following" on the first date left = the whole series; no old part without a date.
+- Portrait screens from 700 px: month on top, planner below.
+- "Not scheduled" also lists open items without a date whose last block ended before today (your time zone) and within the last 14 days (after the others, no repeating ones). A block earlier today stays on the timeline only.
+- 30-minute and 1-hour blocks show title and time; the delete × is visible on light blocks in dark mode. Due chips carry a clock button. Offline, a new time for one date of a series shows at once.
+- Print says when it changed the range, uses light tints, draws no empty grid. A second fast tick on a repeating date does nothing.
+- `scripts/compare-db.mjs` allows 0013 + 0014.
+
+### Phone: move, add, types, words (no migration)
+
+- "Move…" on a row (Today, Week, Month) opens one sheet: Today, Tomorrow, Pick a date, Time (`MoveSheet.svelte`). A tapped Month block opens at that time.
+- An empty day in Week and Month has "+" (Add on that day); today says "Today" in the week list.
+- Settings > Item types: "+ New type" (the type bar's form, `NewTypeForm.svelte`), colour names, up/down on the phone. A type nothing uses: "Delete type <name>?" + Delete.
+- Hidden types: Today, Week and Month say "<names> hidden" + Show all; Week and Month have a "Types" filter (same saved setting, `HiddenTypes.svelte`).
+- Item sheet: the toast says what changed ("Repeats daily", "Date: Thu 3 Dec") instead of "Saved"; Postpone shows the date; "+1 week" is "Next week" everywhere.
+- Add sheet: the chosen tab is visible in the light theme. Page editor block sheet: "Turn into…" with Undo.
+- Today: "2 of 5 done" (own rows), a small tick when the last one is done.
+- A reminder that was on its way waits for the showing message (an Undo) to go.
+
 ### Planner views: the old bugs
+
 - Week ticks: toast with Undo; offline they wait to sync and stay on screen (#769).
 - Week ⋯ menu closes on Escape, outside click and Back.
 - Home due chips leave out hidden types (#706).

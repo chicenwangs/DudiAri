@@ -28,7 +28,9 @@ test('#762 Month follows an add, its Undo and a tick', async ({ page }) => {
 	const more = page.locator('.agenda .morebtn');
 	if (await more.count()) await more.click();
 	await page.getByRole('button', { name: `Actions for ${name}` }).click();
+	const fresh = page.waitForResponse((x) => x.url().includes('/month/__data.json')); // the menu shows the row as it was when opened
 	await page.getByRole('button', { name: 'Done', exact: true }).click();
+	await fresh;
 	await page.getByRole('button', { name: `Actions for ${name}` }).click();
 	await expect(page.getByRole('button', { name: 'Not done', exact: true })).toBeVisible();
 	await api(page, 'DELETE', `/api/items/${r.json.item.id}?scope=all`);

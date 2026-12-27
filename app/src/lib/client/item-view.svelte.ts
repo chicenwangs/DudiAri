@@ -2,21 +2,22 @@
 // The parts of the view (components/Item*.svelte) read and write it; repeat and postpone: item-schedule.svelte.ts.
 import { onDestroy, onMount, tick, untrack } from 'svelte';
 import { goto } from '$app/navigation';
-import { typeOf } from '$lib/client/itemtypes.svelte';
+import { typeName, typeOf } from '$lib/client/itemtypes.svelte';
 import { askScope, type RepeatScope } from '$lib/client/dialog.svelte';
 import { colorsFor } from '$lib/colors';
 import { addDays, examCountdown, utcToLocal } from '$lib/time';
 import { nextStatus, type BlockDTO, type Status, type UndoRef } from '$lib/types';
 import { cycleRow } from '$lib/client/rowOps';
 import { undoLast } from '$lib/client/undo.svelte';
-import { get, patch, post, ApiError, onSignedOut, sendLast } from '$lib/client/api';
+import { get, patch, ApiError, onSignedOut, sendLast } from '$lib/client/api';
 import { enqueueAction, isOffline } from '$lib/client/offline';
 import { calendarBus } from '$lib/client/bus.svelte';
 import { showError, showToast } from '$lib/client/toast.svelte';
 import { isPhone } from '$lib/client/phone';
 import { ItemSchedule } from './item-schedule.svelte';
 import { ItemTimes } from './item-times.svelte';
-import { shownBlock } from '$lib/item-sheet';
+import { changedText, shownBlock } from '$lib/item-sheet';
+import { page } from '$app/state';
 import { grow, setCameFrom, takeCameFrom, type ItemViewProps, type View } from './item-view-parts';
 
 export { grow, type View };
@@ -34,7 +35,10 @@ export class ItemViewState {
 	planDate = $state('');
 	/** the time the sheet speaks about: the tapped one, then the one last edited */
 	blockId = $state<string | null>(null);
-	readonly block = $derived.by(() => (this.v ? shownBlock(this.v.blocks, this.v.tz, this.v.today, this.blockId) : null)); // prettier-ignore
+	readonly block: BlockDTO | null = $derived.by(() => {
+		const b = this.v ? shownBlock(this.v.blocks, this.v.tz, this.v.today, this.blockId) : null;
+		return b && this.times.waiting(b);
+	});
 	/** counts loads, so parts with data of their own (reminders) reload with the item */
 	loads = $state(0);
 	dayBlocks = $state<BlockDTO[]>([]);
@@ -127,11 +131,18 @@ export class ItemViewState {
 		}
 	};
 
-	load = async (quiet = false): Promise<void> => {
+	/** the `at` of a load that a newer one overtook still counts, unless another time was picked meanwhile */
+	#next: { from: string | null; to: string } | null = null;
+
+	/** `at`: the time to speak about from this load on */
+	load = async (quiet = false, at?: string): Promise<void> => {
 		const n = ++this.#loadSeq;
+		if (at) this.#next = { from: this.blockId, to: at };
 		try {
 			const r = await get<View>(`/api/items/${encodeURIComponent(this.viewId)}/view`);
 			if (n !== this.#loadSeq) return;
+			if (this.#next && this.#next.from === this.blockId) this.blockId = this.#next.to;
+			this.#next = null;
 			this.v = r;
 			this.fromCompletion = !!r.item.repeatFromCompletion;
 			this.failed = false;
@@ -233,7 +244,7 @@ export class ItemViewState {
 			}
 			const u = r.undo; // #293: touch has no Ctrl+Z
 			// toast before the refetch: a message raised meanwhile (e.g. a refused end date) must not be overwritten
-			showToast('Saved', {
+			showToast(changedText(p, typeName, page.data.user?.region === 'us'), {
 				undo: u ? async () => void ((await undoLast(u.id)) && (await this.changed())) : undefined,
 			});
 			await this.changed();
@@ -264,12 +275,8 @@ export class ItemViewState {
 		}
 	};
 	cycleBlock = async (blockId: string) => {
-		try {
-			await post(`/api/blocks/${blockId}/cycle`);
-			await this.changed();
-		} catch (e) {
-			showError(e);
-		}
+		const b = this.dayBlocks.find((x) => x.id === blockId);
+		if (b) await cycleRow('blocks', blockId, b.status, b.label, this.changed);
 	};
 
 	// ---------- title: edit in place ----------

@@ -84,7 +84,9 @@ function pretty(date: string) {
 	const wd = t.getUTCDay() === 0 ? 7 : t.getUTCDay();
 	return `${WD[wd - 1]} ${t.getUTCDate()} ${MONTHS[t.getUTCMonth()]} ${t.getUTCFullYear()}`;
 }
-const LIST5 = ['Today', 'Tomorrow', 'Next weekday', '+1 week', 'Pick date…'];
+/** the item sheet's postpone list: each move says its date */
+const dated = (l: string) => new RegExp(`^${l} · \\w{3} \\d{1,2} \\w{3}$`);
+const SHEET5 = [dated('Today'), dated('Tomorrow'), dated('Next weekday'), dated('Next week'), 'Pick date…'];
 
 test('C3 ItemView: Postpone under More, exactly five moves in order, and Skip last on a repeat occurrence', async () => {
 	const plain = await makeItem({ title: 'Blind C3 plain', date: '2030-05-10', time: '11:00' });
@@ -97,11 +99,11 @@ test('C3 ItemView: Postpone under More, exactly five moves in order, and Skip la
 	await btn.click();
 	const list = page.getByRole('group', { name: 'Postpone' });
 	await expect(list).toBeVisible();
-	await expect(list.getByRole('button')).toHaveText(LIST5);
+	await expect(list.getByRole('button')).toHaveText(SHEET5);
 
 	// choosing one PATCHes {date} and moves the item
 	const tomorrow = addDays(await klToday(), 1);
-	await list.getByRole('button', { name: 'Tomorrow', exact: true }).click();
+	await list.getByRole('button', { name: /^Tomorrow( ·|$)/ }).click();
 	await expect(page.locator('.toast')).toContainText(`Moved "Blind C3 plain" to ${pretty(tomorrow)}`);
 	await expect.poll(async () => (await getItem(plain.id)).date).toBe(tomorrow);
 
@@ -115,7 +117,7 @@ test('C3 ItemView: Postpone under More, exactly five moves in order, and Skip la
 	await page.goto(`/item/${series.id}@2030-05-20`);
 	await page.getByRole('button', { name: 'Postpone ▾' }).click();
 	await expect(page.getByRole('group', { name: 'Postpone' }).getByRole('button')).toHaveText([
-		...LIST5,
+		...SHEET5,
 		'Skip this one',
 	]);
 });
@@ -131,7 +133,7 @@ test('C4 Postpone keeps the time and moves a multi-day endDate by the same span'
 	await page.getByRole('button', { name: 'Postpone ▾' }).click();
 	await page
 		.getByRole('group', { name: 'Postpone' })
-		.getByRole('button', { name: '+1 week', exact: true })
+		.getByRole('button', { name: /^Next week( ·|$)/ })
 		.click();
 	const target = addDays(await klToday(), 7);
 	await expect
@@ -153,7 +155,7 @@ test('C5 one undo entry per postpone: toast Undo and Ctrl+Z restore date and end
 	await page.getByRole('button', { name: 'Postpone ▾' }).click();
 	await page
 		.getByRole('group', { name: 'Postpone' })
-		.getByRole('button', { name: 'Tomorrow', exact: true })
+		.getByRole('button', { name: /^Tomorrow( ·|$)/ })
 		.click();
 	const tomorrow = addDays(await klToday(), 1);
 	const toast = page.locator('.toast');
@@ -171,7 +173,7 @@ test('C5 one undo entry per postpone: toast Undo and Ctrl+Z restore date and end
 	await page.getByRole('button', { name: 'Postpone ▾' }).click();
 	await page
 		.getByRole('group', { name: 'Postpone' })
-		.getByRole('button', { name: 'Next weekday', exact: true })
+		.getByRole('button', { name: /^Next weekday( ·|$)/ })
 		.click();
 	await expect(page.locator('.toast')).toContainText('Moved "Blind C5 undo" to');
 	await page.keyboard.press('Control+z');
@@ -196,7 +198,7 @@ test('C5 one undo entry per postpone: toast Undo and Ctrl+Z restore date and end
 	await peek.getByRole('button', { name: 'Postpone ▾' }).click();
 	await peek
 		.getByRole('group', { name: 'Postpone' })
-		.getByRole('button', { name: 'Tomorrow', exact: true })
+		.getByRole('button', { name: /^Tomorrow( ·|$)/ })
 		.click();
 	await expect(page.locator('.toast')).toContainText('Moved "Blind C5 series" to');
 	await page.locator('.toast').getByRole('button', { name: 'Undo' }).click();
@@ -217,7 +219,7 @@ test('C6 postponing id@date detaches one occurrence: one EXDATE, a new row, no s
 	await page.getByRole('button', { name: 'Postpone ▾' }).click();
 	await page
 		.getByRole('group', { name: 'Postpone' })
-		.getByRole('button', { name: 'Tomorrow', exact: true })
+		.getByRole('button', { name: /^Tomorrow( ·|$)/ })
 		.click();
 	// D-V4-16: no repeat-scope dialog for a postpone
 	await expect(page.getByRole('alertdialog')).toHaveCount(0);
@@ -256,7 +258,7 @@ test('C7 a linked block stays put; one toast names the earliest block day, an it
 	await page.getByRole('button', { name: 'Postpone ▾' }).click();
 	await page
 		.getByRole('group', { name: 'Postpone' })
-		.getByRole('button', { name: 'Tomorrow', exact: true })
+		.getByRole('button', { name: /^Tomorrow( ·|$)/ })
 		.click();
 	await expect(page.locator('.toast')).toHaveCount(1);
 	await expect(page.locator('.toast')).toContainText(`Moved "Blind C7 plain" to ${pretty(tomorrow)}`);
@@ -275,7 +277,7 @@ test('C7 a linked block stays put; one toast names the earliest block day, an it
 	await page.getByRole('button', { name: 'Postpone ▾' }).click();
 	await page
 		.getByRole('group', { name: 'Postpone' })
-		.getByRole('button', { name: 'Tomorrow', exact: true })
+		.getByRole('button', { name: /^Tomorrow( ·|$)/ })
 		.click();
 	await expect(page.locator('.toast')).toHaveCount(1);
 	await expect(page.locator('.toast')).toContainText(
@@ -297,7 +299,7 @@ test('C8 Skip this one is only on a repeat occurrence; POST /skip adds exactly o
 	const plain = await makeItem({ title: 'Blind C8 plain', date: '2030-10-01', time: '08:00' });
 	await page.goto(`/item/${plain.id}`);
 	await page.getByRole('button', { name: 'Postpone ▾' }).click();
-	await expect(page.getByRole('group', { name: 'Postpone' }).getByRole('button')).toHaveText(LIST5); // prettier-ignore
+	await expect(page.getByRole('group', { name: 'Postpone' }).getByRole('button')).toHaveText(SHEET5); // prettier-ignore
 	await expect(
 		page.getByRole('group', { name: 'Postpone' }).getByRole('button', { name: 'Skip this one' }),
 	).toHaveCount(0);
@@ -311,7 +313,7 @@ test('C8 Skip this one is only on a repeat occurrence; POST /skip adds exactly o
 	await page.goto(`/item/${series.id}@2030-10-14`);
 	await page.getByRole('button', { name: 'Postpone ▾' }).click();
 	await expect(page.getByRole('group', { name: 'Postpone' }).getByRole('button')).toHaveText([
-		...LIST5,
+		...SHEET5,
 		'Skip this one',
 	]);
 
@@ -485,7 +487,7 @@ test('C13 a refused save shows the server message and leaves the date; the list 
 		const list = page.getByRole('group', { name: 'Postpone' });
 		await expect(list).toBeVisible();
 		await expect(list.getByRole('button')).toHaveCount(5); // no loading row, the real list at once
-		await list.getByRole('button', { name: 'Tomorrow', exact: true }).click();
+		await list.getByRole('button', { name: /^Tomorrow( ·|$)/ }).click();
 		// scope to the error variant: a status toast (e.g. one still fading out) is not this response's toast
 		const alert = page.locator('.toast[role=alert]');
 		expect(await alert.count()).toBe(0); // the alert follows the response

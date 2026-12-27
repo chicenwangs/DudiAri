@@ -6,10 +6,12 @@
 	import { entryColors, theirClasses } from '$lib/client/partner';
 	import PartnerBadge from './PartnerBadge.svelte';
 	import { page } from '$app/state';
-	import { addDays, clipBoundsMs, clipToDay, dayBoundsMs, hhmm, prettyDate, prettyTime } from '$lib/time';
+	import { shortDay } from '$lib/item-sheet';
+	import { addDays, clipBoundsMs, clipToDay, dayBoundsMs, hhmm, prettyTime } from '$lib/time';
 	import type { BlockDTO, CalendarPayload, ItemDTO } from '$lib/types';
 	import ActionSheet from './ActionSheet.svelte';
-	import { askText } from '$lib/client/dialog.svelte';
+	import { openAdd } from '$lib/client/mobile.svelte';
+	import MoveSheet from './MoveSheet.svelte';
 	import { openItem } from '$lib/client/peek.svelte';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { deleteRow, moveRow, toggleDone } from '$lib/client/rowOps';
@@ -98,17 +100,11 @@
 			},
 		};
 	}
-	async function pickDay(r: Row, date: string) {
-		const id = 'startAt' in r.x ? r.x.itemId : r.x.id;
-		// the item sheet edits the item's day; an item without one is moved by its block
-		if (id && !('startAt' in r.x && !r.x.itemDated)) return openItem(id, 'startAt' in r.x ? r.x.id : null);
-		const d = await askText('Move to which day? (YYYY-MM-DD)', { value: date, ok: 'Move' });
-		if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) return moveRow(r.x, { days: daysBetween(date, d) }, refresh);
-	}
+	let moving = $state<Row['x'] | null>(null);
 	// closures over a plain value: ActionSheet closes (acting = null) before run() fires (#324)
 	const actionsFor = (a: { r: Row; date: string }) => [
 		{ label: a.r.x.status === 'done' ? 'Not done' : 'Done', run: () => toggleDone(a.r.x, refresh) },
-		{ label: 'Move…', run: () => pickDay(a.r, a.date) },
+		{ label: 'Move…', run: () => (moving = a.r.x) },
 		{ label: 'Delete', danger: true, run: () => deleteRow(a.r.x, refresh) },
 	];
 </script>
@@ -117,8 +113,16 @@
 	{#each days as d (d.date)}
 		{@const visRows = expandedDays[d.date] ? d.rows : d.rows.slice(0, ROW_CAP)}
 		{@const moreRows = d.rows.length - visRows.length}
-		<section class="day card" class:today={d.date === today} class:over={over === d.date} data-date={d.date}>
-			<a class="hd" href="/today?d={d.date}">{prettyDate(d.date).replace(/ \d{4}$/, '')}</a>
+		<section
+			class="day card"
+			class:today={d.date === today}
+			class:over={over === d.date}
+			data-date={d.date}
+			aria-current={d.date === today ? 'date' : undefined}
+		>
+			<a class="hd" href="/today?d={d.date}"
+				>{shortDay(d.date)}{#if d.date === today}<span class="now">Today</span>{/if}</a
+			>
 			{#each visRows as r (r.key)}
 				{@const c = entryColors(r.x)}
 				<div class="rw" use:rowGestures={gestures(r, d.date)}>
@@ -153,7 +157,17 @@
 							onclick={() => (acting = { r, date: d.date })}>⋯</button
 						>{/if}
 				</div>
-			{:else}<span class="hint">Nothing planned</span>{/each}
+			{:else}
+				<div class="none">
+					<span class="hint">Nothing planned</span>
+					<button
+						class="more"
+						type="button"
+						aria-label="Add on {shortDay(d.date)}"
+						onclick={() => openAdd('', 'plan', { day: d.date })}>+</button
+					>
+				</div>
+			{/each}
 			{#if moreRows > 0}
 				<button
 					class="morebtn"
@@ -167,6 +181,9 @@
 </div>
 {#if acting}
 	<ActionSheet title={acting.r.label} actions={actionsFor(acting)} onclose={() => (acting = null)} />
+{/if}
+{#if moving}
+	<MoveSheet row={moving} {tz} {refresh} onclose={() => (moving = null)} />
 {/if}
 
 <style>
@@ -188,6 +205,19 @@
 		color: var(--ink);
 		font-size: 20px;
 		cursor: pointer;
+	}
+	.none {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+	.now {
+		margin-left: 8px;
+		padding: 2px 8px;
+		border-radius: 999px;
+		background: var(--pill-card);
+		color: var(--pill-ink);
+		font-size: 12px;
 	}
 	.day.over {
 		outline: 2px dashed var(--ink);

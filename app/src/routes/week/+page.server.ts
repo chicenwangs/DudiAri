@@ -3,13 +3,22 @@ import { getCalendar } from '$lib/server/calendar';
 import * as itemsRepo from '$lib/server/repo/items';
 import { withDetails } from '$lib/server/repo/blocks';
 import type { HeatDay } from '$lib/types';
-import { addDays, clipBoundsMs, dayBoundsMs, isDate, monthGridRange, todayLocal, weekRange } from '$lib/time';
+import {
+	addDays,
+	clipBoundsMs,
+	dayBoundsMs,
+	isDate,
+	monthGridRange,
+	todayLocal,
+	weekRange,
+	weekStartDay,
+} from '$lib/time';
 
 export const load: PageServerLoad = ({ locals, url }) => {
 	const me = locals.user as App.SafeUser;
 	const today = todayLocal(me.timezone);
 	const w = url.searchParams.get('w');
-	const ws = me.region === 'us' ? 7 : 1;
+	const ws = weekStartDay(me);
 	const { from, to } = weekRange(w && isDate(w) ? w : today, ws);
 	const cal = getCalendar(me, from, to);
 	const ownItems = cal.items.filter((i) => !i.theirs);

@@ -4,7 +4,7 @@ import type { PageServerLoad } from './$types';
 import { getCalendar } from '$lib/server/calendar';
 import * as itemsRepo from '$lib/server/repo/items';
 import { withDetails } from '$lib/server/repo/blocks';
-import { addDays, dayBoundsMs, isDate, localToUtc, todayLocal, weekStartOf } from '$lib/time';
+import { addDays, dayBoundsMs, isDate, localToUtc, todayLocal, weekStartDay, weekStartOf } from '$lib/time';
 
 export const load: PageServerLoad = ({ locals, url }) => {
 	const me = locals.user as App.SafeUser;
@@ -12,7 +12,7 @@ export const load: PageServerLoad = ({ locals, url }) => {
 	const d = url.searchParams.get('d');
 	const day = d && isDate(d) ? d : today;
 	// week strip (#94): which days of this week have something on them
-	const from = weekStartOf(day, me.region === 'us' ? 7 : 1);
+	const from = weekStartOf(day, weekStartDay(me));
 	const wkTo = addDays(from, 7);
 	const wk = getCalendar(me, from, wkTo);
 	// #160: every day a block or a multi-day item touches, not just its first

@@ -59,7 +59,7 @@ export async function change(
 		if (isOffline(e)) {
 			Object.assign(x, body);
 			enqueueAction({ key: path(x), method: 'PATCH', path: path(x), payload: body });
-			showToast(text === 'Saved' ? 'Waiting to sync' : `${text} · Waiting to sync`);
+			showToast(`${text} · Waiting to sync`);
 			return;
 		}
 		showError(e);
@@ -76,7 +76,32 @@ const TICK_TEXT: Record<Status, string> = { todo: 'Not started', doing: 'Started
  * #379: the list re-renders on this tick, so a touch burst is shielded from the raise until 250 ms after it;
  * there is no second raise after the refresh (a deliberate double-tap inside the window counts once).
  */
+const ticking = new Set<string>();
 export async function cycleRow(
+	kind: 'items' | 'blocks',
+	id: string,
+	cur: Status,
+	name: string,
+	refresh: Refresh,
+	onResult?: (r: { item?: { id: string } }) => void,
+	seenDate?: string | null,
+): Promise<'ok' | 'queued' | 'failed'> {
+	const r = await onceForDate(id, () => tickRow(kind, id, cur, name, refresh, onResult, seenDate));
+	return r ?? 'ok';
+}
+
+/** one date of a series: the first tick gives it a row of its own, a second one would find no date */
+export async function onceForDate<T>(id: string, run: () => Promise<T>): Promise<T | undefined> {
+	if (id.includes('@') && ticking.has(id)) return;
+	ticking.add(id);
+	try {
+		return await run();
+	} finally {
+		ticking.delete(id);
+	}
+}
+
+async function tickRow(
 	kind: 'items' | 'blocks',
 	id: string,
 	cur: Status,

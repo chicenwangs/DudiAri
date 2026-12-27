@@ -17,6 +17,7 @@
 	import { onMount, untrack } from 'svelte';
 	import WeekCalendar from '$lib/components/WeekCalendar.svelte';
 	import PhoneWeek from '$lib/components/PhoneWeek.svelte';
+	import HiddenTypes from '$lib/components/HiddenTypes.svelte';
 	import SlotCommand from '$lib/components/SlotCommand.svelte';
 	import { previewBlock, type AddFields } from '$lib/add-draft';
 	import WeekMap from '$lib/components/WeekMap.svelte';
@@ -277,9 +278,11 @@
 		text="Swipe sideways for the week before or after. Hold a plan and drag it onto another day; ⋯ moves it by tap."
 	/>
 	<OverlapToggle />
+	<HiddenTypes filter />
 	<div class="pbar">
 		<a class="btn sm" href="/week?w={addDays(data.from, -7)}" aria-label="Previous week">‹</a>
 		<strong>{weekLabel(data.from)}</strong>
+		{#if data.today < data.from || data.today >= data.to}<a class="btn sm" href="/week">Today</a>{/if}
 		<a class="btn sm" href="/week?w={addDays(data.from, 7)}" aria-label="Next week">›</a>
 	</div>
 	<div
@@ -395,8 +398,8 @@
 		>
 			<h2>Not scheduled <span class="n">{data.notBlocked.length}</span></h2>
 			<span class="hint">
-				{#if dragging === 'block'}Drop here to take it off the timeline{:else}Items with a date but no time
-					slot. Drag one onto the grid to give it a time.{/if}
+				{#if dragging === 'block'}Drop here to take it off the timeline{:else}All-day items of this week with
+					no time, and items with no date. Drag one onto the grid to give it a time.{/if}
 			</span>
 			{#each visibleNotBlocked as i (i.id)}
 				{@const c = colorsFor(i.type)}
@@ -431,7 +434,7 @@
 					>
 				</div>
 			{:else}
-				<span class="muted">Every all-day item this week has time blocked.</span>
+				<span class="muted">Nothing waits for a time.</span>
 			{/each}
 			{#if moreNotBlocked > 0}
 				<button
@@ -444,8 +447,8 @@
 		</div>
 		<div class="card box stats">
 			<h2>This week</h2>
-			<div><span>Completed</span><b>{data.stats.done} items</b></div>
-			<div><span>In progress</span><b>{data.stats.doing} items</b></div>
+			<div><span>Completed</span><b>{data.stats.done} item{data.stats.done === 1 ? '' : 's'}</b></div>
+			<div><span>In progress</span><b>{data.stats.doing} item{data.stats.doing === 1 ? '' : 's'}</b></div>
 			<div><span>Blocked time</span><b>{data.stats.blockedH} h</b></div>
 		</div>
 	</aside>

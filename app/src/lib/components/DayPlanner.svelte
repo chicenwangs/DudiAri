@@ -498,6 +498,8 @@
 					<div
 						class="blk"
 						class:done={p.b.status === 'done'}
+						class:short={p.vb - p.vt < 45}
+						class:hour={p.vb - p.vt >= 45 && p.vb - p.vt <= 60}
 						class:cs={p.clippedStart || p.cutTop}
 						class:ce={p.clippedEnd || p.cutBot}
 						class:lift={!!over[p.b.id]}
@@ -545,14 +547,7 @@
 									deleteBlock(p.b.id);
 								}}
 								><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"
-									><circle
-										cx="8"
-										cy="8"
-										r="7"
-										fill="var(--card)"
-										stroke="currentColor"
-										stroke-width="1.4"
-									/><path
+									><circle cx="8" cy="8" r="7" fill={c.bg} stroke="currentColor" stroke-width="1.4" /><path
 										d="M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8"
 										stroke="currentColor"
 										stroke-width="1.6"
@@ -701,6 +696,22 @@
 		z-index: 3;
 		border: 1px solid var(--line, transparent);
 	}
+	/* a 30-minute and a 1-hour block: less air, so that no line is cut */
+	.blk.short,
+	.blk.hour {
+		padding-top: 1px;
+		padding-bottom: 1px;
+	}
+	/* 15 minutes: 18 px hold one row and nothing else */
+	.blk.short {
+		padding-top: 0;
+		padding-bottom: 0;
+	}
+	.blk.short :global(.bnhead) {
+		font-size: 13px;
+		height: 16px;
+		line-height: 16px;
+	}
 	.blk.theirs {
 		padding-right: 8px;
 		align-items: center;
@@ -756,7 +767,7 @@
 		fill: currentColor;
 	}
 	.bx:hover svg path {
-		stroke: var(--card);
+		stroke: var(--sq-on);
 	}
 	.blk.done :global(.lbl) {
 		text-decoration: line-through;

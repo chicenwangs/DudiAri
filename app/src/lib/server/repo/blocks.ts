@@ -26,6 +26,7 @@ import {
 	formatRRule,
 	parseExdates,
 	parseRRule,
+	hasDateUpTo,
 	moveSeries,
 	splitOccId,
 	withUntil,
@@ -354,26 +355,36 @@ export const blockPatchSchema = z
 	.strict();
 export type BlockPatch = z.infer<typeof blockPatchSchema>;
 
-function addExdate(meId: string, cur: BlockRow, occDate: string, now: string) {
+/** no updated_at: one date leaving is not a change of the series, a queued edit of another date must still win */
+function addExdate(cur: BlockRow, occDate: string) {
 	const ex = parseExdates(cur.exdates);
 	if (!ex.includes(occDate)) ex.push(occDate);
-	db().update(blocks).set({ exdates: ex.sort(), updatedAt: now, updatedBy: meId }).where(eq(blocks.id, cur.id)).run(); // prettier-ignore
+	db().update(blocks).set({ exdates: ex.sort() }).where(eq(blocks.id, cur.id)).run();
 }
 
-/** the occurrence row of `occDate`, or 404 when the series has no such date (a detached date is not one) */
-function mustOccur(cur: BlockRow, occDate: string, tz: string): BlockRow {
+/** the occurrence row of `occDate`, or 404 when the series has no such date (a detached date is not one,
+ *  unless `detached` allows it) */
+function mustOccur(cur: BlockRow, occDate: string, tz: string, detached = false): BlockRow {
 	const first = utcToLocal(cur.startAt, tz).date;
 	if (
 		!cur.rrule ||
-		!expandRRule(first, cur.rrule, parseExdates(cur.exdates), occDate, addDays(occDate, 1)).includes(occDate)
+		!expandRRule(
+			first,
+			cur.rrule,
+			detached ? [] : parseExdates(cur.exdates),
+			occDate,
+			addDays(occDate, 1),
+		).includes(occDate)
 	)
 		notFound();
 	return occurrenceRow(cur, occDate, tz);
 }
 
 /** unlinking from a private item: its title (copied into the label) must not become shareable text */
-const unlinkedLabel = (meId: string, cur: BlockRow, itemId: string | null | undefined) =>
-	itemId === null && cur.itemId && itemsRepo.getOwn(meId, cur.itemId)?.private ? 'Block' : undefined;
+const unlinkedLabel = (meId: string, cur: BlockRow, itemId: string | null | undefined) => {
+	const it = itemId === null && cur.itemId ? itemsRepo.getOwn(meId, cur.itemId) : undefined;
+	return it && itemsRepo.isSecret(it) ? 'Block' : undefined;
+};
 
 /** type comes from the item: changing it on a block changes the item and the blocks that shared its type */
 function setType(meId: string, cur: BlockRow, type: string | null | undefined): void {
@@ -415,22 +426,26 @@ export function patch(meId: string, rawId: string, p: BlockPatch): BlockRow {
 	if (editedAt && cur.updatedAt > editedAt) return cur;
 	if (cur.rrule && occDate) {
 		const tz = tzOf(cur.calendarId);
-		const occ = mustOccur(cur, occDate, tz);
+		// a queued "all" / "following" is about the series: the offline screen still showed the date as part of it
+		const occ = mustOccur(cur, occDate, tz, !!editedAt && !!scope && scope !== 'this');
 		const first = utcToLocal(cur.startAt, tz).date;
 		// a tick or a drag of one date is about that date; a new rule is about the series
 		const eff = scope ?? (set.rrule !== undefined ? 'all' : 'this');
 		if (set.type !== undefined) itemTypesRepo.mustHave(meId, set.type);
 		if (eff === 'this')
 			return handle().sqlite.transaction(() => {
-				addExdate(meId, cur, occDate, nowUtcIso());
+				addExdate(cur, occDate);
 				return single(meId, cur, occ, set, set.rrule ?? null);
 			})();
+		// review: a new date at/before the series start = the whole series moves (the 'all' path below)
+		let beforeStart = false;
 		if (eff === 'following' && occDate > first) {
 			const moved = set.startAt ? utcToLocal(set.startAt, tz).date : occDate;
 			// #596: cut before the earlier of the two, or the old and new halves overlap
 			const cut = addDays(occDate < moved ? occDate : moved, -1);
-			// review: a new date at/before the series start = the whole series moves (the 'all' path below)
-			if (cut >= first)
+			beforeStart = cut < first;
+			// no date left before it = the whole series too: never an old part without any date
+			if (hasDateUpTo(first, cur.rrule, parseExdates(cur.exdates), cut))
 				return handle().sqlite.transaction(() => {
 					const rule = cur.rrule as string;
 					const earliest = moved < occDate ? moved : occDate;
@@ -438,13 +453,15 @@ export function patch(meId: string, rawId: string, p: BlockPatch): BlockRow {
 					const m = moveSeries(rule, first, earliest, occDate, moved, moved, parseExdates(cur.exdates), true);
 					db().update(blocks).set({ rrule: withUntil(rule, cut), updatedAt: nowUtcIso(), updatedBy: meId }).where(eq(blocks.id, cur.id)).run(); // prettier-ignore
 					const made = single(meId, cur, occ, set, set.rrule !== undefined ? set.rrule : m.rrule);
-					if (m.exdates.length && made.rrule)
-						db().update(blocks).set({ exdates: m.exdates }).where(eq(blocks.id, made.id)).run();
+					// a date with a row of its own stays out of the new half, also when the half starts on it
+					const ex = parseExdates(cur.exdates).includes(occDate) ? [...m.exdates, moved] : m.exdates;
+					if (ex.length && made.rrule)
+						db().update(blocks).set({ exdates: ex }).where(eq(blocks.id, made.id)).run();
 					return mustOwn(meId, made.id);
 				})();
 		}
 		// all (or following from the first date): move the series by what this occurrence moved
-		const base = eff === 'following' && occDate > first ? cur : occ;
+		const base = beforeStart ? cur : occ;
 		// by wall clock: the series start may be on the other side of a clock change from the date that moved
 		const shift = (iso: string, from: string, to: string) => {
 			const f = utcToLocal(from, tz);
@@ -548,10 +565,10 @@ export function softDelete(
 		mustOccur(cur, occDate, tz);
 		const first = utcToLocal(cur.startAt, tz).date;
 		if (scope !== 'following') {
-			addExdate(meId, cur, occDate, now);
+			addExdate(cur, occDate);
 			return { batch: '' };
 		}
-		if (occDate > first) {
+		if (hasDateUpTo(first, cur.rrule, parseExdates(cur.exdates), addDays(occDate, -1))) {
 			db().update(blocks).set({ rrule: withUntil(cur.rrule, addDays(occDate, -1)), updatedAt: now, updatedBy: meId }).where(eq(blocks.id, id)).run(); // prettier-ignore
 			return { batch: '' };
 		}

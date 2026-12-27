@@ -7,21 +7,16 @@
 	import { entryColors, theirClasses } from '$lib/client/partner';
 	import OverlapToggle from '$lib/components/OverlapToggle.svelte';
 	import PartnerBadge from '$lib/components/PartnerBadge.svelte';
-	import {
-		addDays,
-		clipBoundsMs,
-		clipToDay,
-		dayBoundsMs,
-		hhmm,
-		prettyDate,
-		prettyTime,
-		weekStartOf,
-	} from '$lib/time';
+	import { addDays, clipBoundsMs, clipToDay, dayBoundsMs, hhmm, prettyDate, prettyTime } from '$lib/time';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { openItem } from '$lib/client/peek.svelte';
 	import { peerSwipe } from '$lib/client/peerSwipe';
 	import CalSwitch from '$lib/components/CalSwitch.svelte';
+	import HiddenTypes from '$lib/components/HiddenTypes.svelte';
+	import MoveSheet from '$lib/components/MoveSheet.svelte';
+	import { openAdd } from '$lib/client/mobile.svelte';
+	import { shortDay } from '$lib/item-sheet';
 	import ActionSheet from '$lib/components/ActionSheet.svelte';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { calendarBus } from '$lib/client/bus.svelte';
@@ -99,12 +94,11 @@
 		untrack(() => calendarBus.version > 0 && refresh());
 	});
 	let acting = $state<ItemDTO | BlockDTO | null>(null);
+	let moving = $state<ItemDTO | BlockDTO | null>(null);
 	// closures over a plain value: ActionSheet closes (acting = null) before run() fires (#324)
 	const actionsFor = (a: ItemDTO | BlockDTO) => [
 		{ label: a.status === 'done' ? 'Not done' : 'Done', run: () => toggleDone(a, refresh) },
-		...(itemIdOf(a) && !('startAt' in a && !a.itemDated)
-			? [{ label: 'Move…', run: () => openItem(itemIdOf(a) as string) }]
-			: []),
+		{ label: 'Move…', run: () => (moving = a) },
 		{ label: 'Delete', danger: true, run: () => deleteRow(a, refresh) },
 	];
 	const heads = $derived(cells.slice(0, 7).map((c) => new Date(c.date + 'T12:00:00Z').toLocaleDateString('en', { weekday: 'narrow', timeZone: 'UTC' }))); // prettier-ignore
@@ -113,12 +107,9 @@
 <svelte:head><title>Month · Life Tracker</title></svelte:head>
 
 <main class="pm">
-	<CalSwitch
-		on="month"
-		week="/week?w={weekStartOf(sel, data.user?.region === 'us' ? 7 : 1)}"
-		month="/month?m={data.ym}"
-	/>
+	<CalSwitch on="month" week="/week?w={sel}" month="/month?m={data.ym}" />
 	<OverlapToggle />
+	<HiddenTypes filter />
 	<GestureHint
 		id="month"
 		text="Swipe the month sideways for the one before or after. Tap a day to see its plans below."
@@ -127,6 +118,7 @@
 		<div class="bar">
 			<a class="btn sm" href="/month?m={shift(-1)}" aria-label="Previous month">‹</a>
 			<h1>{monthName(data.ym)}</h1>
+			{#if !data.today.startsWith(data.ym)}<a class="btn sm" href="/month">Today</a>{/if}
 			<a class="btn sm" href="/month?m={shift(1)}" aria-label="Next month">›</a>
 		</div>
 		<nav
@@ -176,8 +168,12 @@
 					: {}}
 			>
 				{#if id && !t.theirs}
-					<button class="row" type="button" style:--bg={c.bg} style:--fg={c.ink} onclick={() => openItem(id)}
-						>{@render body()}</button
+					<button
+						class="row"
+						type="button"
+						style:--bg={c.bg}
+						style:--fg={c.ink}
+						onclick={() => openItem(id, 'startAt' in t ? t.id : null)}>{@render body()}</button
 					>
 				{:else}
 					<div class={['row', 'lt-row', ...theirClasses(t)]} style:--bg={c.bg} style:--fg={c.ink}>
@@ -192,7 +188,15 @@
 					>{/if}
 			</div>
 		{:else}
-			<p class="muted">Nothing planned.</p>
+			<div class="none">
+				<p class="muted">Nothing planned.</p>
+				<button
+					class="more"
+					type="button"
+					aria-label="Add on {shortDay(sel)}"
+					onclick={() => openAdd('', 'plan', { day: sel, kind: 'month' })}>+</button
+				>
+			</div>
 		{/each}
 		{#if moreAgenda > 0}
 			<button
@@ -205,6 +209,9 @@
 		<a class="btn sm" href="/today?d={sel}">Open in Today</a>
 		{#if acting}
 			<ActionSheet title={labelOf(acting)} actions={actionsFor(acting)} onclose={() => (acting = null)} />
+		{/if}
+		{#if moving}
+			<MoveSheet row={moving} {tz} {refresh} onclose={() => (moving = null)} />
 		{/if}
 	</section>
 </main>
@@ -229,6 +236,11 @@
 		display: flex;
 		flex-direction: column;
 		gap: 6px;
+	}
+	.none {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
 	}
 	.agenda h2 {
 		font-size: 15px;

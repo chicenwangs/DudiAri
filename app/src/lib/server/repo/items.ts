@@ -10,7 +10,7 @@ import * as calendarsRepo from './calendars';
 import * as itemTypesRepo from './itemtypes';
 import { level, need } from './shares';
 import { itemIdsOn } from './blocks';
-import { addDays, diffDays, nowUtcIso, todayLocal, DEFAULT_TZ } from '$lib/time';
+import { addDays, diffDays, isoPlus, localToUtc, nowUtcIso, todayLocal, DEFAULT_TZ } from '$lib/time';
 import {
 	baseItemId,
 	endsBeforeFirst,
@@ -20,6 +20,7 @@ import {
 	parseExdates,
 	parseRRule,
 	qualifiesFromCompletion,
+	hasDateUpTo,
 	moveSeries,
 	retargetRRule,
 	splitOccId,
@@ -213,6 +214,12 @@ export function getOwn(meId: string, rawId: string): ItemRow | undefined {
 		.from(items)
 		.where(and(eq(items.id, id), inArray(items.calendarId, cals), live))
 		.get();
+}
+
+/** "Keep secret" on the item itself or, for a step, on its item (also one in Trash) */
+export function isSecret(x: Pick<ItemRow, 'private' | 'parentId'>): boolean {
+	if (x.private || !x.parentId) return x.private;
+	return !!db().select({ p: items.private }).from(items).where(eq(items.id, x.parentId)).get()?.p;
 }
 
 export function mustOwn(meId: string, rawId: string): ItemRow {
@@ -605,7 +612,7 @@ export function duplicateTo(meId: string, id: string, date: string | null): Item
 			date,
 			time: date ? src.time : null,
 			endDate: date && src.date && src.endDate ? addDays(date, diffDays(src.date, src.endDate)) : null,
-			private: src.private,
+			private: isSecret(src),
 			notes: src.notes,
 			// the link travels like the notes, as far as the page can still be opened
 			pageId: src.pageId && level('page', meId, src.pageId) ? src.pageId : null,
@@ -673,25 +680,25 @@ export function isStaleCompletion(
 	);
 }
 
-function addExdate(meId: string, cur: ItemRow, occDate: string, now: string): void {
+/** no updated_at: one date leaving is not a change of the series, a queued edit of another date must still win */
+function addExdate(cur: ItemRow, occDate: string): void {
 	const ex = parseExdates(cur.exdates);
 	if (!ex.includes(occDate)) {
 		ex.push(occDate);
 		ex.sort();
 	}
-	db().update(items).set({ exdates: ex, updatedAt: now, updatedBy: meId }).where(eq(items.id, cur.id)).run();
+	db().update(items).set({ exdates: ex }).where(eq(items.id, cur.id)).run();
 }
 
 const linkOf = (cur: ItemRow, p: ItemPatch) => (p.pageId === undefined ? cur.pageId : p.pageId);
 
 function detachOccurrence(meId: string, cur: ItemRow, occDate: string, p: ItemPatch): ItemRow {
-	const now = nowUtcIso();
 	const span = cur.date && cur.endDate ? diffDays(cur.date, cur.endDate) : 0;
 	const date = p.date !== undefined ? p.date : occDate;
 	let endDate = p.endDate !== undefined ? p.endDate : date && span > 0 ? addDays(date, span) : null;
 	if (date === null || endDate === date) endDate = null;
 	return handle().sqlite.transaction(() => {
-		addExdate(meId, cur, occDate, now);
+		addExdate(cur, occDate);
 		const made = create(
 			meId,
 			itemCreateSchema.parse({
@@ -712,11 +719,29 @@ function detachOccurrence(meId: string, cur: ItemRow, occDate: string, p: ItemPa
 		if (p.status === 'done')
 			db()
 				.update(items)
-				.set({ status: 'todo', startedAt: null, completedAt: null, updatedAt: now, updatedBy: meId })
+				.set({ status: 'todo', startedAt: null, completedAt: null })
 				.where(eq(items.id, cur.id))
 				.run();
 		return made;
 	})();
+}
+
+/** is the row this edit of one date would make there already (also in Trash)? = the same edit sent again */
+function hasRowFor(cur: ItemRow, occDate: string, p: ItemPatch): boolean {
+	const date = p.date !== undefined ? p.date : occDate;
+	return db()
+		.select()
+		.from(items)
+		.where(and(eq(items.calendarId, cur.calendarId), isNull(items.rrule)))
+		.all()
+		.some(
+			(r) =>
+				r.date === date &&
+				r.title === (p.title ?? cur.title) &&
+				r.status === (p.status ?? cur.status) &&
+				r.time === (p.time !== undefined ? p.time : cur.time) &&
+				r.notes === (p.notes !== undefined ? p.notes : cur.notes),
+		);
 }
 
 /** owner timezone for the "today" of a completion (patch only receives the owner id) */
@@ -772,8 +797,11 @@ function completeFromCompletion(meId: string, cur: ItemRow, now: string): ItemRo
 export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 	const { id, occDate } = splitOccId(rawId);
 	const cur = mustOwn(meId, id);
-	// #158/#163: that date was already detached into its own row; editing it again would make a second copy
-	if (occDate && !cur.repeatFromCompletion && parseExdates(cur.exdates).includes(occDate)) notFound();
+	// #158/#163: that date was already detached into its own row; editing it again would make a second copy.
+	// A queued "all" / "following" is about the series: the offline screen still showed the date as part of it
+	const wide = !!p.editedAt && !!p.scope && p.scope !== 'this';
+	if (occDate && !wide && !cur.repeatFromCompletion && parseExdates(cur.exdates).includes(occDate))
+		notFound();
 	if (occDate && cur.rrule && !isOccurrence(cur, occDate)) notFound(); // #296: a made-up @date is not an occurrence
 	const { scope, editedAt, seenDate, ...fields } = p;
 	// #105 offline edit made before the server copy last changed: the server wins
@@ -803,6 +831,14 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 		const effScope = scope ?? (onlyStatus || draggedOcc ? 'this' : 'all');
 
 		if (effScope === 'this') {
+			// a queued edit of the first date (no @date) sent again: it has its row already
+			if (
+				editedAt &&
+				!occDate &&
+				parseExdates(cur.exdates).includes(targetOcc) &&
+				hasRowFor(cur, targetOcc, fields)
+			)
+				return cur;
 			return detachOccurrence(meId, cur, targetOcc, fields);
 		}
 		if (effScope === 'following' && targetOcc > cur.date) {
@@ -815,7 +851,8 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 			// #596: cut before the earlier of the two, or the old and new halves overlap on the days between
 			const cut = addDays(newDate && newDate < targetOcc ? newDate : targetOcc, -1);
 			// review: a new date at/before the series start = the whole series moves (the all path below)
-			if (cut >= cur.date) {
+			// (no date left before it = the whole series too: never an old part without any date)
+			if (hasDateUpTo(cur.date, cur.rrule, parseExdates(cur.exdates), cut)) {
 				// #155: the new half keeps what is left of a COUNT and the dates the user already deleted (#694)
 				let newRule = fields.rrule !== undefined ? fields.rrule : (cur.rrule as string);
 				let newStart = newDate;
@@ -829,6 +866,8 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 					newEx = m.exdates;
 					if (newEnd && newStart) newEnd = addDays(newEnd, diffDays(newDate, newStart));
 				}
+				// a date with a row of its own stays out of the new half, also when the half starts on it
+				if (newStart && parseExdates(cur.exdates).includes(targetOcc)) newEx = [...newEx, newStart];
 				return handle().sqlite.transaction(() => {
 					db()
 						.update(items)
@@ -866,7 +905,8 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 	// #694: an edit of all items made on a later date gives that date's days: move the series by as much
 	// ("following" that falls through to here moves the series start to the new date itself)
 	const occ = (series && occDate) || cur.date;
-	const back = series && occDate && scope !== 'following' ? diffDays(occDate, cur.date as string) : 0;
+	const later = scope === 'following' && fields.date !== undefined && fields.date !== occDate; // a new date
+	const back = series && occDate && !later ? diffDays(occDate, cur.date as string) : 0;
 	const shifted = (d: string | null) => d && addDays(d, back);
 	let date = fields.date !== undefined ? shifted(fields.date) : cur.date;
 	let endDate = fields.endDate !== undefined ? shifted(fields.endDate) : cur.endDate;
@@ -911,6 +951,9 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 	// an old row with a rule that gives no date can still be edited in its other fields
 	if (date !== cur.date || rrule !== cur.rrule) checkRuleEnd(date, rrule);
 	if (fields.parentId !== undefined) checkParent(meId, fields.parentId, id);
+	// a step leaving its item (on its own, or to another one) takes "Keep secret" with it
+	if (fields.parentId !== undefined && fields.parentId !== cur.parentId && fields.private === undefined)
+		fields.private = isSecret(cur);
 	if (fields.parentId && steps(meId, id).length) bad('an item with steps cannot become a step');
 	if ((fields.parentId ?? cur.parentId) && rrule) bad('steps cannot repeat');
 	const now = nowUtcIso();
@@ -958,7 +1001,7 @@ export function skip(meId: string, rawId: string): ItemRow {
 	if (!occDate || !cur.rrule || !cur.date) return notFound();
 	if (parseExdates(cur.exdates).includes(occDate)) return notFound(); // already skipped / edited apart
 	if (!isOccurrence(cur, occDate)) return notFound(); // a made-up @date is not an occurrence (#296)
-	addExdate(meId, cur, occDate, nowUtcIso());
+	addExdate(cur, occDate);
 	return mustOwn(meId, id);
 }
 
@@ -990,14 +1033,15 @@ export function softDelete(
 	if (cur.rrule && cur.date) {
 		const targetOcc = occDate ?? cur.date;
 		if (scope === 'this') {
-			addExdate(meId, cur, targetOcc, now);
+			addExdate(cur, targetOcc);
 			return { batch };
 		}
-		if (scope === 'following' && targetOcc > cur.date) {
+		const before = addDays(targetOcc, -1);
+		if (scope === 'following' && hasDateUpTo(cur.date, cur.rrule, parseExdates(cur.exdates), before)) {
 			db()
 				.update(items)
 				.set({
-					rrule: withUntil(cur.rrule, addDays(targetOcc, -1)),
+					rrule: withUntil(cur.rrule, before),
 					updatedAt: now,
 					updatedBy: meId,
 				})
@@ -1067,10 +1111,12 @@ export function restore(meId: string, batch: string): number {
 				.run().changes;
 		}
 		for (const id of withBlocks) settleStatus(meId, id);
-		// a step restored without its (still deleted) parent would be invisible: make it a normal item
+		// a step restored without its (still deleted) parent would be invisible: make it a normal item, as secret as it was
 		handle()
 			.sqlite.prepare(
-				`UPDATE items SET parent_id = NULL WHERE parent_id IN (SELECT id FROM items WHERE deleted_at IS NOT NULL)
+				`UPDATE items SET private = MAX(private, (SELECT p.private FROM items p WHERE p.id = items.parent_id)),
+				   parent_id = NULL
+				 WHERE parent_id IN (SELECT id FROM items WHERE deleted_at IS NOT NULL)
 				 AND deleted_at IS NULL AND calendar_id IN (${cals.map(() => '?').join(',')})`,
 			)
 			.run(...cals);
@@ -1172,20 +1218,37 @@ export function trashBlocks(meId: string) {
 export function unscheduled(meId: string): ItemRow[] {
 	const cals = myCalendarIds(meId);
 	if (!cals.length) return [];
-	return db()
+	const own = and(inArray(items.calendarId, cals), live, isNull(items.date), isNull(items.parentId));
+	const block = sql`SELECT 1 FROM blocks b WHERE b.item_id = ${items.id} AND b.deleted_at IS NULL`;
+	const now = nowUtcIso();
+	const since = isoPlus(now, -14 * 86_400_000);
+	const tz = timezoneOf(meId);
+	const today = localToUtc(todayLocal(tz), 0, tz);
+	// still open, and every block of it ended before today (today's are still on the timeline): else only search
+	// finds it. Only the last 14 days, so that years of unticked blocks do not come back as tasks
+	const passed = db()
 		.select()
 		.from(items)
 		.where(
 			and(
-				inArray(items.calendarId, cals),
-				live,
-				isNull(items.date),
-				isNull(items.parentId),
-				sql`NOT EXISTS (SELECT 1 FROM blocks b WHERE b.item_id = ${items.id} AND b.deleted_at IS NULL)`,
+				own,
+				or(eq(items.status, 'todo'), eq(items.status, 'doing')),
+				sql`EXISTS (${block} AND b.end_at > ${since})`,
+				sql`NOT EXISTS (${block} AND (b.rrule IS NOT NULL OR b.end_at > ${today}))`,
 			),
 		)
+		.orderBy(
+			desc(sql`(SELECT MAX(b.end_at) FROM blocks b WHERE b.item_id = items.id AND b.deleted_at IS NULL)`),
+		)
+		.limit(SLIPPED_CAP)
+		.all();
+	const never = db()
+		.select()
+		.from(items)
+		.where(and(own, sql`NOT EXISTS (${block})`))
 		.orderBy(asc(items.createdAt))
 		.all();
+	return [...never, ...passed];
 }
 
 /** FR-H12: dated today (or spanning today), not done, top-level (includes repeating occurrences, #72),

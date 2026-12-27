@@ -8,7 +8,15 @@
 	import { Calendar, type EventInput } from '@fullcalendar/core';
 	import dayGridPlugin from '@fullcalendar/daygrid';
 	import interactionPlugin from '@fullcalendar/interaction';
-	import { examCountdown, fcDropToItem, itemToFc, makeDate, monthLabel, prettyTime } from '$lib/time';
+	import {
+		examCountdown,
+		fcDropToItem,
+		itemToFc,
+		makeDate,
+		monthLabel,
+		prettyTime,
+		weekStartDay,
+	} from '$lib/time';
 	import { typeName, typeOf, shownOnMonth } from '$lib/client/itemtypes.svelte';
 	import { colorsFor, typeClass } from '$lib/colors';
 	import { badge, entryColors, theirClasses } from '$lib/client/partner';
@@ -193,7 +201,7 @@
 			plugins: [dayGridPlugin, interactionPlugin],
 			initialView: 'dayGridMonth',
 			initialDate: makeDate(year, month, 1),
-			firstDay: page.data.user?.region === 'us' ? 0 : 1,
+			firstDay: weekStartDay(page.data.user) % 7, // FullCalendar: 0 = Sunday
 			headerToolbar: false,
 			height: 'auto',
 			fixedWeekCount: true,

@@ -246,4 +246,14 @@
 			position: static;
 		}
 	}
+	/* a tall screen: month on top, planner below, each full width (the phone layout is its own) */
+	@media (orientation: portrait) and (min-width: 700px) {
+		.left,
+		.right {
+			flex-basis: 100%;
+		}
+		.right {
+			position: static;
+		}
+	}
 </style>

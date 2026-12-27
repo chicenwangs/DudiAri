@@ -79,7 +79,7 @@ test('C11 phone: the two radios are 48 dp sheet rows, the summary wraps, the she
 
 	// changing the radios keeps the sheet open and is saved
 	await sheet.getByRole('radio', { name: 'Scheduled date' }).check();
-	await expect(page.locator('.toast')).toContainText('Saved');
+	await expect(page.locator('.toast')).toContainText('counts from the scheduled date');
 	await expect(sheet).toBeVisible();
 	await expect
 		.poll(() =>

@@ -1,50 +1,25 @@
 <!-- Type bar (FEATURES §3b): one chip per type, click = show/hide (saved per user), "+" = new type, n / 10. -->
 <script lang="ts">
-	import { invalidateAll } from '$lib/client/refresh';
 	import { page } from '$app/state';
-	import { patch, post } from '$lib/client/api';
-	import { typesState } from '$lib/client/itemtypes.svelte';
-	import { showError, showToast } from '$lib/client/toast.svelte';
+	import { onMount } from 'svelte';
+	import HiddenTypes from './HiddenTypes.svelte';
+	import NewTypeForm, { blankType } from './NewTypeForm.svelte';
+	import { isPhone } from '$lib/client/phone';
+	import { toggleType, typesState } from '$lib/client/itemtypes.svelte';
 	import { colorsFor, typeClass } from '$lib/colors';
 	import { placePopup } from '$lib/add-draft';
-	import { contrast, inkFor, MAX_TYPES, RESERVED_SLUGS, slugify, TYPE_SWATCHES } from '$lib/itemtypes';
+	import { MAX_TYPES } from '$lib/itemtypes';
 
 	const full = $derived(typesState.list.length >= MAX_TYPES);
 	const shared = $derived((page.data.shared ?? []) as { id: string; name: string; color: string }[]);
 
-	async function toggle(key: string) {
-		const prev = typesState.hidden;
-		const next = prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key];
-		typesState.hidden = next;
-		try {
-			await patch('/api/me/prefs', { hiddenTypes: next });
-		} catch (e) {
-			typesState.hidden = prev;
-			showError(e);
-		}
-	}
+	// the phone screens say what is hidden themselves; this bar is not shown there
+	let desktop = $state(false);
+	onMount(() => void (desktop = !isPhone()));
 
 	// ---------- new type popover ----------
 	let open = $state(false);
-	let name = $state('');
-	let bg = $state(TYPE_SWATCHES[6] ?? '#E5D4F5');
-	let slug = $state('');
-	let slugTouched = $state(false);
-	let countsDown = $state(false);
-	let busy = $state(false);
-	let err = $state('');
-	const autoSlug = $derived(slugTouched ? slug : slugify(name));
-	const ink = $derived(inkFor(bg));
-	const ratio = $derived(contrast(bg, ink));
-	const slugProblem = $derived(
-		!autoSlug
-			? ''
-			: RESERVED_SLUGS.includes(autoSlug)
-				? `/${autoSlug} is a quick-add option`
-				: typesState.list.some((t) => t.slug === autoSlug)
-					? `/${autoSlug} is taken`
-					: '',
-	);
+	let draft = $state(blankType());
 
 	/** top layer, so the card around the type bar cannot clip it */
 	function place(node: HTMLElement) {
@@ -72,31 +47,6 @@
 			},
 		};
 	}
-
-	function reset() {
-		name = '';
-		slug = '';
-		slugTouched = false;
-		countsDown = false;
-		err = '';
-	}
-	async function add(e: SubmitEvent) {
-		e.preventDefault();
-		if (busy) return;
-		busy = true;
-		err = '';
-		try {
-			await post('/api/item-types', { name, bg, slug: autoSlug || undefined, countsDown });
-			await invalidateAll();
-			showToast(`Added type "${name.trim()}"`);
-			open = false;
-			reset();
-		} catch (x) {
-			err = x instanceof Error ? x.message : 'Could not add the type.';
-		} finally {
-			busy = false;
-		}
-	}
 </script>
 
 <div class="bar" role="group" aria-label="Item types: show or hide">
@@ -111,7 +61,7 @@
 			style:--fg={c.ink}
 			aria-pressed={!off}
 			title="{off ? 'Show' : 'Hide'} {t.name}{t.countsDown ? ' · counts down' : ''}"
-			onclick={() => toggle(t.key)}
+			onclick={() => toggleType(t.key)}
 		>
 			<span class="sw" aria-hidden="true"></span>{t.name}
 		</button>
@@ -127,65 +77,15 @@
 			onclick={() => (open = !open)}>+</button
 		>
 		{#if open}
-			<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-			<form
+			<!-- svelte-ignore a11y_no_static_element_interactions -->
+			<div
 				class="pop card"
 				popover="manual"
 				use:place
-				onsubmit={add}
 				onkeydown={(e) => e.key === 'Escape' && (open = false)}
 			>
-				<label class="field"
-					><span class="label">Name</span>
-					<input bind:value={name} maxlength="30" required /></label
-				>
-				<div class="field">
-					<span class="label">Colour</span>
-					<div class="swatches" role="radiogroup" aria-label="Colour">
-						{#each TYPE_SWATCHES as s (s)}
-							<button
-								type="button"
-								role="radio"
-								aria-checked={bg === s}
-								aria-label={s}
-								class="pick"
-								class:on={bg === s}
-								style:background={s}
-								onclick={() => (bg = s)}
-							></button>
-						{/each}
-					</div>
-				</div>
-				<label class="field"
-					><span class="label">Quick-add word</span>
-					<span class="slug"
-						>/<input
-							value={autoSlug}
-							maxlength="20"
-							oninput={(e) => {
-								slugTouched = true;
-								slug = e.currentTarget.value.toLowerCase().replace(/[^a-z0-9]/g, '');
-							}}
-						/></span
-					>
-					{#if slugProblem}<span class="hint bad">{slugProblem}</span>{/if}
-				</label>
-				<label class="opt"><input type="checkbox" bind:checked={countsDown} /> Counts down to the date</label>
-				<div class="preview">
-					<span class="chip" style:--bg={bg} style:--fg={ink}
-						><span class="sw"></span>{name || 'New type'}</span
-					>
-					<span class="hint">Text contrast {ratio.toFixed(1)}:1 {ratio >= 4.5 ? '✓' : '(low)'}</span>
-				</div>
-				{#if err}<span class="alert" role="alert">{err}</span>{/if}
-				<div class="row">
-					<span class="hint">{MAX_TYPES - typesState.list.length} slots left</span>
-					<button class="btn sm primary" type="submit" disabled={busy || !name.trim() || !!slugProblem}
-						>Add type</button
-					>
-				</div>
-				<a class="hint" href="/settings/types">Manage all types in Settings</a>
-			</form>
+				<NewTypeForm bind:draft manage ondone={() => (open = false)} />
+			</div>
 		{/if}
 	</div>
 	{#each shared as s (s.id)}
@@ -193,6 +93,7 @@
 			><span class="who" style:background={s.color}>{s.name.slice(0, 1).toUpperCase()}</span>{s.name} (shared)</span
 		>
 	{/each}
+	{#if desktop}<HiddenTypes />{/if}
 	<span class="count">{typesState.list.length} / {MAX_TYPES} types</span>
 </div>
 <svelte:window onclick={(e) => open && !(e.target as HTMLElement).closest('.new') && (open = false)} />
@@ -203,6 +104,16 @@
 		flex-wrap: wrap;
 		gap: 6px;
 		align-items: center;
+	}
+	.bar :global(.said) {
+		gap: 6px;
+		font-size: max(var(--fs-min), 11px);
+	}
+	.bar :global(.said .btn.btn) {
+		height: 24px;
+		min-height: 24px;
+		padding-block: 0;
+		font-size: inherit;
 	}
 	.chip {
 		display: inline-flex;
@@ -258,49 +169,6 @@
 		overflow-y: auto;
 		width: 280px;
 		padding: 14px;
-		display: flex;
-		flex-direction: column;
-		gap: 10px;
-	}
-	.swatches {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px;
-	}
-	.pick {
-		width: 24px;
-		height: 24px;
-		border-radius: 6px;
-		border: 1.5px solid var(--rule);
-		cursor: pointer;
-	}
-	.pick.on {
-		outline: 2px solid var(--ink);
-		outline-offset: 1px;
-	}
-	.slug {
-		display: flex;
-		align-items: center;
-		gap: 2px;
-	}
-	.slug input {
-		flex: 1;
-	}
-	.bad {
-		color: var(--exam-edge);
-	}
-	.preview,
-	.row {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 8px;
-	}
-	.opt {
-		display: flex;
-		gap: 8px;
-		align-items: center;
-		font-size: 13px;
 	}
 	.key {
 		display: inline-flex;

@@ -381,6 +381,13 @@
 		.main :global(.prop.check) {
 			gap: 0 12px;
 		}
+		/* "Keep secret" stays whole; its hint takes the rest, or the next line */
+		.main :global(.prop.check > span:not(.hint)) {
+			white-space: nowrap;
+		}
+		.main :global(.prop.check > .hint) {
+			flex: 1 1 10em;
+		}
 		.main :global(.prop.check input),
 		.main :global(.prop.rfc .opt input) {
 			width: 22px;

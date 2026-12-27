@@ -35,6 +35,10 @@ export type ActionOp = {
 	meta?: Record<string, unknown>;
 	/** a queued Add the server refused: why. Not sent again; the Add sheet takes it back */
 	failed?: string;
+	/** sent at least once (the answer may be lost): a later edit queues behind it, never into it */
+	attempted?: boolean;
+	/** stays the same through merges and re-sends (entries of 4.1.1 have none) */
+	eid?: string;
 };
 
 const nowIso = () => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -42,10 +46,13 @@ const newOpId = () => `op_${uid().replaceAll('-', '').slice(0, 20)}`;
 const notify = () => {
 	if (typeof window !== 'undefined') window.dispatchEvent(new Event('lt:queue'));
 };
-type Owned = { key?: string; user?: string; editedAt?: string; opId?: string };
+type Owned = { key?: string; user?: string; editedAt?: string; opId?: string; eid?: string };
 const isMine = (o: Owned) => o.user === undefined || o.user === (getTabUser() ?? undefined);
 const sameEntry = (a: Owned, b: Owned) =>
-	(!!a.opId && a.opId === b.opId) || (a.key === b.key && (!a.user || !b.user || a.user === b.user));
+	// planner entries can share a key: by their own id, where both have one
+	a.eid && b.eid
+		? a.eid === b.eid
+		: (!!a.opId && a.opId === b.opId) || (a.key === b.key && (!a.user || !b.user || a.user === b.user));
 const normPath = (p: string): string => {
 	try {
 		return decodeURIComponent(p);
@@ -263,6 +270,19 @@ export function enqueue(op: Op): boolean {
 	return write(q);
 }
 
+/** a path without the `@date` of one date of a series */
+const seriesPath = (p: string) => normPath(p).split('@')[0];
+
+/** which dates the server takes this edit for (repo/blocks.ts, repo/items.ts `patch`) */
+function scopeOf(path: string, p: Record<string, unknown>): string {
+	if (p.scope) return p.scope as string;
+	const date = path.includes('@');
+	if (p.rrule !== undefined) return 'all';
+	if (path.startsWith('/api/blocks/')) return date ? 'this' : 'all';
+	const keys = Object.keys(p).filter((k) => k !== 'editedAt' && k !== 'seenDate');
+	return (keys.length === 1 && keys[0] === 'status') || (date && p.date !== undefined) ? 'this' : 'all';
+}
+
 /** queue a planner add, tick or field edit made while offline (#105) */
 export function enqueueAction(op: Omit<ActionOp, 'editedAt'> & { editedAt?: string }): boolean {
 	if (closed) return false;
@@ -270,12 +290,14 @@ export function enqueueAction(op: Omit<ActionOp, 'editedAt'> & { editedAt?: stri
 	const editedAt = op.editedAt ?? nowIso();
 	const opId = op.opId ?? newOpId();
 	const target = normPath(op.path);
-	const cur =
+	// joins only the last edit of its series, and only one for the same dates: anything else keeps the order
+	const last =
 		op.method === 'PATCH'
-			? q.find(
-					(o) =>
-						isMine(o) && o.method === 'PATCH' && (normPath(o.path) === target || normPath(o.key) === target),
-				)
+			? q.findLast((o) => isMine(o) && o.method === 'PATCH' && seriesPath(o.path) === seriesPath(target))
+			: undefined;
+	const cur =
+		last && !last.attempted && normPath(last.path) === target && scopeOf(target, last.payload) === scopeOf(target, op.payload) // prettier-ignore
+			? last
 			: undefined;
 	if (cur) {
 		cur.user ??= getTabUser() ?? undefined;
@@ -283,7 +305,7 @@ export function enqueueAction(op: Omit<ActionOp, 'editedAt'> & { editedAt?: stri
 		cur.editedAt = editedAt;
 		cur.opId = newOpId();
 		if (op.meta) cur.meta = { ...cur.meta, ...op.meta };
-	} else q.push({ ...op, user: getTabUser() ?? undefined, opId, editedAt });
+	} else q.push({ ...op, user: getTabUser() ?? undefined, opId, editedAt, eid: newOpId() });
 	return writeActions(q);
 }
 
@@ -300,7 +322,8 @@ export function takeRefusedAdd(): { draft: unknown; error: string } | null {
 /** pending offline PATCH fields for an item or block path (survives reloads while offline; #758 normalizes %40 vs @) */
 export function pendingPatch(path: string): Record<string, unknown> | undefined {
 	const target = normPath(path);
-	return actions().find((o) => o.method === 'PATCH' && normPath(o.path) === target)?.payload;
+	const all = actions().filter((o) => o.method === 'PATCH' && normPath(o.path) === target);
+	return all.length ? Object.assign({}, ...all.map((o) => o.payload)) : undefined;
 }
 
 /** #843 fallback when server restarted after commit: does the server note already match this queued edit? */
@@ -449,24 +472,71 @@ async function flushOnce(): Promise<Flushed> {
 		}
 		write(settle(read(), op, undefined, saved && onTop(saved)));
 	}
-	for (const op of waitingActions()) {
+	// entries of 4.1.1 may have no opId: each needs one to be told apart
+	const all = readActions();
+	if (all.some((o) => !o.opId)) writeActions(all.map((o) => ({ ...o, opId: o.opId ?? newOpId() })));
+	const tried = new Set<string | undefined>();
+	const drop = (op: ActionOp) => readActions().filter((o) => o.opId !== op.opId);
+	for (;;) {
+		// read again each time: the answer before may have changed the entries behind it
+		const op = waitingActions().find((o) => !tried.has(o.opId));
+		if (!op) break;
+		tried.add(op.opId);
 		const idem = op.opId ? { 'x-idempotency-key': op.opId } : undefined;
+		let queuedBy: QueuedInfo | undefined;
+		// without a network nothing can arrive: the entry may still take later edits
+		if (!op.attempted && globalThis.navigator?.onLine !== false)
+			writeActions(readActions().map((o) => (o.opId === op.opId ? { ...o, attempted: true } : o)));
 		try {
-			if (op.method === 'PATCH') await patch(op.path, { ...op.payload, editedAt: op.editedAt }, idem);
-			else await post(op.path, op.payload, idem);
+			if (op.method === 'PATCH') {
+				const result = await patch<{ queued?: QueuedInfo }>(
+					op.path,
+					{ ...op.payload, editedAt: op.editedAt },
+					idem,
+				);
+				queuedBy = result?.queued;
+				// before the entry goes: an open view loads what was saved first
+				if (typeof window !== 'undefined') {
+					const detail = { path: op.path, payload: op.payload, result };
+					window.dispatchEvent(new CustomEvent('lt:synced', { detail }));
+				}
+			} else await post(op.path, op.payload, idem);
 			planner++;
 		} catch (e) {
 			if (keepForLater(e)) break;
 			if (op.meta?.draft) {
-				writeActions(settle(readActions(), op, { ...op, failed: (e as Error).message }));
+				writeActions(
+					readActions().map((o) => (o.opId === op.opId ? { ...o, failed: (e as Error).message } : o)),
+				);
 				continue;
 			}
 			// 400/403/404: item was deleted or invalid; drop from queue
 		}
-		// the server drops an edit stamped before its last save, so a newer entry is stamped after this send
-		writeActions(settle(readActions(), op, undefined, (o) => ({ ...o, editedAt: nowIso() })));
+		writeActions(queuedBy ? follow(op, queuedBy, drop(op)) : drop(op));
 	}
 	return { sent, copies, copyFailed, planner };
+}
+
+type QueuedInfo = { before: string; after: string; now?: string; own?: boolean };
+/** the entries of the same series behind a saved one: their date goes where it went, and those made after the
+ *  row we have just written over are stamped after our own write. Only with the server's times: a stored answer
+ *  that comes again carries the old ones, so a newer change of someone else still wins */
+function follow(sent: ActionOp, info: QueuedInfo, rest: ActionOp[]): ActionOp[] {
+	const from = normPath(sent.path);
+	const to = info.now && from.slice(0, from.lastIndexOf('/') + 1) + info.now;
+	return rest.map((o) => {
+		if (!isMine(o) || o.method !== 'PATCH' || seriesPath(o.path) !== seriesPath(from)) return o;
+		const next = { ...o };
+		// no scope (the sheet asks none for Repeat) = the row on screen: online that is the date's own row by now
+		const own = !o.payload.scope || o.payload.scope === 'this';
+		if (to && normPath(o.path) === from && (!info.own || own)) {
+			next.path = next.key = to;
+			// a row of its own has no dates to choose from
+			if (info.own) next.payload = { ...o.payload, scope: undefined };
+		}
+		if (o.editedAt >= info.before && o.editedAt < info.after) next.editedAt = info.after;
+		return next;
+	});
 }
 
 /** #619: retry the queue every 30 s (and when the tab becomes visible) while online. Returns the stop function. */

@@ -4,6 +4,9 @@ import * as blocks from '$lib/server/repo/blocks';
 import { familyTargets } from '$lib/server/repo/items';
 import { undoable } from '$lib/server/undo';
 import { recalcOwner } from '$lib/server/reminders';
+import { queuedInfo } from '$lib/server/queued';
+import { splitOccId } from '$lib/rrule';
+import { utcToLocal } from '$lib/time';
 
 /** a repeating block's occurrence may come back as a new single block (detach / split): journal it too */
 const made = (seriesId: string, r: { id: string }) =>
@@ -14,6 +17,7 @@ export const PATCH = api(async (e) => {
 	const id = e.params.id ?? '';
 	const p = await body(e, blocks.blockPatchSchema);
 	const cur = blocks.mustOwn(u.id, id);
+	const stale = !!p.editedAt && cur.updatedAt > p.editedAt;
 	const verb = p.startAt || p.endAt ? 'Move' : p.label ? 'Rename' : 'Edit';
 	const targets = [
 		...familyTargets(cur.itemId),
@@ -30,7 +34,11 @@ export const PATCH = api(async (e) => {
 		};
 	});
 	recalcOwner(u.id);
-	return json({ block: blocks.toDTO(r.result, blocks.itemTypeOf(r.result)), undo: r.undo });
+	const { occDate } = splitOccId(id);
+	const day = p.startAt ? utcToLocal(p.startAt, u.timezone).date : occDate;
+	// nothing was written where the server's row was newer: nothing to follow
+	const queued = stale ? undefined : queuedInfo(id, cur, blocks.mustOwn(u.id, cur.id), r.result, day);
+	return json({ block: blocks.toDTO(r.result, blocks.itemTypeOf(r.result)), undo: r.undo, queued });
 });
 
 export const DELETE = api((e) => {

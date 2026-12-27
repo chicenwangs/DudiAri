@@ -546,8 +546,10 @@ test('#277: dragging a block offline on /week keeps the moved time across an off
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({
 					label: l,
-					startAt: `${d}T02:00:00Z`, // 10:00 KL
-					endAt: `${d}T03:00:00Z`, // 11:00 KL
+					// an hour the tests above leave empty: beside their blocks this one is a third as wide,
+					// and the point that is dragged from falls on its delete ×
+					startAt: `${d}T06:00:00Z`, // 14:00 KL
+					endAt: `${d}T07:00:00Z`, // 15:00 KL
 				}),
 			});
 			return ((await r.json()) as { block: { id: string; startAt: string } }).block;
@@ -570,7 +572,7 @@ test('#277: dragging a block offline on /week keeps the moved time across an off
 	expect(beforeBox).not.toBeNull();
 
 	const dragX = beforeBox!.x + beforeBox!.width * 0.6;
-	const dragY = beforeBox!.y + Math.min(14, beforeBox!.height / 2);
+	const dragY = beforeBox!.y + beforeBox!.height * 0.7; // under the × at the top
 
 	await page.context().setOffline(true);
 	await page.mouse.move(dragX, dragY);

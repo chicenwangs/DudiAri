@@ -9,6 +9,7 @@ import {
 	recalcOwner,
 	splitSeries,
 } from '$lib/server/reminders';
+import { queuedInfo } from '$lib/server/queued';
 import { splitOccId } from '$lib/rrule';
 
 export const GET = api((e) => {
@@ -39,6 +40,7 @@ export const PATCH = api(async (e) => {
 	// card 09 MUST 2: a replayed completion changes nothing — answer with the refreshed row, no journal entry
 	if (items.isStaleCompletion(cur, p.status, p.seenDate))
 		return json({ item: items.one(u.id, items.mustOwn(u.id, id)), stale: true });
+	const stale = !!p.editedAt && cur.updatedAt > p.editedAt;
 	const completing = !!cur.rrule && cur.date !== null && cur.repeatFromCompletion && p.status === 'done';
 	// the finished occurrence's reminders go with it, in this action's undo entry. A request without
 	// `seenDate` is an older/API caller (the optional residual): it completes but keeps the old reminder set.
@@ -67,7 +69,10 @@ export const PATCH = api(async (e) => {
 	);
 	if (p.scope === 'following' && r.result.id !== cur.id) splitSeries(u.id, cur.id, r.result.id); // #296
 	if (!r.result.doneCopyId) recalcOwner(u.id);
-	return json({ item: items.one(u.id, r.result), undo: r.undo });
+	const day = p.date !== undefined ? p.date : splitOccId(id).occDate;
+	// nothing was written where the server's row was newer: nothing to follow
+	const queued = stale ? undefined : queuedInfo(id, cur, items.mustOwn(u.id, cur.id), r.result, day);
+	return json({ item: items.one(u.id, r.result), undo: r.undo, queued });
 });
 
 export const DELETE = api((e) => {

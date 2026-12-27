@@ -616,7 +616,7 @@ for (const how of ['tick', 'rename this and following', 'rename this item'] as c
 					.getByRole('radio', { name: how === 'rename this item' ? 'This item' : 'This and following' })
 					.check();
 				await page.getByRole('button', { name: 'Save', exact: true }).click();
-				await expect(toast).toContainText('Saved');
+				await expect(toast).toContainText('Renamed');
 			}
 			await expect(page).not.toHaveURL(/@/); // on the new row
 			await page.waitForLoadState('networkidle');
@@ -956,7 +956,7 @@ test('repeat "On date" keeps the series; an end before the start is refused (#29
 		await expect
 			.poll(async () => ((await api('GET', `/api/items/${id}`)).j.item as { rrule: string }).rrule)
 			.toBe('FREQ=WEEKLY;BYDAY=MO;UNTIL=2028-02-02'); // start + 30 days, not the start itself
-		await expect(page.locator('.toast')).toContainText('Saved'); // one toast slot: this save's toast first
+		await expect(page.locator('.toast')).toContainText('Repeats '); // one toast slot: this save's toast first
 		await page.getByLabel('End date').fill('2027-12-01');
 		await page.getByLabel('End date').press('Tab');
 		await expect(page.locator('.toast')).toContainText('on or after the start');

@@ -202,7 +202,7 @@ test('C4 row: title, full pretty original date, tap opens ItemView, ⋯ is the s
 		'Today',
 		'Tomorrow',
 		'Next weekday',
-		'+1 week',
+		'Next week',
 		'Pick date…',
 	]);
 	await expect(sheet.getByRole('button', { name: 'Skip this one' })).toHaveCount(0);

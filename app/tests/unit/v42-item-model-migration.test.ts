@@ -191,6 +191,7 @@ function expectOnlyNewThings(before: Record<string, Row[]>, after: Record<string
 			const expected = { ...old };
 			if (table === 'blocks' && LOOSE.includes(old.id as string)) expected.item_id = `itm_${suffix(old.id as string)}`; // prettier-ignore
 			if (table === 'items') expected.page_id = null;
+			if (table === 'users') expected.week_start = null; // 0014
 			expect(cur, `${table} row ${i}`).toEqual(expected);
 		});
 	}
@@ -380,6 +381,7 @@ describe('nothing looks different', () => {
 		const { h } = oldDb('views');
 		// the new code needs the new column to read at all: add it alone, then take the answers
 		h.sqlite.exec('ALTER TABLE items ADD page_id text REFERENCES pages(id) ON DELETE SET NULL');
+		h.sqlite.exec('ALTER TABLE users ADD week_start text'); // and 0014's
 		const grant = (hidden: string, types: string) => h.sqlite.prepare('UPDATE grants SET hidden_as = ?, visible_types = ?').run(hidden, types); // prettier-ignore
 		const modes: [string, string][] = [
 			['busy', '["Work","Hobby","Blocks"]'],
@@ -391,6 +393,7 @@ describe('nothing looks different', () => {
 		const take = () => modes.map(([hidden, types]) => (grant(hidden, types), views()));
 		const before = take();
 		h.sqlite.exec('ALTER TABLE items DROP COLUMN page_id');
+		h.sqlite.exec('ALTER TABLE users DROP COLUMN week_start');
 		migrateDb(h);
 		expect(h.sqlite.prepare('SELECT count(*) AS n FROM blocks WHERE item_id IS NULL').get()).toEqual({
 			n: 0,

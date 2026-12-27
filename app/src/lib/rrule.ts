@@ -39,6 +39,8 @@ export interface ParsedRRule {
 	until?: string;
 	/** total occurrences 1..999 */
 	count?: number;
+	/** first day of the rule's week; absent = MO. Matters only for every 2+ weeks on several days */
+	wkst?: WdCode;
 }
 
 export function splitOccId(raw: string): { id: string; occDate: string | null } {
@@ -76,6 +78,7 @@ export function parseRRule(raw: string | null | undefined): ParsedRRule | null {
 	let bymonthday: number | undefined;
 	let until: string | undefined;
 	let count: number | undefined;
+	let wkst: WdCode | undefined;
 
 	for (const p of parts) {
 		const eq = p.indexOf('=');
@@ -105,6 +108,9 @@ export function parseRRule(raw: string | null | undefined): ParsedRRule | null {
 			const n = Number(v);
 			if (!Number.isInteger(n) || n < 1 || n > 999) return null;
 			count = n;
+		} else if (k === 'WKST') {
+			if (!WD_CODES.includes(v as WdCode)) return null;
+			wkst = v === 'MO' ? undefined : (v as WdCode);
 		} else {
 			return null;
 		}
@@ -113,8 +119,14 @@ export function parseRRule(raw: string | null | undefined): ParsedRRule | null {
 	if (until && count) return null;
 	// #676: each weekday once (rules stored before may repeat one), or one date is listed twice
 	if (byday) byday = [...new Set(freq === 'WEEKLY' ? byday.map((c) => c.slice(-2)) : byday)];
-	return { freq, interval, byday, bymonthday, until, count };
+	return { freq, interval, byday, bymonthday, until, count, wkst };
 }
+
+export const needsWkst = (r: ParsedRRule): boolean =>
+	!!r.wkst && r.wkst !== 'MO' && r.freq === 'WEEKLY' && r.interval > 1 && (r.byday?.length ?? 0) > 1;
+
+/** place of a weekday (Mon=1 .. Sun=7) in the rule's week, 0..6 */
+const inWeek = (wd: number, wkst: WdCode = 'MO') => (wd - 1 - WD_CODES.indexOf(wkst) + 7) % 7;
 
 export function formatRRule(r: ParsedRRule): string {
 	const out = [`FREQ=${r.freq}`];
@@ -123,6 +135,7 @@ export function formatRRule(r: ParsedRRule): string {
 	if (r.bymonthday) out.push(`BYMONTHDAY=${r.bymonthday}`);
 	if (r.until) out.push(`UNTIL=${r.until}`);
 	else if (r.count) out.push(`COUNT=${r.count}`);
+	if (needsWkst(r)) out.push(`WKST=${r.wkst}`);
 	return out.join(';');
 }
 
@@ -259,9 +272,10 @@ export function expandRRule(
 			? r.byday
 					.map((c) => WD_CODES.indexOf(c.slice(-2) as WdCode) + 1)
 					.filter((n) => n >= 1)
-					.sort((a, b) => a - b)
+					.sort((a, b) => inWeek(a, r.wkst) - inWeek(b, r.wkst))
 			: [weekdayOf(startDate)];
-		const startMon = addDays(startDate, 1 - weekdayOf(startDate));
+		// first day of the rule's week that holds the start
+		const startMon = addDays(startDate, -inWeek(weekdayOf(startDate), r.wkst));
 		let startWk = 0;
 		if (!r.count && startMon < from) {
 			const targetMon = addDays(from, -spanDays - 6);
@@ -273,7 +287,7 @@ export function expandRRule(
 			const mon = addDays(startMon, wk * 7 * r.interval);
 			if (mon >= to) break;
 			for (const wd of wds) {
-				const d = addDays(mon, wd - 1);
+				const d = addDays(mon, inWeek(wd, r.wkst));
 				if (!consider(d)) break outer;
 			}
 		}
@@ -323,6 +337,19 @@ export const sortWds = (days: readonly WdCode[]): WdCode[] =>
 	[...new Set(days)].sort((a, b) => WD_CODES.indexOf(a) - WD_CODES.indexOf(b));
 
 /**
+ * A weekly rule with every day moved by `shift`. The week start moves along, so that the same dates stay in the
+ * same week; it is dropped where Monday weeks group the new days the same way.
+ */
+export function shiftWeek(r: ParsedRRule, shift: number): ParsedRRule {
+	if (r.freq !== 'WEEKLY' || !r.byday?.length) return r;
+	const byday = sortWds(r.byday.map((w) => shiftWd(w.slice(-2), shift)));
+	const wkst = shiftWd(r.wkst ?? 'MO', shift);
+	const from = WD_CODES.indexOf(wkst);
+	const split = new Set(byday.map((w) => WD_CODES.indexOf(w) >= from)).size > 1;
+	return { ...r, byday, wkst: split ? wkst : undefined };
+}
+
+/**
  * #164: a series whose date moved keeps its pattern but follows the new day: a BYMONTHDAY or a monthly
  * nth-weekday token are rebuilt from `newDate`. #694: a weekly list without the new weekday moves every day
  * by the same number of days.
@@ -333,7 +360,7 @@ export function retargetRRule(raw: string, oldDate: string, newDate: string): st
 	const oldWd = WD_CODES[weekdayOf(oldDate) - 1] as WdCode;
 	const newWd = WD_CODES[weekdayOf(newDate) - 1] as WdCode;
 	if (r.freq === 'WEEKLY' && r.byday?.includes(oldWd) && !r.byday.includes(newWd))
-		return formatRRule({ ...r, byday: sortWds(r.byday.map((w) => shiftWd(w, diffDays(oldDate, newDate)))) });
+		return formatRRule(shiftWeek(r, diffDays(oldDate, newDate)));
 	if (r.freq === 'MONTHLY' && r.bymonthday) return formatRRule({ ...r, bymonthday: dateParts(newDate)[2] });
 	if (r.freq === 'MONTHLY' && r.byday?.length === 1)
 		return formatRRule({ ...r, byday: [nthWeekdayOfDate(newDate).token] });
@@ -345,11 +372,11 @@ function placesBefore(r: ParsedRRule, to: string, n: number): string {
 	if (r.freq === 'DAILY') return addDays(to, -n * r.interval);
 	if (r.freq === 'WEEKLY') {
 		const wd = WD_CODES[weekdayOf(to) - 1] as WdCode;
-		const days = r.byday?.length ? sortWds(r.byday as WdCode[]) : [wd];
+		const place = (w: WdCode) => inWeek(WD_CODES.indexOf(w) + 1, r.wkst);
+		const days = r.byday?.length ? sortWds(r.byday as WdCode[]).sort((a, b) => place(a) - place(b)) : [wd];
 		const i = days.indexOf(wd) - n;
 		const weeks = Math.floor(i / days.length);
-		const day = WD_CODES.indexOf(days[i - weeks * days.length] as WdCode) + 1;
-		return addDays(to, weeks * 7 * r.interval + day - weekdayOf(to));
+		return addDays(to, weeks * 7 * r.interval + place(days[i - weeks * days.length] as WdCode) - place(wd));
 	}
 	const month = addMonths(to, -n * r.interval * (r.freq === 'YEARLY' ? 12 : 1));
 	const nth = r.freq === 'MONTHLY' ? r.byday?.[0] : undefined;
@@ -382,7 +409,7 @@ export function moveSeries(
 	// a moved date takes every weekday with it; editing only the start keeps a list that has the new day
 	const now =
 		moveEnd && was.freq === 'WEEKLY' && was.byday?.includes(WD_CODES[weekdayOf(occ) - 1] as WdCode)
-			? { ...was, byday: sortWds(was.byday.map((w) => shiftWd(w, delta))) }
+			? shiftWeek(was, delta)
 			: (parseRRule(retargetRRule(raw, occ, to)) as ParsedRRule);
 	const old = expandRRule(first, raw, [], from, '9999-12-31');
 	const k = old.indexOf(occ);
@@ -429,6 +456,11 @@ export function moveSeries(
 		start: at,
 		exdates: [...moved].sort(),
 	};
+}
+
+/** false: cutting the series after `last` would leave a part without a single date */
+export function hasDateUpTo(start: string, raw: string, exdates: readonly string[], last: string): boolean {
+	return last >= start && expandRRule(start, raw, exdates, start, addDays(last, 1)).length > 0;
 }
 
 /** #709: an end date that leaves the series without a single date */

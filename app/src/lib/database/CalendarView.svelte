@@ -14,6 +14,7 @@
 		DEFAULT_TZ,
 		makeDate,
 		monthGridRange,
+		weekStartDay,
 		monthLabel,
 		monthOf,
 		prettyDate,
@@ -44,7 +45,7 @@
 	const tz = page.data.user?.timezone || DEFAULT_TZ;
 	const today = todayLocal(tz);
 	const start = monthOf(today);
-	const ws = (page.data.user?.region === 'us' ? 7 : 1) as 1 | 7;
+	const ws = weekStartDay(page.data.user);
 	const weekdays = ws === 1 ? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']; // prettier-ignore
 	const titleProp = $derived(db.props.find((p) => p.type === 'title'));
 	const title = (r: DbRow) => (titleProp && (r.values[titleProp.id] as string)) || 'Untitled';
