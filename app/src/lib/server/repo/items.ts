@@ -726,6 +726,24 @@ function detachOccurrence(meId: string, cur: ItemRow, occDate: string, p: ItemPa
 	})();
 }
 
+/** is the row this edit of one date would make there already (also in Trash)? = the same edit sent again */
+function hasRowFor(cur: ItemRow, occDate: string, p: ItemPatch): boolean {
+	const date = p.date !== undefined ? p.date : occDate;
+	return db()
+		.select()
+		.from(items)
+		.where(and(eq(items.calendarId, cur.calendarId), isNull(items.rrule)))
+		.all()
+		.some(
+			(r) =>
+				r.date === date &&
+				r.title === (p.title ?? cur.title) &&
+				r.status === (p.status ?? cur.status) &&
+				r.time === (p.time !== undefined ? p.time : cur.time) &&
+				r.notes === (p.notes !== undefined ? p.notes : cur.notes),
+		);
+}
+
 /** owner timezone for the "today" of a completion (patch only receives the owner id) */
 function timezoneOf(meId: string): string {
 	return db().select({ tz: users.timezone }).from(users).where(eq(users.id, meId)).get()?.tz ?? DEFAULT_TZ;
@@ -779,8 +797,11 @@ function completeFromCompletion(meId: string, cur: ItemRow, now: string): ItemRo
 export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 	const { id, occDate } = splitOccId(rawId);
 	const cur = mustOwn(meId, id);
-	// #158/#163: that date was already detached into its own row; editing it again would make a second copy
-	if (occDate && !cur.repeatFromCompletion && parseExdates(cur.exdates).includes(occDate)) notFound();
+	// #158/#163: that date was already detached into its own row; editing it again would make a second copy.
+	// A queued "all" / "following" is about the series: the offline screen still showed the date as part of it
+	const wide = !!p.editedAt && !!p.scope && p.scope !== 'this';
+	if (occDate && !wide && !cur.repeatFromCompletion && parseExdates(cur.exdates).includes(occDate))
+		notFound();
 	if (occDate && cur.rrule && !isOccurrence(cur, occDate)) notFound(); // #296: a made-up @date is not an occurrence
 	const { scope, editedAt, seenDate, ...fields } = p;
 	// #105 offline edit made before the server copy last changed: the server wins
@@ -811,7 +832,13 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 
 		if (effScope === 'this') {
 			// a queued edit of the first date (no @date) sent again: it has its row already
-			if (editedAt && !occDate && parseExdates(cur.exdates).includes(targetOcc)) return cur;
+			if (
+				editedAt &&
+				!occDate &&
+				parseExdates(cur.exdates).includes(targetOcc) &&
+				hasRowFor(cur, targetOcc, fields)
+			)
+				return cur;
 			return detachOccurrence(meId, cur, targetOcc, fields);
 		}
 		if (effScope === 'following' && targetOcc > cur.date) {
@@ -839,6 +866,8 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 					newEx = m.exdates;
 					if (newEnd && newStart) newEnd = addDays(newEnd, diffDays(newDate, newStart));
 				}
+				// a date with a row of its own stays out of the new half, also when the half starts on it
+				if (newStart && parseExdates(cur.exdates).includes(targetOcc)) newEx = [...newEx, newStart];
 				return handle().sqlite.transaction(() => {
 					db()
 						.update(items)

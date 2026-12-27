@@ -569,7 +569,8 @@ describe('entry changed while it was being sent', () => {
 				calls.push({ method: init?.method ?? 'GET', url, body: JSON.parse(String(init?.body ?? '{}')) });
 				const first = calls.length === 1;
 				if (first) edit();
-				return new Response(JSON.stringify({ note: { id: 'kn_1', revision: first ? 2 : 3 } }), {
+				const queued = { before: '2026-01-01T00:00:00Z', after: '2026-01-03T00:00:00Z' };
+				return new Response(JSON.stringify({ note: { id: 'kn_1', revision: first ? 2 : 3 }, queued }), {
 					status: first ? status : 200,
 				});
 			}),
@@ -612,8 +613,8 @@ describe('entry changed while it was being sent', () => {
 		act({ title: 'x' }, '2026-01-01T00:00:00Z');
 		const calls = during(() => act({ done: true }, '2026-01-01T00:00:01Z'));
 		expect((await flushQueue()).planner).toBe(2);
-		expect(calls[1]!.body).toMatchObject({ title: 'x', done: true });
-		expect(String(calls[1]!.body.editedAt) > '2026-01-02').toBe(true);
+		// on its way already: the later edit is an entry of its own, stamped with the server's time of that write
+		expect(calls[1]!.body).toEqual({ done: true, editedAt: '2026-01-03T00:00:00Z' });
 		expect(queued()).toBe(0);
 	});
 });

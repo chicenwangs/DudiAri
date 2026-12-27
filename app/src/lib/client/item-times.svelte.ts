@@ -67,7 +67,10 @@ export class ItemTimes {
 		const sent = decodeURIComponent(path.replace('/api/blocks/', ''));
 		const made = (result as { block?: ViewBlock }).block;
 		const v = this.view.v;
-		if (!v || !made || !v.blocks.some((b) => b.id === splitOccId(sent).id)) return;
+		// (by the item too: an edit queued behind another may go to a row this view has not loaded yet)
+		const here = (b: ViewBlock) =>
+			b.id === splitOccId(sent).id || (!!made?.itemId && b.itemId === made.itemId);
+		if (!v || !made || !v.blocks.some(here)) return;
 		// pinned: a load must not move the sheet to another date on its own
 		const shown = this.view.blockId?.includes('@') ? this.view.blockId : this.view.block?.id;
 		if (shown) this.view.blockId = shown;

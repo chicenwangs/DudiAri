@@ -1,4 +1,5 @@
 // The feed, expanded in UTC as a subscriber does (RFC 5545), gives the instants the app shows.
+import { TZDate } from '@date-fns/tz';
 import { describe, expect, it } from 'vitest';
 import { buildIcs } from '../../src/lib/server/ics';
 import { expandRRule } from '../../src/lib/rrule';
@@ -113,10 +114,19 @@ function compare(tz: string, start: string, time: string, rrule: string, exdates
 	const what = `${tz} ${start} ${time} ${rrule}`;
 	const slack = CLOCK_CHANGE[tz] ?? 0;
 	if (!slack) return expect(iso(seen), what).toEqual(iso(app));
-	// after a clock change the feed keeps DTSTART's UTC time: same dates, off by the change at most
+	// after a clock change the feed keeps DTSTART's UTC time: a date with DTSTART's offset is exact, only the
+	// others are off, by the change at most. Same dates.
 	expect(seen.length, what).toBe(app.length);
+	const offset = (t: number) => Date.parse(`${new TZDate(t, tz).toISOString().slice(0, 19)}Z`) - t;
+	const first = offset(
+		Date.parse(localToUtc(expandRRule(start, rrule, [], start, '9999-12-31')[0]!, time, tz)),
+	);
 	const days = iso(app);
-	seen.forEach((t, i) => expect(Math.abs(t - app[i]!), `${what} ${days[i]}`).toBeLessThanOrEqual(slack));
+	seen.forEach((t, i) => {
+		const off = Math.abs(t - app[i]!);
+		if (offset(app[i]!) === first) expect(off, `${what} ${days[i]}`).toBe(0);
+		else expect(off, `${what} ${days[i]}`).toBeLessThanOrEqual(slack);
+	});
 }
 
 const RULES: [string, string][] = [
@@ -156,7 +166,7 @@ const TIMES = ['00:15', '07:00', '12:00', '19:30', '23:45'];
 
 describe('#888 the feed shows the instants the app shows', () => {
 	for (const tz of ZONES)
-		it(tz, () => {
+		it(tz, { timeout: 30_000 }, () => {
 			for (const [start, rrule] of RULES)
 				for (const time of TIMES) {
 					compare(tz, start, time, rrule);
