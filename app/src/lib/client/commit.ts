@@ -15,7 +15,9 @@ export function commit(node: HTMLInputElement, field: Field) {
 	let typing = false;
 	let busy = false;
 	let again = false;
-	const put = () => (node.value = shown = f.value);
+	// `data-shown`: what is saved, so that others can tell a field that holds something typed
+	const keep = (value: string) => (node.dataset.shown = shown = value);
+	const put = () => (node.value = keep(f.value));
 	put();
 	const run = async () => {
 		typing = false;
@@ -30,7 +32,7 @@ export function commit(node: HTMLInputElement, field: Field) {
 			busy = false;
 			// changed while it was saving: that value is the newer one
 			if (node.value === sent) put();
-			else shown = f.value;
+			else keep(f.value);
 			if (again) void run();
 			again = false;
 		}

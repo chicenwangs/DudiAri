@@ -45,7 +45,7 @@
 		const to = { day, time };
 		onclose();
 		if (!to.day || (at && !to.time) || (to.day === was.day && to.time === was.time)) return;
-		const said = `Moved "${name}" to ${shortDay(to.day)}${to.time ? `, ${prettyTime(to.time, page.data.user?.region === 'us')}` : ''}`;
+		let said = `Moved "${name}" to ${shortDay(to.day)}${to.time ? `, ${prettyTime(to.time, page.data.user?.region === 'us')}` : ''}`;
 		if ('startAt' in x) {
 			const scope = await blockScope(x.id, `Move repeating block "${x.label}"?`, 'Move');
 			if (scope === null) return;
@@ -61,6 +61,7 @@
 				body.endDate = addDays(to.day, diffDays(x.date, x.endDate));
 		}
 		if (to.time !== was.time) body.time = to.time || null;
+		if (!to.time && to.day === was.day) said = `Time removed from "${name}"`;
 		return change(x, body, said, refresh);
 	}
 </script>

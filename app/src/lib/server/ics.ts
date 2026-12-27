@@ -1,7 +1,8 @@
 // Read-only calendar feed (card 07, D-V4-08 / D-V4-25 / D-V4-37). Pure: no DB, no clock of its own.
 // One VEVENT per series. Timed values are UTC instants (no TZID / VTIMEZONE); all-day values are VALUE=DATE.
+// The rule is written in UTC dates; a date the clock change moved gets a RECURRENCE-ID event of its own.
 import { addDays, diffDays, localToUtc, makeDate, todayLocal, toIsoZ } from '$lib/time';
-import { expandRRule, needsWkst, parseRRule, type ParsedRRule } from '$lib/rrule';
+import { expandRRule, needsWkst, parseRRule, shiftWeek, type ParsedRRule } from '$lib/rrule';
 import type { ItemDTO } from '$lib/types';
 
 const PRODID = '-//Life Tracker//Calendar feed//EN';
@@ -98,6 +99,8 @@ interface FeedAdjust {
 	rdates: string[];
 	extraExdates: string[];
 	untilOverride?: string;
+	/** no UTC rule lists these dates: DTSTART and RDATE only */
+	noRule?: boolean;
 }
 
 /** #724: reconcile RFC 5545 monthly/yearly UTC expansion with app clamping and UTC-midnight shifts */
@@ -118,10 +121,12 @@ function feedAdjust(
 	const localTarget = isMonthlyDom ? (rule.bymonthday ?? startDay) : 0;
 	const startRef = allDay ? start : startIso.slice(0, 10);
 	const utcShift = allDay ? 0 : diffDays(start, startRef);
-	const isYearlyLeap =
-		rule.freq === 'YEARLY' && (start.slice(5, 10) === '02-29' || startRef.slice(5, 10) === '02-29');
+	// 29 February, and any day whose UTC date is another one (1 March in Kuala Lumpur is 28 or 29 February)
+	const isYearlyLeap = rule.freq === 'YEARLY' && (utcShift !== 0 || start.slice(5, 10) === '02-29');
+	// "1st Monday" one day earlier is no nth weekday
+	const isShiftedNth = rule.freq === 'MONTHLY' && !!rule.byday?.length && utcShift !== 0;
 
-	if (!isYearlyLeap && !(isMonthlyDom && (localTarget >= 29 || utcShift !== 0))) return none;
+	if (!isYearlyLeap && !isShiftedNth && !(isMonthlyDom && (localTarget >= 29 || utcShift !== 0))) return none;
 
 	// expandRRule already caps iterations (200 yearly / 600 monthly) and stops at COUNT; '9999-12-31' avoids 5-digit ISO years
 	const all = rule.count
@@ -135,6 +140,14 @@ function feedAdjust(
 			);
 	const last = all.at(-1);
 	if (!last) return none;
+	const toRef = (d: string) => (allDay ? d : sameOffsetIso(start, startIso, d).slice(0, 10));
+	const ex = new Set(exdates);
+	if (isShiftedNth)
+		return {
+			noRule: true,
+			rdates: all.slice(1).flatMap((d) => (ex.has(d) ? [] : [toRef(d)])),
+			extraExdates: [],
+		};
 	const endLocal = rule.until ?? last;
 	const endRef = allDay ? endLocal : sameOffsetIso(start, startIso, endLocal).slice(0, 10);
 
@@ -153,8 +166,6 @@ function feedAdjust(
 		? rfcMonthlyDates(startRef, utcTarget, rule.interval, endRef)
 		: rfcYearlyDates(startRef, rule.interval, endRef);
 
-	const toRef = (d: string) => (allDay ? d : sameOffsetIso(start, startIso, d).slice(0, 10));
-	const ex = new Set(exdates);
 	const appAllRef = all.map(toRef);
 	const appAllSet = new Set(appAllRef);
 	const rfcSet = new Set(rfcDates);
@@ -173,7 +184,7 @@ function feedAdjust(
 	};
 }
 
-/** one VEVENT for a series: DTSTART = its series date (a one-off: its date), UID = the series id */
+/** the VEVENTs of one series: DTSTART = its series date (a one-off: its date), UID = the series id */
 function event(
 	key: string,
 	r: ItemDTO,
@@ -182,28 +193,32 @@ function event(
 	stamp: string,
 	now: number,
 ): string[] {
-	const start = r.seriesDate ?? r.date;
+	let start = r.seriesDate ?? r.date;
 	if (!start) return [];
 	// card 09 C10 (D-V4-27): a from-completion series is one event at its date — no RRULE, no EXDATE
 	const once = !!r.repeatFromCompletion;
+	const rule = once ? null : parseRRule(r.rrule);
+	// RFC 5545 always counts DTSTART: start on the first date the rule itself holds
+	if (rule && r.rrule) start = expandRRule(start, r.rrule, [], start, '9999-12-31')[0] ?? start;
 	const allDay = !r.time;
 	const span = r.date && r.endDate ? diffDays(r.date, r.endDate) : 0;
-	const lines = ['BEGIN:VEVENT', `UID:${key}@lifetracker`, `DTSTAMP:${stamp}`];
+	const head = ['BEGIN:VEVENT', `UID:${key}@lifetracker`, `DTSTAMP:${stamp}`];
+	const lines = [...head];
 	let startIso = '';
+	const min = input.blockMin?.(key) ?? DEFAULT_MIN;
+	const timed = (iso: string) => [
+		`DTSTART:${icsStamp(iso)}`,
+		`DTEND:${icsStamp(toIsoZ(Date.parse(iso) + min * 60_000))}`,
+	];
 	if (allDay) {
 		lines.push(`DTSTART;VALUE=DATE:${icsDate(start)}`);
 		if (r.endDate) lines.push(`DTEND;VALUE=DATE:${icsDate(addDays(start, span + 1))}`);
 	} else {
 		startIso = localToUtc(start, r.time as string, input.timezone);
-		const min = input.blockMin?.(key) ?? DEFAULT_MIN;
-		lines.push(
-			`DTSTART:${icsStamp(startIso)}`,
-			`DTEND:${icsStamp(toIsoZ(Date.parse(startIso) + min * 60_000))}`,
-		);
+		lines.push(...timed(startIso));
 	}
 	const utcTimeSuffix = allDay ? '' : `T${icsStamp(startIso).slice(9)}`;
 	const exLines = new Set<string>();
-	const rule = once ? null : parseRRule(r.rrule);
 	if (rule && r.rrule) {
 		const adj = feedAdjust(
 			start,
@@ -219,15 +234,20 @@ function event(
 		const effUntil = adj.untilOverride ?? rule.until;
 		const parts = [`FREQ=${rule.freq}`];
 		if (rule.interval > 1) parts.push(`INTERVAL=${rule.interval}`);
-		if (rule.byday?.length) parts.push(`BYDAY=${rule.byday.join(',')}`);
-		if (adj.bymonthday) parts.push(`BYMONTHDAY=${adj.bymonthday}`);
+		// only what the app reads of a rule; weekdays move with the UTC date
+		const shift = allDay ? 0 : diffDays(start, startIso.slice(0, 10));
+		const week = shift ? shiftWeek(rule, shift) : rule;
+		const nth = rule.freq === 'MONTHLY' ? rule.byday?.[0] : undefined;
+		if (rule.freq === 'WEEKLY' && week.byday?.length) parts.push(`BYDAY=${week.byday.join(',')}`);
+		if (nth) parts.push(`BYDAY=${nth.slice(0, -2) || 1}${nth.slice(-2)}`);
+		if (rule.freq === 'MONTHLY' && !nth && adj.bymonthday) parts.push(`BYMONTHDAY=${adj.bymonthday}`);
 		if (effUntil)
 			parts.push(
 				`UNTIL=${allDay ? icsDate(effUntil) : untilStamp(start, startIso, effUntil, r.time as string, input.timezone)}`,
 			);
 		else if (rule.count) parts.push(`COUNT=${rule.count}`);
-		if (needsWkst(rule)) parts.push(`WKST=${rule.wkst}`);
-		lines.push(`RRULE:${parts.join(';')}`);
+		if (needsWkst(week)) parts.push(`WKST=${week.wkst}`);
+		if (!adj.noRule) lines.push(`RRULE:${parts.join(';')}`);
 		for (const d of adj.rdates)
 			lines.push(allDay ? `RDATE;VALUE=DATE:${icsDate(d)}` : `RDATE:${icsDate(d)}${utcTimeSuffix}`);
 		for (const d of adj.extraExdates)
@@ -239,14 +259,26 @@ function event(
 				allDay ? `EXDATE;VALUE=DATE:${icsDate(d)}` : `EXDATE:${icsStamp(sameOffsetIso(start, startIso, d))}`,
 			);
 	lines.push(...exLines);
-	lines.push(`SUMMARY:${r.private ? 'Busy' : esc(r.title)}`);
 	const notes = input.notes.get(key);
-	if (!r.private && notes) lines.push(`DESCRIPTION:${esc(notes)}`);
-	lines.push('END:VEVENT');
+	const tail = [`SUMMARY:${r.private ? 'Busy' : esc(r.title)}`];
+	if (!r.private && notes) tail.push(`DESCRIPTION:${esc(notes)}`);
+	tail.push('END:VEVENT');
+	lines.push(...tail);
+	if (rule && r.rrule && !allDay) {
+		// the rule repeats DTSTART's UTC time; the app repeats the local time. Say so for each date that differs.
+		// shortcut: only the dates of the feed's range; dates outside it keep DTSTART's offset
+		const today = todayLocal(input.timezone, now);
+		const end = maxDate > addDays(today, 365) ? maxDate : addDays(today, 365);
+		for (const d of expandRRule(start, r.rrule, r.exdates ?? [], addDays(today, -30), addDays(end, 1))) {
+			const real = localToUtc(d, r.time as string, input.timezone);
+			const ref = sameOffsetIso(start, startIso, d);
+			if (real !== ref) lines.push(...head, `RECURRENCE-ID:${icsStamp(ref)}`, ...timed(real), ...tail);
+		}
+	}
 	return lines;
 }
 
-/** the whole feed: one VEVENT per series, grouped by seriesId (a one-off: its id) */
+/** the whole feed: one series each, grouped by seriesId (a one-off: its id) */
 export function buildIcs(input: FeedInput, now: number = Date.now()): string {
 	const seen = new Map<string, { r: ItemDTO; maxDate: string }>();
 	for (const r of input.rows) {

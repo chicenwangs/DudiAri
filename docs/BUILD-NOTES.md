@@ -5,6 +5,16 @@ Newest first. Latest release = v4.1.1 (2026-12-23, Undo, saving, repeating items
 
 ## v4.2 (in progress)
 
+### Review fixes (no migration)
+
+- Calendar feed: a subscriber gets the instants the app shows. `BYDAY`/`WKST` are written for the UTC date (Kuala Lumpur Monday 07:00 = `BYDAY=SU`). A date a clock change moved has its own `RECURRENCE-ID` event (dates from today -30 to +365; older ones keep the first date's offset). "1st Monday" whose UTC date is another day goes out as `RDATE` dates, no `RRULE`. `DTSTART` is the first date the rule holds. Only the rule parts the app reads are sent.
+- Importing our own feed back: the clock-change events are listed as skipped "duplicate UID"; `RDATE` dates are not read.
+- Item sheet: a time changed offline loads again once sent, and follows a date that became a row of its own; a field holding something typed is left first. A fast double tick on a date of a series ticks once, with Undo (planner square too).
+- Print: a sheet after an empty week moves to the next page whole.
+- Week and Home: 15 and 45 minute blocks show the whole title (Home 45: time beside the title).
+- Phone: "Today" link on Week and Month; "2 of 5 done" counts an item on calendar and planner at one time once; "Time removed from …".
+- Desktop Week, Home, Month: "<names> hidden" + Show all beside the type bar. Week stats say "1 item".
+
 ### Planner polish, week start, portrait Home (migration 0014)
 
 - Settings > Preferences "Week starts on": From region (default, as before) / Monday / Sunday. `users.week_start`, NULL = from region; `weekStartDay()` in `lib/time.ts`. Week, Month, Home, Print, database calendar. Native date boxes follow the browser; typed words ("next Friday") still count Monday weeks.

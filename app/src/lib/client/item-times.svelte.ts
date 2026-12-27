@@ -3,11 +3,11 @@ import { tick } from 'svelte';
 import { askConfirm } from '$lib/client/dialog.svelte';
 import { ApiError, post, sendLast } from '$lib/client/api';
 import { blockScope, removeBlock } from '$lib/client/remove';
-import { change } from '$lib/client/rowOps';
+import { change, onceForDate } from '$lib/client/rowOps';
 import { pendingPatch } from '$lib/client/offline';
 import { showError, showToast } from '$lib/client/toast.svelte';
 import { undoLast } from '$lib/client/undo.svelte';
-import { baseItemId } from '$lib/rrule';
+import { baseItemId, splitOccId } from '$lib/rrule';
 import { page } from '$app/state';
 import {
 	blockFields,
@@ -26,6 +26,7 @@ import type { ItemViewState } from './item-view.svelte';
 export const SHOW_NAME: Record<ShowOn, string> = { calendar: 'Calendar', planner: 'Planner', both: 'Both' };
 type Times = { startAt: string; endAt?: string };
 type Fields = Partial<ReturnType<typeof blockFields>>;
+type Synced = { path: string; result: unknown };
 type Told = { reminders: { changed: number; dropped: number }; undo?: UndoRef };
 
 const count = (n: number, what: string) => (n ? ` · ${n} reminder${n === 1 ? '' : 's'} ${what}` : '');
@@ -40,14 +41,53 @@ export class ItemTimes {
 	rowOpen = $state(false);
 	busy = false;
 	#queue = $state(0);
+	/** sent changes of this item that are not loaded yet */
+	#landing = 0;
+	/** a date of a series that became a row of its own keeps its place in the list, and what is typed there */
+	#was: Record<string, string> = {};
+	keyOf = (id: string) => this.#was[id] ?? id;
 	constructor(view: ItemViewState) {
 		this.view = view;
 		$effect(() => {
-			const bump = () => this.#queue++;
+			// while a sent change loads, the old load stays covered by what was drawn
+			const bump = () => void (this.#landing || this.#queue++);
+			const synced = (e: Event) => void this.#land((e as CustomEvent<Synced>).detail);
 			addEventListener('lt:queue', bump);
-			return () => removeEventListener('lt:queue', bump);
+			addEventListener('lt:synced', synced);
+			return () => {
+				removeEventListener('lt:queue', bump);
+				removeEventListener('lt:synced', synced);
+			};
 		});
 	}
+
+	/** a time changed offline was sent: load the item again, and follow a date that got a row of its own */
+	#land = async ({ path, result }: Synced) => {
+		const sent = decodeURIComponent(path.replace('/api/blocks/', ''));
+		const made = (result as { block?: ViewBlock }).block;
+		const v = this.view.v;
+		if (!v || !made || !v.blocks.some((b) => b.id === splitOccId(sent).id)) return;
+		let at: string | undefined;
+		if (made.id !== splitOccId(sent).id) {
+			at = made.rrule ? `${made.id}@${utcToLocal(made.startAt, v.tz).date}` : made.id;
+			this.#was[at] = sent;
+		}
+		this.#landing++;
+		try {
+			// the load can move a field to another row: one holding something typed is left first
+			const field = document.activeElement as HTMLInputElement | null;
+			if (field?.dataset.shown !== undefined && field.value !== field.dataset.shown) {
+				// until that load, an edit of a field that was drawn for the sent date goes to the new row
+				this.#keep([sent], { ...made, id: at ?? made.id }, this.view.loads);
+				await new Promise((r) => field.addEventListener('focusout', r, { once: true }));
+				await this.#edits.catch(() => {});
+			}
+			await this.view.load(true, this.view.block?.id === sent ? at : undefined);
+			await this.view.loadDay();
+		} finally {
+			if (!--this.#landing) this.#queue++;
+		}
+	};
 
 	/** a time as it will be: a change still waiting to sync shows at once, also on one date of a series */
 	waiting = (b: ViewBlock): ViewBlock => {
@@ -197,7 +237,7 @@ export class ItemTimes {
 		const tz = this.view.v?.tz as string;
 		const word = { todo: 'Not done', doing: 'Started', done: 'Done' }[status];
 		const text = status === 'done' && this.rows.length > 1 ? doneText(this.rows, tz, b.id) : `${word}: "${b.label}"`; // prettier-ignore
-		return change(b, { status }, text, this.view.changed);
+		return onceForDate(b.id, () => change(b, { status }, text, this.view.changed));
 	};
 
 	remove = (b: ViewBlock) => removeBlock(b.id, b.label, this.view.changed);

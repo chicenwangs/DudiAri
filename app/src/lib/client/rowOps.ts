@@ -86,11 +86,16 @@ export async function cycleRow(
 	onResult?: (r: { item?: { id: string } }) => void,
 	seenDate?: string | null,
 ): Promise<'ok' | 'queued' | 'failed'> {
-	// one date of a series: the first tick gives it a row of its own, a second one would find no date
-	if (id.includes('@') && ticking.has(id)) return 'ok';
+	const r = await onceForDate(id, () => tickRow(kind, id, cur, name, refresh, onResult, seenDate));
+	return r ?? 'ok';
+}
+
+/** one date of a series: the first tick gives it a row of its own, a second one would find no date */
+export async function onceForDate<T>(id: string, run: () => Promise<T>): Promise<T | undefined> {
+	if (id.includes('@') && ticking.has(id)) return;
 	ticking.add(id);
 	try {
-		return await tickRow(kind, id, cur, name, refresh, onResult, seenDate);
+		return await run();
 	} finally {
 		ticking.delete(id);
 	}

@@ -1,7 +1,10 @@
 <!-- Type bar (FEATURES §3b): one chip per type, click = show/hide (saved per user), "+" = new type, n / 10. -->
 <script lang="ts">
 	import { page } from '$app/state';
+	import { onMount } from 'svelte';
+	import HiddenTypes from './HiddenTypes.svelte';
 	import NewTypeForm, { blankType } from './NewTypeForm.svelte';
+	import { isPhone } from '$lib/client/phone';
 	import { toggleType, typesState } from '$lib/client/itemtypes.svelte';
 	import { colorsFor, typeClass } from '$lib/colors';
 	import { placePopup } from '$lib/add-draft';
@@ -9,6 +12,10 @@
 
 	const full = $derived(typesState.list.length >= MAX_TYPES);
 	const shared = $derived((page.data.shared ?? []) as { id: string; name: string; color: string }[]);
+
+	// the phone screens say what is hidden themselves; this bar is not shown there
+	let desktop = $state(false);
+	onMount(() => void (desktop = !isPhone()));
 
 	// ---------- new type popover ----------
 	let open = $state(false);
@@ -86,6 +93,7 @@
 			><span class="who" style:background={s.color}>{s.name.slice(0, 1).toUpperCase()}</span>{s.name} (shared)</span
 		>
 	{/each}
+	{#if desktop}<HiddenTypes />{/if}
 	<span class="count">{typesState.list.length} / {MAX_TYPES} types</span>
 </div>
 <svelte:window onclick={(e) => open && !(e.target as HTMLElement).closest('.new') && (open = false)} />
@@ -96,6 +104,16 @@
 		flex-wrap: wrap;
 		gap: 6px;
 		align-items: center;
+	}
+	.bar :global(.said) {
+		gap: 6px;
+		font-size: max(var(--fs-min), 11px);
+	}
+	.bar :global(.said .btn.btn) {
+		height: 24px;
+		min-height: 24px;
+		padding-block: 0;
+		font-size: inherit;
 	}
 	.chip {
 		display: inline-flex;

@@ -305,6 +305,8 @@
 			padding: 0;
 			margin: 0;
 			break-after: page;
+			/* a sheet after an empty one starts on that page: it moves on whole instead of being cut */
+			break-inside: avoid;
 			/* #598 review: the sheet may grow (min-height, not height): long all-day lists stay readable,
 			   and a normal week is still one A4 landscape page */
 			min-height: 194mm;

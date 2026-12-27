@@ -217,11 +217,17 @@
 	}
 
 	// ---------- "2 of 5 done": my own rows of the day; one small tick when the last one is ----------
-	const mine = $derived(
-		entries
-			.filter((e) => !rowData(e).theirs && !rowData(e).busy)
-			.map((e) => statusOf(e.block ? 'blocks' : 'items', e.key, rowData(e).status)),
-	);
+	const mine = $derived.by(() => {
+		// an item on the calendar and in the planner at one time has two rows and counts once
+		const seen: Record<string, Status> = {};
+		for (const e of entries) {
+			if (rowData(e).theirs || rowData(e).busy) continue;
+			const itemId = e.block ? e.block.itemId : e.key;
+			const key = itemId ? `${baseItemId(itemId)}@${e.start}` : e.key;
+			if (seen[key] !== 'done') seen[key] = statusOf(e.block ? 'blocks' : 'items', e.key, rowData(e).status);
+		}
+		return Object.values(seen);
+	});
 	const doneCount = $derived(mine.filter((s) => s === 'done').length);
 	const allDone = $derived(mine.length > 0 && doneCount === mine.length);
 	let seen: { day: string; all: boolean } | null = null;

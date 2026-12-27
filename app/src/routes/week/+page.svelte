@@ -282,6 +282,7 @@
 	<div class="pbar">
 		<a class="btn sm" href="/week?w={addDays(data.from, -7)}" aria-label="Previous week">‹</a>
 		<strong>{weekLabel(data.from)}</strong>
+		{#if data.today < data.from || data.today >= data.to}<a class="btn sm" href="/week">Today</a>{/if}
 		<a class="btn sm" href="/week?w={addDays(data.from, 7)}" aria-label="Next week">›</a>
 	</div>
 	<div
@@ -446,8 +447,8 @@
 		</div>
 		<div class="card box stats">
 			<h2>This week</h2>
-			<div><span>Completed</span><b>{data.stats.done} items</b></div>
-			<div><span>In progress</span><b>{data.stats.doing} items</b></div>
+			<div><span>Completed</span><b>{data.stats.done} item{data.stats.done === 1 ? '' : 's'}</b></div>
+			<div><span>In progress</span><b>{data.stats.doing} item{data.stats.doing === 1 ? '' : 's'}</b></div>
 			<div><span>Blocked time</span><b>{data.stats.blockedH} h</b></div>
 		</div>
 	</aside>

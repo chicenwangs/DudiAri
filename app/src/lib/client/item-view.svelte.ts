@@ -9,7 +9,7 @@ import { addDays, examCountdown, utcToLocal } from '$lib/time';
 import { nextStatus, type BlockDTO, type Status, type UndoRef } from '$lib/types';
 import { cycleRow } from '$lib/client/rowOps';
 import { undoLast } from '$lib/client/undo.svelte';
-import { get, patch, post, ApiError, onSignedOut, sendLast } from '$lib/client/api';
+import { get, patch, ApiError, onSignedOut, sendLast } from '$lib/client/api';
 import { enqueueAction, isOffline } from '$lib/client/offline';
 import { calendarBus } from '$lib/client/bus.svelte';
 import { showError, showToast } from '$lib/client/toast.svelte';
@@ -131,11 +131,13 @@ export class ItemViewState {
 		}
 	};
 
-	load = async (quiet = false): Promise<void> => {
+	/** `at`: the time to speak about from this load on */
+	load = async (quiet = false, at?: string): Promise<void> => {
 		const n = ++this.#loadSeq;
 		try {
 			const r = await get<View>(`/api/items/${encodeURIComponent(this.viewId)}/view`);
 			if (n !== this.#loadSeq) return;
+			if (at) this.blockId = at;
 			this.v = r;
 			this.fromCompletion = !!r.item.repeatFromCompletion;
 			this.failed = false;
@@ -268,12 +270,8 @@ export class ItemViewState {
 		}
 	};
 	cycleBlock = async (blockId: string) => {
-		try {
-			await post(`/api/blocks/${blockId}/cycle`);
-			await this.changed();
-		} catch (e) {
-			showError(e);
-		}
+		const b = this.dayBlocks.find((x) => x.id === blockId);
+		if (b) await cycleRow('blocks', blockId, b.status, b.label, this.changed);
 	};
 
 	// ---------- title: edit in place ----------

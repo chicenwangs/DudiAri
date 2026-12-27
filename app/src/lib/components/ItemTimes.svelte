@@ -43,7 +43,7 @@
 		{:else}
 			{#if !iv.phone}<span class="cap">Times</span>{/if}
 			<ul aria-label="Times">
-				{#each rows as b (b.id)}
+				{#each rows as b (iv.times.keyOf(b.id))}
 					{@const f = blockFields(b, tz)}
 					<li>
 						<div

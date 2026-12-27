@@ -452,8 +452,12 @@ async function flushOnce(): Promise<Flushed> {
 	for (const op of waitingActions()) {
 		const idem = op.opId ? { 'x-idempotency-key': op.opId } : undefined;
 		try {
-			if (op.method === 'PATCH') await patch(op.path, { ...op.payload, editedAt: op.editedAt }, idem);
-			else await post(op.path, op.payload, idem);
+			if (op.method === 'PATCH') {
+				const result = await patch(op.path, { ...op.payload, editedAt: op.editedAt }, idem);
+				// before the entry goes: an open view loads what was saved first
+				if (typeof window !== 'undefined')
+					window.dispatchEvent(new CustomEvent('lt:synced', { detail: { path: op.path, result } }));
+			} else await post(op.path, op.payload, idem);
 			planner++;
 		} catch (e) {
 			if (keepForLater(e)) break;

@@ -702,8 +702,15 @@
 		padding-top: 1px;
 		padding-bottom: 1px;
 	}
+	/* 15 minutes: 18 px hold one row and nothing else */
+	.blk.short {
+		padding-top: 0;
+		padding-bottom: 0;
+	}
 	.blk.short :global(.bnhead) {
 		font-size: 13px;
+		height: 16px;
+		line-height: 16px;
 	}
 	.blk.theirs {
 		padding-right: 8px;

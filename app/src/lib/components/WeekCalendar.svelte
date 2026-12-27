@@ -772,6 +772,7 @@
 	.wk :global(.lt-blk.lt-short .lt-title),
 	.wk :global(.lt-blk.lt-hour .lt-title) {
 		display: block;
+		flex: none; /* a low block is a column: the title must not shrink in it */
 		min-height: 0;
 		white-space: nowrap;
 		text-overflow: ellipsis;

@@ -48,7 +48,7 @@
 			</div>
 			{#if chip}<PageChip page={chip} big={!beside} />{/if}
 		</div>
-	{:else if height >= 34}
+	{:else if height >= 38}
 		{@render title()}
 		<div class="bnhead">{@render when()}</div>
 	{:else}

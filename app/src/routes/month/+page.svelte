@@ -118,6 +118,7 @@
 		<div class="bar">
 			<a class="btn sm" href="/month?m={shift(-1)}" aria-label="Previous month">‹</a>
 			<h1>{monthName(data.ym)}</h1>
+			{#if !data.today.startsWith(data.ym)}<a class="btn sm" href="/month">Today</a>{/if}
 			<a class="btn sm" href="/month?m={shift(1)}" aria-label="Next month">›</a>
 		</div>
 		<nav
