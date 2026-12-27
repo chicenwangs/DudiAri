@@ -527,7 +527,9 @@ function follow(sent: ActionOp, info: QueuedInfo, rest: ActionOp[]): ActionOp[] 
 	return rest.map((o) => {
 		if (!isMine(o) || o.method !== 'PATCH' || seriesPath(o.path) !== seriesPath(from)) return o;
 		const next = { ...o };
-		if (to && normPath(o.path) === from && (!info.own || scopeOf(from, o.payload) === 'this')) {
+		// no scope (the sheet asks none for Repeat) = the row on screen: online that is the date's own row by now
+		const own = !o.payload.scope || o.payload.scope === 'this';
+		if (to && normPath(o.path) === from && (!info.own || own)) {
 			next.path = next.key = to;
 			// a row of its own has no dates to choose from
 			if (info.own) next.payload = { ...o.payload, scope: undefined };
