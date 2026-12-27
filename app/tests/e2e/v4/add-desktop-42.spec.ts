@@ -485,6 +485,40 @@ test('what is typed or picked while an add is on its way stays, in the palette a
 	await expect(title(popup())).toHaveValue('and another');
 });
 
+test('a pick made while an add is on its way stays alone: the sent picks go', async () => {
+	await openPalette();
+	await title(palette()).fill(`${uniq('picked')} 7pm`);
+	await chip(palette(), 'Notes').click();
+	await palette().getByRole('textbox', { name: 'Notes' }).fill('sent note');
+	const release = await hold();
+	await title(palette()).press('Control+Enter');
+	await chip(palette(), 'Show on').click();
+	await panel(palette(), 'Show on').getByRole('button', { name: 'Calendar' }).click();
+	await release();
+	await expect(title(palette())).toHaveValue('');
+	await expect(chip(palette(), 'Show on')).toContainText('Calendar');
+	await expect(chip(palette(), 'Notes')).not.toContainText('sent note');
+	await expect(palette().getByRole('textbox', { name: 'Notes' })).toHaveCount(0);
+});
+
+test('a queued add keeps the fields it was sent with, not what was picked since', async () => {
+	await dblDay('2031-03-24');
+	await title(popup()).fill(uniq('queued'));
+	await chip(popup(), 'Notes').click();
+	await popup().getByRole('textbox', { name: 'Notes' }).fill('sent note');
+	let fail = () => {};
+	const held = new Promise<void>((r) => (fail = r));
+	await page.route('**/api/quickadd', async (route) => (await held, route.abort('internetdisconnected')));
+	await submit(popup()).click();
+	await popup().getByRole('textbox', { name: 'Notes' }).fill('newer note');
+	fail();
+	await expect(page.locator('.toast')).toContainText('Waiting to sync');
+	const queued = await page.evaluate(() => localStorage.getItem('lt_action_queue') ?? '');
+	expect(queued).toContain('sent note');
+	expect(queued).not.toContain('newer note');
+	await expect(popup().getByRole('textbox', { name: 'Notes' })).toHaveValue('newer note');
+});
+
 test('a late answer leaves the draft of the form opened since alone', async () => {
 	await dblDay('2031-03-24');
 	await title(popup()).fill(uniq('slow'));

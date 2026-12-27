@@ -214,14 +214,18 @@ export class AddForm {
 		const body = { add: { key: this.#sent.key, ...fields } };
 		const added = `Added "${fields.title}"`;
 		const text = this.text;
-		// "Show on" chosen by hand stays for the next add while the form is open
-		const picked = JSON.stringify(this.picks);
+		const picks = $state.snapshot(this.picks);
+		const keep = $state.snapshot(this.keep);
 		const done = () => {
 			// only what was sent goes, and never the draft of a form opened since
 			const typedOn = this.text !== text;
-			const pickedOn = JSON.stringify(this.picks) !== picked;
+			const newer = Object.entries($state.snapshot(this.picks)).filter(
+				([k, v]) => JSON.stringify(v) !== JSON.stringify(picks[k as keyof AddPicks]),
+			);
+			const pickedOn = newer.length > 0;
 			const mine = this.#inStore() === this.#stored;
-			if (!pickedOn) this.picks = this.picks.on ? { on: this.picks.on } : {};
+			// "Show on" chosen by hand stays for the next add while the form is open
+			this.picks = { ...(this.picks.on && { on: this.picks.on }), ...Object.fromEntries(newer) };
 			if (typedOn || pickedOn) {
 				if (!typedOn) this.text = '';
 				this.#sent = undefined;
@@ -250,8 +254,8 @@ export class AddForm {
 			const later = isOffline(e) || (e instanceof ApiError && e.status === 401);
 			const draft: QueuedDraft = {
 				text,
-				picks: queuedPicks($state.snapshot(this.picks), fields, this.from),
-				keep: $state.snapshot(this.keep),
+				picks: queuedPicks(picks, fields, this.from),
+				keep,
 			};
 			if (
 				later &&
