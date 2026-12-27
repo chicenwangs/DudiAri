@@ -12,7 +12,7 @@ Two readers, two texts. Never mix them.
 
 | Version | Date | Database | What it was |
 |---|---|---|---|
-| v4.2.0 | 2026-12-27 | **0014** | New Add, one item for calendar and planner ([notes](v4.2.0.md)) |
+| v4.2.0 | 2026-12-28 | **0014** | New Add, one item for calendar and planner ([notes](v4.2.0.md)) |
 | v4.1.1 | 2026-12-23 | 0012 | Undo, saving and repeating items ([notes](v4.1.1.md)) |
 | v4.1.0 | 2026-12-11 | 0012 | Offline, saving and phone fixes ([new-format sample](v4.1.0.md)) |
 | v4.0.0 | 2026-12-02 | **0012** | Planner, Keep and Pages overhaul |
