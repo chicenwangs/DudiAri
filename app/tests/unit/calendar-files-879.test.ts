@@ -1,5 +1,5 @@
 // Regression tests for PR 879: #698, #724, #703, #716, #753, #847.
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshDb } from './helpers';
 import { handle } from '../../src/lib/server/db';
 import * as usersRepo from '../../src/lib/server/repo/users';
@@ -401,6 +401,7 @@ describe('#753 and #847 re-import preserves invariants and updates reminders', (
 	let user: App.SafeUser;
 
 	beforeEach(() => {
+		vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
 		freshDb({ JOBS_ENABLED: 'false' });
 		user = usersRepo.safe(
 			usersRepo.createWithCalendar({
@@ -410,6 +411,10 @@ describe('#753 and #847 re-import preserves invariants and updates reminders', (
 				role: 'admin',
 			}),
 		);
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
 	});
 
 	it('#753 re-importing after unscheduling keeps date, time, rrule and exdates null', () => {
