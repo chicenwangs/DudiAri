@@ -287,3 +287,45 @@ describe('Keep', () => {
 		expect(entries(owner.id)).toBe(n);
 	});
 });
+
+describe('what leaves a "Keep secret" item stays secret', () => {
+	const day = '2026-11-10';
+	const make = (title: string, over: Record<string, unknown> = {}) =>
+		items.create(owner.id, items.itemCreateSchema.parse({ title, type: 'Work', ...over }));
+	const block = (itemId: string) =>
+		blocks.create(owner.id, blocks.blockCreateSchema.parse({ label: 'x', itemId, startAt: `${day}T01:00:00Z`, endAt: `${day}T02:00:00Z` })); // prettier-ignore
+	const step = (secret = true) => {
+		const parent = make('Party', { private: secret });
+		return { parent, s: make('Buy ring', { parentId: parent.id }) };
+	};
+	const trash = (id: string) => items.softDelete(owner.id, id).batch;
+
+	it.each([true, false])('a step restored without its item (secret: %s)', (secret) => {
+		const { parent, s } = step(secret);
+		const batch = trash(s.id);
+		trash(parent.id);
+		items.restore(owner.id, batch);
+		expect(items.getOwn(owner.id, s.id)).toMatchObject({ parentId: null, private: secret });
+	});
+	it('a step that a restored block brings back', () => {
+		const { parent, s } = step();
+		const b = block(s.id);
+		const batch = blocks.softDelete(owner.id, b.id).batch;
+		trash(parent.id);
+		items.restore(owner.id, batch);
+		expect(items.getOwn(owner.id, s.id)).toMatchObject({ parentId: null, private: true });
+	});
+	it('a copy of a step', () => {
+		expect(items.duplicateTo(owner.id, step().s.id, day).private).toBe(true);
+		expect(items.duplicateTo(owner.id, step(false).s.id, day).private).toBe(false);
+	});
+	it('a block unlinked from a step', () => {
+		const b = blocks.patch(owner.id, block(step().s.id).id, { itemId: null });
+		expect(b.label).toBe('Block');
+		expect(blocks.patch(owner.id, block(step(false).s.id).id, { itemId: null }).label).toBe('x');
+	});
+	it('a step made an item of its own', () => {
+		expect(items.patch(owner.id, step().s.id, { parentId: null }).private).toBe(true);
+		expect(items.patch(owner.id, step(false).s.id, { parentId: null }).private).toBe(false);
+	});
+});
