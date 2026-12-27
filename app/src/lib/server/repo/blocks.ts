@@ -373,8 +373,10 @@ function mustOccur(cur: BlockRow, occDate: string, tz: string): BlockRow {
 }
 
 /** unlinking from a private item: its title (copied into the label) must not become shareable text */
-const unlinkedLabel = (meId: string, cur: BlockRow, itemId: string | null | undefined) =>
-	itemId === null && cur.itemId && itemsRepo.getOwn(meId, cur.itemId)?.private ? 'Block' : undefined;
+const unlinkedLabel = (meId: string, cur: BlockRow, itemId: string | null | undefined) => {
+	const it = itemId === null && cur.itemId ? itemsRepo.getOwn(meId, cur.itemId) : undefined;
+	return it && itemsRepo.isSecret(it) ? 'Block' : undefined;
+};
 
 /** type comes from the item: changing it on a block changes the item and the blocks that shared its type */
 function setType(meId: string, cur: BlockRow, type: string | null | undefined): void {

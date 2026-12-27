@@ -216,6 +216,12 @@ export function getOwn(meId: string, rawId: string): ItemRow | undefined {
 		.get();
 }
 
+/** "Keep secret" on the item itself or, for a step, on its item (also one in Trash) */
+export function isSecret(x: Pick<ItemRow, 'private' | 'parentId'>): boolean {
+	if (x.private || !x.parentId) return x.private;
+	return !!db().select({ p: items.private }).from(items).where(eq(items.id, x.parentId)).get()?.p;
+}
+
 export function mustOwn(meId: string, rawId: string): ItemRow {
 	return getOwn(meId, rawId) ?? notFound();
 }
@@ -606,7 +612,7 @@ export function duplicateTo(meId: string, id: string, date: string | null): Item
 			date,
 			time: date ? src.time : null,
 			endDate: date && src.date && src.endDate ? addDays(date, diffDays(src.date, src.endDate)) : null,
-			private: src.private,
+			private: isSecret(src),
 			notes: src.notes,
 			// the link travels like the notes, as far as the page can still be opened
 			pageId: src.pageId && level('page', meId, src.pageId) ? src.pageId : null,
@@ -914,6 +920,7 @@ export function patch(meId: string, rawId: string, p: ItemPatch): ItemRow {
 	// an old row with a rule that gives no date can still be edited in its other fields
 	if (date !== cur.date || rrule !== cur.rrule) checkRuleEnd(date, rrule);
 	if (fields.parentId !== undefined) checkParent(meId, fields.parentId, id);
+	if (fields.parentId === null && fields.private === undefined) fields.private = isSecret(cur);
 	if (fields.parentId && steps(meId, id).length) bad('an item with steps cannot become a step');
 	if ((fields.parentId ?? cur.parentId) && rrule) bad('steps cannot repeat');
 	const now = nowUtcIso();
@@ -1071,10 +1078,12 @@ export function restore(meId: string, batch: string): number {
 				.run().changes;
 		}
 		for (const id of withBlocks) settleStatus(meId, id);
-		// a step restored without its (still deleted) parent would be invisible: make it a normal item
+		// a step restored without its (still deleted) parent would be invisible: make it a normal item, as secret as it was
 		handle()
 			.sqlite.prepare(
-				`UPDATE items SET parent_id = NULL WHERE parent_id IN (SELECT id FROM items WHERE deleted_at IS NOT NULL)
+				`UPDATE items SET private = MAX(private, (SELECT p.private FROM items p WHERE p.id = items.parent_id)),
+				   parent_id = NULL
+				 WHERE parent_id IN (SELECT id FROM items WHERE deleted_at IS NOT NULL)
 				 AND deleted_at IS NULL AND calendar_id IN (${cals.map(() => '?').join(',')})`,
 			)
 			.run(...cals);
