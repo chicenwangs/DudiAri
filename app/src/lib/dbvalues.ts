@@ -96,6 +96,7 @@ export const OPS: Record<PropType, readonly string[]> = {
 export const OP_LABEL: Record<string, string> = { contains: 'contains', not_contains: "doesn't contain", is: 'is', is_not: 'is not', is_empty: 'is empty', not_empty: 'is not empty', eq: '=', ne: '≠', gt: '>', lt: '<', gte: '≥', lte: '≤', before: 'is before', after: 'is after' }; // prettier-ignore
 export const NO_VALUE_OPS = ['is_empty', 'not_empty'];
 
+const NUMBER_RE = /^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + 'T00:00:00Z')) && new Date(s + 'T00:00:00Z').toISOString().startsWith(s); // prettier-ignore
 
 /** check one value for a property. null = empty (always allowed, except an empty title shows "Untitled"). */
@@ -107,8 +108,9 @@ export function checkValue(type: PropType, v: unknown, config: PropConfig = {}):
 		case 'text':
 			return typeof v === 'string' && v.length <= 10_000 ? { ok: true, value: v } : { ok: false, error: 'Text: up to 10,000 characters.' };
 		case 'number': {
-			const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v.replace(/,/g, '')) : NaN;
-			return Number.isFinite(n) ? { ok: true, value: n } : { ok: false, error: 'Number: type digits, like 42 or 3.5.' };
+			const raw = typeof v === 'string' ? v.trim() : null;
+			const n = typeof v === 'number' ? v : raw !== null && NUMBER_RE.test(raw) ? Number(raw.replace(/,/g, '')) : NaN;
+			return Number.isFinite(n) ? { ok: true, value: Object.is(n, -0) ? 0 : n } : { ok: false, error: 'Number: type digits, like 42 or 3.5.' };
 		}
 		case 'date':
 			return typeof v === 'string' && isDate(v) ? { ok: true, value: v } : { ok: false, error: 'Date: pick a date (YYYY-MM-DD).' };
@@ -219,7 +221,9 @@ export function boardDefaults<P extends { id: string; type: PropType }>(
 /** gallery (card 25): the base card width per size (DESIGN §2.7 line 120); phone caps it at two columns */
 export const CARD_WIDTHS: Record<'s' | 'm' | 'l', number> = { s: 180, m: 240, l: 320 };
 
-const empty = (v: unknown) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length);
+/** true when a database cell value counts as empty for filters and sorting */
+export const isEmptyValue = (v: unknown): boolean =>
+	v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length);
 
 // ---------- calendar (card 24) ----------
 /** the date properties only: the calendar's `Date property` picker */
@@ -249,8 +253,8 @@ export function calendarRows<T extends { values: Record<string, unknown> }>(
 }
 
 export function matches(type: PropType, op: string, v: unknown, want: unknown, config: PropConfig = {}): boolean {
-	if (op === 'is_empty') return type === 'checkbox' ? v !== true : empty(v);
-	if (op === 'not_empty') return type === 'checkbox' ? v === true : !empty(v);
+	if (op === 'is_empty') return type === 'checkbox' ? v !== true : isEmptyValue(v);
+	if (op === 'not_empty') return type === 'checkbox' ? v === true : !isEmptyValue(v);
 	switch (type) {
 		case 'number': {
 			if (typeof v !== 'number' || typeof want !== 'number') return false;
@@ -277,7 +281,8 @@ export function matches(type: PropType, op: string, v: unknown, want: unknown, c
 
 /** sort compare; empty values always last (both directions) */
 export function compare(type: PropType, a: unknown, b: unknown, config: PropConfig = {}): number {
-	if (empty(a) || empty(b)) return empty(a) === empty(b) ? 0 : empty(a) ? 1 : -1;
+	if (isEmptyValue(a) || isEmptyValue(b))
+		return isEmptyValue(a) === isEmptyValue(b) ? 0 : isEmptyValue(a) ? 1 : -1;
 	if (type === 'number') return (a as number) - (b as number);
 	if (type === 'checkbox') return Number(a) - Number(b);
 	if (type === 'select') {

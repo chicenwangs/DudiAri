@@ -33,10 +33,10 @@ export interface Hit {
 	archived: boolean;
 }
 /** words -> prefix query, every word must match ("rest pla" finds "Restaurant plan"); FTS syntax never reaches MATCH */
-const toMatch = (q: string) =>
+export const toMatch = (q: string) =>
 	q
 		.toLowerCase()
-		.split(/[^\p{L}\p{N}]+/u)
+		.split(/[^\p{L}\p{N}\p{M}]+/u)
 		.filter(Boolean)
 		.slice(0, 8)
 		.map((w) => `"${w}"*`)
