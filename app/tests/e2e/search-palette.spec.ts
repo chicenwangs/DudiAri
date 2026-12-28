@@ -68,9 +68,9 @@ test.afterAll(async () => {
 test('#672: arrowing down past new async result count clamps selection and Enter runs row', async () => {
 	await page.keyboard.press('Control+k');
 	await expect(searchInput()).toBeVisible();
-	await expect(pal().getByRole('option')).toHaveCount(10);
+	await expect(pal().getByRole('option')).toHaveCount(9); // Graph is off on a new account
 
-	// Delay the search response so ArrowDown runs against the 10 action rows before the 1-row result lands
+	// Delay the search response so ArrowDown runs against the 9 action rows before the 1-row result lands
 	await page.context().route('**/api/search**', async (route) => {
 		await new Promise((r) => setTimeout(r, 300));
 		await route.continue();

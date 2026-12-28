@@ -61,7 +61,7 @@ test.describe('remove Duck Pond look (desktop)', () => {
 			expect(themeColor).toBe(color);
 			expect(html).not.toContain('wavewrap');
 			expect(header).not.toMatch(/<svg[^>]*class="duck/);
-			expect(header).toMatch(/<svg width="30" height="30" viewBox="0 0 32 32"/);
+			expect(header).toMatch(/aria-label="DudiAri home">(<!--[^>]*-->)*<svg class="icon/);
 			const setCookies = res
 				.headersArray()
 				.filter((h) => h.name.toLowerCase() === 'set-cookie')
