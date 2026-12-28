@@ -63,8 +63,8 @@ Routes that exist (2026-11): `/`, `/today`, `/week`, `/month`, `/item/[id]`, `/k
 
 - v4.4.0, v4.3.0, v4.2.1, v4.2.0 and v4.1.1: what changed per issue is in `docs/BUILD-NOTES.md`.
 - v4.1.0 (tag `v4.1.0`, live 2026-12-11) shipped 77 QA-loop fixes plus partial progress on #542 and #544 across Keep/offline, Pages save/sync/undo, Databases conflict/retry/view merge, Undo journal coverage, Planner/repeats/reminders/print, Phone 48 dp sizing/320 px layout/Add draft persistence, Desktop header/tables, Ops backup/restore, and hardening. No database migration (last migration then: 0012).
-- Tests at v4.3.0: **2190 unit (1 skipped) · desktop e2e 1086 · phone e2e 567 + 493 landscape (74 skipped)**.
-- Next = milestone **4.4**, see `gh issue list --state open`. v2.1 backlog (`docs/v2/CHAT-HANDOFF.md`) and `docs/REVIEW.md` Open items are parked. One branch + PR per group of issues off `main`.
+- Tests at v4.4.0: **2223 unit (1 skipped) · desktop e2e 1131 · phone e2e 581 + 507 landscape (74 skipped)**.
+- Next = milestone **5.0** (cycle tracker). 5.0 to 8.0 are planned as issues and draft PRs: one draft PR per step, each says what it needs first; `gh pr list --draft`, `gh issue list --milestone 5.0`. Left from 4.4: #552 #557 #559 #815. v2.1 backlog (`docs/v2/CHAT-HANDOFF.md`) and `docs/REVIEW.md` Open items are parked. One branch + PR per group of issues off `main`.
 - Earlier v4.0.0 (2026-11-26, migrations **0011** and **0012**) shipped the planner + Keep + Pages overhaul, followed by owner review fixes (2026-12-01). Details: `docs/BUILD-NOTES.md`.
 - Android-only additions in v4: `RECORD_AUDIO` voice dictation (Keep composer; text only, no recording) and the digest exact alarm. The web app has no mic. The owner's real-phone dictation test is still outstanding (`NEEDS_REAL_PHONE`).
 - Docs drift: if a doc disagrees with code, code wins, then update the doc.
