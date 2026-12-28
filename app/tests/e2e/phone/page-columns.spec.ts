@@ -114,8 +114,12 @@ test('phone: Backspace of an on-screen keyboard after columns keeps them', async
 	await expect(line).toHaveText('after');
 	// ordinary letters go, and so does a line that is empty
 	await page.keyboard.press('End');
+	const kept = page.waitForResponse(
+		(r) => r.request().method() === 'PATCH' && r.url().includes('/api/pages/'),
+	);
 	await softBackspace();
 	await expect(line).toHaveText('afte');
+	await kept;
 
 	await mkPage(`Phone soft key empty ${stamp()}`, [cols, { type: 'paragraph' }, p('last')]);
 	await expect(page.locator('.pm > p')).toHaveCount(2);

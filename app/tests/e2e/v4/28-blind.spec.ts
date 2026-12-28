@@ -201,7 +201,10 @@ test('C1 desktop: Export Markdown is its own third menu group after Duplicate/te
 	// its own group: a rule above it, and a rule after it before the next group
 	const row = m.getByRole('menuitem', { name: 'Export Markdown' });
 	expect(await row.evaluate((el) => el.previousElementSibling?.getAttribute('role'))).toBe('separator');
-	expect(await row.evaluate((el) => el.nextElementSibling?.getAttribute('role'))).toBe('separator');
+	// 4.3: Save as PDF shares the group
+	const pdf = m.getByRole('menuitem', { name: 'Save as PDF' });
+	expect(await pdf.evaluate((el) => el.previousElementSibling?.textContent?.trim())).toBe('Export Markdown');
+	expect(await pdf.evaluate((el) => el.nextElementSibling?.getAttribute('role'))).toBe('separator');
 	await closeMenu();
 
 	// a page with children: the row says sub-pages, one .md (D-V4-44)
