@@ -810,7 +810,12 @@
 		const pics = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
 		if (!pics.length) return;
 		e.preventDefault();
-		void addImages(pics);
+		// a picture with no file name extension gets one from its type
+		void addImages(
+			pics.map((f) =>
+				/\.\w+$/.test(f.name) ? f : new File([f], `pasted.${f.type.slice(6)}`, { type: f.type }),
+			),
+		);
 	}
 
 	// ---------- voice note (card 13, app only) ----------
