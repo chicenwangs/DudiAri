@@ -353,12 +353,53 @@ describe('round trip, one case per problem', () => {
 			'<details><summary>a</summary>b</details>\n',
 			'<details></details>',
 			'<details><!--</details>',
+			'<details><summary>a',
+			'<details><summary>a</details>\n',
 		]) {
 			const at = performance.now();
 			parseMarkdown('T.md', one.repeat(1_000_000 / one.length));
 			expect(performance.now() - at, one).toBeLessThan(5000);
 		}
 	}, 120_000);
+
+	it('a toggle title may talk about a toggle', () => {
+		for (const title of [
+			'About the `<details>` tag',
+			'About the <details> tag',
+			'End with `</details>` here',
+		]) {
+			const doc = parseMarkdown('T.md', `<details><summary>${title}</summary>\n\nbody\n\n</details>`).pages[0]
+				?.doc;
+			const [toggle, ...more] = doc?.content as N[];
+			expect(more, title).toEqual([]);
+			expect(toggle?.type).toBe('toggle');
+			expect(JSON.stringify(toggle?.content?.[0]), title).toContain(title.split(' ')[0]);
+			expect(toggle?.content?.length, title).toBe(2);
+		}
+	});
+
+	it('a toggle whose title never ends does not take the title of the next one', () => {
+		const titles = (source: string) => {
+			const out: string[] = [];
+			const walk = (n: N) => {
+				if (n.type === 'toggle')
+					out.push((n.content?.[0]?.content ?? []).map((c: N) => c.text ?? '').join(''));
+				n.content?.forEach(walk);
+			};
+			(parseMarkdown('T.md', source).pages[0]?.doc.content as N[]).forEach(walk);
+			return out;
+		};
+		expect(titles('<details><summary>bad</details>\n<details><summary>good</summary>x</details>')).toEqual([
+			'',
+			'good',
+		]);
+		expect(
+			titles('<details><summary>outer\n<details><summary>inner</summary>x</details>\n</details>'),
+		).toEqual(['', 'inner']);
+		// a big file before it changes nothing
+		const many = '<details><summary>a</summary>b</details>t\n'.repeat(20_000);
+		expect(titles(`${many}\n<details><summary>LATE</summary>z</details>`).at(-1)).toBe('LATE');
+	}, 60_000);
 
 	it('a line break next to a mark stays, in text and in a toggle title', () => {
 		const text = (source: string) => {
