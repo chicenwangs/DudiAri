@@ -10,6 +10,7 @@
 	import ActionSheet from '$lib/components/ActionSheet.svelte';
 	import BottomSheet from '$lib/components/BottomSheet.svelte';
 	import Reminders from '$lib/components/Reminders.svelte';
+	import ImageLightbox from '$lib/components/ImageLightbox.svelte';
 	import { undoLast } from '$lib/client/undo.svelte';
 	import { onMount, untrack } from 'svelte';
 	import { Editor, Extension, type Content } from '@tiptap/core';
@@ -703,6 +704,19 @@
 	// ---------- uploads ----------
 	let fileInput: HTMLInputElement | undefined = $state();
 	let fileKind: 'image' | 'file' = 'image';
+	// #686: a picture opens over the page, any other file downloads; a refusal is said, not shown as a raw page
+	let viewing = $state<{ src: string; alt: string }>();
+	async function openAttachment(url: string, alt: string) {
+		try {
+			const r = await apiRaw(url, { method: 'HEAD' });
+			if (!r.ok) return showToast("Couldn't open file.", { kind: 'error' });
+			if (r.headers.get('content-disposition')?.startsWith('inline')) viewing = { src: url, alt };
+			else location.href = url; // the app's download listener takes it from here
+		} catch (e) {
+			if (e instanceof TypeError) showToast("Couldn't open file: no connection.", { kind: 'error' });
+			else showError(e);
+		}
+	}
 	function pickFile(k: 'image' | 'file') {
 		fileKind = k;
 		if (fileInput) {
@@ -859,12 +873,20 @@
 				if (e.isEditable) requestAnimationFrame(measure);
 			},
 		}); // prettier-ignore
-		// internal links open in the app
+		// internal page links and files open in the app
 		ed.view.dom.addEventListener('click', (ev) => {
-			const a = (ev.target as HTMLElement).closest('a.pl[href]') as HTMLAnchorElement | null;
-			if (a) {
+			const a = (ev.target as HTMLElement).closest<HTMLAnchorElement>('a[href]');
+			if (!a) return;
+			if (a.classList.contains('pl')) {
 				ev.preventDefault();
 				location.href = a.href;
+			} else if (
+				a.origin === location.origin &&
+				a.pathname.startsWith('/api/attachments/') &&
+				!(ev.ctrlKey || ev.metaKey || ev.shiftKey)
+			) {
+				ev.preventDefault();
+				void openAttachment(a.pathname, a.textContent?.replace('📎', '').trim() || 'Image');
 			}
 		});
 		editor = ed;
@@ -1294,6 +1316,9 @@
 		actions={CALLOUT_TONES.map((t) => ({ label: t.label, run: run(() => setTone(t.value)) }))}
 		onclose={() => (colourMenu = false)}
 	/>
+{/if}
+{#if viewing}
+	<ImageLightbox src={viewing.src} alt={viewing.alt} onclose={() => (viewing = undefined)} />
 {/if}
 
 <style>

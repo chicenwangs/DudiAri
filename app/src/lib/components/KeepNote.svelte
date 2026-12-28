@@ -16,6 +16,7 @@
 	import ShareDialog from './ShareDialog.svelte';
 	import ActionSheet from './ActionSheet.svelte';
 	import BottomSheet from './BottomSheet.svelte';
+	import ImageLightbox from './ImageLightbox.svelte';
 	import { page } from '$app/state';
 	import { prettyDay, prettyInstant } from '$lib/time';
 	import { onDestroy, onMount, tick } from 'svelte';
@@ -129,6 +130,7 @@
 	let images = $state<AttachmentDTO[]>(
 		initialOp ? resolveQueuedImages(initialOp, start?.images ?? []) : (start?.images ?? []),
 	);
+	let viewing = $state<{ url: string; name: string }>();
 	let brokenImgs = $state<string[]>([]); // previews that failed to load: filename card (#312)
 	let saveState = $state<'idle' | 'saving' | 'saved' | 'failed' | 'offline'>(
 		initialOp ? (initialOp.failed ? 'failed' : 'offline') : initialQueuedKey ? 'offline' : 'idle',
@@ -759,7 +761,7 @@
 	// ---------- images ----------
 	let limits: { maxBytes: number; types: string[] } | null = null;
 	let uploading = $state(0);
-	async function addImages(files: FileList | null) {
+	async function addImages(files: FileList | File[] | null) {
 		if (!files?.length) return;
 		limits ??= await apiRaw('/api/attachments')
 			.then((r) => r.json())
@@ -800,6 +802,15 @@
 				uploading--;
 			}
 		}
+	}
+
+	// #852: a copied picture attaches. A paste that also carries text stays a text paste (a sheet's cells do)
+	function paste(e: ClipboardEvent) {
+		if (shared || e.clipboardData?.getData('text/plain')) return;
+		const pics = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+		if (!pics.length) return;
+		e.preventDefault();
+		void addImages(pics);
 	}
 
 	// ---------- voice note (card 13, app only) ----------
@@ -1002,6 +1013,7 @@
 	aria-modal="true"
 	bind:this={noteEl}
 	use:modal={close}
+	onpaste={paste}
 	aria-label={title || 'Note'}
 	style:--note-bg={color ?? 'var(--card)'}
 	class:tinted={!!color}
@@ -1206,13 +1218,13 @@
 					{#if brokenImgs.includes(im.id)}
 						<span class="gone" title="Image unavailable">{im.name} · unavailable</span>
 					{:else}
-						<a href={im.url} target="_blank" rel="noopener"
+						<button type="button" class="view" aria-label="View {im.name}" onclick={() => (viewing = im)}
 							><img
 								src={im.url}
 								alt={im.name}
 								loading="lazy"
 								onerror={() => (brokenImgs = [...brokenImgs, im.id])}
-							/></a
+							/></button
 						>
 					{/if}
 					{#if !shared}<button
@@ -1440,6 +1452,9 @@
 			<button class="btn primary" type="button" onclick={startDictation}>Continue</button>
 		</div>
 	</BottomSheet>
+{/if}
+{#if viewing}
+	<ImageLightbox src={viewing.url} alt={viewing.name} onclose={() => (viewing = undefined)} />
 {/if}
 <svelte:window onbeforeunload={(e) => (dirty || saving) && e.preventDefault()} />
 
@@ -1773,6 +1788,17 @@
 		border-radius: 8px;
 		font-size: 13px;
 		overflow-wrap: anywhere;
+	}
+	/* wide enough that the × in the corner never covers a small picture */
+	figure .view {
+		display: grid;
+		place-items: center;
+		min-width: 128px;
+		min-height: 48px;
+		padding: 0;
+		border: 0;
+		background: none;
+		cursor: zoom-in;
 	}
 	figure img {
 		max-width: 180px;
