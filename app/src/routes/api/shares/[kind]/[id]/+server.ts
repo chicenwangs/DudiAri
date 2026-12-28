@@ -6,9 +6,12 @@ import * as shares from '$lib/server/repo/shares';
 
 const kindOf = (k: string | undefined): shares.Kind => (k === 'page' || k === 'note' ? k : notFound());
 
-export const GET = api((e) =>
-	json({ shares: shares.list(kindOf(e.params.kind), me(e).id, e.params.id ?? '') }),
-);
+export const GET = api((e) => {
+	const u = me(e);
+	const k = kindOf(e.params.kind);
+	const id = e.params.id ?? '';
+	return json({ shares: shares.list(k, u.id, id), people: shares.people(k, u.id, id) });
+});
 export const POST = api(async (e) => {
 	const u = me(e);
 	const k = kindOf(e.params.kind);

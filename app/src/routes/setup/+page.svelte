@@ -13,6 +13,7 @@
 		};
 	import AuthShell from '$lib/components/AuthShell.svelte';
 	let { form } = $props();
+	let showPw = $state(false);
 </script>
 
 <svelte:head><title>Setup · Life Tracker</title></svelte:head>
@@ -21,8 +22,9 @@
 	<div>
 		<h2 class="h">First run setup</h2>
 		<p class="hint">
-			Make the admin account. Token = <code>SETUP_TOKEN</code> in <code>app/.env</code>. This page is gone
-			after.
+			Create the admin account. Enter the setup code from your server's <code>.env</code> file (<code
+				>SETUP_TOKEN</code
+			>). This page disappears afterward.
 		</p>
 	</div>
 	<form method="post" use:enhance={signedIn}>
@@ -37,13 +39,21 @@
 				class="input"
 				name="username"
 				autocomplete="username"
+				placeholder="e.g. alex"
 				required
 				value={form?.username ?? 'jeremy'}
 			/>
 		</div>
 		<div class="field">
 			<label for="dn">Display name</label>
-			<input id="dn" class="input" name="displayName" required value={form?.displayName ?? 'Jeremy'} />
+			<input
+				id="dn"
+				class="input"
+				name="displayName"
+				placeholder="Your name"
+				required
+				value={form?.displayName ?? 'Jeremy'}
+			/>
 		</div>
 		<div class="field">
 			<label for="p">Password</label>
@@ -51,7 +61,7 @@
 				id="p"
 				class="input"
 				name="password"
-				type="password"
+				type={showPw ? 'text' : 'password'}
 				autocomplete="new-password"
 				required
 				minlength="10"
@@ -64,14 +74,15 @@
 				id="cp"
 				class="input"
 				name="confirm"
-				type="password"
+				type={showPw ? 'text' : 'password'}
 				autocomplete="new-password"
 				required
 				minlength="10"
 			/>
+			<label class="showpw"><input type="checkbox" bind:checked={showPw} /> Show password</label>
 		</div>
-		<button class="btn primary submit" type="submit">Create admin</button>
 		{#if form?.message}<div class="alert" role="alert">{form.message}</div>{/if}
+		<button class="btn primary submit" type="submit">Create admin</button>
 	</form>
 </AuthShell>
 
@@ -85,5 +96,18 @@
 		background: var(--ground);
 		padding: 1px 4px;
 		border-radius: 4px;
+	}
+	.showpw {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 13px;
+		color: var(--quiet);
+		min-height: 24px;
+	}
+	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.showpw {
+			min-height: 48px;
+		}
 	}
 </style>

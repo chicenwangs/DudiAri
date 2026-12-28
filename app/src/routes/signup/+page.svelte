@@ -29,12 +29,13 @@
 		(pErr = (e.currentTarget as HTMLInputElement).value.length >= 10 ? '' : 'Use at least 10 characters.');
 	import AuthShell from '$lib/components/AuthShell.svelte';
 	let { data, form } = $props();
+	let serverErr = $derived(form?.message ?? '');
 </script>
 
 <svelte:head><title>Create account · Life Tracker</title></svelte:head>
 
 <AuthShell tab="signup">
-	<form method="post" use:enhance={signedIn} class:shake>
+	<form method="post" use:enhance={signedIn} class:shake oninput={() => (serverErr = '')}>
 		{#if !data.open}
 			<div class="field">
 				<label for="code">Invite code</label>
@@ -102,7 +103,7 @@
 				minlength="10"
 			/>
 		</div>
-		{#if form?.message}<div class="alert" role="alert">{form.message}</div>{/if}
+		{#if serverErr}<div class="alert" role="alert">{serverErr}</div>{/if}
 		<button class="btn primary submit" type="submit" disabled={busy}
 			>{busy ? 'Creating account…' : 'Create account'}</button
 		>

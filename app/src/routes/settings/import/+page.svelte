@@ -18,11 +18,17 @@
 		title: string;
 		reason: string;
 	}
+	interface Sample {
+		title: string;
+		date: string;
+		time: string | null;
+	}
 	interface Preview {
 		events: number;
 		repeating: number;
 		skipped: Skipped[];
 		shortened: number;
+		sample?: Sample[];
 		willUpdate: number;
 	}
 	interface Done {
@@ -41,6 +47,7 @@
 	let chosen = $state<File | null>(null);
 	let type = $state('');
 	let preview = $state<Preview | null>(null);
+	let lastImported = $state<number | null>(null);
 	let icsError = $state('');
 	let loading = $state(false);
 	let online = $state(true);
@@ -61,6 +68,7 @@
 	function picked(e: Event) {
 		const file = (e.currentTarget as HTMLInputElement).files?.[0] ?? null;
 		preview = null;
+		lastImported = null;
 		icsError = '';
 		chosen = file;
 		if (!file) return;
@@ -117,6 +125,7 @@
 					const done = d.icsDone;
 					preview = null;
 					icsError = '';
+					lastImported = done.events;
 					// SHOULD 1: a cleared input lets the same file be picked again for a re-import by UID
 					chosen = null;
 					if (fileInput) fileInput.value = '';
@@ -160,6 +169,12 @@
 			{#if loading}
 				<p class="muted" role="status">Reading file…</p>
 			{/if}
+			{#if lastImported !== null}
+				<p class="ok-note" role="status">
+					Imported {lastImported}
+					{lastImported === 1 ? 'event' : 'events'}. <a href="/week">View in Week</a>
+				</p>
+			{/if}
 			{#if icsError}
 				<p class="alert" role="alert">{icsError}</p>
 				<button class="btn" type="button" onclick={chooseAnother} disabled={busy}>Choose another file</button>
@@ -171,8 +186,19 @@
 				</p>
 				{#if preview.events === 0}
 					<p class="muted">No events in this file.</p>
+				{:else if preview.sample?.length}
+					<ul class="sample" aria-label="First events in file">
+						{#each preview.sample as s, i (i)}
+							<li>
+								<b>{s.title}</b> <span class="hint">{s.date}{s.time ? ` · ${s.time}` : ''}</span>
+							</li>
+						{/each}
+					</ul>
+					{#if preview.events > preview.sample.length}
+						<p class="hint">+{preview.events - preview.sample.length} more</p>
+					{/if}
 				{/if}
-				<form method="post" enctype="multipart/form-data" use:enhance={submit}>
+				<form method="post" enctype="multipart/form-data" use:enhance={submit} class="import-form">
 					<input type="hidden" name="ics" value="import" />
 					<label class="field">
 						<span class="label">Put them in type</span>
@@ -213,17 +239,20 @@
 	</section>
 
 	<section class="card panel">
-		<h1>Import from Notion</h1>
 		{#if !data.report}
-			<p class="muted">
-				No seed found on the server. Put the output of <code
-					>scripts/<wbr />transform_<wbr />notion<wbr />.py</code
-				>
-				(the folder with
-				<code>_report.json</code>) in the seed folder (<code>SEED_DIR</code>, default <code>data/seed</code>)
-				and reload.
-			</p>
+			<details>
+				<summary>Advanced: import from Notion</summary>
+				<p class="muted adv-note">
+					No seed found on the server. Put the output of <code
+						>scripts/<wbr />transform_<wbr />notion<wbr />.py</code
+					>
+					(the folder with
+					<code>_report.json</code>) in the seed folder (<code>SEED_DIR</code>, default
+					<code>data/seed</code>) and reload.
+				</p>
+			</details>
 		{:else}
+			<h1>Import from Notion</h1>
 			<p class="muted">
 				Running it again only adds new rows and refreshes items/blocks you have not edited in the app.
 			</p>
@@ -298,6 +327,23 @@
 		margin: 6px 0 0;
 		padding-left: 18px;
 		font-size: 13px;
+	}
+	.sample {
+		margin: 0;
+		padding-left: 18px;
+		font-size: 13px;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.import-form {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+		margin-top: 4px;
+	}
+	.adv-note {
+		margin-top: 8px;
 	}
 	.skipped li {
 		overflow-wrap: anywhere;

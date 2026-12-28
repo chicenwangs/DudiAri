@@ -80,6 +80,25 @@ export function list(kind: Kind, userId: string, id: string): ShareDTO[] {
 		.all(id) as ShareDTO[]; // prettier-ignore
 }
 
+/** people to offer: only those I already share something with, either way (never a list of all accounts) */
+export function people(kind: Kind, userId: string, id: string): { username: string; name: string }[] {
+	need(kind, userId, id, 'owner');
+	const t = T[kind];
+	const tied = Object.values(T).flatMap((x) => [
+		`SELECT s.grantee_id FROM ${x.tbl} s JOIN ${x.src} o ON o.id = s.${x.col} WHERE o.owner_id = @me`,
+		`SELECT o.owner_id FROM ${x.tbl} s JOIN ${x.src} o ON o.id = s.${x.col} WHERE s.grantee_id = @me`,
+	]);
+	tied.push(
+		'SELECT g.grantee_id FROM grants g JOIN calendars c ON c.id = g.calendar_id WHERE c.owner_id = @me AND g.revoked_at IS NULL',
+		'SELECT c.owner_id FROM grants g JOIN calendars c ON c.id = g.calendar_id WHERE g.grantee_id = @me AND g.revoked_at IS NULL',
+	);
+	return db()
+		.prepare(
+			`SELECT u.username, u.display_name AS name FROM users u WHERE u.id <> @me AND u.password_hash IS NOT NULL AND u.id IN (${tied.join(' UNION ')}) AND NOT EXISTS (SELECT 1 FROM ${t.tbl} s WHERE s.${t.col} = @id AND s.grantee_id = u.id) ORDER BY u.display_name COLLATE NOCASE`,
+		)
+		.all({ me: userId, id }) as { username: string; name: string }[];
+}
+
 /** add someone, or change what they can do (one row per person) */
 export function put(kind: Kind, userId: string, id: string, p: z.infer<typeof shareSchema>): ShareDTO[] {
 	need(kind, userId, id, 'owner');

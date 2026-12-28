@@ -240,7 +240,7 @@
 			onchange={(e) => kind({ notifyPages: e.currentTarget.checked }, e.currentTarget)}
 		/> Database records</label
 	>
-	<p class="hint">Off = those reminders are skipped (not saved for later). No quiet hours (D-15).</p>
+	<p class="hint">Off = those reminders are skipped (not saved for later). No quiet hours.</p>
 </section>
 
 <section class="card panel">
@@ -338,7 +338,8 @@
 		color: var(--pill-ink);
 	}
 	.time {
-		width: 120px;
+		width: auto;
+		min-width: 150px;
 	}
 	.preview {
 		align-self: flex-start;

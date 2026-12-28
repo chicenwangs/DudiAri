@@ -304,6 +304,7 @@
 					id="cmdk-{i}"
 					role="option"
 					tabindex="-1"
+					class:is-action={r.group === 'Actions'}
 					aria-selected={i === safeSel}
 					onmouseenter={() => (sel = i)}
 					onclick={() => pick(r)}
@@ -314,7 +315,7 @@
 				{#if !error && !loading}
 					<p class="hint">
 						{phone && !q
-							? 'What you open from here shows up first next time.'
+							? 'Type to search planner, notes and pages. What you open shows up first next time.'
 							: `Nothing found${q ? ` for "${q}"` : ''}.`}
 					</p>
 				{/if}
@@ -411,6 +412,12 @@
 		padding: 6px 10px;
 		border-radius: 8px;
 		cursor: pointer;
+	}
+	[role='option'].is-action {
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
 	}
 	[aria-selected='true'] {
 		background: var(--pill);

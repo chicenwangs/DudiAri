@@ -11,6 +11,8 @@
 	let { kind, id, name, onclose }: { kind: 'page' | 'note'; id: string; name: string; onclose: () => void } =
 		$props();
 	let list = $state<Share[]>([]);
+	let people = $state<{ username: string; name: string }[]>([]);
+	const offer = $derived(people.filter((p) => !list.some((s) => s.username === p.username)));
 	let username = $state('');
 	let permission = $state<'view' | 'edit'>('view');
 	let err = $state('');
@@ -18,7 +20,13 @@
 	let removing = $state<Record<string, boolean>>({});
 	let rowSaving = $state<Record<string, boolean>>({});
 	const url = $derived(`/api/shares/${kind}/${id}`);
-	onMount(() => void get<{ shares: Share[] }>(url).then((r) => (list = r.shares), showError));
+	onMount(
+		() =>
+			void get<{ shares: Share[]; people: typeof people }>(url).then(
+				(r) => ((list = r.shares), (people = r.people)),
+				showError,
+			),
+	);
 
 	async function refreshShares() {
 		const r = await get<{ shares: Share[] }>(url);
@@ -119,10 +127,14 @@
 		<input
 			aria-label="Username"
 			placeholder="Username"
+			list="share-people"
 			bind:value={username}
 			maxlength="64"
 			autocomplete="off"
 		/>
+		<datalist id="share-people">
+			{#each offer as p (p.username)}<option value={p.username}>{p.name}</option>{/each}
+		</datalist>
 		<select aria-label="Permission" bind:value={permission} disabled={adding}>
 			<option value="view">Can view</option>
 			<option value="edit">Can edit</option>
@@ -131,6 +143,7 @@
 			>{adding ? 'Sharing…' : 'Share'}</button
 		>
 	</form>
+	<p class="hint">"Can edit" changes the content, never who has it.</p>
 	{#if err}<p class="alert" role="alert">{err}</p>{/if}
 	<ul>
 		{#each list as s (s.id)}

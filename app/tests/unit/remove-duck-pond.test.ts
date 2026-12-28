@@ -42,7 +42,7 @@ describe('remove Duck Pond look (#544 #572)', () => {
 		for (const sub of ['src', 'static']) {
 			for (const file of walk(join(APP_ROOT, sub))) {
 				if (/\.(png|jpg|jpeg|webp|ico|woff2?|ttf)$/i.test(file)) continue;
-				const rel = relative(APP_ROOT, file);
+				const rel = relative(APP_ROOT, file).replaceAll('\\', '/');
 				const text = readFileSync(file, 'utf8');
 				text.split(/\r?\n/).forEach((line, i) => {
 					const isCookieCleanup =
