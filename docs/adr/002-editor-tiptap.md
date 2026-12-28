@@ -1,6 +1,6 @@
 # ADR-002 — Pages editor = Tiptap 3
 
-Status: **GO** (2026-11-13). Spike S-1 `spikes/s1-tiptap`, **22/22 checks**. Tested: `@tiptap/* 3.33.1`, Svelte 5.57.
+Status: **GO** (2026-11-13). Spike S-1 (`spikes/s1-tiptap`, removed; in git history), **22/22 checks**. Tested: `@tiptap/* 3.33.1`, Svelte 5.57.
 
 ## Decision
 Use Tiptap (ProseMirror) for the Pages editor. MIT packages only, self-hosted. No Tiptap cloud, no paid extensions.

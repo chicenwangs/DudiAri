@@ -1,4 +1,4 @@
-> **Superseded 2026-11-19.** This is the v2.0.4 snapshot (2026-11-14). Latest release is **v4.0.0** (2026-11-26, owner tags; live last verified 2026-11-19 at v3.0.0). For a new chat read `AGENTS.md` → `docs/HANDOFF.md` instead. The §v2.1 backlog at the bottom is parked; the v4 sprint lives in `sprint/v4/`.
+> **Superseded 2026-11-19.** This is the v2.0.4 snapshot (2026-11-14). Latest release is **v4.0.0** (2026-11-26, owner tags; live last verified 2026-11-19 at v3.0.0). For a new chat read `AGENTS.md` → `docs/HANDOFF.md` instead. The §v2.1 backlog at the bottom is parked; the v4 sprint archive (`sprint/v4/`) was removed from the working tree and remains in git history.
 
 # Life Tracker — chat handoff (2026-11-14, v2.0.4)
 

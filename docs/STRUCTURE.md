@@ -17,7 +17,6 @@ life-tracker/
     seed/ notion-raw/ audit/ snapshot/
   docs/                     see docs map at the end
   wireframes/               v2/ = current canvas, top level = v1 reference
-  spikes/                   S-1…S-4 throwaway experiments (not shipped)
   qa/                       QA-loop scratch (playwright helpers, notes)
   .github/workflows/        ci.yml, release.yml
   .opencode/ .claude/       agent config (local, untracked)
