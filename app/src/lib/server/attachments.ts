@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { handle } from './db';
+import { handle, txImmediate } from './db';
 import { env } from './env';
 import { ApiFail } from './http';
 import { newId } from './crypto';
@@ -238,12 +238,14 @@ export function gc(now: number = Date.now()): void {
 		.all(stale, orphan, nowUtcIso(now)) as { id: string; storage_key: string }[];
 	for (const d of dead) {
 		try {
-			fs.rmSync(pathOf(d.storage_key), { force: true });
+			// row first, file second, one transaction: if either fails both stay, and the next run tries again
+			txImmediate(() => {
+				db().prepare(`DELETE FROM attachments WHERE id = ?`).run(d.id);
+				fs.rmSync(pathOf(d.storage_key), { force: true });
+			});
 		} catch (e) {
-			console.error(`[gc] unlink failed for ${d.id}, tried again at the next run: ${(e as Error).message}`);
-			continue;
+			console.error(`[gc] could not remove ${d.id}, tried again at the next run: ${(e as Error).message}`);
 		}
-		db().prepare(`DELETE FROM attachments WHERE id = ?`).run(d.id);
 	}
 	try {
 		for (const f of fs.readdirSync(join(dir, '.tmp'))) {

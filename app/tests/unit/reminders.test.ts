@@ -1,7 +1,6 @@
 // FEATURES §9 NOTIF tests (server side) + runner rules (DESIGN §13, D-13..D-16).
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshDb } from './helpers';
-import { handle } from '../../src/lib/server/db';
 import * as usersRepo from '../../src/lib/server/repo/users';
 import * as items from '../../src/lib/server/repo/items';
 import * as keep from '../../src/lib/server/repo/keep';

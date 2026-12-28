@@ -88,33 +88,34 @@ describe('attachments', () => {
 		expect(existsSync(path)).toBe(false);
 	});
 
-	it('GC keeps disk file when DB delete fails, and continues past an unlink error', async () => {
+	it('GC removes the row and the file together or not at all, goes on with the rest and tries again', async () => {
 		const first = await save(me, body(Buffer.from('one')), 'one.txt', 3);
 		const firstPath = readable(me, first.id).path;
 		const sqlite = handle().sqlite;
 		sqlite.exec(
 			`CREATE TRIGGER fail_del BEFORE DELETE ON attachments BEGIN SELECT RAISE(ABORT, 'delete failed'); END`,
 		);
-		expect(() => gc(Date.now() + 8 * 86_400_000)).toThrow(/delete failed/);
+		const errLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+		gc(Date.now() + 8 * 86_400_000);
 		expect(existsSync(firstPath)).toBe(true);
 		expect(readable(me, first.id).row.status).toBe('ready');
 		sqlite.exec(`DROP TRIGGER fail_del`);
 
 		// Replace the first file with a directory so rmSync(path, { force: true }) throws (EISDIR),
-		// verifying the second dead row is still removed from DB and disk.
+		// the second dead file still goes; the first row stays for the next run.
 		const second = await save(me, body(Buffer.from('two')), 'two.txt', 3);
 		const secondPath = readable(me, second.id).path;
 		rmSync(firstPath);
 		mkdirSync(firstPath);
-		const errLog = vi.spyOn(console, 'error').mockImplementation(() => {});
-		try {
-			gc(Date.now() + 8 * 86_400_000);
-		} finally {
-			errLog.mockRestore();
-		}
-		expect(() => readable(me, first.id)).toThrow(/Not found/);
+		gc(Date.now() + 8 * 86_400_000);
+		expect(readable(me, first.id).row.status).toBe('ready');
 		expect(() => readable(me, second.id)).toThrow(/Not found/);
 		expect(existsSync(secondPath)).toBe(false);
+
+		rmSync(firstPath, { recursive: true });
+		gc(Date.now() + 8 * 86_400_000);
+		expect(() => readable(me, first.id)).toThrow(/Not found/);
+		errLog.mockRestore();
 	});
 
 	it('GET /api/attachments/[id] returns 404 when the backing file is missing on disk', async () => {
