@@ -6,6 +6,8 @@ Newest first. Latest release = v4.3.0 (2026-12-28, pages and Keep, no migration;
 ## v4.4 (in progress)
 
 - Duck Pond look removed (#544 #572): Classic, light, dark or auto. The old `lt_look` cookie is deleted at the next visit. Two fonts fewer.
+- Search (#672 #673 #736 #765): Enter waits for the results of what is typed; the picked row always exists; Ctrl+K also from the Add box (its text is kept); a failed search says so with Retry.
+- A link clicked while a save refreshes the page is followed: `refresh.ts` waits for a navigation on its way.
 
 ## v4.3.0 (2026-12-28, pages and Keep, no migration)
 

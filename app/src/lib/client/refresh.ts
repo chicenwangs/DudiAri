@@ -1,7 +1,8 @@
 // invalidateAll that knows when a refresh is running. Any popstate (Back closing a layer, layers.ts #91) makes
 // SvelteKit drop the refresh in flight, so layers.ts refetches once, but only when one was running.
 import { invalidateAll as kitInvalidateAll } from '$app/navigation';
-import { page } from '$app/state';
+import { navigating, page } from '$app/state';
+import { untrack } from 'svelte';
 
 let running = 0;
 export const refreshing = () => running > 0;
@@ -40,6 +41,8 @@ export async function invalidateAll() {
 	guard();
 	running++;
 	try {
+		// SvelteKit gives a refresh the token of a navigation on its way: the clicked link would do nothing
+		await untrack(() => navigating.complete)?.catch(() => {});
 		await kitInvalidateAll();
 	} finally {
 		running--;
