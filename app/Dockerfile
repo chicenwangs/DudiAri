@@ -1,12 +1,12 @@
 # Life Tracker planner image. Build context = repo root. No personal data inside (see .dockerignore).
-FROM node:22-bookworm-slim AS build
+FROM node:26-bookworm-slim AS build
 WORKDIR /app
 COPY app/package*.json ./
 RUN npm ci
 COPY app/ ./
 RUN npm run build && npm prune --omit=dev
 
-FROM node:22-bookworm-slim
+FROM node:26-bookworm-slim
 ARG VERSION=dev
 ARG REVISION=unknown
 LABEL org.opencontainers.image.title="DudiAri" \
