@@ -122,7 +122,7 @@ test('#673: Ctrl+K inside focused quick-add input opens Search and preserves dra
 	const opener = page.locator('button.opener');
 	await opener.click();
 	const quickAdd = page.getByRole('dialog', { name: 'Quick add' });
-	const qaInput = page.locator('input[aria-label="Quick add"]');
+	const qaInput = quickAdd.locator('input').first();
 	await expect(qaInput).toBeFocused();
 	await qaInput.fill('Draft dentist tomorrow 3pm');
 

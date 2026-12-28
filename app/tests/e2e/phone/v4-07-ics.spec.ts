@@ -40,6 +40,7 @@ test('C1/C12 phone Settings lists Calendar feed under Planner; Back returns to S
 test('C3/C12 on phone Create shows the URL once, Copy flips to Copied, Rotate/Turn off are 48 dp', async ({
 	page,
 }) => {
+	await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
 	await signIn(page);
 	await open(page);
 	await expect(page.getByText(EMPTY, { exact: true })).toBeVisible();

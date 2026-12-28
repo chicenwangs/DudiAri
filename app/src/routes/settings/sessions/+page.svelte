@@ -4,6 +4,10 @@
 	import { formEnhance } from '$lib/client/enhance';
 	import { prettyDate, prettyTime, utcToLocal } from '$lib/time';
 	let { data, form } = $props();
+	let signingOut = $state(false);
+	let revoking = $state<Record<string, boolean>>({});
+	const setBusy = (map: Record<string, boolean>, key: string, b: boolean) => ({ ...map, [key]: b });
+	const othersEnhance = formEnhance((b) => (signingOut = b));
 	const when = (z: string) => {
 		const l = utcToLocal(z, data.user?.timezone ?? 'Asia/Kuala_Lumpur');
 		return `${prettyDate(l.date)} ${prettyTime(l.time, data.user?.region === 'us')}`;
@@ -15,14 +19,16 @@
 <div class="card panel">
 	<div class="row" style="justify-content: space-between">
 		<h1>Devices</h1>
-		<form method="post" action="?/others" use:enhance={formEnhance()}>
-			<button class="btn" type="submit" disabled={data.sessions.length < 2}>Sign out everywhere else</button>
+		<form method="post" action="?/others" use:enhance={othersEnhance}>
+			<button class="btn" type="submit" disabled={signingOut || data.sessions.length < 2}
+				>{signingOut ? 'Signing out…' : 'Sign out everywhere else'}</button
+			>
 		</form>
 	</div>
-	{#if form?.removed !== undefined}<span class="ok-note"
+	{#if form?.removed !== undefined}<span class="ok-note" role="status"
 			>Signed out {form.removed} other device{form.removed === 1 ? '' : 's'}.</span
 		>{/if}
-	{#if form?.message}<span class="alert">{form.message}</span>{/if}
+	{#if form?.message}<span class="alert" role="alert">{form.message}</span>{/if}
 	<table class="plain">
 		<thead><tr><th>Device</th><th>Signed in</th><th>Last seen</th><th>Remember</th><th></th></tr></thead>
 		<tbody>
@@ -37,9 +43,15 @@
 					<td>{s.remember ? '30 days' : 'Browser session'}</td>
 					<td>
 						{#if !s.current}
-							<form method="post" action="?/revoke" use:enhance={formEnhance()}>
+							<form
+								method="post"
+								action="?/revoke"
+								use:enhance={formEnhance((b) => (revoking = setBusy(revoking, s.key, b)))}
+							>
 								<input type="hidden" name="key" value={s.key} />
-								<button class="btn sm danger" type="submit">Revoke</button>
+								<button class="btn sm danger" type="submit" disabled={!!revoking[s.key]}
+									>{revoking[s.key] ? 'Revoking…' : 'Revoke'}</button
+								>
 							</form>
 						{/if}
 					</td>
