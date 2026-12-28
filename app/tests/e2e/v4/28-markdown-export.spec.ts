@@ -229,4 +229,30 @@ test.describe('route-mocked states', () => {
 		await page.waitForTimeout(300);
 		expect(downloads).toBe(0);
 	});
+
+	test('#800 a slow export says Exporting…, runs once, and a lost reply is not called offline', async ({
+		page,
+	}) => {
+		const id = await mkPage(page, `Slow export ${stamp()}`, [p('slow body')]);
+		let asked = 0;
+		let release!: () => void;
+		const gate = new Promise<void>((r) => (release = r));
+		await page.route('**/api/pages/*/export*', async (route) => {
+			asked++;
+			await gate;
+			await route.abort();
+		});
+		await page.goto(`/pages/${id}`);
+		await menu(page).click();
+		await exportRow(page).click();
+		await expect(page.getByRole('status').filter({ hasText: 'Exporting…' })).toBeVisible();
+		await menu(page).click();
+		await expect(exportRow(page)).toBeDisabled();
+		await page.keyboard.press('Escape');
+		release();
+		await expect(page.getByRole('alert')).toContainText('No reply from the server');
+		await expect(page.getByRole('alert')).not.toContainText('offline');
+		await expect(page.getByRole('status').filter({ hasText: 'Exporting…' })).toHaveCount(0);
+		expect(asked).toBe(1);
+	});
 });
