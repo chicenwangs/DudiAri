@@ -297,37 +297,44 @@ test('a rename being typed while the table loads a newer name is refused, not sa
 	expect([(await values(other, f))[f.name], await pageTitle(other, f)]).toEqual(['Theirs', 'Theirs']);
 });
 
-test('on the record page a value being typed is refused when a newer one was loaded meanwhile', async ({
-	page,
-}) => {
-	const f = await mk(page);
-	const extra = (await api<{ prop: { id: string } }>(page, 'POST', `/api/databases/${f.db}/properties`, { name: 'Extra', type: 'text', config: {} })).prop.id; // prettier-ignore
-	await open(page, `/pages/${f.recPage}`);
-	const cell = (name: string) => page.locator('.rec').getByRole('textbox', { name, exact: true });
-	const other = await page.context().newPage();
-	await other.goto('/');
-	const { release, saved } = await holdFirstReply(page, f);
-	await typeIn(page, cell('Extra'), 'x');
-	await saved;
-	await cell('Note').click();
-	await page.keyboard.type('Mi');
-	await setCell(other, f, { [f.note]: 'Theirs' });
-	const loaded = page.waitForResponse((r) => r.url().includes('__data.json'));
-	release();
-	await loaded;
-	await page.waitForTimeout(300);
-	await page.keyboard.type('ne');
-	await cell('Note').press('Tab');
-	await expect(page.locator('.rec').getByText('Changed elsewhere')).toBeVisible();
-	await expect(cell('Note')).toHaveValue('Mine');
-	// typing on does not get past it: the newer value is still hidden under the text
-	await typeIn(page, cell('Note'), 'Mine 2');
-	await expect(cell('Note')).toHaveValue('Mine 2');
-	await expect(page.locator('.rec').getByText('Changed elsewhere')).toBeVisible();
-	await page.waitForTimeout(500);
-	const v = await values(other, f);
-	expect([v[f.note], v[extra]]).toEqual(['Theirs', 'x']);
-});
+// 'One': their value can also be one saved from here earlier
+for (const theirs of ['Theirs', 'One'])
+	test(`on the record page a value being typed is refused when a newer one was loaded meanwhile (${theirs})`, async ({
+		page,
+	}) => {
+		const f = await mk(page);
+		const extra = (await api<{ prop: { id: string } }>(page, 'POST', `/api/databases/${f.db}/properties`, { name: 'Extra', type: 'text', config: {} })).prop.id; // prettier-ignore
+		await open(page, `/pages/${f.recPage}`);
+		const cell = (name: string) => page.locator('.rec').getByRole('textbox', { name, exact: true });
+		for (const mine of ['One', 'Two']) {
+			await typeIn(page, cell('Note'), mine);
+			await expect.poll(async () => (await values(page, f))[f.note]).toBe(mine);
+		}
+		const other = await page.context().newPage();
+		await other.goto('/');
+		const { release, saved } = await holdFirstReply(page, f);
+		await typeIn(page, cell('Extra'), 'x');
+		await saved;
+		await cell('Note').click();
+		await page.keyboard.press('ControlOrMeta+a');
+		await page.keyboard.type('Mi');
+		await setCell(other, f, { [f.note]: theirs });
+		const loaded = page.waitForResponse((r) => r.url().includes('__data.json'));
+		release();
+		await loaded;
+		await page.waitForTimeout(300);
+		await page.keyboard.type('ne');
+		await cell('Note').press('Tab');
+		await expect(page.locator('.rec').getByText('Changed elsewhere')).toBeVisible();
+		await expect(cell('Note')).toHaveValue('Mine');
+		// typing on does not get past it: the newer value is still hidden under the text
+		await typeIn(page, cell('Note'), 'Mine 2');
+		await expect(cell('Note')).toHaveValue('Mine 2');
+		await expect(page.locator('.rec').getByText('Changed elsewhere')).toBeVisible();
+		await page.waitForTimeout(500);
+		const v = await values(other, f);
+		expect([v[f.note], v[extra]]).toEqual([theirs, 'x']);
+	});
 
 test('typing goes on while a sorted table waits to put its rows in order', async ({ page }) => {
 	const f = await mk(page);
