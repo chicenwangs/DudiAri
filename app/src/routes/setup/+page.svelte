@@ -16,7 +16,7 @@
 	let showPw = $state(false);
 </script>
 
-<svelte:head><title>Setup · Life Tracker</title></svelte:head>
+<svelte:head><title>Setup · DudiAri</title></svelte:head>
 
 <AuthShell>
 	<div>

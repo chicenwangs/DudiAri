@@ -1,10 +1,10 @@
-# Life Tracker
+# DudiAri
 
 A self-hosted planner, notebook and wiki in one app. It runs as a single service with one SQLite file — no separate database, queue or external service to manage.
 
 **[Download the latest release](https://github.com/chicenwangs/DudiAri/releases/latest)** · **[Docker image: `ghcr.io/chicenwangs/lifetracker`](https://github.com/chicenwangs/DudiAri/pkgs/container/lifetracker)** · **Current version: 4.3.0**
 
-![Life Tracker](https://img.shields.io/badge/version-4.3.0-blue) ![Tests](https://img.shields.io/badge/tests-2190%20unit%20%7C%201086%20desktop%20%7C%201060%20phone-green)
+![DudiAri](https://img.shields.io/badge/version-4.3.0-blue) ![Tests](https://img.shields.io/badge/tests-2190%20unit%20%7C%201086%20desktop%20%7C%201060%20phone-green)
 
 ---
 

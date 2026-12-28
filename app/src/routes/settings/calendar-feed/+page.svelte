@@ -73,7 +73,7 @@
 	}
 </script>
 
-<svelte:head><title>Calendar feed · Life Tracker</title></svelte:head>
+<svelte:head><title>Calendar feed · DudiAri</title></svelte:head>
 
 <div class="stack">
 	<section class="card panel">

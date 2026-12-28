@@ -63,7 +63,7 @@
 	});
 </script>
 
-<svelte:head><title>Graph · Pages · Life Tracker</title></svelte:head>
+<svelte:head><title>Graph · Pages · DudiAri</title></svelte:head>
 
 <section class="card panel gv">
 	<div class="top">

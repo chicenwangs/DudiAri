@@ -46,7 +46,7 @@
 	}
 </script>
 
-<svelte:head><title>Sharing · Life Tracker</title></svelte:head>
+<svelte:head><title>Sharing · DudiAri</title></svelte:head>
 
 <div class="stack">
 	<section class="card panel">

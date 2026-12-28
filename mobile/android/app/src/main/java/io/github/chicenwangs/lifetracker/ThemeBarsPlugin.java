@@ -14,7 +14,7 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 /**
- * #114: status + navigation bar colours and icon brightness follow Life Tracker's own theme
+ * #114: status + navigation bar colours and icon brightness follow DudiAri's own theme
  * (light = dark icons on #e8d9e6; dark = light icons on #0e0d2a), alongside Capacitor's SystemBars.
  */
 @CapacitorPlugin(name = "ThemeBars")

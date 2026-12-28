@@ -402,7 +402,7 @@
 		});
 </script>
 
-<svelte:head><title>{title} · Keep · Life Tracker</title></svelte:head>
+<svelte:head><title>{title} · Keep · DudiAri</title></svelte:head>
 
 <main class="keep">
 	<div class="top">

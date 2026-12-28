@@ -1,7 +1,7 @@
 {
 	"name": "life-tracker-mobile",
 	"private": true,
-	"description": "Android shell for Life Tracker: loads the server, adds widgets, reminder alarms and in-app updates.",
+	"description": "Android shell for DudiAri: loads the server, adds widgets, reminder alarms and in-app updates.",
 	"scripts": {
 		"sync": "cap sync android"
 	},

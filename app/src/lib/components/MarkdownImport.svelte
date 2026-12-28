@@ -54,7 +54,7 @@
 	let pasted = $state('');
 	let copied = $state(false);
 	const SAMPLE = '# First page\nSome text…\n\n# Second page\n- [ ] a to-do';
-	const PROMPT = `Turn my notes into one Markdown document I can import into Life Tracker.
+	const PROMPT = `Turn my notes into one Markdown document I can import into DudiAri.
 Rules:
 - Start with one short paragraph. It becomes the top page.
 - Put every note under its own level-1 heading: "# Note title". Each one becomes a page.

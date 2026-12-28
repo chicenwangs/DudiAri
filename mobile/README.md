@@ -1,11 +1,11 @@
-# Life Tracker — Android app
+# DudiAri — Android app
 
 Caveman doc. Capacitor 8 shell. The app = the server's own pages (`server.url` in `capacitor.config.json`) in a WebView, plus native bits the web can't do.
 
 ## What it adds
 - **Widgets (6):** Today timeline (scrolls to now, tick in place, + quick add) · Keep (scrolling note cards, + new note bottom-right) · Now and next (time left bar) · Quick add (+ Plan / + Note) · Countdowns (days left) · Week ahead (7 days). App look, Light / Dark / Auto from the account. `docs/v2/UX-MOTION-AUDIT.md` has what each is for.
 - **Reminder alarms:** web push needs Chrome; the app sets an exact alarm per reminder instead. No Firebase.
-- **In-app update:** on open (max every 6 h) and in Settings › Help › Check for updates. Downloads `life-tracker-X.Y.Z.apk` from the newest GitHub Release and opens Android's installer. First time Android asks to allow installs from Life Tracker.
+- **In-app update:** on open (max every 6 h) and in Settings › Help › Check for updates. Downloads `life-tracker-X.Y.Z.apk` from the newest GitHub Release and opens Android's installer. First time Android asks to allow installs from DudiAri.
 - **Voice note (card 13, app only):** a 48 dp mic right of the Keep note body turns speech into text (Android's `SpeechRecognizer`, `EXTRA_PREFER_OFFLINE` when it can) and types it at the caret; the note saves through its normal autosave, and Ctrl+Z in the field removes the dictated words. Text only: nothing is recorded, stored, uploaded or sent to the server, and the web build has no mic. The APK asks for `RECORD_AUDIO` on the first tap of a session, after an in-app rationale (the sheet is the one copy). Denied = greyed mic that still tries on every tap.
 - Back button = page back. Attachment downloads go to Downloads. Offline at start, or a 5xx = `www/offline.html` ("Try again" goes to `retry`, `MainActivity` loads the app).
 
@@ -47,7 +47,7 @@ Steps:
 2. Emulator: boot `lt_pixel7`, wait for `adb shell getprop sys.boot_completed` = 1.
 3. `adb reverse tcp:5176 tcp:5176`
 4. Build pointed at local (temporarily — see rules): `server.url` → `http://localhost:5176`, then `cd mobile && npx cap sync android && cd android && .\gradlew assembleDebug`.
-5. `adb install -r <APK>` and open Life Tracker.
+5. `adb install -r <APK>` and open DudiAri.
 
 Rules:
 - **Don't commit the local URL.** Swap `server.url` only for the build, then put it back + `npx cap sync android` (same as `qa/qa-night.ps1` §3). The installed APK keeps the local URL baked in, so restoring the file doesn't break the session.
@@ -57,7 +57,7 @@ Rules:
 
 | Problem | Fix |
 |---|---|
-| App shows "Can't reach Life Tracker" | tunnel gone (adb restarted / emulator rebooted) → `adb reverse tcp:5176 tcp:5176` before assuming a bug |
+| App shows "Can't reach DudiAri" | tunnel gone (adb restarted / emulator rebooted) → `adb reverse tcp:5176 tcp:5176` before assuming a bug |
 | SW / offline / push not working | URL is `10.0.2.2` or an IP → must be `http://localhost:5176` |
 | Page loads but is the QA data / other server | QA loop replaced the APK → rebuild + reinstall |
 | Every POST 403 | server `ORIGIN` ≠ `http://localhost:5176` |

@@ -22,6 +22,7 @@
 	import { invalidateAll } from '$lib/client/refresh';
 	import { leavingPage } from '$lib/client/layers';
 	import Tour from '$lib/components/Tour.svelte';
+	import RenameNotice, { renameSeen } from '$lib/components/RenameNotice.svelte';
 	import { patch, setTabUser, getTabUser, leaveForOtherAccount } from '$lib/client/api';
 	import {
 		claimQueue,
@@ -321,6 +322,7 @@
 		if (data.user?.tourState === 'new') tourOn = true;
 	});
 	async function endTour(state: 'done' | 'skipped') {
+		renameSeen(); // someone new never knew the old name
 		tourOn = false;
 		await patch('/api/me/prefs', { tourState: state }).catch(() => {});
 		await invalidateAll();
@@ -347,6 +349,7 @@
 <Dialog />
 {#if badge}<div class="offline" role="status">{badge}</div>{/if}
 {#if tourOn && data.user}<Tour onend={endTour} />{/if}
+{#if data.user && !tourOn}<RenameNotice />{/if}
 <svelte:window onkeydown={(e) => data.user && onUndoKey(e)} />
 
 <style>

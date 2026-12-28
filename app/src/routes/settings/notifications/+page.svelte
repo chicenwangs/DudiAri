@@ -146,7 +146,7 @@
 	const PERM: Record<string, string> = { granted: 'Allowed', denied: 'Blocked (change it in the browser\'s site settings)', default: 'Not asked yet', unsupported: "This browser can't do push" }; // prettier-ignore
 </script>
 
-<svelte:head><title>Notifications · Life Tracker</title></svelte:head>
+<svelte:head><title>Notifications · DudiAri</title></svelte:head>
 
 <section class="card panel">
 	<h1>Notifications</h1>
@@ -166,7 +166,7 @@
 			In the Android app, reminders come as phone notifications. The app fetches the next two days of
 			reminders every 15 minutes and sets an alarm for each{#if phone}, so they ring on time even when the app
 				is closed{:else if phone === null}. They ring when the app is closed, if Android allows notifications
-				for Life Tracker{/if}.
+				for DudiAri{/if}.
 		</p>
 		{#if phone === false}
 			<div class="row">
@@ -175,7 +175,7 @@
 				>
 			</div>
 		{/if}
-		<p class="hint">Turn them off per kind below, or in Android's settings for Life Tracker.</p>
+		<p class="hint">Turn them off per kind below, or in Android's settings for DudiAri.</p>
 	{:else}
 		<dl class="state">
 			<dt>Server can send push</dt>

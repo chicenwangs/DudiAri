@@ -25,6 +25,16 @@ export default defineConfig({
 	reporter: [['list']],
 	use: {
 		baseURL: `http://localhost:${PORT}`,
+		// the one-time "new name" note would cover what other tests click
+		storageState: {
+			cookies: [],
+			origins: [
+				{
+					origin: `http://localhost:${PORT}`,
+					localStorage: [{ name: 'lt-rebrand-dudi-ari-seen', value: '1' }],
+				},
+			],
+		},
 		viewport: { width: 1440, height: 900 },
 		timezoneId: 'Asia/Kuala_Lumpur',
 		launchOptions: process.env.PW_CHROME

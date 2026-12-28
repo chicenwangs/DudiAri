@@ -1,7 +1,7 @@
 // Service worker. Push (DESIGN §13, ADR-006): show a reminder, open its page on click. Payload = title + route only.
 // Offline (#105, G12): cache the app shell and last-seen pages/data so opening in airplane mode shows Today at once.
 // Sign-out wipes `lt-data-v1` so private data never stays behind.
-const CACHE = 'lt-shell-v2';
+const CACHE = 'lt-shell-v3';
 const DATA = 'lt-data-v1';
 // #205: offline copies are a convenience, not an archive: capped in count and age
 const MAX_ENTRIES = 300;

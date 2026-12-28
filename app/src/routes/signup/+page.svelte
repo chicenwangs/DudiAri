@@ -32,7 +32,7 @@
 	let serverErr = $derived(form?.message ?? '');
 </script>
 
-<svelte:head><title>Create account · Life Tracker</title></svelte:head>
+<svelte:head><title>Create account · DudiAri</title></svelte:head>
 
 <AuthShell tab="signup">
 	<form method="post" use:enhance={signedIn} class:shake oninput={() => (serverErr = '')}>

@@ -186,7 +186,7 @@
 	}
 </script>
 
-<svelte:head><title>Export timeframe · Life Tracker</title></svelte:head>
+<svelte:head><title>Export timeframe · DudiAri</title></svelte:head>
 
 <div class="export-layout">
 	<aside class="export-panel">
@@ -301,7 +301,7 @@
 				>
 					<header class="sheet-head">
 						<b>{prettyDate(days[0] ?? '')} – {prettyDate(days[days.length - 1] ?? '')}</b>
-						<span class="brand">Life Tracker</span>
+						<span class="brand">DudiAri</span>
 					</header>
 					{#if days.every((d) => !itemsOn(d).length && !piecesOn(d).length)}
 						<p class="nothing">Nothing planned in these days.</p>

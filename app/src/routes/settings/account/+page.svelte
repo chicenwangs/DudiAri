@@ -27,7 +27,7 @@
 	};
 </script>
 
-<svelte:head><title>Account · Life Tracker</title></svelte:head>
+<svelte:head><title>Account · DudiAri</title></svelte:head>
 
 <form class="card panel" method="post" action="?/profile" use:enhance={profileEnhance}>
 	<h1>Account</h1>

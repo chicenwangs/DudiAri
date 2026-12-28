@@ -1,6 +1,6 @@
 {
-	"name": "Life Tracker",
-	"short_name": "Life Tracker",
+	"name": "DudiAri",
+	"short_name": "DudiAri",
 	"start_url": "/",
 	"scope": "/",
 	"display": "standalone",

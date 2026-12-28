@@ -127,7 +127,7 @@
 	});
 </script>
 
-<svelte:head><title>Home · Life Tracker</title></svelte:head>
+<svelte:head><title>Home · DudiAri</title></svelte:head>
 
 <main class="home">
 	<div class="left">

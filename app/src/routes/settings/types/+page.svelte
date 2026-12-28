@@ -120,7 +120,7 @@
 	}
 </script>
 
-<svelte:head><title>Item types · Life Tracker</title></svelte:head>
+<svelte:head><title>Item types · DudiAri</title></svelte:head>
 
 <section class="card panel">
 	<h1>Item types</h1>

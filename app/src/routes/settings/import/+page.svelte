@@ -139,7 +139,7 @@
 	};
 </script>
 
-<svelte:head><title>Import · Life Tracker</title></svelte:head>
+<svelte:head><title>Import · DudiAri</title></svelte:head>
 
 <div class="stack">
 	<section class="card panel">

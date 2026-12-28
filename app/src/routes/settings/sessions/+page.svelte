@@ -14,7 +14,7 @@
 	};
 </script>
 
-<svelte:head><title>Devices · Life Tracker</title></svelte:head>
+<svelte:head><title>Devices · DudiAri</title></svelte:head>
 
 <div class="card panel">
 	<div class="row" style="justify-content: space-between">

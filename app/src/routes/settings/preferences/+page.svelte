@@ -144,7 +144,7 @@
 	];
 </script>
 
-<svelte:head><title>Preferences · Life Tracker</title></svelte:head>
+<svelte:head><title>Preferences · DudiAri</title></svelte:head>
 
 <section class="card panel">
 	<h1>Preferences</h1>

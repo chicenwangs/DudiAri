@@ -35,7 +35,7 @@
 </script>
 
 <svelte:head>
-	<title>{root?.title || 'Untitled'} · Print · Life Tracker</title>
+	<title>{root?.title || 'Untitled'} · Print · DudiAri</title>
 	<svelte:element this={"style"}>{data.pageCss}</svelte:element>
 </svelte:head>
 

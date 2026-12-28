@@ -94,7 +94,9 @@
 </script>
 
 <header class="hdr" class:deep>
-	<a class="mark" href="/" aria-label="Life Tracker home"><AppIcon size={30} label="" /></a>
+	<a class="mark" href="/" aria-label="DudiAri home"
+		><AppIcon size={24} label="" /><span class="wordmark">DudiAri</span></a
+	>
 	{#if deep}
 		<button class="pback" type="button" aria-label="Back" onclick={back}>
 			<svg
@@ -339,11 +341,21 @@
 		align-self: flex-end;
 	}
 	.mark {
-		display: flex;
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
 		color: var(--ink);
+		text-decoration: none;
+		white-space: nowrap;
+		flex: none;
 	}
-	.mark :global(svg rect:first-child) {
-		fill: var(--card);
+	.mark:hover {
+		text-decoration: none;
+	}
+	.wordmark {
+		font-weight: 700;
+		font-size: 16px;
+		letter-spacing: -0.01em;
 	}
 	.hdr {
 		min-height: 64px;
@@ -628,6 +640,9 @@
 			width: 48px;
 			height: 48px;
 			margin-left: -9px;
+		}
+		.wordmark {
+			display: none;
 		}
 		.stext,
 		.search kbd,
