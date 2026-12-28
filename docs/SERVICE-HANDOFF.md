@@ -4,7 +4,7 @@ You run this service. You do not need the source code or its history. Everything
 
 **State:** latest release = **v4.3.0** (2026-12-28, no migration, schema 0014: going back to v4.2.1 needs no restore, but 4.2.1 cannot show pages that have columns). **v4.2.0** (2026-12-28) brought migrations **0013 + 0014** (to go back to v4.1.1, restore the backup from before the update; never start it on the new database). Before it: **v4.1.1** (schema 0012). v3 adds the Android app, repeating items, reminder actions and offline; migrations 0009 + 0010 (§5). v3.1.x adds no migration. v4.0.0 adds migrations **0011 + 0012**, a public ICS feed, the daily digest and an Android-only microphone permission (§5, §8). v4.1.0 moves automatic pre-migrate backups to `data/pre-migrate/` and updates `restore.sh` rollback handling (§5).
 
-Owner: Jeremy (`chicenwangs`). Target: Ubuntu homelab, Docker Compose, public at `https://planner.jeremyjosh.org` through a Cloudflare Tunnel. Learning goal: run it the way a company ops team would.
+Owner: Jeremy (`chicenwangs`). Target: Ubuntu homelab, Docker Compose, public at `https://planner.example.org` through a Cloudflare Tunnel. Learning goal: run it the way a company ops team would.
 
 ## 1. What it is
 
@@ -48,7 +48,7 @@ browser ──https──> Cloudflare edge ──tunnel──> cloudflared ─�
 | Var | Required | Example / rule |
 |---|---|---|
 | `APP_VERSION` | yes (compose) | `1.0.0`. The image tag. Change to upgrade/roll back. |
-| `ORIGIN` | yes | `https://planner.jeremyjosh.org`. Must equal the browser URL exactly (scheme, host, port). No trailing slash. https → cookies get `Secure` + `__Host-` prefix. |
+| `ORIGIN` | yes | `https://planner.example.org`. Must equal the browser URL exactly (scheme, host, port). No trailing slash. https → cookies get `Secure` + `__Host-` prefix. |
 | `APP_SECRET` | yes | ≥ 32 chars, `openssl rand -base64 48`. HMAC key for share codes, invite codes, busy ids. Rotating it voids unused codes only (sessions and passwords survive). Store in a password manager. |
 | `SETUP_TOKEN` | first run only | Random string, 20+ chars (shorter = app won't start). `/setup` (create admin) needs it. Sign-up stays closed until setup is done. Remove after setup + restart. |
 | `ADDRESS_HEADER` | behind tunnel | `CF-Connecting-IP`. Real client IP for rate limits/lockout. With it set, any request **without** that header gets `400` (except `/healthz`). **Required** when `ORIGIN` is https (app refuses to start without it). Leave unset for a LAN test (http ORIGIN) without the tunnel. |
@@ -85,14 +85,14 @@ echo "$GHCR_PAT" | docker login ghcr.io -u chicenwangs --password-stdin
 **Stage B, LAN smoke test (optional, before the tunnel):** in `.env` set `ORIGIN=http://<homelab-ip>:3000` and leave `ADDRESS_HEADER` empty; in `compose.yaml` uncomment `ports: "3000:3000"`. `docker compose up -d`, check `curl http://<ip>:3000/healthz`. Then undo both changes before Stage C. Do not create real accounts on the LAN URL if you will switch ORIGIN later (cookies are per origin; accounts are fine, sessions are not).
 
 **Stage C, tunnel:**
-1. Cloudflare: domain `jeremyjosh.org` on Cloudflare DNS. Zero Trust → Networks → Tunnels → Create (Cloudflared) → name `life-tracker` → copy token into `TUNNEL_TOKEN` in `tunnel.env`.
-2. Public hostname: `planner.jeremyjosh.org` → `http://app:3000` (compose service name).
-3. `.env`: `ORIGIN=https://planner.jeremyjosh.org`, `ADDRESS_HEADER=CF-Connecting-IP`, `CLOUDFLARED_VERSION=<dated tag>`. No published port.
+1. Cloudflare: domain `example.org` on Cloudflare DNS. Zero Trust → Networks → Tunnels → Create (Cloudflared) → name `life-tracker` → copy token into `TUNNEL_TOKEN` in `tunnel.env`.
+2. Public hostname: `planner.example.org` → `http://app:3000` (compose service name).
+3. `.env`: `ORIGIN=https://planner.example.org`, `ADDRESS_HEADER=CF-Connecting-IP`, `CLOUDFLARED_VERSION=<dated tag>`. No published port.
 4. `docker compose --profile tunnel up -d` → `docker compose ps` shows app `healthy`, cloudflared up.
 5. Cloudflare: SSL/TLS "Full", "Always Use HTTPS" on. Optional WAF rate-limit rule on `/login` and `/signup` (e.g. 10 req/min per IP).
 
 **First run of the app:**
-1. Open `https://planner.jeremyjosh.org/setup` → enter `SETUP_TOKEN` → create admin `jeremy`. `/setup` returns 404 forever after.
+1. Open `https://planner.example.org/setup` → enter `SETUP_TOKEN` → create admin `jeremy`. `/setup` returns 404 forever after.
 2. Remove `SETUP_TOKEN` from `.env`, `docker compose up -d`.
 3. Data, pick one:
    - **Move the existing DB from Jeremy's PC (keeps everything he did in dev):** stop the dev server, on the PC `sqlite3 app.db "PRAGMA wal_checkpoint(TRUNCATE)"`, copy `app.db` to `/opt/life-tracker/data/app.db`, `sudo chown 1000:1000 data/app.db`, `docker compose restart app`. (Do this instead of step 1–2; the copied DB already has the admin.)
@@ -110,7 +110,7 @@ echo "$GHCR_PAT" | docker login ghcr.io -u chicenwangs --password-stdin
 
 `/healthz` only proves that the app starts and the database opens. A release that starts with a broken feature stays live. What a release must keep for this to work: `docs/DEPLOYMENT.md` §What the updater needs.
 
-**Upgrade by hand (only when the timer is off):** read the release notes → `sudo ./backup.sh` → set `APP_VERSION=X.Y.Z` in `.env` → `docker compose pull app && docker compose up -d app` → watch `docker compose logs -f app` for `[boot] vX.Y.Z` → `curl -s https://planner.jeremyjosh.org/healthz` shows the new version.
+**Upgrade by hand (only when the timer is off):** read the release notes → `sudo ./backup.sh` → set `APP_VERSION=X.Y.Z` in `.env` → `docker compose pull app && docker compose up -d app` → watch `docker compose logs -f app` for `[boot] vX.Y.Z` → `curl -s https://planner.example.org/healthz` shows the new version.
 
 **v3.1.2 → v4.0.0:** **migrations 0011 + 0012** (forward-only: items `repeat_from_completion`, `ics_uid` + index; item types `on_calendar`; users `digest_time`; pages `is_template`, `cover_attachment_id`; reminders rebuild for `page_todo`). `sudo ./backup.sh` first (that backup is the rollback point), unpack `deploy-v4.0.0.tar.gz`, `APP_VERSION=4.0.0` → pull + up. First boot runs the two migrations (seconds). `/healthz` → `"version":"4.0.0"`. Rollback = `APP_VERSION=3.1.2` **and** `sudo ./restore.sh <that backup>` (3.1.2 cannot read the v4 schema). Android: install `life-tracker-4.0.0.apk`; it asks for `RECORD_AUDIO` on the first mic tap. New public route `GET /cal/<token>.ics` (§1) and the daily digest need no env var. Any v3.x goes straight to v4.0.0.
 
@@ -156,7 +156,7 @@ echo "$GHCR_PAT" | docker login ghcr.io -u chicenwangs --password-stdin
 
 **Android app (v2.0.3+):** `life-tracker-X.Y.Z.apk` on each GitHub Release (signed in CI, `mobile/README.md`). Nothing to run on the server: the app loads the site and calls `GET /api/native` (signed-in user's widget rows, notes, next 48 h of reminders) every 15 min. **v4 (card 12):** `/api/native` also returns `digest: { at, text } | null`; the app sets one extra exact alarm under the fixed id `digest` for the next local digest time (same reminders channel, tap opens `/today`) and re-adds it on every 15-minute sync and after boot. **v4 (card 13, O-1 item 8):** the APK now asks for `RECORD_AUDIO`. The Keep note composer's mic turns speech into text with Android's own speech service (on-device when it can); text only, nothing recorded, stored, uploaded or sent to Life Tracker, and the web has no mic. The permission is requested on the first tap of a session after a short in-app rationale. The phone, not the server, asks `api.github.com` for updates. Server outbound calls unchanged.
 
-**Monitoring (suggested):** uptime check on `https://planner.jeremyjosh.org/healthz` expecting 200 + `"ok":true` (Uptime Kuma), disk usage of `/opt/life-tracker/data`, container restart count, backup job success line in `backup.log`.
+**Monitoring (suggested):** uptime check on `https://planner.example.org/healthz` expecting 200 + `"ok":true` (Uptime Kuma), disk usage of `/opt/life-tracker/data`, container restart count, backup job success line in `backup.log`.
 
 ## 6. Security notes
 
@@ -187,9 +187,9 @@ echo "$GHCR_PAT" | docker login ghcr.io -u chicenwangs --password-stdin
 ## 8. Acceptance checks (after first deploy and each upgrade)
 
 - [ ] `docker compose ps`: app healthy, cloudflared running, no published ports (`docker compose port app 3000` empty).
-- [ ] `https://planner.jeremyjosh.org/healthz` → 200 with the expected version.
+- [ ] `https://planner.example.org/healthz` → 200 with the expected version.
 - [ ] Browser: log in; cookie `__Host-lt_session` is Secure + HttpOnly.
-- [ ] `curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://evil.example' https://planner.jeremyjosh.org/api/items` → 403.
+- [ ] `curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://evil.example' https://planner.example.org/api/items` → 403.
 - [ ] Create a planner block, reload, it stays. Delete it, Undo works.
 - [ ] Second account: sign up (or invite), swap share codes in Settings → Sharing, each sees the other's calendar striped with a badge; types not shared show only as "Busy".
 - [ ] `sudo ./backup.sh` run by hand succeeds; restore drill into a scratch folder passes integrity check.

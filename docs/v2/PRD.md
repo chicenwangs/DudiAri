@@ -7,7 +7,7 @@ Set: **PRD.md** (what) → **FEATURES.md** (behaviour) → **DESIGN.md** (how). 
 ## 0. State now
 
 - **Latest release = v4.0.0** (2026-11-26; the one release holding the v3.2 + v3.3 + Pages overhaul scope; owner tags and deploys). Earlier: v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18, v2.0.0 2026-11-14. Release table = PHASES.md.
-- **Live:** `https://planner.jeremyjosh.org`, homelab Docker + Cloudflare Tunnel. Last verified 2026-11-19 at v3.0.0. Ops contract = repo `docs/SERVICE-HANDOFF.md`.
+- **Live:** `https://planner.example.org`, homelab Docker + Cloudflare Tunnel. Last verified 2026-11-19 at v3.0.0. Ops contract = repo `docs/SERVICE-HANDOFF.md`.
 - **Rule: every v1.1.0 feature stays** (core loop tested 1 week). Parity list = RELEASE-PARITY.md.
 - v1.1.0 baseline (what the parity list covers) = Life Planner only: auth + open sign-up (admin can set invite-only), Home (month 2/3 + planner 1/3), Week, item peek, N quick add, trash, view-only calendar sharing by `LT-` code, light/dark theme ("gradient C").
 - Test counts disagree across old docs (237 / 258 / 260). **Truth = CI.** Don't quote a number without checking.

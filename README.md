@@ -1,14 +1,14 @@
-# Dudi Ari
+# DudiAri
 
 An open-source, self-hosted calendar, day planner, notes, and wiki workspace in one app. It runs as a single Node 22 service with one SQLite file — no separate database, queue, or external broker to manage.
 
-Dudi Ari is built to be forked and adapted to your own workflow, whether you edit it by hand or customize it with AI coding tools.
+DudiAri is built to be forked and adapted to your own workflow, whether you edit it by hand or customize it with AI coding tools.
 
 **[Latest release](https://github.com/chicenwangs/DudiAri/releases/latest)** · **[Docs map & glossary](docs/README.md)** · **[Release notes](docs/releases/README.md)** · **[Contributing](CONTRIBUTING.md)**
 
-![Version](https://img.shields.io/badge/version-4.1.1-blue) [![CI](https://github.com/chicenwangs/DudiAri/actions/workflows/ci.yml/badge.svg)](https://github.com/chicenwangs/DudiAri/actions/workflows/ci.yml)
+![Version](https://img.shields.io/github/v/release/chicenwangs/DudiAri) [![CI](https://github.com/chicenwangs/DudiAri/actions/workflows/ci.yml/badge.svg)](https://github.com/chicenwangs/DudiAri/actions/workflows/ci.yml)
 
-> **Naming note:** Dudi Ari is the product and repository name (`chicenwangs/DudiAri`). For backwards compatibility with existing installs, the Docker image (`ghcr.io/chicenwangs/lifetracker`) and internal package metadata still use `lifetracker`.
+> **Naming note:** DudiAri is the product and repository name (`chicenwangs/DudiAri`). For backwards compatibility with existing installs, the Docker image (`ghcr.io/chicenwangs/lifetracker`) and internal package metadata still use `lifetracker`.
 
 ---
 
@@ -31,7 +31,7 @@ Dudi Ari is built to be forked and adapted to your own workflow, whether you edi
 
 ### Notes, pages, and databases
 
-- **Notes** (currently labelled **Keep** in the app UI) with autosave, nested checklists, labels, binders, pinning, archive, trash, search, and attachments.
+- **Notes** with autosave, nested checklists, labels, binders, pinning, archive, trash, search, and attachments.
 - **Pages** with a nested page tree, reorderable blocks, a `/` insert menu, inline formatting, internal links, tables, embedded databases, archive/trash, and a link graph.
 - **Databases** with title, text, number, date, checkbox, select, multi-select, and URL properties; every record opens as its own page.
 - **Unified search** across pages, notes, and planner items with access checks applied.
@@ -60,7 +60,7 @@ You need Docker Engine with the Compose plugin.
 ```bash
 sudo mkdir -p /opt/dudi-ari && sudo chown "$USER" /opt/dudi-ari && cd /opt/dudi-ari
 curl -L -o deploy.tar.gz \
-  https://github.com/chicenwangs/DudiAri/releases/download/v4.1.1/deploy-v4.1.1.tar.gz
+  https://github.com/chicenwangs/DudiAri/releases/download/v4.4.0/deploy-v4.4.0.tar.gz
 tar -xzf deploy.tar.gz
 cp .env.example .env && chmod 600 .env
 mkdir -p data && sudo chown -R 1000:1000 data && sudo chmod 700 data   # container runs as uid 1000
@@ -70,7 +70,7 @@ Configure `.env` (all values are validated at boot by [`app/src/lib/server/env.t
 
 | Variable           | Required               | Notes                                                                                                       |
 | ------------------ | ---------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `APP_VERSION`      | Yes                    | Release tag without `v`, e.g. `4.1.1`.                                                                      |
+| `APP_VERSION`      | Yes                    | Release tag without `v`, e.g. `4.4.0`.                                                                      |
 | `ORIGIN`           | Yes                    | Exact browser origin (scheme + host + optional port), lowercase, **no trailing slash** or path.             |
 | `APP_SECRET`       | Yes                    | 32+ random characters. Generate with `openssl rand -base64 48`.                                             |
 | `SETUP_TOKEN`      | First run only         | 20+ random characters to unlock `/setup`. Remove and restart after creating the first account.              |
@@ -91,7 +91,7 @@ docker compose --profile tunnel up -d
 
 Open your `ORIGIN` URL, visit `/setup`, enter `SETUP_TOKEN`, and create the first account. Then remove `SETUP_TOKEN` from `.env` and restart the container.
 
-Verify health at `GET /healthz` — it returns JSON including `"ok":true`, `"db":true`, `"version":"4.1.1"`, `"jobs"`, and `"reminderBacklog"`.
+Verify health at `GET /healthz` — it returns JSON including `"ok":true`, `"db":true`, `"version":"4.4.0"`, `"jobs"`, and `"reminderBacklog"`.
 
 To upgrade: run `sudo ./backup.sh`, update `APP_VERSION` in `.env`, then run `docker compose pull app && docker compose up -d app`. See [`docs/SERVICE-HANDOFF.md`](docs/SERVICE-HANDOFF.md) for backup, restore, and rollback details.
 
@@ -180,4 +180,4 @@ All user data lives under `data/`, which is gitignored. Never commit it.
 - **[Operations guide](docs/SERVICE-HANDOFF.md)** — deploy, upgrade, rollback, backup, and recovery.
 - **[GitHub repository](https://github.com/chicenwangs/DudiAri)** — issues, discussions, releases, and source code.
 - **[Contributing](CONTRIBUTING.md)** — how to fork, set up sample data, run checks, and submit changes.
-- **[License](LICENSE)** · **[Trademark](TRADEMARK.md)** — MIT code license and Dudi Ari name/logo notice.
+- **[License](LICENSE)** · **[Trademark](TRADEMARK.md)** — MIT code license and DudiAri name/logo notice.

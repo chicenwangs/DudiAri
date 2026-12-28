@@ -1,6 +1,6 @@
 # Security Policy
 
-Thank you for helping keep Dudi Ari and its users safe.
+Thank you for helping keep DudiAri and its users safe.
 
 ## Supported versions
 
@@ -8,7 +8,7 @@ Security fixes are provided for the **latest published release** only.
 
 | Version | Supported |
 | --- | --- |
-| Latest release (`v4.1.x`) | Yes |
+| Latest release | Yes |
 | Older releases | No |
 
 ## Reporting a vulnerability

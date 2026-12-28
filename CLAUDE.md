@@ -6,7 +6,7 @@ Caveman rules for Claude Code in this repo. Read `AGENTS.md` first (one page of 
 
 - **Latest release = v4.3.0** (2026-12-28; pages and Keep: columns, PDF, print choices, export and import, Keep to plan or page; no migration). `app/package.json` = 4.3.0. **A published release deploys itself to production, majors included** (`docs/DEPLOYMENT.md`).
 - Earlier: v4.0.0 (2026-12-02, one release holding v3.2 + v3.3 + Pages overhaul, migrations 0011 + 0012) + owner review fixes (2026-12-01). See BUILD-NOTES.
-- Live = `https://planner.jeremyjosh.org` (homelab Docker Compose + Cloudflare Tunnel). The server installs each new release by itself within about 5 minutes. Never touch live data.
+- Live = `https://planner.example.org` (homelab Docker Compose + Cloudflare Tunnel). The server installs each new release by itself within about 5 minutes. Never touch live data.
 - **A published release deploys itself to production, majors included** (within about 5 minutes, no approval on the server). What it needs: `docs/DEPLOYMENT.md` §What the updater needs.
 - Last migration = **0014** (`users.week_start`); 0013 gave every planner block an item and added `items.page_id`; 0012 (`pages.is_template`, `pages.cover_attachment_id`, `reminders.source_type` for `page_todo`); 0011 added `repeat_from_completion`, `ics_uid`, `types.on_calendar`, `users.digest_time`. No migration in v4.1.0 and v4.1.1.
 - Tests at v4.3.0: **2190 unit (1 skipped) · desktop e2e 1086 · phone e2e 567 + 493 landscape (74 skipped)**.

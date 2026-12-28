@@ -1,6 +1,6 @@
 # Security audit — Life Tracker
 
-Date: 2026-11-15 · Code audited: `v2.0.4` (`97e67fc`) · Live: `https://planner.jeremyjosh.org`
+Date: 2026-11-15 · Code audited: `v2.0.4` (`97e67fc`) · Live: `https://planner.example.org`
 Status: audit only — no source changes made, nothing deployed.
 
 | | |
@@ -97,7 +97,7 @@ export function signupOpen(): boolean {
 A fresh install therefore accepts public sign-ups before anyone visits Settings › Users. The v1.1.0 tag had the same default, so any instance that was never toggled is open.
 
 **Evidence (live, read-only).**
-- `GET https://planner.jeremyjosh.org/signup` → `200`, title `Create account`, form fields `username, displayName, password, confirm` — **no `code` field**, page contains no "invite" text. Invite-only mode renders an invite-code field; it is absent, so the live instance is in open mode.
+- `GET https://planner.example.org/signup` → `200`, title `Create account`, form fields `username, displayName, password, confirm` — **no `code` field**, page contains no "invite" text. Invite-only mode renders an invite-code field; it is absent, so the live instance is in open mode.
 - `GET /setup` → `404` (first run done, so this is not the setup flow).
 - On the throwaway instance, `POST /signup` with `code=` created a working account (`Set-Cookie: __Host-lt_session=…`, `Max-Age=2592000`); the new session then passed `GET /api/items` and could create items/pages.
 - The admin UI (`/settings/users`) exposes only sign-up mode, invite create, invite revoke. There is no delete/disable: `DELETE FROM users` and a reset-password HTTP route do not exist (only the CLI `scripts/reset-password.mjs`).
@@ -150,7 +150,7 @@ subscribe(u.id, s, e.request.headers.get('user-agent'));
 
 ### M-1 — No HSTS, plaintext HTTP is served · Medium · CVSS 6.8
 
-**Evidence (live).** `curl -I https://planner.jeremyjosh.org/…` returns CSP, XFO, nosniff, Referrer-Policy, Permissions-Policy — **no `Strict-Transport-Security`**. `GET http://planner.jeremyjosh.org/login` returns `200` (the page, over HTTP); `http://…/` returns `303 → /login` over HTTP rather than upgrading to HTTPS. The app never sets HSTS (`hooks.server.ts` sets the other headers) and Cloudflare "Always Use HTTPS" appears off.
+**Evidence (live).** `curl -I https://planner.example.org/…` returns CSP, XFO, nosniff, Referrer-Policy, Permissions-Policy — **no `Strict-Transport-Security`**. `GET http://planner.example.org/login` returns `200` (the page, over HTTP); `http://…/` returns `303 → /login` over HTTP rather than upgrading to HTTPS. The app never sets HSTS (`hooks.server.ts` sets the other headers) and Cloudflare "Always Use HTTPS" appears off.
 
 **Impact.** An on-path attacker (hostile Wi-Fi, compromised router, malicious proxy) can serve a modified login page over HTTP and capture the password in the POST body; SSL-strip style downgrade is possible for any user who types the bare domain. Session theft is limited by the `Secure` cookie attribute (browsers reject `Secure` cookies from HTTP origins), but credentials are not.
 
@@ -241,7 +241,7 @@ Unauthenticated `GET /healthz` returns `{"ok":true,"db":true,"version":"2.0.4","
 
 ### L-3 — Android `allowBackup="true"` · Low · CVSS 3.3
 
-`mobile/android/app/src/main/AndroidManifest.xml` allows Android auto-backup. The WebView cookie store (session token for `planner.jeremyjosh.org`) and `SharedPreferences` live in app data, so a device backup can carry a live session to another device. Cleartext is **not** an issue: `targetSdkVersion = 36` blocks cleartext by default and `allowMixedContent: false` is set.
+`mobile/android/app/src/main/AndroidManifest.xml` allows Android auto-backup. The WebView cookie store (session token for `planner.example.org`) and `SharedPreferences` live in app data, so a device backup can carry a live session to another device. Cleartext is **not** an issue: `targetSdkVersion = 36` blocks cleartext by default and `allowMixedContent: false` is set.
 
 **Fix.** `android:allowBackup="false"`, or `android:fullBackupContent` / `dataExtractionRules` excluding `app_webview/` and `shared_prefs/`. Note the session cookie is `Secure`; excluding the WebView store is still worthwhile.
 
@@ -408,7 +408,7 @@ Do **not** rotate `APP_SECRET` casually: it HMACs invite codes, share codes and 
 
 ```
 # live sign-up surface (read-only)
-GET https://planner.jeremyjosh.org/signup -> 200
+GET https://planner.example.org/signup -> 200
   fields: viewport, username, displayName, password, confirm      (no "code")
   body contains "invite": false
 
@@ -422,7 +422,7 @@ permissions-policy: camera=(), microphone=(), geolocation=()
 (strict-transport-security: absent)
 
 # live plaintext
-GET http://planner.jeremyjosh.org/login -> 200          (no 301/308 to https)
+GET http://planner.example.org/login -> 200          (no 301/308 to https)
 
 # SSRF proof
 POST /api/push {"endpoint":"https://127.0.0.1:9999/probe", …} -> 201 {"ok":true}

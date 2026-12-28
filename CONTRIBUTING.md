@@ -1,6 +1,6 @@
-# Contributing to Dudi Ari
+# Contributing to DudiAri
 
-Thank you for helping improve Dudi Ari (formerly Life Tracker). This guide covers setup, checks, and pull request conventions.
+Thank you for helping improve DudiAri (formerly Life Tracker). This guide covers setup, checks, and pull request conventions.
 
 By participating, you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). For security issues, read [SECURITY.md](SECURITY.md) instead of opening a public issue. For brand and naming rules on forks, see [TRADEMARK.md](TRADEMARK.md).
 

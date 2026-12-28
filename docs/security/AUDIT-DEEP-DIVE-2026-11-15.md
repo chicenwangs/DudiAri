@@ -230,7 +230,7 @@ The service worker caches **only** `/_app/immutable/*` and `/offline.html`; it n
 
 ### A14 — Android shell
 
-**What happens.** Capacitor WebView loads `https://planner.jeremyjosh.org` (no bundled app code), `allowMixedContent: false`, target/compile SDK 36 (cleartext blocked by platform default), `minSdk 26`. `Native.get()` sends the WebView cookie to `/api/native`; the sync JSON is cached in `SharedPreferences` and rendered by widgets. `Updater` polls GitHub Releases, downloads the first `.apk` asset and hands it to the installer. `allowBackup="true"`.
+**What happens.** Capacitor WebView loads `https://planner.example.org` (no bundled app code), `allowMixedContent: false`, target/compile SDK 36 (cleartext blocked by platform default), `minSdk 26`. `Native.get()` sends the WebView cookie to `/api/native`; the sync JSON is cached in `SharedPreferences` and rendered by widgets. `Updater` polls GitHub Releases, downloads the first `.apk` asset and hands it to the installer. `allowBackup="true"`.
 
 **Verdict: holds, with caveat.**
 

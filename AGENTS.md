@@ -5,12 +5,11 @@ Read this first. One page of truth; deeper docs at the end. Caveman style: short
 ## What this is
 
 - Self-hosted Notion replacement for one household (owner + partner, 2–5 users). Calendar + day planner + notes (Keep) + wiki (Pages, databases, graph) + reminders + sharing.
-- Repo `github.com/chicenwangs/DudiAri` (public). Local: `C:\Users\jeremy josh\Desktop\life-tracker`. Branch `main`.
+- Repo `github.com/chicenwangs/DudiAri` (public). Local: `<repo>`. Branch `main`.
 - **Latest release = v4.3.0** (2026-12-28; pages and Keep: columns, PDF, print choices, export and import, Keep to plan or page; no migration). `app/package.json` = 4.3.0. **A published release deploys itself to production, majors included** (`docs/DEPLOYMENT.md`).
-- Live = `https://planner.jeremyjosh.org` (homelab Docker Compose + Cloudflare Tunnel). The server installs each new release by itself within about 5 minutes. Never touch live data.
+- Live = `https://planner.example.org` (homelab Docker Compose + Cloudflare Tunnel). The server installs each new release by itself within about 5 minutes. Never touch live data.
 - **A published release deploys itself to production, majors included** (within about 5 minutes, no approval on the server). What it needs: `docs/DEPLOYMENT.md` §What the updater needs.
 - Android app ships per release (`life-tracker-X.Y.Z.apk`), Capacitor 8 shell in `mobile/`.
-- v4 sprint (2026-11-26 →): `sprint/v4/SPRINT.md`. Plan: `docs/v4/PLAN.md` (§7 owner decisions), `BREAKDOWN.md`, `DESIGN.md`, `wireframes/v4/index.html`. Decisions: `sprint/v4/DECISIONS.md` (O-1…O-12 + D-V4-01…58, all in PRD §12). One release v4.0.0.
 
 ## Run it
 

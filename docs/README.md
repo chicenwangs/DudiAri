@@ -1,4 +1,4 @@
-# Dudi Ari Documentation
+# DudiAri Documentation
 
 Start with the [repository README](../README.md) for an overview and quick start. When an older document disagrees with the running app, the source code under `app/` and CI tests are the source of truth.
 
@@ -53,11 +53,11 @@ These files are kept for context and decision history. Do **not** assume they de
 
 ## Glossary
 
-Plain-language definitions of the core concepts in Dudi Ari:
+Plain-language definitions of the core concepts in DudiAri:
 
 - **Item** — A planned entry such as a task, event, or deadline. It has a title, type, status, optional date, optional repeat rule, and can appear on the calendar, in the day planner, or both.
 - **Block** — A scheduled time slot on the day or week planner (start time and duration, snapped to 15 minutes). A block belongs to an item and places that item on the timeline.
-- **Note (Keep)** — A quick, free-form note with optional nested checklists, labels, binders, pinning, archive/trash, and attachments. Currently labelled **Keep** in the app UI.
+- **Note** — A quick, free-form note with optional nested checklists, labels, binders, pinning, archive/trash, and attachments. Called **Keep** before 4.4; code, database and API still say `keep`.
 - **Page** — A structured wiki document in a nested page tree, built from reorderable content blocks (headings, lists, to-dos, callouts, toggles, tables, images, and embedded databases) with internal links to other pages.
 - **Database** — A structured collection embedded inside a page, with configurable properties (text, number, date, checkbox, select, multi-select, URL) and views (table, board, calendar, gallery).
 - **Record** — A single entry (row) in a database. Every record also opens as its own full page so it can hold rich content alongside its property values.
