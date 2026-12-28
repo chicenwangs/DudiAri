@@ -739,7 +739,8 @@ test('a field that has the focus shows a solid ring, light and dark', async ({ b
 	await signIn(page);
 	await page.goto('/settings/account');
 	for (const scheme of ['light', 'dark'] as const) {
-		await page.emulateMedia({ colorScheme: scheme });
+		await page.evaluate((t) => fetch('/api/me/prefs', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ themeMode: t }) }), scheme); // prettier-ignore
+		await page.reload();
 		const field = page.locator('input.input:visible').first();
 		await field.focus();
 		const ring = await field.evaluate((e) => {

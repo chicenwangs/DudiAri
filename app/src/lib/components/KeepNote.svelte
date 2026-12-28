@@ -1474,7 +1474,7 @@
 					onclick={() =>
 						act(
 							{ archived: !start.archived },
-							start.archived ? 'Unarchived' : start.pinned ? 'Note archived and unpinned' : 'Note archived',
+							start.archived ? 'Unarchived' : pinned ? 'Note archived and unpinned' : 'Note archived',
 						)}>{start.archived ? 'Unarchive' : 'Archive'}</button
 				>
 				<button class="mini wide" type="button" onclick={() => act({ trashed: true }, 'Moved to Trash')}
@@ -1600,11 +1600,7 @@
 							run: () =>
 								act(
 									{ archived: !start.archived },
-									start.archived
-										? 'Unarchived'
-										: start.pinned
-											? 'Note archived and unpinned'
-											: 'Note archived',
+									start.archived ? 'Unarchived' : pinned ? 'Note archived and unpinned' : 'Note archived',
 								),
 						},
 						{ label: 'Delete', danger: true, run: () => act({ trashed: true }, 'Moved to Trash') },

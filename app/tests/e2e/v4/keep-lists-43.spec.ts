@@ -100,6 +100,19 @@ test('SHELL-7: archiving a pinned note says that the pin goes; Undo brings both 
 	await api(page, 'DELETE', `/api/keep/notes/${id}`);
 });
 
+test('SHELL-7: inside a note the message follows the pin you just set', async ({ page }) => {
+	await signIn(page);
+	const title = `Pin7b ${Date.now().toString(36)}`;
+	const id = (await api(page, 'POST', '/api/keep/notes', { title })).j.note.id as string;
+	await page.goto(`/notes?note=${id}`);
+	const dlg = page.getByRole('dialog').filter({ has: page.getByPlaceholder('Title') });
+	await dlg.getByRole('button', { name: 'Pin', exact: true }).click();
+	await dlg.getByRole('button', { name: 'Archive', exact: true }).click();
+	await expect(page.locator('.toast')).toContainText('Note archived and unpinned');
+	await api(page, 'PATCH', `/api/keep/notes/${id}`, { trashed: true });
+	await api(page, 'DELETE', `/api/keep/notes/${id}`);
+});
+
 test('#679: note archived before trashing restores into active list', async ({ page }) => {
 	await signIn(page);
 	const title = `Restore679 ${Date.now().toString(36)}`;
