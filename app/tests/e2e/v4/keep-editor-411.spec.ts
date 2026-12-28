@@ -343,12 +343,13 @@ test('text typed while "Save as new note" runs is saved', async ({ page }) => {
 	await page.context().setOffline(true);
 	await k.rows(page).nth(0).fill('alpha 2');
 	await expect(k.state(page)).toContainText('Offline');
-	await page.context().setOffline(false);
+	// before going online: a quick sync must not get through first
 	await page.route(`**/api/keep/notes/${id}`, (route) =>
 		route.request().method() === 'PATCH'
 			? route.fulfill({ status: 404, contentType: 'application/json', body: '{"message":"Not found"}' })
 			: route.fallback(),
 	);
+	await page.context().setOffline(false);
 	await page.evaluate(() => dispatchEvent(new Event('online')));
 	const again = k.editor(page).getByRole('button', { name: 'Save as new note' });
 	await expect(again).toBeVisible();
