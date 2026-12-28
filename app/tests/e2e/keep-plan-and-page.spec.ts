@@ -1,5 +1,6 @@
 // 4.3 Keep links: desktop E2E for "Plan this" and "Make page".
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import { partner } from './keep-editor-helpers';
 import { tryLogin } from './signin';
 
 const PW = 'good pass phrase';
@@ -33,20 +34,6 @@ const api = (page: Page, m: string, p: string, b?: unknown) =>
 		},
 		[m, p, b] as const,
 	);
-
-async function newUser(browser: Browser, username: string, displayName: string) {
-	const ctx = await browser.newContext();
-	const page = await ctx.newPage();
-	await page.goto('/signup');
-	await page.fill('#nu', username);
-	await page.fill('#dn', displayName);
-	await page.fill('#np', `${PW} 2`);
-	await page.fill('#cp', `${PW} 2`);
-	await page.getByRole('button', { name: 'Create account' }).click();
-	await page.waitForURL((u) => u.pathname === '/');
-	await page.getByRole('button', { name: 'Skip tour' }).click();
-	return { ctx, page };
-}
 
 test('Make page moves note to a top-level page and Undo restores it', async ({ page }) => {
 	await signIn(page);
@@ -139,21 +126,17 @@ test('Plan this opens sheet, moves note with checklist tick boxes, and Undo rest
 	await expect.poll(async () => (await api(page, 'GET', `/api/keep/notes/${noteId}`)).s).toBe(200);
 });
 
-test('Shared note asks confirmation naming grantee before moving', async ({ page, browser }) => {
+test('Shared note asks confirmation naming grantee before moving', async ({ page, browser }, info) => {
 	await signIn(page);
-	await page.goto('/settings/users');
-	await page.locator('input[name="open"][value="1"]').check();
-	await page.getByRole('button', { name: 'Save' }).click();
-	await expect(page.getByText('Saved.')).toBeVisible();
 
 	const stamp = Date.now().toString(36);
-	const alex = await newUser(browser, `alex${stamp}`, 'Alex');
+	const alex = await partner(page, browser, info);
 	try {
 		const title = `Shared move ${stamp}`;
 		const made = await api(page, 'POST', '/api/keep/notes', { title, body: 'shared text' });
 		const noteId = made.j.note.id as string;
 		const shared = await api(page, 'POST', `/api/shares/note/${noteId}`, {
-			username: `alex${stamp}`,
+			username: alex.user,
 			permission: 'edit',
 		});
 		expect(shared.s).toBe(200);
@@ -164,17 +147,17 @@ test('Shared note asks confirmation naming grantee before moving', async ({ page
 		await dlg.getByRole('button', { name: 'Make page', exact: true }).click();
 
 		const confirm = page.getByRole('alertdialog');
-		await expect(confirm).toContainText('Alex will lose this note');
+		await expect(confirm).toContainText('Keep partner will lose this note');
 		await confirm.getByRole('button', { name: 'Cancel' }).click();
 		// Still in Keep after cancelling
 		expect((await api(page, 'GET', `/api/keep/notes/${noteId}`)).s).toBe(200);
 
 		await dlg.getByRole('button', { name: 'Make page', exact: true }).click();
-		await expect(confirm).toContainText('Alex will lose this note');
+		await expect(confirm).toContainText('Keep partner will lose this note');
 		await confirm.getByRole('button', { name: 'Move note' }).click();
 		await expect(page).toHaveURL(/\/pages\/pg_/);
 		expect((await api(alex.page, 'GET', `/api/keep/notes/${noteId}`)).s).toBe(404);
 	} finally {
-		await alex.ctx.close();
+		await alex.page.context().close();
 	}
 });
