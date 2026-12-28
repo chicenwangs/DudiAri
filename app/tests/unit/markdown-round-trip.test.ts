@@ -12,7 +12,7 @@ import {
 	TableOfContents,
 	Toggle,
 } from '../../src/lib/editor/extensions.svelte';
-import { exportSubtree, pageToMarkdown } from '../../src/lib/server/markdown-export';
+import { exportSubtree, pageToMarkdown, trimLine } from '../../src/lib/server/markdown-export';
 import { parseMarkdown } from '../../src/lib/server/markdown-import';
 import * as pages from '../../src/lib/server/repo/pages';
 import * as users from '../../src/lib/server/repo/users';
@@ -93,7 +93,8 @@ function back(source: string): N[] {
 /** what the editor would hold. The only differences allowed are listed here:
  *  a toggle is closed, underline is dropped (D-V4-44), a line break carries no marks, a link keeps only
  *  address and title, an image keeps no pixel size. (Databases become a table and are tested apart; a link to a
- *  page the viewer cannot open becomes words; of two pages with one title the first is linked.) */
+ *  page the viewer cannot open becomes words; of two pages with one title the first is linked.)
+ *  Spaces and breaks nobody sees at the ends of a line go, and a mark lets go of the spaces at its ends (`trimLine`). */
 function norm(content: N[]): unknown {
 	const tidy = (n: N): N => {
 		const out: N = { ...n };
@@ -109,7 +110,9 @@ function norm(content: N[]): unknown {
 				)
 				.sort((a, b) => a.type.localeCompare(b.type));
 		if (n.type === 'hardBreak') delete out.marks;
-		if (n.content) out.content = n.content.map(tidy);
+		const line = n.type === 'paragraph' || n.type === 'heading';
+		if (n.content) out.content = (line ? (trimLine(n.content) as N[]) : n.content).map(tidy);
+		if (line && !out.content?.length) delete out.content;
 		if (out.marks && !out.marks.length) delete out.marks;
 		return out;
 	};
@@ -334,6 +337,29 @@ describe('round trip, one case per problem', () => {
 		same([tl(todo(false, p('Keep me')), todo(false, p()), todo(true, p()))]);
 		same([ul(li(p('[ ]')), li(p('[x]')))]);
 	});
+	it('spaces at the end of a line, a bold run or before a break need no tags', () => {
+		expect(same([p('A sentence with a trailing space. ')])).toBe('A sentence with a trailing space.');
+		expect(same([p(t('Note: ', 'bold'), "don't forget the ", t('config_file.json', 'code'), ' ')])).toBe(
+			"**Note:** don't forget the `config_file.json`",
+		);
+		expect(same([p('Thanks, ', br, 'Jeremy ', br)])).toBe('Thanks,  \nJeremy');
+		expect(same([ul(li(p('Passport & visa ')))])).toBe('- Passport & visa');
+		expect(same([p(t('a ', 'bold'), t('b', 'bold', 'italic'), t(' c', 'bold'))])).toBe('**a *b* c**');
+		expect(trimLine([t(' ', 'bold') as never])).toEqual([]);
+	});
+
+	it('a file of a million characters of toggles is read in seconds', () => {
+		for (const one of [
+			'<details><summary>a</summary>b</details>\n',
+			'<details></details>',
+			'<details><!--</details>',
+		]) {
+			const at = performance.now();
+			parseMarkdown('T.md', one.repeat(1_000_000 / one.length));
+			expect(performance.now() - at, one).toBeLessThan(5000);
+		}
+	}, 120_000);
+
 	it('a line break next to a mark stays, in text and in a toggle title', () => {
 		const text = (source: string) => {
 			const all = (n: N): string =>
