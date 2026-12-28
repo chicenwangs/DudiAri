@@ -8,7 +8,7 @@
 	import { SvelteMap } from 'svelte/reactivity';
 	import { askConfirm, askText } from '$lib/client/dialog.svelte';
 	import { goto } from '$app/navigation';
-	import { del, get, patch, post, ApiError, isNoReply, NO_REPLY } from '$lib/client/api';
+	import { del, get, patch, post, ApiError, isNoReply, mayHaveLanded, NO_REPLY } from '$lib/client/api';
 	import { backCloses } from '$lib/client/layers';
 	import { isPhone } from '$lib/client/phone';
 	import { showError, showToast } from '$lib/client/toast.svelte';
@@ -682,7 +682,7 @@
 			if (isNoReply(e)) {
 				showToast(NO_REPLY, { kind: 'error' });
 			} else {
-				pendingAddKey = null;
+				if (!mayHaveLanded(e)) pendingAddKey = null;
 				showError(e);
 			}
 		} finally {

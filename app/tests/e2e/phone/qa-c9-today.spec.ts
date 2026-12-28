@@ -42,9 +42,18 @@ test('#5: midnight rollover refreshes unpinned /today but not pinned ?d=', async
 	});
 
 	// Unpinned /today refreshes on the 30 s tick after midnight
-	await page.goto('/today');
+	await page.goto('/today', { waitUntil: 'networkidle' });
 	await page.clock.runFor(35_000);
 	await expect.poll(() => refreshes).toBeGreaterThanOrEqual(1);
+
+	// offline there is nothing to ask for: it waits for the connection
+	await page.clock.setSystemTime(new Date(`${today}T23:59:50+08:00`));
+	await page.goto('/today', { waitUntil: 'networkidle' });
+	await page.context().setOffline(true);
+	refreshes = 0;
+	await page.clock.runFor(95_000);
+	expect(refreshes).toBe(0);
+	await page.context().setOffline(false);
 
 	// Pinned /today?d=<today> does NOT refresh after midnight (tick or visibilitychange)
 	refreshes = 0;

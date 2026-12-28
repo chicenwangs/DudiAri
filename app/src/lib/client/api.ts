@@ -16,6 +16,10 @@ export class ApiError extends Error {
 export const isNoReply = (e: unknown): boolean =>
 	e instanceof ApiError && e.status === 0 && typeof navigator !== 'undefined' && navigator.onLine;
 
+/** the server may have done it all the same: a second try must carry the same key (#593) */
+export const mayHaveLanded = (e: unknown): boolean =>
+	e instanceof ApiError && (e.status === 0 || e.status >= 500);
+
 export const NO_REPLY = 'No reply from the server. The record may be saved: check before adding another.';
 
 /** whose page this is, set once per page load (#704): the server refuses it once the cookie is another account's */

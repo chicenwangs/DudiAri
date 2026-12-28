@@ -69,9 +69,12 @@ async function trim(c) {
 	const keys = await c.keys(); // insertion order: oldest first
 	for (const k of keys.slice(0, Math.max(0, keys.length - MAX_ENTRIES))) await c.delete(k);
 }
-// #225: match /__data.json ignoring only SvelteKit's invalidation param, keeping scope/filter/date params
+// parts of a link that only say what to open on the page: the server never reads them
+const OPENS = { '/keep': ['note', 'new', 'share', 'text', 'title', 'url'], '/month': ['d'] };
+// #225: the address without those and SvelteKit's invalidation param, keeping scope/filter/date params
 function dataKey(url) {
 	const next = new URL(url);
+	for (const p of OPENS[next.pathname.replace(/\/__data\.json$/, '')] ?? []) next.searchParams.delete(p);
 	next.searchParams.delete('x-sveltekit-invalidated');
 	next.searchParams.sort();
 	next.hash = '';
@@ -87,6 +90,15 @@ async function matchData(c, reqUrl) {
 		if (fresh(hit)) return hit;
 	}
 	return null;
+}
+
+/** Home or Today without a date, or with the date of today (a reminder's link) */
+function isHome(u) {
+	if ((u.pathname !== '/' && u.pathname !== '/today') || u.searchParams.has('m')) return false;
+	const d = u.searchParams.get('d');
+	const n = new Date();
+	const two = (x) => String(x).padStart(2, '0');
+	return !d || d === `${n.getFullYear()}-${two(n.getMonth() + 1)}-${two(n.getDate())}`;
 }
 
 self.addEventListener('install', (e) => {
@@ -188,14 +200,10 @@ self.addEventListener('fetch', (e) => {
 				};
 				const hit = await pick(
 					() => c.match(r),
-					() => (u.pathname.endsWith('/__data.json') ? matchData(c, r.url) : null),
+					() => (r.mode === 'navigate' || u.pathname.endsWith('/__data.json') ? matchData(c, r.url) : null),
 					// #613: only the home screens fall back to Today / home; any other route says it is offline
-					() =>
-						r.mode === 'navigate' && (u.pathname === '/' || u.pathname === '/today')
-							? c.match('/today')
-							: null,
-					() =>
-						r.mode === 'navigate' && (u.pathname === '/' || u.pathname === '/today') ? c.match('/') : null,
+					() => (r.mode === 'navigate' && isHome(u) ? c.match('/today') : null),
+					() => (r.mode === 'navigate' && isHome(u) ? c.match('/') : null),
 				);
 				notifyOffline(true);
 				if (hit) return hit;

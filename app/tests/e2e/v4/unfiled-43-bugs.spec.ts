@@ -233,6 +233,62 @@ test('Keep: reopening a note while its last save is still in flight does not say
 	expect((stored.j as { note: { body: string } }).note.body).toBe('first edited and more');
 });
 
+for (const end of ['saved', 'refused', 'cut off'] as const)
+	test(`Keep: text typed after the save went out is there when the note is opened again (${end})`, async ({
+		page,
+	}) => {
+		const t = k.title('reopen-late');
+		const nr = await api(page, 'POST', '/api/keep/notes', {
+			type: 'checklist',
+			title: t,
+			items: [{ id: `r${Date.now()}`, text: 'milk', checked: false, parentId: null }],
+		});
+		expect(nr.s, JSON.stringify(nr.j)).toBe(201);
+		const noteId = (nr.j as { note: { id: string } }).note.id;
+		cleanupNotes.push(noteId);
+		await page.goto('/keep');
+		const card = page.locator('article.note', { hasText: t });
+		await card.click();
+
+		let release = () => {};
+		const gate = new Promise<void>((r) => (release = r));
+		let sent = 0;
+		await page.route(`**/api/keep/notes/${noteId}`, async (route) => {
+			if (route.request().method() !== 'PATCH' || sent++) return route.fallback();
+			await gate;
+			if (end === 'saved') return route.fallback();
+			if (end === 'refused') return route.fulfill({ status: 500, json: { error: { message: 'no' } } });
+			return route.abort();
+		});
+		const last = k.rows(page).last();
+		await last.press('End');
+		await last.press('Enter');
+		await k.rows(page).last().pressSequentially('eggs');
+		await expect.poll(() => sent).toBe(1);
+		// closed and opened twice, with more typed each time, while that first save still runs
+		await k.rows(page).last().press('Enter');
+		await k.rows(page).last().pressSequentially('bread');
+		await page.goBack();
+		await card.click();
+		expect(await k.onScreen(page)).toEqual(['milk', 'eggs', 'bread']);
+		await k.rows(page).last().press('End');
+		await k.rows(page).last().press('Enter');
+		await k.rows(page).last().pressSequentially('jam');
+		await page.goBack();
+		await card.click();
+		expect(await k.onScreen(page)).toEqual(['milk', 'eggs', 'bread', 'jam']);
+		release();
+		await k.rows(page).last().press('End');
+		await k.rows(page).last().press('Enter');
+		await k.rows(page).last().pressSequentially('tea');
+		await expect(k.state(page)).toHaveText('Saved', { timeout: 15_000 });
+		await k.both(page, noteId, ['milk', 'eggs', 'bread', 'jam', 'tea']);
+		// nothing left waiting, no second copy
+		await page.reload();
+		await expect(page.locator('article.note', { hasText: t })).toHaveCount(1);
+		expect(await k.stored(page, noteId)).toEqual(['milk', 'eggs', 'bread', 'jam', 'tea']);
+	});
+
 test('Backspace at the start of a line below a code block keeps a page link title text', async ({ page }) => {
 	const targetId = await mkPage(page, 'Linked Target');
 	const id = await mkPage(page, 'Code and Link', [
