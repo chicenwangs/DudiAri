@@ -42,7 +42,14 @@ export async function invalidateAll() {
 	running++;
 	try {
 		// SvelteKit gives a refresh the token of a navigation on its way: the clicked link would do nothing
-		await untrack(() => navigating.complete)?.catch(() => {});
+		// (each click starts a new one; the same promise twice = that navigation is over)
+		let last: Promise<void> | null = null;
+		for (;;) {
+			const now = untrack(() => navigating.complete);
+			if (!now || now === last) break;
+			await now.catch(() => {});
+			last = now;
+		}
 		await kitInvalidateAll();
 	} finally {
 		running--;

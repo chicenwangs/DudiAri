@@ -112,6 +112,7 @@ test('#672: arrow keys on empty results keep selection valid (never negative)', 
 
 	await page.keyboard.press('ArrowDown');
 	await page.keyboard.press('ArrowDown');
+	await expect(searchInput()).not.toHaveAttribute('aria-activedescendant', /-\d/);
 	await searchInput().fill(wifiTitle);
 	await expect(pal().getByRole('option')).toHaveCount(1);
 	await expect(pal().getByRole('option').first()).toHaveAttribute('aria-selected', 'true');
@@ -257,4 +258,17 @@ test('#736: server 500 clears previous results and never leaks a stale error aft
 	await pal().getByLabel('Include archived').check();
 	await expect(pal().getByRole('alert')).toHaveCount(0);
 	await expect(pal().getByRole('option').filter({ hasText: retryPageTitle })).toHaveCount(1);
+});
+
+test('a row that is on screen can be clicked while the search still runs', async () => {
+	await page.context().route('**/api/search**', async (r) => {
+		await new Promise((ok) => setTimeout(ok, 3000));
+		await r.continue().catch(() => {});
+	});
+	await page.keyboard.press('Control+k');
+	await searchInput().fill('new');
+	await expect(pal().getByText('Searching…')).toBeVisible();
+	await pal().getByRole('option', { name: 'New note' }).click({ timeout: 2000 });
+	await expect(pal()).toBeHidden();
+	await page.context().unrouteAll({ behavior: 'ignoreErrors' });
 });
