@@ -233,3 +233,76 @@ test('the PDF view keeps columns side by side', async ({ page }) => {
 	expect(right?.y).toBe(left?.y);
 	expect(right?.x ?? 0).toBeGreaterThan((left?.x ?? 0) + 50);
 });
+
+const cols = {
+	type: 'columns',
+	content: [
+		{ type: 'column', content: [p('AAA'), p('A2')] },
+		{ type: 'column', content: [p('BBB')] },
+	],
+};
+async function storedText(page: Page, id: string) {
+	const r = await api(page, 'GET', `/api/pages/${id}`);
+	const out: string[] = [];
+	const walk = (n: { text?: string; content?: unknown[] }) => {
+		if (n.text) out.push(n.text);
+		for (const c of n.content ?? []) walk(c as typeof n);
+	};
+	walk((r.j as { page: { doc: object } }).page.doc);
+	return out.join('|');
+}
+
+for (const [key, line, edge] of [
+	['Delete', 'before', 'End'],
+	['Backspace', 'after', 'Home'],
+] as const)
+	test(`${key} pressed again and again next to columns never removes them`, async ({ page }) => {
+		const id = await mkPage(page, `Columns ${key} ${stamp()}`, [p('before'), cols, p('after')]);
+		await page.goto(`/pages/${id}`);
+		await page.locator('.pm > p', { hasText: line }).click();
+		await page.keyboard.press(edge);
+		await page.waitForTimeout(100); // the editor hears of the new caret a moment after the key
+		for (let i = 0; i < 4; i++) await page.keyboard.press(key);
+		await savedAfter(page, id, () => page.keyboard.type('x'));
+		expect(await storedText(page, id)).toBe(
+			key === 'Delete' ? 'beforex|AAA|A2|BBB|after' : 'before|AAA|A2|BBB|xafter',
+		);
+	});
+
+test('after Alt+Up on columns, typing goes into them and does not replace them', async ({ page }) => {
+	const id = await mkPage(page, `Columns move ${stamp()}`, [p('before'), cols, p('after')]);
+	await page.goto(`/pages/${id}`);
+	await page.locator('.pm [data-column] p', { hasText: 'BBB' }).click();
+	await page.keyboard.press('Alt+ArrowUp');
+	await expect(page.locator('.pm > *').first()).toHaveClass(/cols/);
+	await savedAfter(page, id, () => page.keyboard.type('x'));
+	expect(await storedText(page, id)).toBe('xAAA|A2|BBB|before|after');
+});
+
+test('Undo of a page made from a link, after leaving a page with columns, takes the link out', async ({
+	page,
+}) => {
+	const id = await mkPage(page, `Columns link ${stamp()}`, [cols, p('see ')]);
+	const other = await mkPage(page, `Columns other ${stamp()}`);
+	await page.goto(`/pages/${other}`);
+	await page.goto(`/pages/${id}`);
+	await page.locator('.pm > p', { hasText: 'see' }).click();
+	await page.keyboard.press('End');
+	const name = `zzchild${stamp()}`;
+	await page.keyboard.type(`[[${name}`);
+	await page.getByRole('option', { name: /Create/ }).click();
+	await expect(page.locator('.pm [data-page-link], .pm a.plink')).toHaveCount(1);
+	await expect(page.locator('.pagev .state')).toContainText('Saved');
+	await page.evaluate((href) => {
+		const a = document.createElement('a');
+		a.href = href;
+		document.body.append(a);
+		a.click();
+	}, `/pages/${other}`);
+	await expect(page).toHaveURL(new RegExp(other));
+	await page.getByRole('button', { name: 'Undo' }).last().click();
+	await expect
+		.poll(async () => JSON.stringify((await api(page, 'GET', `/api/pages/${id}`)).j).includes('pageLink'))
+		.toBe(false);
+	expect(await storedText(page, id)).toContain('AAA|A2|BBB');
+});
