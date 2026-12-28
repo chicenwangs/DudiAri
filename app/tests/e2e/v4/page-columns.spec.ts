@@ -273,6 +273,7 @@ test('after Alt+Up on columns, typing goes into them and does not replace them',
 	const id = await mkPage(page, `Columns move ${stamp()}`, [p('before'), cols, p('after')]);
 	await page.goto(`/pages/${id}`);
 	await page.locator('.pm [data-column] p', { hasText: 'BBB' }).click();
+	await page.waitForTimeout(100); // the editor hears of the new caret a moment after the click
 	await page.keyboard.press('Alt+ArrowUp');
 	await expect(page.locator('.pm > *').first()).toHaveClass(/cols/);
 	await savedAfter(page, id, () => page.keyboard.type('x'));
