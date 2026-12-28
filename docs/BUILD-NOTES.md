@@ -12,7 +12,7 @@ Newest first. Latest release = v4.2.1 (2026-12-28, data safety, no migration; v4
 - Migrations and the foreign key check run in one transaction: a failing release leaves the database as it was, and no backup copy piles up in a restart loop.
 - A reminder goes to all of a person's devices at once.
 - Database table: an older load that answers late no longer overwrites a newer one.
-- Table cell: what the box holds from the first key until its save is answered is never replaced by a reply or a load. A save is held to the row as it was when typing began; only this view's own answered saves move that on (`own` in `DatabaseView.svelte`).
+- Table cell: what the box holds from the first key until its save is answered is never replaced by a reply or a load. A save is held to the row as it was when typing began; only this view's own answered saves move that on (`own` in `DatabaseView.svelte`). A reload that answers while a cell is typed in waits until the cell is left (rows would move and drop the focus). The record page refuses a value typed over a newer one it had not shown.
 - Stop waits 11 s for a running reminder send (a send may take 10 s); `stop_grace_period: 45s`. Half copies in `pre-migrate/` left by a kill are removed at the next copy.
 - Monthly repeats that started long ago still show; splitting a repeating block keeps its reminder; a record's reminder lasts as long as the record and goes with its database; deleted notes, pages and records take their reminders.
 - Database Ctrl+Z steps survive leaving the page and a reload; a newer change of another kind ends them. A refused Undo drops only its own entry.

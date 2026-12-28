@@ -99,6 +99,14 @@
 	const staleDate = $derived(!!cfg.dateProp && !dateCols.some((p) => p.id === cfg.dateProp));
 
 	let loadSeq = 0;
+	// new rows can move the row being typed in: its box would lose the focus and the rest of the text
+	let loadLater = false;
+	const typing = () => !!root?.querySelector('input[data-typing]:focus');
+	function onLeave() {
+		if (!loadLater || typing()) return;
+		loadLater = false;
+		void load();
+	}
 	async function load(viewId: string | undefined = d?.viewId) {
 		const seq = ++loadSeq;
 		const q = viewId ? `&view=${viewId}` : '';
@@ -116,6 +124,7 @@
 				next = (await get<{ database: DatabaseDTO }>(`/api/databases/${databaseId}?limit=500${q}`)).database;
 				if (seq !== loadSeq) return;
 			}
+			if (typing()) return void (loadLater = true);
 			// keep any live row whose revision is already newer than a delayed snapshot
 			if (d && next.id === d.id) {
 				const liveRows = new SvelteMap(d.rows.map((r) => [r.id, r]));
@@ -765,7 +774,13 @@
 		</div>
 	{/if}
 {:else}
-	<section class="dbv" aria-label="Database {d.title || 'Untitled'}" data-db={d.id} bind:this={root}>
+	<section
+		class="dbv"
+		aria-label="Database {d.title || 'Untitled'}"
+		data-db={d.id}
+		bind:this={root}
+		onfocusout={onLeave}
+	>
 		{#if owner}
 			<input
 				class="dbtitle"

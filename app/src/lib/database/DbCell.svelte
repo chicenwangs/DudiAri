@@ -173,6 +173,7 @@
 			aria-invalid={!!err || invalid}
 			placeholder={prop.type === 'title' ? 'Untitled' : ''}
 			value={held ?? shown}
+			data-typing={held === null ? undefined : ''}
 			oninput={(e) => {
 				if (!typing) onedit?.();
 				typing = true;
