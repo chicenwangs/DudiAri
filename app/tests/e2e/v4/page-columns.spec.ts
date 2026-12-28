@@ -307,3 +307,19 @@ test('Undo of a page made from a link, after leaving a page with columns, takes 
 		.toBe(false);
 	expect(await storedText(page, id)).toContain('AAA|A2|BBB');
 });
+
+test('#537: short words find their block in the / menu', async ({ page }) => {
+	const id = await mkPage(page, `Slash words ${stamp()}`);
+	await page.goto(`/pages/${id}`);
+	await page.locator('.pm').click();
+	const first = page.locator('[data-slash] [role="option"]').first();
+	for (const [word, title] of [
+		['/todo', 'To-do list'],
+		['/h1', 'Heading 1'],
+		['/img', 'Image'],
+	] as const) {
+		await page.keyboard.type(word);
+		await expect(first).toContainText(title);
+		for (let i = 0; i < word.length; i++) await page.keyboard.press('Backspace');
+	}
+});

@@ -562,12 +562,12 @@
 	// ---------- "/" menu ----------
 	const ITEMS: SlashItem[] = [
 		{ title: 'Text', run: (e, r) => e.chain().focus().deleteRange(r).setParagraph().run() },
-		{ title: 'Heading 1', hint: 'Big heading', run: (e, r) => e.chain().focus().deleteRange(r).setNode('heading', { level: 1 }).run() },
-		{ title: 'Heading 2', hint: 'Medium heading', run: (e, r) => e.chain().focus().deleteRange(r).setNode('heading', { level: 2 }).run() },
-		{ title: 'Heading 3', hint: 'Small heading', run: (e, r) => e.chain().focus().deleteRange(r).setNode('heading', { level: 3 }).run() },
+		{ title: 'Heading 1', hint: 'Big heading', keys: 'h1', run: (e, r) => e.chain().focus().deleteRange(r).setNode('heading', { level: 1 }).run() },
+		{ title: 'Heading 2', hint: 'Medium heading', keys: 'h2', run: (e, r) => e.chain().focus().deleteRange(r).setNode('heading', { level: 2 }).run() },
+		{ title: 'Heading 3', hint: 'Small heading', keys: 'h3', run: (e, r) => e.chain().focus().deleteRange(r).setNode('heading', { level: 3 }).run() },
 		{ title: 'Bullet list', hint: 'Simple list', run: (e, r) => e.chain().focus().deleteRange(r).toggleBulletList().run() },
 		{ title: 'Numbered list', hint: 'Steps in order', run: (e, r) => e.chain().focus().deleteRange(r).toggleOrderedList().run() },
-		{ title: 'To-do list', hint: 'Checkboxes', run: (e, r) => e.chain().focus().deleteRange(r).toggleTaskList().run() },
+		{ title: 'To-do list', hint: 'Checkboxes', keys: 'todo', run: (e, r) => e.chain().focus().deleteRange(r).toggleTaskList().run() },
 		{ title: 'Divider', hint: 'A line between parts', run: (e, r) => e.chain().focus().deleteRange(r).setHorizontalRule().run() },
 		{ title: 'Table', run: (e, r) => e.chain().focus().deleteRange(r).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
 		{ title: 'Quote', run: (e, r) => e.chain().focus().deleteRange(r).toggleBlockquote().run() },
@@ -578,7 +578,7 @@
 		{ title: 'Code', run: (e, r) => e.chain().focus().deleteRange(r).toggleCodeBlock().run() },
 		{ title: 'Database', hint: 'A table you can filter, or view as board or calendar', run: (e, r) => { e.chain().focus().deleteRange(r).run(); void addDatabase(); } },
 		{ title: 'Link to page', hint: 'Link another page', inline: true, run: (e, r) => e.chain().focus().deleteRange(r).insertContent('[[').run() },
-		{ title: 'Image', hint: 'Upload a picture', run: (e, r) => { e.chain().focus().deleteRange(r).run(); pickFile('image'); } },
+		{ title: 'Image', hint: 'Upload a picture', keys: 'img', run: (e, r) => { e.chain().focus().deleteRange(r).run(); pickFile('image'); } },
 		{ title: 'File', hint: 'Upload a file', run: (e, r) => { e.chain().focus().deleteRange(r).run(); pickFile('file'); } },
 	]; // prettier-ignore
 	const items = (q: string, state?: EditorState) =>
