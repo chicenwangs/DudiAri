@@ -4,7 +4,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import BottomSheet from './BottomSheet.svelte';
-	import { backCloses } from '$lib/client/layers';
+	import { menu } from '$lib/client/modal';
 	import { isPhone } from '$lib/client/phone';
 
 	/** DESIGN §2.2 line 72, in board order. */
@@ -35,11 +35,6 @@
 	});
 
 	function key(e: KeyboardEvent) {
-		if (e.key === 'Escape') {
-			e.preventDefault();
-			onclose();
-			return; // Esc works everywhere in the popover, Remove included
-		}
 		// arrows and Enter belong to the grid: the Remove button keeps its own activation
 		if (e.target instanceof Element && e.target.closest('.rm')) return;
 		const step = STEPS[e.key];
@@ -78,7 +73,7 @@
 		aria-label="Icon"
 		tabindex="-1"
 		bind:this={box}
-		use:backCloses={onclose}
+		use:menu={onclose}
 		onkeydown={key}
 	>
 		{@render picker()}
@@ -147,13 +142,15 @@
 	/* phone (DESIGN §2.2 line 71): 6 columns, 48 dp cells, no key hints */
 	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
 		.grid {
-			grid-template-columns: repeat(6, 48px);
+			grid-template-columns: repeat(auto-fit, minmax(48px, 1fr));
 			grid-auto-rows: 48px;
+			max-width: 288px;
 		}
 		.cell {
 			width: 48px;
 			height: 48px;
 			font-size: 26px;
+			justify-self: center;
 		}
 		.rm {
 			min-height: 48px;
