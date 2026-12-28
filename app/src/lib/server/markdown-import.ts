@@ -361,23 +361,26 @@ function quoteNode(t: Tokens.Blockquote, depth: number): Node {
 	return { type: 'blockquote', content: content.length ? content : [{ type: 'paragraph' }] };
 }
 
-/** the text with comments blanked out, positions kept. Linear: an unclosed `<!--` is left alone. */
-function noComments(s: string): string {
-	let out = '';
-	let at = 0;
-	for (;;) {
-		const open = s.indexOf('<!--', at);
-		const close = open < 0 ? -1 : s.indexOf('-->', open + 4);
-		if (close < 0) return out + s.slice(at);
-		out += s.slice(at, open) + ' '.repeat(close + 3 - open);
-		at = close + 3;
+/** the toggle tags of a text, not those in comments. Read as far as asked; the end of an unclosed `<!--`
+ *  is looked for once, and in all toggles together not longer than `reread` allows. */
+function* detailsTags(html: string) {
+	const re = /<!--|<(\/?)details\b[^<>]*>/gi;
+	let closes = reread > 0;
+	for (let m = re.exec(html); m; m = re.exec(html)) {
+		if (m[0] !== '<!--') yield m;
+		else if (closes) {
+			const end = html.indexOf('-->', m.index + 4);
+			if (end < 0) {
+				closes = false;
+				reread -= html.length - m.index;
+			} else re.lastIndex = end + 3;
+		}
 	}
 }
 
 /** where the toggle that is `depth` deep ends in this text; else how deep the text leaves us */
 function detailsEnd(html: string, depth: number): { depth: number; at: number; end: number } {
-	if (!/<\/?details/i.test(html)) return { depth, at: -1, end: -1 };
-	for (const m of noComments(html).matchAll(/<(\/?)details\b[^<>]*>/gi)) {
+	for (const m of detailsTags(html)) {
 		depth += m[1] ? -1 : 1;
 		if (m[1] && depth <= 0) return { depth: 0, at: m.index, end: m.index + m[0].length };
 	}
@@ -397,12 +400,15 @@ function detailsParts(html: string): {
 	const m = html.match(/<details\b([^<>]*)>/i);
 	if (!m) return null;
 	const after = html.slice((m.index ?? 0) + m[0].length);
-	// the summary's end is looked for once, not again from every <summary>
-	const s = after.match(/<summary\b[^<>]*>/i);
-	const from = s ? after.slice((s.index ?? 0) + s[0].length) : '';
+	// a title stands before any other toggle tag: a file of toggles without one is not searched to its end each time
+	const next = after.search(/<\/?details\b/i);
+	const head = next < 0 ? after : after.slice(0, next);
+	const s = head.match(/<summary\b[^<>]*>/i);
+	const from = s ? head.slice((s.index ?? 0) + s[0].length) : '';
 	const end = from.match(/<\/summary>/i);
 	const summaryRaw = end ? from.slice(0, end.index ?? 0) : '';
-	const rest = end ? from.slice((end.index ?? 0) + end[0].length) : after;
+	const rest =
+		s && end ? after.slice((s.index ?? 0) + s[0].length + (end.index ?? 0) + end[0].length) : after;
 	const close = detailsEnd(rest, 1);
 	const closed = close.at >= 0;
 	// one line of inline text: "1. Install" or "# 1 rule" is a title, not a list or a heading
@@ -591,8 +597,7 @@ function split(source: string): { root: Token[]; sections: { title: string; toke
 			sections.push({ title: cut(words(inline(tokens)).trim()), tokens: [] });
 		} else bucket.push(t);
 		if (t.type === 'html')
-			for (const m of noComments((t as Tokens.HTML).text).matchAll(/<(\/?)details\b[^<>]*>/gi))
-				depth = Math.max(0, depth + (m[1] ? -1 : 1));
+			for (const m of detailsTags((t as Tokens.HTML).text)) depth = Math.max(0, depth + (m[1] ? -1 : 1));
 	}
 	return { root, sections };
 }

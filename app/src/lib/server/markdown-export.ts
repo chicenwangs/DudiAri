@@ -112,6 +112,62 @@ const marksOf = (n: Node): Mark[] =>
 const sameMark = (a: Mark, b: Mark) =>
 	a.type === b.type && a.attrs?.href === b.attrs?.href && a.attrs?.title === b.attrs?.title;
 
+const isCode = (n: Node | undefined) => !!n?.marks?.some((m) => m.type === 'code');
+const isSpace = (n: Node | undefined) => n?.type === 'text' && !isCode(n) && !n.text?.trim();
+const shared = (marks: Mark[], n: Node | undefined) =>
+	marks.filter((m) => n?.marks?.some((x) => sameMark(m, x)));
+
+/** a line without what nobody sees and Markdown cannot say plainly: spaces and breaks at its ends, and spaces at
+ *  the ends of a bold, italic or link run. A space keeps only the marks that it and both its neighbours have. */
+export function trimLine(nodes: Node[]): Node[] {
+	const rows: Node[][] = [[]];
+	for (const n of nodes) {
+		const row = rows[rows.length - 1] as Node[];
+		// underline is not written, so two runs that differ only in it are one
+		const marks = (n.marks ?? []).filter((m) => m.type !== 'underline');
+		if (n.type === 'hardBreak') rows.push([]);
+		else if (n.type !== 'text' || isCode(n)) row.push(n.marks ? { ...n, marks } : n);
+		else
+			for (const text of (n.text ?? '').split(/(\s+)/)) {
+				const last = row[row.length - 1];
+				if (!text) continue;
+				if (isSpace(last) && !text.trim())
+					row[row.length - 1] = {
+						...last,
+						text: (last?.text ?? '') + text,
+						marks: shared(marks, last),
+					} as Node;
+				else row.push({ type: 'text', text, marks });
+			}
+	}
+	const out = rows.map((row) => {
+		if (isSpace(row[row.length - 1])) row.pop();
+		if (row[0]?.text === ' ' && isSpace(row[0])) row.shift();
+		const line: Node[] = [];
+		row.forEach((n, i) => {
+			const marks = isSpace(n) ? shared(shared(n.marks ?? [], row[i - 1]), row[i + 1]) : (n.marks ?? []);
+			const last = line[line.length - 1];
+			const same = last?.type === 'text' && n.type === 'text' && last.marks?.length === marks.length;
+			if (same && !isCode(n) && shared(marks, last).length === marks.length)
+				line[line.length - 1] = { ...last, text: (last.text ?? '') + (n.text ?? '') };
+			else line.push(n.type === 'text' ? { ...n, marks } : n);
+		});
+		return line;
+	});
+	while (out.length && !out[out.length - 1]?.length) out.pop();
+	return out.flatMap((row, i) => (i ? [{ type: 'hardBreak' }, ...row] : row));
+}
+
+/** every line of the page trimmed, so an empty-looking one is treated as empty everywhere */
+const trimmed = (n: Node): Node =>
+	!n.content
+		? n
+		: {
+				...n,
+				content:
+					n.type === 'paragraph' || n.type === 'heading' ? trimLine(n.content) : n.content.map(trimmed),
+			};
+
 /** unknown nodes degrade to their plain text, never to JSON (BREAKDOWN line 137) */
 function plainText(nodes: Node[] | undefined): string {
 	return (nodes ?? []).map((n) => (n.type === 'text' ? (n.text ?? '') : plainText(n.content))).join('');
@@ -492,7 +548,7 @@ const hasTitleHeading = (page: PageDTO) =>
 	(page.doc.content as Node[]).some((n) => n.type === 'heading' && Number(n.attrs?.level ?? 1) === 1);
 
 function body(page: PageDTO, dbOf: DbOf): string {
-	const nodes = page.doc.content as Node[];
+	const nodes = (page.doc.content as Node[]).map(trimmed);
 	const only = nodes.length === 1 ? nodes[0] : null;
 	if (only?.type === 'paragraph' && !only.content?.length) return ''; // an empty page is an empty file
 	return blocks(nodes, page, dbOf);
