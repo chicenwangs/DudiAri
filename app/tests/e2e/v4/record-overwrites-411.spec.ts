@@ -292,6 +292,8 @@ test('a rename being typed while the table loads a newer name is refused, not sa
 	await nameCell(page).press('Tab');
 	await expect(page.getByText('Changed elsewhere')).toBeVisible();
 	await expect(nameCell(page)).toHaveValue('Mine');
+	await typeIn(page, nameCell(page), 'Mine 2');
+	await page.waitForTimeout(500);
 	expect([(await values(other, f))[f.name], await pageTitle(other, f)]).toEqual(['Theirs', 'Theirs']);
 });
 
@@ -318,6 +320,11 @@ test('on the record page a value being typed is refused when a newer one was loa
 	await cell('Note').press('Tab');
 	await expect(page.locator('.rec').getByText('Changed elsewhere')).toBeVisible();
 	await expect(cell('Note')).toHaveValue('Mine');
+	// typing on does not get past it: the newer value is still hidden under the text
+	await typeIn(page, cell('Note'), 'Mine 2');
+	await expect(cell('Note')).toHaveValue('Mine 2');
+	await expect(page.locator('.rec').getByText('Changed elsewhere')).toBeVisible();
+	await page.waitForTimeout(500);
 	const v = await values(other, f);
 	expect([v[f.note], v[extra]]).toEqual(['Theirs', 'x']);
 });
@@ -353,6 +360,52 @@ test('typing goes on while a sorted table waits to put its rows in order', async
 				.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value)),
 		) // prettier-ignore
 		.toEqual(['b', 'c', 'z']);
+});
+
+test('the next cell keeps the focus when its row moves before anything is typed', async ({ page }) => {
+	const f = await mk(page);
+	const base = `/api/databases/${f.db}`;
+	const extra = (await api<{ prop: { id: string } }>(page, 'POST', `${base}/properties`, { name: 'Extra', type: 'text', config: {} })).prop.id; // prettier-ignore
+	await setCell(page, f, { [f.note]: 'a' });
+	for (const n of ['b', 'c'])
+		await api(page, 'POST', `${base}/records`, { values: { [f.name]: `Row ${n}`, [f.note]: n } });
+	const { database } = await api<{ database: { views: { id: string }[] } }>(page, 'GET', base);
+	await api(page, 'PATCH', `/api/database-views/${database.views[0]!.id}`, { config: { sort: { prop: f.note, dir: 'asc' } } }); // prettier-ignore
+	await open(page, `/pages/${f.dbPage}`);
+	await typeIn(page, page.getByLabel('Note of Bench'), 'z');
+	const notes = page.getByRole('textbox', { name: /^Note of / });
+	await expect.poll(() => notes.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual(['b', 'c', 'z']); // prettier-ignore
+	await expect(page.getByLabel('Extra of Bench')).toBeFocused();
+	await page.keyboard.type('hello');
+	await page.keyboard.press('Tab');
+	await expect.poll(async () => (await values(page, f))[extra]).toBe('hello');
+});
+
+test.describe('slow reloads', () => {
+	test.use({ serviceWorkers: 'block' }); // it would load the page data past page.route
+	test('on the record page own quick edits with slow reloads are all saved', async ({ page }) => {
+		const f = await mk(page);
+		await open(page, `/pages/${f.recPage}`);
+		const cell = page.locator('.rec').getByRole('textbox', { name: 'Note', exact: true });
+		const waits = [1500, 5000];
+		let asked = 0;
+		await page.route('**/__data.json*', async (route) => {
+			const response = await route.fetch();
+			await new Promise((r) => setTimeout(r, waits[asked++] ?? 0));
+			await route.fulfill({ response }).catch(() => {});
+		});
+		await typeIn(page, cell, 'a');
+		await expect.poll(() => asked).toBe(1);
+		await typeIn(page, cell, 'b');
+		await cell.click();
+		await cell.press('End');
+		await page.keyboard.type('c');
+		await expect.poll(async () => (await values(page, f))[f.note]).toBe('b');
+		await page.waitForTimeout(1200); // the first reload shows "a", the second still runs
+		await cell.press('Tab');
+		await expect.poll(async () => (await values(page, f))[f.note], { timeout: 15_000 }).toBe('bc');
+		await expect(page.getByText('Changed elsewhere')).toHaveCount(0);
+	});
 });
 
 test('keep checklist: delete a parent after outdenting its child, the note keeps saving', async ({
