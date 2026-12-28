@@ -28,7 +28,7 @@
 			if (isNoReply(e)) {
 				const field = Object.keys(p)[0] as keyof ItemTypeDTO | undefined;
 				const asked = field ? p[field] : undefined;
-				const wanted = typeof asked === 'string' ? asked.trim() : asked; // the server trims names
+				const plain = (v: unknown) => (typeof v === 'string' ? v.trim().toLowerCase() : v); // the server trims names and lowers quick words
 				await invalidateAll().catch(() => {});
 				const fresh = types.find((x) => x.id === t.id);
 				if (fresh && field) {
@@ -36,7 +36,7 @@
 						if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = Boolean(fresh[field]);
 						else el.value = String(fresh[field] ?? '');
 					}
-					if (fresh[field] === wanted) {
+					if (plain(fresh[field]) === plain(asked)) {
 						showToast('Saved');
 						return;
 					}

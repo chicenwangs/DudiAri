@@ -17,6 +17,8 @@ async function signIn(page: Page) {
 	await page.goto('/');
 	if (page.url().endsWith('/setup')) {
 		await page.fill('#tk', 'e2e-setup-token-long-enough');
+		await page.fill('#u', 'jeremy');
+		await page.fill('#dn', 'Jeremy');
 		await page.fill('#p', PW);
 		await page.fill('#cp', PW);
 		await page.click('button[type=submit]');
@@ -693,6 +695,36 @@ test('the last of two links clicked during a slow save is followed', async ({ br
 	await page.waitForTimeout(300); // the refresh after the save is waiting for the first link now
 	await page.getByRole('link', { name: 'Calendar feed', exact: true }).click();
 	await expect(page).toHaveURL(/\/settings\/calendar-feed$/);
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+	await page.goto('/settings/preferences');
+	const back = page.waitForResponse('**/api/me/prefs');
+	await radio.nth(was).click();
+	await back;
+	await ctx.close();
+});
+
+test('a link that never answers does not hold up the refresh of a save', async ({ browser }) => {
+	const ctx = await browser.newContext({ serviceWorkers: 'block' });
+	const page = await ctx.newPage();
+	await signIn(page);
+	await page.goto('/settings/preferences');
+	await page.route('**/settings/sessions/__data.json**', () => {}); // no answer, ever
+	await page.route('**/api/me/prefs', async (r) => {
+		await new Promise((ok) => setTimeout(ok, 600));
+		await r.continue().catch(() => {});
+	});
+	const radio = page.getByRole('group', { name: 'Week starts on' }).getByRole('radio');
+	const was = await radio.evaluateAll((rs) => rs.findIndex((r) => (r as HTMLInputElement).checked));
+	const saved = page.waitForResponse('**/api/me/prefs');
+	await radio.nth(was ? 0 : 1).click();
+	await page.getByRole('link', { name: 'Devices', exact: true }).click();
+	await saved;
+	await page.waitForTimeout(300);
+	const asked: string[] = [];
+	page.on('request', (r) => r.url().includes('/calendar-feed/__data.json') && asked.push(r.url()));
+	await page.getByRole('link', { name: 'Calendar feed', exact: true }).click();
+	await expect(page).toHaveURL(/\/settings\/calendar-feed$/);
+	await expect.poll(() => asked.length).toBe(2); // the page itself, then the refresh
 	await page.unrouteAll({ behavior: 'ignoreErrors' });
 	await page.goto('/settings/preferences');
 	const back = page.waitForResponse('**/api/me/prefs');

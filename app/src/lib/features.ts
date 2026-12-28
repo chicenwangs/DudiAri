@@ -114,3 +114,7 @@ export function defaultAddTab(features: Features): 'plan' | 'note' | 'page' {
 	if (features.notes) return 'note';
 	return 'page';
 }
+
+/** where the app opens */
+export const homeOf = (f: Features): '/' | '/notes' | '/pages' =>
+	f.calendar ? '/' : f.notes ? '/notes' : '/pages';

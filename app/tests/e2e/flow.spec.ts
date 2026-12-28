@@ -36,7 +36,10 @@ test.beforeAll(async ({ browser }) => {
 test('fresh DB -> /setup -> admin; /setup then 404', async () => {
 	await page.goto('/');
 	await expect(page).toHaveURL(/\/setup$/);
+	await expect(page.locator('#u')).toHaveValue(''); // nobody else's name
 	await page.fill('#tk', 'e2e-setup-token-long-enough');
+	await page.fill('#u', 'jeremy');
+	await page.fill('#dn', 'Jeremy');
 	await page.fill('#p', PW);
 	await page.fill('#cp', PW);
 	await page.click('button[type=submit]');

@@ -19,6 +19,8 @@ async function signIn(browser: Browser) {
 	await page.goto('/');
 	if (page.url().endsWith('/setup')) {
 		await page.fill('#tk', 'e2e-setup-token-long-enough');
+		await page.fill('#u', 'jeremy');
+		await page.fill('#dn', 'Jeremy');
 		await page.fill('#p', 'good pass phrase');
 		await page.fill('#cp', 'good pass phrase');
 		await page.click('button[type=submit]');

@@ -41,7 +41,7 @@
 				autocomplete="username"
 				placeholder="e.g. alex"
 				required
-				value={form?.username ?? 'jeremy'}
+				value={form?.username ?? ''}
 			/>
 		</div>
 		<div class="field">
@@ -52,7 +52,7 @@
 				name="displayName"
 				placeholder="Your name"
 				required
-				value={form?.displayName ?? 'Jeremy'}
+				value={form?.displayName ?? ''}
 			/>
 		</div>
 		<div class="field">

@@ -47,8 +47,12 @@ export async function invalidateAll() {
 		for (;;) {
 			const now = untrack(() => navigating.complete);
 			if (!now || now === last) break;
-			await now.catch(() => {});
-			last = now;
+			// looks again every 100 ms: a link that never answers must not hold up the one that replaced it
+			const over = now.then(
+				() => true,
+				() => true,
+			);
+			if (await Promise.race([over, new Promise((ok) => setTimeout(ok, 100))])) last = now;
 		}
 		await kitInvalidateAll();
 	} finally {
