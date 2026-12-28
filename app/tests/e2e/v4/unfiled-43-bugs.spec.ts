@@ -223,11 +223,14 @@ test('Keep: reopening a note while its last save is still in flight does not say
 	// Reopen immediately while the old save PATCH is still in flight
 	await page.locator('article.note', { hasText: t }).click();
 	await expect(k.editor(page)).toBeVisible();
+	const body = k.editor(page).locator('textarea.body');
+	await expect(body).toHaveValue('first edited'); // the text on its way, not the one before it
+	await body.press('End');
+	await body.pressSequentially(' and more');
 	release();
-
-	await k.editor(page).locator('textarea.body').fill('second edit');
 	await expect(k.state(page)).toHaveText('Saved', { timeout: 10_000 });
-	await expect(k.state(page)).not.toContainText('Save failed');
+	const stored = await api(page, 'GET', `/api/keep/notes/${noteId}`);
+	expect((stored.j as { note: { body: string } }).note.body).toBe('first edited and more');
 });
 
 test('Backspace at the start of a line below a code block keeps a page link title text', async ({ page }) => {

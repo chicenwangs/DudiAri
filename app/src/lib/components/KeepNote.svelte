@@ -3,6 +3,11 @@
 <script module lang="ts">
 	import type { ChecklistItem as Item, NoteDTO } from '$lib/types';
 	type Deleted = { rows: Item[]; above: string | undefined; at: number; undo: () => void; saved?: NoteDTO };
+	type Sent = Omit<Partial<NoteDTO>, 'images' | 'items'> & { items: Pick<Item, 'id'>[] };
+	type Running = { payload: Sent; images: NoteDTO['images']; end: Promise<NoteDTO | undefined> };
+	/** saves still running by note id, also of a note closed since */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing renders from it
+	const onTheWay = new Map<string, Running>();
 	/** the editors on screen: an Undo from one that was closed since hands its rows to the same note here */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing renders from it
 	const editors = new Set<{ key: () => string; takeBack: (d: Deleted) => boolean }>();
@@ -108,7 +113,11 @@
 		: start?.id
 			? queuedOp(start.id)
 			: undefined;
-	const initPayload = (initialOp?.payload ?? {}) as Partial<NoteDTO> & { items?: ChecklistItem[] };
+	/** opened again while its last save is still running: start from that text, and let its revision be ours */
+	const before = !initialOp && !initialQueuedKey && start?.id ? onTheWay.get(start.id) : undefined;
+	const initPayload = (initialOp?.payload ?? before?.payload ?? {}) as Partial<NoteDTO> & {
+		items?: ChecklistItem[];
+	};
 	const isQueuedNew = !!initialQueuedKey && !initialQueuedExisting && initialOp?.noteId === null;
 	let id = $state(isQueuedNew ? null : (start?.id ?? null));
 	let revision = $state(initialOp?.revision ?? start?.revision ?? 0);
@@ -136,7 +145,7 @@
 		Array.isArray(initPayload.binders) ? initPayload.binders : (start?.binders ?? []),
 	);
 	let images = $state<AttachmentDTO[]>(
-		initialOp ? resolveQueuedImages(initialOp, start?.images ?? []) : (start?.images ?? []),
+		initialOp ? resolveQueuedImages(initialOp, start?.images ?? []) : (before?.images ?? start?.images ?? []),
 	);
 	let viewing = $state<{ url: string; name: string }>();
 	let brokenImgs = $state<string[]>([]); // previews that failed to load: filename card (#312)
@@ -170,6 +179,17 @@
 	/** the reply lists the rows in the order they were SENT, whatever is on screen by now */
 	const remember = (sent: string[], saved: ChecklistItem[]) =>
 		sent.forEach((row, i) => saved[i] && (serverIds[row] = saved[i].id));
+
+	/** the earlier save has ended: go on from what it stored */
+	const caughtUp = before?.end.then((n) => {
+		if (n && n.revision > revision) {
+			revision = n.revision;
+			remember(
+				before.payload.items.map((i) => i.id),
+				n.items,
+			);
+		}
+	});
 
 	const hasContent = () =>
 		!!(title.trim() || body.trim() || items.some((i) => i.text.trim()) || images.length);
@@ -207,11 +227,24 @@
 		}
 		changed();
 	}
+	async function track(noteId: string) {
+		const sent = payload();
+		const run = patch<{ note: NoteDTO }>(`/api/keep/notes/${noteId}`, { ...sent, revision });
+		const end = run.then(
+			(r) => r.note,
+			() => undefined,
+		);
+		const mine: Running = { payload: sent, images: [...images], end };
+		onTheWay.set(noteId, mine);
+		void end.then(() => onTheWay.get(noteId) === mine && onTheWay.delete(noteId));
+		return run;
+	}
 	async function flush(): Promise<void> {
 		if (timer) clearTimeout(timer);
 		timer = null;
 		if (deleted) return;
 		if (saving) await saving; // one request at a time: never two creates
+		if (caughtUp) await caughtUp;
 		if (deleted || !dirty) return;
 		dirty = false;
 		if (!id && !hasContent()) {
@@ -223,7 +256,7 @@
 			try {
 				const sent = items.map((i) => i.id);
 				const r = id
-					? await patch<{ note: NoteDTO }>(`/api/keep/notes/${id}`, { ...payload(), revision })
+					? await track(id)
 					: await post<{ note: NoteDTO }>('/api/keep/notes', { ...payload(), id: newNoteId });
 				id = r.note.id;
 				revision = r.note.revision;
