@@ -99,9 +99,9 @@ test('phone: Backspace of an on-screen keyboard after columns keeps them', async
 	};
 	const cdp = await page.context().newCDPSession(page);
 	// Android keyboards name no key (229); the browser just deletes
-	const softBackspace = async () => {
+	const softBackspace = async (command = 'deleteBackward') => {
 		const key = { windowsVirtualKeyCode: 229, key: 'Unidentified' };
-		await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key, commands: ['deleteBackward'] });
+		await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key, commands: [command] });
 		await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
 		await page.waitForTimeout(120);
 	};
@@ -123,6 +123,20 @@ test('phone: Backspace of an on-screen keyboard after columns keeps them', async
 	await softBackspace();
 	await expect(page.locator('.pm > p')).toHaveText(['last']);
 	await expect(page.locator('.pm [data-column]')).toHaveText(['AAA', 'BBB']);
+
+	// inside the columns nothing moves over an edge either
+	for (const [text, key, command] of [
+		['AAA', 'Home', 'deleteBackward'],
+		['BBB', 'Home', 'deleteBackward'],
+		['AAA', 'End', 'deleteForward'],
+		['BBB', 'End', 'deleteForward'],
+	] as const) {
+		await page.locator('[data-column] p', { hasText: text }).click();
+		await page.keyboard.press(key);
+		await softBackspace(command);
+		await expect(page.locator('.pm [data-column]')).toHaveText(['AAA', 'BBB']);
+	}
+	await expect(page.locator('.pm > p')).toHaveText(['last']);
 });
 
 test('phone: Backspace at the start of the line after columns keeps them; the sheet says it acts on the columns', async () => {

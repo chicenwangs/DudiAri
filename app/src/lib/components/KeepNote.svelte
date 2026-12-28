@@ -234,8 +234,8 @@
 		if (timer) clearTimeout(timer);
 		timer = null;
 		if (deleted) return;
-		if (saving) await saving; // one request at a time: never two creates
 		if (caughtUp) await caughtUp;
+		while (saving) await saving; // one request at a time, also when two calls waited: never two creates
 		if (deleted || !dirty) return;
 		dirty = false;
 		if (!id && !hasContent()) {

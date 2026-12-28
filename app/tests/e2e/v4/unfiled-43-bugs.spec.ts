@@ -233,8 +233,14 @@ test('Keep: reopening a note while its last save is still in flight does not say
 	expect((stored.j as { note: { body: string } }).note.body).toBe('first edited and more');
 });
 
-for (const end of ['saved', 'refused', 'cut off'] as const)
-	test(`Keep: text typed after the save went out is there when the note is opened again (${end})`, async ({
+for (const [end, pause] of [
+	['saved', 0],
+	['refused', 0],
+	['cut off', 0],
+	['saved', 900], // the autosave timer of the second editor fires while it waits
+	['next refused', 900],
+] as const)
+	test(`Keep: text typed after the save went out is there when the note is opened again (${end}${pause ? ', after a pause' : ''})`, async ({
 		page,
 	}) => {
 		const t = k.title('reopen-late');
@@ -254,9 +260,13 @@ for (const end of ['saved', 'refused', 'cut off'] as const)
 		const gate = new Promise<void>((r) => (release = r));
 		let sent = 0;
 		await page.route(`**/api/keep/notes/${noteId}`, async (route) => {
-			if (route.request().method() !== 'PATCH' || sent++) return route.fallback();
+			if (route.request().method() !== 'PATCH' || sent++) {
+				if (end === 'next refused' && sent === 2)
+					return route.fulfill({ status: 500, json: { error: { message: 'no' } } });
+				return route.fallback();
+			}
 			await gate;
-			if (end === 'saved') return route.fallback();
+			if (end === 'saved' || end === 'next refused') return route.fallback();
 			if (end === 'refused') return route.fulfill({ status: 500, json: { error: { message: 'no' } } });
 			return route.abort();
 		});
@@ -274,6 +284,7 @@ for (const end of ['saved', 'refused', 'cut off'] as const)
 		await k.rows(page).last().press('End');
 		await k.rows(page).last().press('Enter');
 		await k.rows(page).last().pressSequentially('jam');
+		await page.waitForTimeout(pause);
 		await page.goBack();
 		await card.click();
 		expect(await k.onScreen(page)).toEqual(['milk', 'eggs', 'bread', 'jam']);

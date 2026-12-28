@@ -507,8 +507,14 @@ export const Columns = Node.create({
 					handleDOMEvents: {
 						beforeinput: (view, e) => {
 							const way = /^delete.*(Backward|Forward)$/.exec(e.inputType)?.[1];
-							if (!way || !besideColumns(this.editor, way === 'Backward')) return false;
-							const key = new KeyboardEvent('keydown', { key: way === 'Backward' ? 'Backspace' : 'Delete' });
+							if (!way) return false;
+							const back = way === 'Backward';
+							if (!besideColumns(this.editor, back)) {
+								const { empty, $from: at } = view.state.selection;
+								const edge = empty && at.pos === (back ? at.start() : at.end());
+								if (!edge || at.depth < 2 || at.node(1).type.name !== 'columns') return false;
+							}
+							const key = new KeyboardEvent('keydown', { key: back ? 'Backspace' : 'Delete' });
 							view.someProp('handleKeyDown', (f) => f(view, key)); // an empty line still goes
 							e.preventDefault();
 							return true;
