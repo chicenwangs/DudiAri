@@ -101,6 +101,8 @@ export function rowGestures(node: HTMLElement, opts: RowGestures) {
 	const end = (e: TouchEvent) => {
 		clearTimeout(timer);
 		const t = e.changedTouches[0];
+		// #683: no click after a hold or swipe: the list may have moved, and it would hit the neighbour
+		if ((mode === 'lift' || mode === 'x') && e.cancelable) e.preventDefault();
 		if (mode === 'lift') {
 			swallow = true;
 			node.style.translate = '';

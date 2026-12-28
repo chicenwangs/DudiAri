@@ -8,7 +8,7 @@
 	import { invalidateAll, refreshing } from '$lib/client/refresh';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
-	import { apiFetch, del, patch, post } from '$lib/client/api';
+	import { apiFetch, ApiError, del, get, patch, post } from '$lib/client/api';
 	import { queuedNotes, resolveQueuedImages, type Op } from '$lib/client/offline';
 	import { shareSeed, takeShare } from '$lib/client/share';
 	import { showError, showToast } from '$lib/client/toast.svelte';
@@ -100,7 +100,7 @@
 			for (const x of Array.isArray(v) ? v : v ? [v] : []) u.searchParams.append(k, x);
 		}
 		u.searchParams.delete('note');
-		void goto(u.pathname + u.search, { keepFocus: true, noScroll: true });
+		return goto(u.pathname + u.search, { keepFocus: true, noScroll: true });
 	}
 	let q = $derived(data.q);
 	let qt: ReturnType<typeof setTimeout> | null = null;
@@ -141,6 +141,17 @@
 			pushed = false;
 		}
 	}
+	function moved(to?: string) {
+		if (to) {
+			open = null;
+			seed = undefined;
+			pushed = false;
+			void goto(to, { replaceState: true });
+		} else {
+			hide();
+			void refresh();
+		}
+	}
 	function parseShared(u: URL): Seed | undefined {
 		const [title, text, url] = ['title', 'text', 'url'].map((k) => u.searchParams.get(k));
 		if (!u.searchParams.has('share') && title === null && text === null && url === null) return undefined;
@@ -157,6 +168,8 @@
 	// Back closes it. popstate, not page.state: saving refreshes the page data, which drops page.state
 	onMount(() => {
 		const pop = () => {
+			// any Back drops a refresh in flight, also the one that closes a note after its save (#678)
+			if (refreshing()) setTimeout(() => void invalidateAll());
 			// back onto the note's own entry or a layer above it = a sheet on top of it closed (#107): the note stays
 			const st = history.state?.['sveltekit:states'];
 			if (!st?.keepNote && !st?.layer) setTimeout(() => !open && void openShare()); // the next one waiting
@@ -169,7 +182,6 @@
 			pushed = false;
 			open = null;
 			seed = undefined;
-			if (refreshing()) setTimeout(() => void invalidateAll());
 		};
 		const syncQueued = () => (queuedOps = queuedNotes());
 		syncQueued();
@@ -187,14 +199,29 @@
 		const isNew = page.url.searchParams.has('new');
 		const shared = parseShared(page.url);
 		const n = id ? notes.find((x) => x.id === id) : undefined;
-		if (!n && !isNew && !shared) return void setTimeout(() => !open && void openShare());
+		if (!id && !isNew && !shared) return void setTimeout(() => !open && void openShare());
 		const u = new URL(page.url);
 		for (const k of ['note', 'new', 'share', 'title', 'text', 'url']) u.searchParams.delete(k);
-		setTimeout(() => {
-			replaceState(u, {});
-			show(n ?? 'new', shared);
-		}); // first load: afterNavigate runs before the router is ready for shallow routing
+		const start = (target: DisplayNote | 'new') =>
+			setTimeout(() => {
+				replaceState(u, {});
+				show(target, shared);
+			}); // first load: afterNavigate runs before the router is ready for shallow routing
+		if (n || !id) return void start(n ?? 'new');
+		// #705: not in the loaded list (past 1000, another scope): ask for that one note
+		void get<{ note: NoteDTO; access: 'owner' | 'edit' | 'view' }>(
+			`/api/keep/notes/${encodeURIComponent(id)}`,
+		)
+			.then((r) => {
+				if (open || location.pathname !== '/keep') return;
+				linked = r.access === 'owner' ? undefined : { id: r.note.id, access: r.access };
+				const op = queuedNotes().find((o) => o.noteId === r.note.id); // unsent offline edits win
+				start(op ? mergeQueued(r.note, op) : r.note);
+			})
+			.catch(showError);
 	});
+	// someone else's note opened by link: the editor must know what it may change
+	let linked = $state<{ id: string; access: 'view' | 'edit' }>();
 	const refresh = () => invalidateAll();
 
 	// ---------- select mode (bulk) ----------
@@ -226,8 +253,15 @@
 				undo: async () => void ((await undoLast(undo.id)) && (await refresh())),
 			});
 		} catch (e) {
-			showError(e);
 			await refresh();
+			if (!(e instanceof ApiError && e.code === 'gone')) return showError(e);
+			// #685: nothing changed. Let go of the ones no longer listed, so trying again can work
+			picked = picked.filter((id) => notes.some((n) => n.id === id));
+			showToast(e.message, {
+				kind: 'error',
+				ms: 8000,
+				actions: picked.length ? [{ label: 'Retry', run: () => bulk(p, msg) }] : undefined,
+			});
 		}
 	}
 
@@ -286,16 +320,18 @@
 				.find((e) => e && !e.classList.contains('lt-lifted')) as HTMLElement | undefined
 		)?.dataset.id;
 	function cardGestures(n: NoteDTO) {
-		if (!isPhone() || data.scope !== 'active' || selecting) return {}; // desktop keeps its own drag + menus
+		if (!isPhone() || data.scope === 'shared' || selecting) return {}; // desktop keeps its own drag + menus
+		const hold = () => {
+			selecting = true;
+			picked = [n.id];
+		};
+		if (data.scope !== 'active') return { hold }; // #684: Archive and Trash select too, no swipe or drag
 		const archive = () => quick(n, { archived: true }, 'Archived', { archived: false });
 		return {
 			done: archive,
 			remove: archive,
 			labels: { right: 'Archive', left: 'Archive' },
-			hold: () => {
-				selecting = true;
-				picked = [n.id];
-			},
+			hold,
 			drop: async (_dy: number, x: number, y: number) => {
 				const to = noteAt(x, y);
 				if (!to || to === n.id) return;
@@ -344,8 +380,8 @@
 			if (v.trim()) await patch(`/api/keep/${kind}/${id}`, { name: v });
 			else if (await askConfirm(`Delete "${name}"? Notes stay.`, { ok: 'Delete', danger: true })) {
 				undo = (await del<{ undo: UndoRef }>(`/api/keep/${kind}/${id}`)).undo;
-				if (kind === 'binders' && data.binder === id) go({ binder: null });
-				else if (kind === 'labels') go({ label: data.labelFilter.filter((x: string) => x !== id) });
+				if (kind === 'binders' && data.binder === id) await go({ binder: null });
+				else if (kind === 'labels') await go({ label: data.labelFilter.filter((x: string) => x !== id) });
 			}
 			await refresh();
 			if (undo)
@@ -361,6 +397,8 @@
 			label: data.labelFilter.includes(id)
 				? data.labelFilter.filter((x: string) => x !== id)
 				: [...data.labelFilter, id],
+			// #730: labels filter my own notes, so picking one leaves Shared
+			...(data.scope === 'shared' ? { scope: null, q: null, binder: null } : {}),
 		});
 </script>
 
@@ -528,7 +566,7 @@
 					type="button"
 					class="open"
 					onclick={() => (selecting ? pick(n) : data.scope === 'trash' ? null : show(n))}
-					disabled={data.scope === 'trash'}
+					disabled={data.scope === 'trash' && !selecting}
 				>
 					<!-- not aria-label: the name must contain the visible title and text (label-in-name) -->
 					<span class="sr-only">Open note </span>
@@ -600,7 +638,8 @@
 							<button
 								class="mini wide"
 								type="button"
-								onclick={() => quick(n, { trashed: true }, 'Moved to Trash', { trashed: false })}
+								onclick={() =>
+									quick(n, { trashed: true }, 'Moved to Trash', { trashed: false, archived: n.archived })}
 								>Delete</button
 							>
 						{/if}
@@ -631,9 +670,12 @@
 			labels={data.labels}
 			binders={data.binders}
 			colors={data.colors}
-			shared={open !== 'new' ? data.shared[open.id]?.permission : undefined}
+			shared={open !== 'new'
+				? (data.shared[open.id]?.permission ?? (linked?.id === open.id ? linked.access : undefined))
+				: undefined}
 			onclose={hide}
 			onchanged={refresh}
+			onmoved={moved}
 		/>
 	{/key}
 {/if}

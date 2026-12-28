@@ -377,34 +377,24 @@ describe('card 28 Markdown export, blind', () => {
 		expect(paragraphs(kids[2]!)).toEqual(['child two body']);
 	});
 
-	it('C5 export → import limitation: an H1 in the source body becomes an extra sibling child (card 27 turns every # into a page)', () => {
+	it('C5 an H1 in the source body stays a heading; only the marked child titles start a page', () => {
 		const root = pageWith('Root Page', [
 			para(text('intro text')),
 			{ type: 'heading', attrs: { level: 1 }, content: [text('Source Heading')] },
 			para(text('after heading')),
 		]);
-		const kid = pageWith('Child One', [para(text('child one body'))], root.id);
+		pageWith('Child One', [para(text('child one body'))], root.id);
 		const file = exportSubtree(me, root.id, me);
 
-		// the source H1 is exported as a # line, exactly like a child section
 		expect(file.body).toBe(
-			`intro text\n\n# Source Heading\n\nafter heading\n\n# Child One\n\nchild one body\n`,
+			`<!--md:h1-->\n\nintro text\n\n# Source Heading\n\nafter heading\n\n# Child One <!--md:page-->\n\nchild one body\n`,
 		);
 
 		const r = importMarkdown(me, file.name, file.body, null);
-		// documented limit: the source body's H1 is an extra page, so the import is not the original tree
-		expect(r.count).toBe(3);
-		const [rootId, ...kidIds] = r.pageIds;
-		const importedRoot = pages.get(me, rootId!);
-		expect(importedRoot.title).toBe('Root Page');
-		expect(paragraphs(importedRoot)).toEqual(['intro text']);
-
-		const kids = kidIds.map((id) => pages.get(me, id));
-		expect(kids.map((p) => p.title)).toEqual(['Source Heading', 'Child One']);
-		expect(kids.every((p) => p.parentId === importedRoot.id)).toBe(true);
-		expect(paragraphs(kids[0]!)).toEqual(['after heading']);
-		expect(paragraphs(kids[1]!)).toEqual(['child one body']);
-		expect(kid.parentId).toBe(root.id);
+		expect(r.count).toBe(2);
+		const [rootId, kidId] = r.pageIds;
+		expect(pages.get(me, rootId!).doc.content).toEqual(pages.get(me, root.id).doc.content);
+		expect(pages.get(me, kidId!).title).toBe('Child One');
 	});
 
 	it('C5/C6 subtree access: a viewer only gets the pages they can open — an inaccessible descendant is left out', () => {

@@ -6,12 +6,13 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { ApiError, del, apiRaw, onSignedOut } from '$lib/client/api';
-	import { backCloses, leave } from '$lib/client/layers';
+	import { backCloses, leave, STAY } from '$lib/client/layers';
 	import { modal } from '$lib/client/modal';
 	import { isPhone } from '$lib/client/phone';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { revealTree } from '$lib/client/tree.svelte';
+	import { uid } from '$lib/client/uid';
 	import type { PageNode } from '$lib/types';
 	import BottomSheet from './BottomSheet.svelte';
 
@@ -33,7 +34,9 @@
 		empty: boolean;
 		pages: { title: string; depth: number }[];
 		links: { connect: number; text: number };
+		rootExists: boolean;
 	};
+	type Imported = { pageIds: string[]; rootId: string; count: number };
 	let file = $state<File | null>(null);
 	let preview = $state<Preview | null>(null);
 	// svelte-ignore state_referenced_locally
@@ -41,6 +44,9 @@
 	let reading = $state(false);
 	let busy = $state(false);
 	let error = $state('');
+	/** one per file and Put under: the server answers a repeat with the first import, never a second one */
+	let key = '';
+	let picked = 0; // only the newest file's preview counts
 	let online = $state(true);
 	let input: HTMLInputElement | undefined = $state();
 	// owner review: paste Markdown (from another app or an AI chat) as well as picking a file
@@ -94,13 +100,8 @@ Rules:
 		return out;
 	});
 	const canImport = $derived(!!file && !!preview && !preview.empty && online && !busy);
-	// D-V4-43: a second import of the same root title makes a second tree; the preview says so
-	const again = $derived.by(() => {
-		const root = preview?.pages[0];
-		return !!root && tree.some((n) => n.title === root.title);
-	});
-
 	function chooseAnother() {
+		picked++;
 		file = null;
 		preview = null;
 		error = '';
@@ -115,6 +116,20 @@ Rules:
 		onSignedOut.add(keep);
 		return () => void onSignedOut.delete(keep);
 	});
+	/** the window stays while the import is on its way */
+	function close() {
+		if (busy) return STAY;
+		onclose();
+	}
+	function noReply(mode: 'preview' | 'import') {
+		const next =
+			mode === 'preview'
+				? 'Pick the file again.'
+				: 'The pages may have been imported: check your pages, or try again.';
+		return navigator.onLine
+			? new ApiError(0, 'no_reply', `No reply from the server. ${next}`)
+			: new ApiError(0, 'offline', `You're offline. ${next}`);
+	}
 	async function send(mode: 'preview' | 'import'): Promise<Record<string, unknown>> {
 		const fd = new FormData();
 		if (file) fd.set('file', file);
@@ -122,13 +137,23 @@ Rules:
 		if (parentId) fd.set('parentId', parentId);
 		let res: Response;
 		try {
-			res = await apiRaw('/api/pages/import', { method: 'POST', body: fd, credentials: 'same-origin' });
-		} catch {
-			throw new ApiError(0, 'offline', "You're offline. Not saved.");
+			const headers: Record<string, string> = mode === 'import' ? { 'x-idempotency-key': key } : {};
+			res = await apiRaw('/api/pages/import', {
+				method: 'POST',
+				headers,
+				body: fd,
+				credentials: 'same-origin',
+			});
+		} catch (e) {
+			throw e instanceof ApiError ? e : noReply(mode);
 		}
-		const data = (await res.json().catch(() => ({}))) as {
-			error?: { code?: string; message?: string };
-		} & Record<string, unknown>;
+		const data = (await res.json().catch(() => null)) as
+			({ error?: { code?: string; message?: string } } & Record<string, unknown>) | null;
+		// a cut-off answer, or a proxy's error page: the server may have done it all the same
+		if (!data || (res.status >= 500 && !data.error)) {
+			if (res.ok || res.status >= 500) throw noReply(mode);
+			throw new ApiError(res.status, 'error', `Request failed (${res.status})`);
+		}
 		if (!res.ok)
 			throw new ApiError(
 				res.status,
@@ -142,8 +167,11 @@ Rules:
 		if (f) await useFile(f);
 	}
 	async function useFile(f: File) {
+		const mine = ++picked;
 		error = '';
 		preview = null;
+		reading = false;
+		key = `imp_${uid()}`;
 		// the client refuses an over-limit file before any upload (the server re-checks)
 		if (f.size > MAX) {
 			file = null;
@@ -154,12 +182,13 @@ Rules:
 		reading = true;
 		try {
 			const r = await send('preview');
-			preview = r.preview as Preview;
+			if (mine === picked) preview = r.preview as Preview;
 		} catch (err) {
+			if (mine !== picked) return;
 			error = err instanceof Error ? err.message : 'Could not read that file.';
 			file = null;
 		} finally {
-			reading = false;
+			if (mine === picked) reading = false;
 		}
 	}
 	/** opened from the sidebar it would sit inside a sticky column, under the page editor */
@@ -172,7 +201,11 @@ Rules:
 		busy = true;
 		error = '';
 		try {
-			const r = (await send('import')) as { pageIds: string[]; rootId: string; count: number };
+			// a lost reply is asked for once more, under the same key
+			const r = (await send('import').catch((e) => {
+				if (e instanceof ApiError && e.status === 0) return send('import');
+				throw e;
+			})) as Imported;
 			const ids = r.pageIds;
 			showToast(`Imported ${r.count} pages`, {
 				actions: [{ label: 'Open', run: () => goto(`/pages/${r.rootId}`) }],
@@ -198,6 +231,8 @@ Rules:
 			await invalidateAll();
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Import failed.';
+			// show what did arrive
+			if (e instanceof ApiError && e.status === 0 && navigator.onLine) void invalidateAll();
 		} finally {
 			busy = false;
 		}
@@ -219,7 +254,7 @@ Rules:
 				onchange={choose}
 			/>
 		</label>
-		{#if error}
+		{#if error && !preview}
 			<p class="alert" role="alert">{error}</p>
 			<button class="btn" type="button" disabled={!online} onclick={chooseAnother}>Choose another file</button
 			>
@@ -235,6 +270,12 @@ Rules:
 				<button class="btn primary" type="button" disabled>Import</button>
 			</div>
 		{:else if preview}
+			{#if error}
+				<p class="alert" role="alert">{error}</p>
+				<button class="btn" type="button" disabled={!online || busy} onclick={chooseAnother}
+					>Choose another file</button
+				>
+			{/if}
 			<p class="big">Will create {preview.count} pages</p>
 			<div class="tree" aria-label="Pages to create">
 				{#each preview.pages as p, i (i)}
@@ -243,7 +284,7 @@ Rules:
 			</div>
 			<label class="put"
 				>Put under
-				<select bind:value={parentId} disabled={!online || busy}>
+				<select bind:value={parentId} disabled={!online || busy} onchange={() => (key = `imp_${uid()}`)}>
 					<option value="">Top level</option>
 					{#each flat as f (f.n.id)}
 						<option value={f.n.id}>{'\u00a0'.repeat(f.d * 2)}{f.n.title || 'Untitled'}</option>
@@ -253,16 +294,16 @@ Rules:
 			<p class="note">
 				{preview.links.connect} links will connect to existing pages · {preview.links.text} stay as text
 			</p>
-			{#if again}
+			{#if preview.rootExists}
 				<p class="note">
 					A page called “{preview.pages[0]?.title || 'Untitled'}” exists already — this import makes a second
 					tree.
 				</p>
 			{/if}
 			<div class="row">
-				<button class="btn" type="button" onclick={onclose}>Cancel</button>
-				<button class="btn primary" type="button" disabled={!canImport} onclick={doImport}
-					>Import {preview.count} pages</button
+				<button class="btn" type="button" disabled={busy} onclick={onclose}>Cancel</button>
+				<button class="btn primary" type="button" disabled={!canImport} aria-busy={busy} onclick={doImport}
+					>{busy ? 'Importing…' : `Import ${preview.count} pages`}</button
 				>
 			</div>
 		{:else}
@@ -310,18 +351,18 @@ Rules:
 {/snippet}
 
 {#if phone}
-	<BottomSheet label="Import Markdown" {onclose} initialFull>{@render panel()}</BottomSheet>
+	<BottomSheet label="Import Markdown" onclose={close} initialFull>{@render panel()}</BottomSheet>
 {:else}
 	<div use:toBody>
-		<div class="scrim" role="presentation" onclick={onclose}></div>
+		<div class="scrim" role="presentation" onclick={close}></div>
 		<div
 			class="dlg card"
 			role="dialog"
 			aria-modal="true"
 			aria-label="Import Markdown"
 			tabindex="-1"
-			use:backCloses={onclose}
-			use:modal={onclose}
+			use:backCloses={close}
+			use:modal={close}
 		>
 			{@render panel()}
 		</div>

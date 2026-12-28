@@ -10,10 +10,10 @@ import type { Target } from '../undo';
 import {
 	checkValue,
 	compare,
+	filterError,
+	isEmptyValue,
 	isValidFilter,
 	matches,
-	NO_VALUE_OPS,
-	OPS,
 	PROP_TYPES,
 	type PropConfig,
 	type PropType,
@@ -191,7 +191,7 @@ export function get(
 	const view = vs.find((v) => v.id === o.viewId) ?? vs[0];
 	// card 25: the record page's icon + cover ride along, so a gallery card needs no page fetch of its own
 	const recs = db()
-		.prepare(`SELECT r.id, r.page_id, r.revision, p.icon, p.cover_attachment_id AS coverId FROM database_records r LEFT JOIN pages p ON p.id = r.page_id AND p.deleted_at IS NULL WHERE r.database_id = ? ORDER BY r.position LIMIT ?`)
+		.prepare(`SELECT r.id, p.id AS page_id, r.revision, p.icon, p.cover_attachment_id AS coverId FROM database_records r LEFT JOIN pages p ON p.id = r.page_id AND p.deleted_at IS NULL WHERE r.database_id = ? ORDER BY r.position LIMIT ?`)
 		.all(id, MAX_RECORDS) as {
 		id: string;
 		page_id: string | null;
@@ -234,12 +234,14 @@ export function get(
 		rows = [...rows].sort((a, b) => {
 			const av = a.values[sp.id] ?? null;
 			const bv = b.values[sp.id] ?? null;
-			const e = (av === null) !== (bv === null);
-			return e ? (av === null ? 1 : -1) : dir * compare(sp.type, av, bv, sp.config); // empties last both ways
+			const ae = isEmptyValue(av);
+			const be = isEmptyValue(bv);
+			return ae !== be ? (ae ? 1 : -1) : dir * compare(sp.type, av, bv, sp.config); // empties last both ways
 		});
 	}
-	const limit = Math.min(o.limit ?? 100, 500);
-	const offset = Math.max(0, o.offset ?? 0);
+	const rawLimit = o.limit !== undefined && Number.isFinite(o.limit) ? Math.trunc(o.limit) : 100;
+	const limit = Math.min(Math.max(1, rawLimit), 500);
+	const offset = Math.max(0, o.offset !== undefined && Number.isFinite(o.offset) ? Math.trunc(o.offset) : 0);
 	return { id: d.id, title: d.title, pageId: d.page_id, props: ps, views: vs, viewId: view?.id ?? '', rows: rows.slice(offset, offset + limit), total: rows.length }; // prettier-ignore
 }
 
@@ -271,7 +273,7 @@ export const propPatchSchema = z
 		type: z.enum(PROP_TYPES),
 		// no default: zod applies it through .partial(), and a rename would then store {} over the choices
 		config: zPropConfig,
-		position: z.number(),
+		position: z.number().finite(),
 		confirm: z.boolean(),
 	})
 	.partial()
@@ -439,15 +441,27 @@ export function setValues(
 }
 
 /** the record's page: same identity every time, made on first open (DESIGN §5), under the database's page */
-export function recordPage(ownerId: string, recordId: string, mayCreate: () => unknown = () => {}): string {
+export function recordPage(
+	ownerId: string,
+	recordId: string,
+	mayCreate: () => unknown = () => {},
+	actor = ownerId,
+): string {
 	return txImmediate(() => {
 		const r = recordOf(ownerId, recordId);
 		if (r.page_id) {
-			const live = db().prepare(`SELECT 1 FROM pages WHERE id = ? AND deleted_at IS NULL`).get(r.page_id);
-			if (live) return r.page_id;
+			const pg = db().prepare(`SELECT deleted_at FROM pages WHERE id = ?`).get(r.page_id) as { deleted_at: string | null } | undefined; // prettier-ignore
+			if (pg && !pg.deleted_at) return r.page_id;
 		}
 		mayCreate(); // making the page writes to the owner's account: a viewer may open it, not create it
 		const d = own(ownerId, r.database_id);
+		if (r.page_id && pages.pageInTrashTargets(ownerId, r.page_id).length) {
+			// #674: the same page comes back, never a second one. Trash is the owner's, so only they take it out
+			if (actor !== ownerId)
+				throw new ApiFail(409, 'trashed', "This row's page is in the owner's Trash. Ask them to restore it.");
+			pages.restoreOneTrashed(ownerId, r.page_id, d.page_id);
+			return r.page_id;
+		}
 		const title = db().prepare(`SELECT v.value_json FROM database_values v JOIN database_properties p ON p.id = v.property_id WHERE v.record_id = ? AND p.property_type = 'title'`).get(recordId) as { value_json: string } | undefined; // prettier-ignore
 		const pg = pages.create(ownerId, {
 			parentId: d.page_id,
@@ -456,6 +470,12 @@ export function recordPage(ownerId: string, recordId: string, mayCreate: () => u
 		db().prepare(`UPDATE database_records SET page_id = ? WHERE id = ?`).run(pg.id, recordId);
 		return pg.id;
 	});
+}
+
+/** #674: the rows opening this record would take out of Trash */
+export function trashedPageTargets(ownerId: string, recordId: string): Target[] {
+	const { page_id } = recordOf(ownerId, recordId);
+	return page_id ? pages.pageInTrashTargets(ownerId, page_id) : [];
 }
 
 /** #542: rows touched by deleting a record (record + raw stored values + its live page subtree) */
@@ -505,18 +525,20 @@ export function checkTitleSeen(pageId: string, was: string, next: string): boole
 
 /** record page title edited on the page itself -> the title value follows */
 export function syncTitleFromPage(pageId: string, title: string): void {
-	const r = db().prepare(`SELECT r.id, r.database_id FROM database_records r WHERE r.page_id = ?`).get(pageId) as { id: string; database_id: string } | undefined; // prettier-ignore
-	if (!r) return;
-	const tp = db().prepare(`SELECT id FROM database_properties WHERE database_id = ? AND property_type = 'title'`).get(r.database_id) as { id: string } | undefined; // prettier-ignore
-	if (!tp) return;
-	const was = db().prepare(`SELECT value_json FROM database_values WHERE record_id = ? AND property_id = ?`).get(r.id, tp.id) as { value_json: string } | undefined; // prettier-ignore
-	if (was?.value_json === (title.trim() ? JSON.stringify(title.trim()) : undefined)) return;
-	// a table that has not seen the new title must not save its old one over it
-	db()
-		.prepare(`UPDATE database_records SET revision = revision + 1, updated_at = ? WHERE id = ?`)
-		.run(now(), r.id);
-	if (!title.trim()) db().prepare(`DELETE FROM database_values WHERE record_id = ? AND property_id = ?`).run(r.id, tp.id);
-	else db().prepare(`INSERT INTO database_values (record_id, property_id, value_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (record_id, property_id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`).run(r.id, tp.id, JSON.stringify(title.trim()), now()); // prettier-ignore
+	txImmediate(() => {
+		const r = db().prepare(`SELECT r.id, r.database_id FROM database_records r WHERE r.page_id = ?`).get(pageId) as { id: string; database_id: string } | undefined; // prettier-ignore
+		if (!r) return;
+		const tp = db().prepare(`SELECT id FROM database_properties WHERE database_id = ? AND property_type = 'title'`).get(r.database_id) as { id: string } | undefined; // prettier-ignore
+		if (!tp) return;
+		const was = db().prepare(`SELECT value_json FROM database_values WHERE record_id = ? AND property_id = ?`).get(r.id, tp.id) as { value_json: string } | undefined; // prettier-ignore
+		if (was?.value_json === (title.trim() ? JSON.stringify(title.trim()) : undefined)) return;
+		// a table that has not seen the new title must not save its old one over it
+		db()
+			.prepare(`UPDATE database_records SET revision = revision + 1, updated_at = ? WHERE id = ?`)
+			.run(now(), r.id);
+		if (!title.trim()) db().prepare(`DELETE FROM database_values WHERE record_id = ? AND property_id = ?`).run(r.id, tp.id);
+		else db().prepare(`INSERT INTO database_values (record_id, property_id, value_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (record_id, property_id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`).run(r.id, tp.id, JSON.stringify(title.trim()), now()); // prettier-ignore
+	});
 }
 
 /** for a record page: its database + values (record page shows them above the editor) */
@@ -542,10 +564,8 @@ export const viewPatchSchema = z
 function checkConfig(dbId: string, c: ViewConfig, type: DbView['type']) {
 	const ps = props(dbId);
 	for (const f of c.filters ?? []) {
-		const p = ps.find((x) => x.id === f.prop);
-		if (!p || !OPS[p.type].includes(f.op)) bad('That filter does not fit the property type.');
-		if (!NO_VALUE_OPS.includes(f.op) && p?.type === 'number' && typeof f.value !== 'number')
-			bad('Number filters need a number.');
+		const wrong = filterError(f, ps);
+		if (wrong) bad(wrong);
 	}
 	if (c.sort && !ps.some((p) => p.id === c.sort?.prop)) bad('unknown sort property');
 	if (c.groupBy && ps.find((p) => p.id === c.groupBy)?.type !== 'select')
@@ -638,7 +658,7 @@ export function getRecord(ownerId: string, recordId: string): { props: DbProp[];
 		props: ps,
 		row: {
 			id: r.id,
-			pageId: r.page_id,
+			pageId: pg ? r.page_id : null,
 			revision: r.revision,
 			icon: pg?.icon ?? null,
 			coverId: pg?.coverId ?? null,

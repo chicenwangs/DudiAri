@@ -295,6 +295,8 @@ export function update(ownerId: string, id: string, p: NoteInput): NoteDTO {
 		if (p.pinned !== undefined) set.pinned = p.pinned ? 1 : 0;
 		if (p.archived !== undefined) set.archived_at = p.archived ? (cur.archived_at ?? now) : null;
 		if (p.trashed !== undefined) set.deleted_at = p.trashed ? (cur.deleted_at ?? now) : null;
+		// K-TRASH (#679): out of Trash = back on the active list, unless the caller says archived
+		if (p.trashed === false && cur.deleted_at && p.archived === undefined) set.archived_at = null;
 		// unpin on archive/trash: Trash is never in the pinned area (K-PIN), archive keeps it out of the way too
 		if (p.archived || p.trashed) set.pinned = 0;
 		const cols = Object.keys(set);
@@ -370,12 +372,12 @@ export const nameSchema = z.object({ name: zName }).strict();
 
 export function labels(ownerId: string): LabelDTO[] {
 	return db()
-		.prepare(`SELECT l.id, l.name, (SELECT count(*) FROM keep_note_labels nl JOIN keep_notes n ON n.id = nl.note_id WHERE nl.label_id = l.id AND n.deleted_at IS NULL) AS count FROM keep_labels l WHERE l.owner_id = ? ORDER BY l.name COLLATE NOCASE`)
+		.prepare(`SELECT l.id, l.name, (SELECT count(*) FROM keep_note_labels nl JOIN keep_notes n ON n.id = nl.note_id WHERE nl.label_id = l.id AND n.deleted_at IS NULL AND n.archived_at IS NULL) AS count FROM keep_labels l WHERE l.owner_id = ? ORDER BY l.name COLLATE NOCASE`)
 		.all(ownerId) as LabelDTO[]; // prettier-ignore
 }
 export function binders(ownerId: string): BinderDTO[] {
 	return db()
-		.prepare(`SELECT b.id, b.name, (SELECT count(*) FROM keep_note_binders nb JOIN keep_notes n ON n.id = nb.note_id WHERE nb.binder_id = b.id AND n.deleted_at IS NULL) AS count FROM keep_binders b WHERE b.owner_id = ? ORDER BY b.position`)
+		.prepare(`SELECT b.id, b.name, (SELECT count(*) FROM keep_note_binders nb JOIN keep_notes n ON n.id = nb.note_id WHERE nb.binder_id = b.id AND n.deleted_at IS NULL AND n.archived_at IS NULL) AS count FROM keep_binders b WHERE b.owner_id = ? ORDER BY b.position`)
 		.all(ownerId) as BinderDTO[]; // prettier-ignore
 }
 const nameTaken = (e: unknown) => e instanceof Error && /UNIQUE/.test(e.message);

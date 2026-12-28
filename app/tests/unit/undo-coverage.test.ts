@@ -289,6 +289,24 @@ const TABLE: Record<string, Scenario | string> = {
 		const l = keep.createLabel(me, 'home').id;
 		return on('POST /api/keep/notes/[id]/duplicate', note({ labels: [l] }).id);
 	}),
+	'POST /api/keep/notes/[id]/page': needed(() => {
+		const l = keep.createLabel(me, 'home').id;
+		const b = keep.createBinder(me, 'Box').id;
+		return on(
+			'POST /api/keep/notes/[id]/page',
+			note({ labels: [l], binders: [b], color: keep.NOTE_COLORS[0] }).id,
+		);
+	}),
+	'POST /api/keep/notes/[id]/plan': needed(() => {
+		const l = keep.createLabel(me, 'home').id;
+		return on('POST /api/keep/notes/[id]/plan', note({ labels: [l], color: keep.NOTE_COLORS[1] }).id, {
+			date: '2030-01-20',
+			startTime: '10:00',
+			endTime: '10:30',
+			showOn: 'both',
+			remind: 'at_start',
+		});
+	}),
 	'POST /api/keep/notes/[id]/move': needed(() => {
 		const low = note().id;
 		const high = note().id;

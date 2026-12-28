@@ -1,6 +1,7 @@
 // Card 01 (D-V4-02): the Keep trash Restore regression lock. #244 fixed the route; level()/need() still hide
 // trashed rows, so this spec pins the owner's restore plus the 404s for anyone else. No behaviour change.
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import { partner } from '../keep-editor-helpers';
 import { tryLogin } from '../signin';
 
 const PW = 'good pass phrase';
@@ -21,21 +22,6 @@ async function signIn(page: Page) {
 	const skip = page.getByRole('button', { name: 'Skip tour' });
 	await skip.waitFor({ state: 'visible', timeout: 1000 }).catch(() => {});
 	if (await skip.isVisible().catch(() => false)) await skip.click();
-}
-
-/** make one member account through the open-sign-up flow, signed in */
-async function newUser(browser: Browser, username: string) {
-	const ctx = await browser.newContext();
-	const page = await ctx.newPage();
-	await page.goto('/signup');
-	await page.fill('#nu', username);
-	await page.fill('#dn', `Restore ${username}`);
-	await page.fill('#np', `${PW} 2`);
-	await page.fill('#cp', `${PW} 2`);
-	await page.getByRole('button', { name: 'Create account' }).click();
-	await page.waitForURL((u) => u.pathname === '/');
-	await page.getByRole('button', { name: 'Skip tour' }).click();
-	return { ctx, page };
 }
 
 /** JSON fetch as the page's user (same helper shape as flow.spec.ts) */
@@ -88,22 +74,17 @@ test('C1 owner restores a trashed note; C5 trashed reads/edits 404 and the resto
 test('C2 only the owner can restore: another user and a shared-with user get 404', async ({
 	page,
 	browser,
-}) => {
+}, info) => {
 	await signIn(page);
-	// new installs start invite-only, so the owner opens sign-up first
-	await page.goto('/settings/users');
-	await page.locator('input[name="open"][value="1"]').check();
-	await page.getByRole('button', { name: 'Save' }).click();
-	await expect(page.getByText('Saved.')).toBeVisible();
 
 	const stamp = Date.now().toString(36);
-	const other = await newUser(browser, `stranger${stamp}`);
-	const mate = await newUser(browser, `mate${stamp}`);
+	const other = await partner(page, browser, info);
+	const mate = await partner(page, browser, info);
 	const made = await api(page, 'POST', '/api/keep/notes', { title: `C2 restore ${stamp}`, body: 'mine' });
 	expect(made.s).toBe(201);
 	const id = made.j.note.id as string;
 	// share while still active: shares need a live row, the restore attempt needs a trashed one
-	expect((await api(page, 'POST', `/api/shares/note/${id}`, { username: `mate${stamp}`, permission: 'edit' })).s).toBe(200); // prettier-ignore
+	expect((await api(page, 'POST', `/api/shares/note/${id}`, { username: mate.user, permission: 'edit' })).s).toBe(200); // prettier-ignore
 	expect((await api(page, 'PATCH', `/api/keep/notes/${id}`, { trashed: true })).s).toBe(200);
 
 	for (const p of [other.page, mate.page]) {
@@ -113,8 +94,8 @@ test('C2 only the owner can restore: another user and a shared-with user get 404
 	}
 	expect(ids(await api(page, 'GET', '/api/keep/notes?scope=trash'))).toContain(id); // still the owner's Trash
 	expect((await api(page, 'DELETE', `/api/keep/notes/${id}`)).s).toBe(200); // cleanup: Trash empty for C3
-	await other.ctx.close();
-	await mate.ctx.close();
+	await other.page.context().close();
+	await mate.page.context().close();
 });
 
 test('C3 desktop Delete -> Trash -> Restore; C7 the empty Trash has no Restore', async ({ page }) => {
