@@ -15,7 +15,6 @@ const DAY_UNDO = '2031-06-12';
 const DAY_PATH = '2031-06-13';
 const DAY_EMPTY = '2024-01-15'; // before every repeating series starts, so no other spec can add a row
 const DAY_FAIL = '2031-06-14';
-const DAY_HOME = '2031-06-15';
 const DAY_SHEET = '2031-06-16';
 const DAY_PARTNER = '2031-06-17';
 const DAY_DESKTOP = '2031-06-18';
@@ -74,9 +73,20 @@ const uniq = (base: string) =>
 /** three taps 30 ms apart on one point: the rest of the burst must be absorbed (the #379 repro is 20-60 ms) */
 async function burst(sq: Locator) {
 	const at = await centreOf(sq);
-	for (let i = 0; i < 3; i++) {
-		if (i) await page.waitForTimeout(30);
-		await tap(at);
+	// a slow machine sends the third tap after the 250 ms shield: the page's clock moves 30 ms per tap instead
+	await page.evaluate(() => {
+		const w = window as unknown as { __now: () => number; __at: number };
+		w.__now = Date.now;
+		w.__at = Date.now();
+		Date.now = () => w.__at;
+	});
+	try {
+		for (let i = 0; i < 3; i++) {
+			if (i) await page.evaluate(() => void ((window as unknown as { __at: number }).__at += 30));
+			await tap(at);
+		}
+	} finally {
+		await page.evaluate(() => void (Date.now = (window as unknown as { __now: () => number }).__now));
 	}
 }
 
@@ -254,9 +264,12 @@ test('C7 states: a failed cycle shows the error toast and leaves every row at it
 
 test('C8 other callers: a Home tick still commits once', async () => {
 	const title = uniq('F379 home');
-	const id = await make(title, '10:00', DAY_HOME);
+	// a day of its own per attempt: an earlier attempt's chip would push this one down the day cell
+	const { retry, repeatEachIndex } = test.info();
+	const day = `2031-${String(7 + retry).padStart(2, '0')}-${10 + (repeatEachIndex % 15)}`;
+	const id = await make(title, '10:00', day);
 	// #496: the month grid paints and then re-renders the chip: settle the shell before the square is read
-	await page.goto(`/?desktop&m=${DAY_HOME.slice(0, 7)}&d=${DAY_HOME}`, { waitUntil: 'networkidle' });
+	await page.goto(`/?desktop&m=${day.slice(0, 7)}&d=${day}`, { waitUntil: 'networkidle' });
 	const sq = page.locator('.lt-chip', { hasText: title }).locator('.lt-sq');
 	await expect(sq).toHaveCount(1); // the Home chip settles to one square before its label is read
 	await expect(sq).toHaveAttribute('aria-label', `${title}: Not started. Activate to start`);
