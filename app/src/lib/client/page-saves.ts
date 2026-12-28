@@ -59,6 +59,7 @@ export function saveLine(page: Known) {
 		try {
 			const body = {
 				...fields,
+				...(fields.doc ? { columns: true } : {}),
 				...(fields.title === undefined ? {} : { titleWas: seen.title }),
 				revision: seen.revision,
 				...(editSession ? { editSession } : {}),

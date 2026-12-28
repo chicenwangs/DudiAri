@@ -131,6 +131,9 @@ describe('Pages', () => {
 		const r = pages.archive(me, ids[2] as string);
 		expect(r.unpinned).toBe(1);
 		expect(pages.pins(me).map((x) => x.id)).toEqual([ids[0]]);
+		const tpl = page('Template');
+		pages.setTemplate(me, tpl.id, true);
+		expect(() => pages.setPins(me, [tpl.id])).toThrow(/Templates cannot be pinned/);
 	});
 
 	it('PAGE-021: archive -> gone from sidebar + default search, link still opens, flagged archived', () => {

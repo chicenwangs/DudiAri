@@ -22,6 +22,12 @@ export const PATCH = api(async (e) => {
 	// every writer says what it was based on, or it could overwrite a newer page
 	if (p.revision === undefined)
 		throw new ApiFail(400, 'revision_required', 'This page is out of date. Reload it, then try again.');
+	if (p.doc && !p.columns && pages.hasColumns(id))
+		throw new ApiFail(
+			409,
+			'conflict',
+			'This page uses columns. Reload the app to edit it: copy what you typed first.',
+		);
 	if (p.title !== undefined && p.titleWas !== undefined && checkTitleSeen(id, p.titleWas, p.title)) {
 		// the title matched, so a rename alone is not held to what happened to the text
 		if (p.doc === undefined && p.icon === undefined && p.coverAttachmentId === undefined)
