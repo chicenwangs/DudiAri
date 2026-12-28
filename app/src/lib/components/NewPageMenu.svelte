@@ -222,8 +222,12 @@
 		opacity: 0.55;
 		cursor: default;
 	}
+	.sub button {
+		padding: 4px 10px;
+	}
 	.sub small {
-		margin-left: 8px;
+		display: block;
+		margin: 2px 0 0;
 		color: var(--quiet);
 		font-size: 12px;
 	}

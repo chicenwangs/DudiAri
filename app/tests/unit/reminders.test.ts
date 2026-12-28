@@ -282,4 +282,15 @@ describe('reminders', () => {
 		pages.purgeTrash(Date.now() + 31 * 86_400_000);
 		expect(remRows('database_record', recNoPage2.id)).toEqual([]);
 	});
+
+	it('Done rethrows non-404 errors and rolls back instead of marking the reminder sent', () => {
+		const i = item('2026-11-20');
+		const r = add(i.id, '1d');
+		handle().sqlite.exec(
+			`CREATE TRIGGER fail_item_update BEFORE UPDATE ON items WHEN NEW.id = '${i.id}' BEGIN SELECT RAISE(ABORT, 'boom'); END;`,
+		);
+		expect(() => rem.actWithUndo(me, r.id, 'done', NOW)).toThrow(/boom/);
+		expect(rem.list(me, 'planner_item', i.id).find((x) => x.id === r.id)?.status).toBe('scheduled');
+		expect(items.getOwn(me, i.id)?.status).toBe('todo');
+	});
 });

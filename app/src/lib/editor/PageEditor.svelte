@@ -41,7 +41,11 @@
 		blockSelection,
 		setBlockSel,
 		Callout,
+		Column,
+		Columns,
+		columnContext,
 		DatabaseBlock,
+		PageDoc,
 		PageLink,
 		PageMention,
 		Slash,
@@ -91,6 +95,8 @@
 	let marks = $state<Record<string, boolean>>({});
 	// card 18: the current block is a callout (its Colour control shows only then), and its tone
 	let inCallout = $state(false);
+	// 4.3: column context when the caret sits inside a top-level `columns` block
+	let colInfo = $state<{ topIndex: number; colIdx: number; colCount: number } | null>(null);
 	// read once: the page remounts the editor on another access, and keeps this one while it holds unsaved text
 	const canEdit = untrack(() => page.access !== 'view');
 
@@ -103,7 +109,7 @@
 		i: number;
 		x: number;
 		y: number;
-		sub: null | 'turn' | 'colour';
+		sub: null | 'turn' | 'colour' | 'columns';
 		todo: { id: string; text: string } | null;
 	} | null>(null);
 	let sel = $state<BlockSel | null>(null);
@@ -239,6 +245,18 @@
 		if (editor) blockOps.setToneAt(editor.view, i, tone);
 		afterOp();
 	}
+	function splitCols(i: number, count: 2 | 3) {
+		if (editor) blockOps.splitIntoColumns(editor.view, i, count);
+		afterOp();
+	}
+	function removeCols(i: number) {
+		if (editor) blockOps.removeColumns(editor.view, i);
+		afterOp();
+	}
+	function moveCol(dir: -1 | 1) {
+		if (editor) blockOps.moveBetweenColumns(editor.view, dir);
+		afterOp();
+	}
 	function deleteSelection() {
 		if (!editor || !sel) return;
 		blockOps.deleteSelection(editor.view, sel.indices);
@@ -260,7 +278,7 @@
 	$effect(() => {
 		if (picker && pickerEl) pickerEl.focus({ preventScroll: true });
 	});
-	function setSub(sub: 'turn' | 'colour' | null) {
+	function setSub(sub: 'turn' | 'colour' | 'columns' | null) {
 		if (menu) menu.sub = sub;
 	}
 	const menuCallout = $derived.by(() => {
@@ -273,6 +291,12 @@
 		const e = editor;
 		const m = menu;
 		return !!e && !!m && e.state.doc.child(m.i)?.type.name === 'database';
+	});
+	const menuColumns = $derived.by(() => {
+		const e = editor;
+		const m = menu;
+		const node = e && m ? e.state.doc.child(m.i) : null;
+		return node?.type.name === 'columns' ? node.childCount : 0;
 	});
 
 	/** card 30: the to-do a block menu / phone sheet acts on — the caret's item, else the first unchecked one */
@@ -502,6 +526,15 @@
 		}
 		const s = blockSelection(editor.state);
 		if (!s) return;
+		if (e.key === 'Delete' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && s.indices.length) {
+			e.preventDefault();
+			e.stopPropagation();
+			deletedWithUndo((view) => blockOps.deleteSelection(view, s.indices));
+			clearSel();
+			editor.commands.focus();
+			requestAnimationFrame(measure);
+			return;
+		}
 		const up = e.key === 'ArrowUp';
 		const down = e.key === 'ArrowDown';
 		if ((up || down) && e.altKey) {
@@ -529,29 +562,31 @@
 	// ---------- "/" menu ----------
 	const ITEMS: SlashItem[] = [
 		{ title: 'Text', run: (e, r) => e.chain().focus().deleteRange(r).setParagraph().run() },
-		{ title: 'Heading 1', hint: 'Big heading', run: (e, r) => e.chain().focus().deleteRange(r).setNode('heading', { level: 1 }).run() },
-		{ title: 'Heading 2', hint: 'Medium heading', run: (e, r) => e.chain().focus().deleteRange(r).setNode('heading', { level: 2 }).run() },
-		{ title: 'Heading 3', hint: 'Small heading', run: (e, r) => e.chain().focus().deleteRange(r).setNode('heading', { level: 3 }).run() },
+		{ title: 'Heading 1', hint: 'Big heading', keys: 'h1', run: (e, r) => e.chain().focus().deleteRange(r).setNode('heading', { level: 1 }).run() },
+		{ title: 'Heading 2', hint: 'Medium heading', keys: 'h2', run: (e, r) => e.chain().focus().deleteRange(r).setNode('heading', { level: 2 }).run() },
+		{ title: 'Heading 3', hint: 'Small heading', keys: 'h3', run: (e, r) => e.chain().focus().deleteRange(r).setNode('heading', { level: 3 }).run() },
 		{ title: 'Bullet list', hint: 'Simple list', run: (e, r) => e.chain().focus().deleteRange(r).toggleBulletList().run() },
 		{ title: 'Numbered list', hint: 'Steps in order', run: (e, r) => e.chain().focus().deleteRange(r).toggleOrderedList().run() },
-		{ title: 'To-do list', hint: 'Checkboxes', run: (e, r) => e.chain().focus().deleteRange(r).toggleTaskList().run() },
+		{ title: 'To-do list', hint: 'Checkboxes', keys: 'todo', run: (e, r) => e.chain().focus().deleteRange(r).toggleTaskList().run() },
 		{ title: 'Divider', hint: 'A line between parts', run: (e, r) => e.chain().focus().deleteRange(r).setHorizontalRule().run() },
 		{ title: 'Table', run: (e, r) => e.chain().focus().deleteRange(r).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
 		{ title: 'Quote', run: (e, r) => e.chain().focus().deleteRange(r).toggleBlockquote().run() },
 		{ title: 'Callout', hint: 'Highlight a note', run: (e, r) => e.chain().focus().deleteRange(r).insertContent({ type: 'callout', attrs: { emoji: '💡', tone: 'yellow' }, content: [{ type: 'paragraph' }] }).run() },
 		{ title: 'Toggle', hint: 'Hide details under a line', run: (e, r) => e.chain().focus().deleteRange(r).insertContent({ type: 'toggle', attrs: { open: false }, content: [{ type: 'paragraph' }, { type: 'paragraph' }] }).run() },
+		{ title: 'Columns', hint: '2 side-by-side columns', keys: 'col split', topLevelOnly: true, run: (e, r) => blockOps.insertColumns(e, r, 2) },
 		{ title: 'Table of contents', hint: "List this page's headings", keys: 'toc', run: (e, r) => e.chain().focus().deleteRange(r).insertContent({ type: 'toc' }).run() },
 		{ title: 'Code', run: (e, r) => e.chain().focus().deleteRange(r).toggleCodeBlock().run() },
 		{ title: 'Database', hint: 'A table you can filter, or view as board or calendar', run: (e, r) => { e.chain().focus().deleteRange(r).run(); void addDatabase(); } },
 		{ title: 'Link to page', hint: 'Link another page', inline: true, run: (e, r) => e.chain().focus().deleteRange(r).insertContent('[[').run() },
-		{ title: 'Image', hint: 'Upload a picture', run: (e, r) => { e.chain().focus().deleteRange(r).run(); pickFile('image'); } },
+		{ title: 'Image', hint: 'Upload a picture', keys: 'img', run: (e, r) => { e.chain().focus().deleteRange(r).run(); pickFile('image'); } },
 		{ title: 'File', hint: 'Upload a file', run: (e, r) => { e.chain().focus().deleteRange(r).run(); pickFile('file'); } },
 	]; // prettier-ignore
-	const items = (q: string) =>
-		ITEMS.filter((i) => `${i.title} ${i.keys ?? ''}`.toLowerCase().includes(q.toLowerCase())).slice(
-			0,
-			ITEMS.length,
-		);
+	const items = (q: string, state?: EditorState) =>
+		ITEMS.filter(
+			(i) =>
+				(!i.topLevelOnly || !state || state.selection.$from.depth <= 1) &&
+				`${i.title} ${i.keys ?? ''}`.toLowerCase().includes(q.toLowerCase()),
+		).slice(0, ITEMS.length);
 
 	async function addDatabase() {
 		try {
@@ -622,6 +657,7 @@
 			try {
 				await patch(`/api/pages/${sourceId}`, {
 					doc: { type: 'doc', content },
+					columns: true, // read just now and kept as it is
 					revision: r.page.revision,
 				});
 				return;
@@ -663,7 +699,10 @@
 			mentionBusy = false;
 		}
 	}
+	let mentionSeq = 0;
 	async function mentionItems(q: string): Promise<MentionItem[]> {
+		const seq = ++mentionSeq;
+		const pid = page.id;
 		const t = q.trim();
 		if (!navigator.onLine) return (mentionLast = []); // the menu shows one line; nothing is sent
 		type Row = { id: string; title: string; icon: string | null; parent?: string | null; archived?: boolean };
@@ -674,13 +713,14 @@
 							`/api/pages/find?q=${encodeURIComponent(t)}`,
 						)
 					).hits
-						.filter((h) => h.id !== page.id)
+						.filter((h) => h.id !== pid)
 						.map((h) => ({ id: h.id, title: h.title, icon: h.icon, archived: !!h.archived }))
 				: (
 						await get<{ pages: { id: string; title: string; icon: string | null; parent: string | null }[] }>(
-							`/api/pages/recent?n=10&exclude=${encodeURIComponent(page.id)}`, // never a link to itself (D-V4-56)
+							`/api/pages/recent?n=10&exclude=${encodeURIComponent(pid)}`, // never a link to itself (D-V4-56)
 						)
 					).pages;
+			if (seq !== mentionSeq || page.id !== pid) return mentionLast;
 			const items: MentionItem[] = rows.map((h) => ({ ...h, run: (e, r) => insertMention(e, r, h) }));
 			if (t && page.access === 'owner') {
 				const title = t.slice(0, 300);
@@ -688,6 +728,7 @@
 			}
 			return (mentionLast = items);
 		} catch (err) {
+			if (seq !== mentionSeq || page.id !== pid) return mentionLast;
 			showError(err);
 			// the last good rows stay on screen; if they had a create row it keeps matching the visible
 			// "[[text, never the previous query's title (a click would create the wrong page)
@@ -830,7 +871,8 @@
 		const ed = new Editor({
 			element: el,
 			extensions: [
-				StarterKit.configure({ heading: { levels: HEADING_LEVELS as (1 | 2 | 3)[] }, link: { openOnClick: false, autolink: true, protocols: ['http', 'https', 'mailto'], HTMLAttributes: { rel: 'noopener noreferrer nofollow', target: '_blank' } } }),
+				PageDoc,
+				StarterKit.configure({ document: false, heading: { levels: HEADING_LEVELS as (1 | 2 | 3)[] }, link: { openOnClick: false, autolink: true, protocols: ['http', 'https', 'mailto'], HTMLAttributes: { rel: 'noopener noreferrer nofollow', target: '_blank' } } }),
 				TableKit.configure({ table: { resizable: false } }),
 				TaskList,
 				TaskItem.configure({ nested: true }),
@@ -847,6 +889,8 @@
 				}),
 				Callout,
 				Toggle,
+				Columns,
+				Column,
 				TableOfContents,
 				BlockSelection,
 				BlockKeys,
@@ -870,6 +914,8 @@
 			onTransaction: ({ editor: e }) => {
 				inTable = e.isActive('table');
 				inCallout = e.isActive('callout');
+				const ctx = columnContext(e.state);
+				colInfo = ctx ? { topIndex: ctx.topIndex, colIdx: ctx.colIdx, colCount: ctx.colCount } : null;
 				marks = { bold: e.isActive('bold'), italic: e.isActive('italic'), underline: e.isActive('underline'), strike: e.isActive('strike'), code: e.isActive('code'), link: e.isActive('link') };
 				// card 29: the bar follows the plugin's selection; the gutter follows the rendered block heights
 				sel = blockSelection(e.state);
@@ -1201,7 +1247,7 @@
 		{#if menuTodo}
 			<button role="menuitem" type="button" onclick={() => openTodoFromMenu(i)}>Remind me…</button>
 		{/if}
-		{#if !menuDatabase}
+		{#if !menuDatabase && !menuColumns}
 			<button
 				role="menuitem"
 				type="button"
@@ -1214,6 +1260,47 @@
 					{#each TURN_KINDS as k (k.kind)}
 						<button role="menuitem" type="button" onclick={() => turn(i, k.kind)}>{k.label}</button>
 					{/each}
+				</div>
+			{/if}
+		{/if}
+		{#if !menuDatabase}
+			<button
+				role="menuitem"
+				type="button"
+				aria-haspopup="menu"
+				aria-expanded={m.sub === 'columns'}
+				onclick={() => setSub(m.sub === 'columns' ? null : 'columns')}>Columns ▸</button
+			>
+			{#if m.sub === 'columns'}
+				<div class="bhsub" role="menu" aria-label="Columns">
+					{#if menuColumns}
+						{#if colInfo && colInfo.topIndex === i && colInfo.colIdx > 0}
+							<button role="menuitem" type="button" onclick={() => moveCol(-1)}
+								>Move to column on the left</button
+							>
+						{/if}
+						{#if colInfo && colInfo.topIndex === i && colInfo.colIdx < colInfo.colCount - 1}
+							<button role="menuitem" type="button" onclick={() => moveCol(1)}
+								>Move to column on the right</button
+							>
+						{/if}
+						{#if menuColumns === 2}
+							<button role="menuitem" type="button" onclick={() => splitCols(i, 3)}
+								>Split into 3 columns</button
+							>
+						{:else if menuColumns === 3}
+							<button role="menuitem" type="button" onclick={() => splitCols(i, 2)}
+								>Split into 2 columns</button
+							>
+						{/if}
+						<button role="menuitem" type="button" onclick={() => removeCols(i)}>Remove columns (stack)</button
+						>
+					{:else}
+						<button role="menuitem" type="button" onclick={() => splitCols(i, 2)}>Split into 2 columns</button
+						>
+						<button role="menuitem" type="button" onclick={() => splitCols(i, 3)}>Split into 3 columns</button
+						>
+					{/if}
 				</div>
 			{/if}
 		{/if}
@@ -1301,13 +1388,46 @@
 			// card 18: the phone path for a callout's tone, only while it can be written
 			...(inCallout && editor.isEditable ? [{ label: 'Colour', run: () => (colourMenu = true) }] : []),
 			// Turn into would throw a database block's records link away, as on desktop
-			...(editor.isEditable && blockAt?.type.name !== 'database'
+			...(editor.isEditable && blockAt?.type.name !== 'database' && blockAt?.type.name !== 'columns'
 				? [{ label: 'Turn into…', run: () => (turnAt = editor?.state.selection.$from.index(0) ?? null) }]
+				: []),
+			// 4.3: column actions on phone
+			...(editor.isEditable
+				? colInfo
+					? [
+							...(colInfo.colIdx > 0
+								? [{ label: 'Move to column on the left', run: run(() => moveCol(-1)) }]
+								: []),
+							...(colInfo.colIdx < colInfo.colCount - 1
+								? [{ label: 'Move to column on the right', run: run(() => moveCol(1)) }]
+								: []),
+							{
+								label: 'Remove columns (stack)',
+								run: run(() => colInfo && removeCols(colInfo.topIndex)),
+							},
+						]
+					: editor.state.selection.$from.depth === 1 &&
+						  editor.state.doc.child(editor.state.selection.$from.index(0))?.type.name !== 'database'
+						? [
+								{
+									label: 'Split into 2 columns',
+									run: run(() => editor && splitCols(editor.state.selection.$from.index(0), 2)),
+								},
+								{
+									label: 'Split into 3 columns',
+									run: run(() => editor && splitCols(editor.state.selection.$from.index(0), 3)),
+								},
+							]
+						: []
 				: []),
 			{ label: 'Move up', run: run(() => editor && blockOps.move(editor.view, -1)) },
 			{ label: 'Move down', run: run(() => editor && blockOps.move(editor.view, 1)) },
-			{ label: 'Duplicate', run: run(() => op('duplicate')) },
-			{ label: 'Delete block', danger: true, run: run(() => deletedWithUndo(() => op('remove'))) },
+			{ label: colInfo ? 'Duplicate columns' : 'Duplicate', run: run(() => op('duplicate')) },
+			{
+				label: colInfo ? 'Delete columns' : 'Delete block',
+				danger: true,
+				run: run(() => deletedWithUndo(() => op('remove'))),
+			},
 		]}
 		onclose={() => (blockMenu = false)}
 	/>
@@ -1847,6 +1967,37 @@
 	.doc :global(.tog-empty) {
 		color: var(--quiet);
 		pointer-events: none;
+	}
+	/* 4.3: side-by-side columns (max 3), stacked vertically under 700 px */
+	.doc :global([data-columns]) {
+		display: grid;
+		grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr));
+		gap: 14px;
+		margin: 8px 0;
+		min-width: 0;
+	}
+	.doc :global([data-columns][data-count='3']) {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+	.doc :global([data-column]) {
+		min-width: 0;
+		overflow-wrap: anywhere;
+		border: 1.5px dashed var(--rule);
+		border-radius: 8px;
+		padding: 10px 12px;
+	}
+	.doc :global([data-column] > :first-child) {
+		margin-top: 0;
+	}
+	.doc :global([data-column] > :last-child) {
+		margin-bottom: 0;
+	}
+	@media (max-width: 699px) {
+		.doc :global([data-columns]),
+		.doc :global([data-columns][data-count='3']) {
+			grid-template-columns: 1fr;
+			gap: 10px;
+		}
 	}
 	.doc :global(.toc) {
 		background: var(--ground);

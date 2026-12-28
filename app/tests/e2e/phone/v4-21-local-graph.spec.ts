@@ -95,8 +95,8 @@ test('C2 C10 the sheet is full-screen with 48 dp controls and one tap on a node 
 	expect(Math.round(box.height)).toBe(vp.height);
 	await expect(dlg.locator('h2')).toHaveText(`Links around Local phone ${tag}`);
 	await expect(page.locator('.lg-nodes li')).toHaveCount(3);
-	await expect(page.getByRole('button', { name: 'Depth 2' })).toHaveAttribute('aria-pressed', 'true');
-	await page.getByRole('button', { name: 'Depth 1' }).click();
+	await expect(page.getByRole('button', { name: 'Two steps out' })).toHaveAttribute('aria-pressed', 'true');
+	await page.getByRole('button', { name: 'Nearby' }).click();
 	await expect(page.locator('.lg-nodes li')).toHaveCount(3); // both are one hop
 	await expectTargets48(page);
 	await noDesktopHints(page);

@@ -69,6 +69,37 @@ async function trim(c) {
 	const keys = await c.keys(); // insertion order: oldest first
 	for (const k of keys.slice(0, Math.max(0, keys.length - MAX_ENTRIES))) await c.delete(k);
 }
+// parts of a link that only say what to open on the page: the server never reads them
+const OPENS = { '/keep': ['note', 'new', 'share', 'text', 'title', 'url'], '/month': ['d'] };
+// #225: the address without those and SvelteKit's invalidation param, keeping scope/filter/date params
+function dataKey(url) {
+	const next = new URL(url);
+	for (const p of OPENS[next.pathname.replace(/\/__data\.json$/, '')] ?? []) next.searchParams.delete(p);
+	next.searchParams.delete('x-sveltekit-invalidated');
+	next.searchParams.sort();
+	next.hash = '';
+	return next.href;
+}
+async function matchData(c, reqUrl) {
+	const want = dataKey(reqUrl);
+	const keys = await c.keys();
+	for (let i = keys.length - 1; i >= 0; i--) {
+		const k = keys[i];
+		if (dataKey(k.url) !== want) continue;
+		const hit = await c.match(k);
+		if (fresh(hit)) return hit;
+	}
+	return null;
+}
+
+/** Home or Today without a date, or with the date of today (a reminder's link) */
+function isHome(u) {
+	if ((u.pathname !== '/' && u.pathname !== '/today') || u.searchParams.has('m')) return false;
+	const d = u.searchParams.get('d');
+	const n = new Date();
+	const two = (x) => String(x).padStart(2, '0');
+	return !d || d === `${n.getFullYear()}-${two(n.getMonth() + 1)}-${two(n.getDate())}`;
+}
 
 self.addEventListener('install', (e) => {
 	self.skipWaiting();
@@ -144,10 +175,15 @@ self.addEventListener('fetch', (e) => {
 					!u.pathname.startsWith('/setup') &&
 					!signIn
 				) {
-					e.waitUntil(save(store, r, res.clone()).catch(() => {}));
-					if (r.mode === 'navigate' && u.pathname === '/today' && !u.search) {
-						void store.put('/today', res.clone());
-					}
+					const todayCopy =
+						r.mode === 'navigate' && u.pathname === '/today' && !u.search ? res.clone() : null;
+					const saved = save(store, r, res.clone());
+					e.waitUntil(
+						(todayCopy
+							? saved.then(() => store.put('/today', todayCopy)).then(() => trim(store))
+							: saved
+						).catch(() => {}),
+					);
 				}
 				return res;
 			} catch {
@@ -164,21 +200,13 @@ self.addEventListener('fetch', (e) => {
 				};
 				const hit = await pick(
 					() => c.match(r),
-					() => c.match(u.pathname),
-					// #225: page data is asked for with a changing ?x-sveltekit-invalidated=…; any copy of that page will do
-					() => (u.pathname.endsWith('/__data.json') ? c.match(r, { ignoreSearch: true }) : null),
+					() => (r.mode === 'navigate' || u.pathname.endsWith('/__data.json') ? matchData(c, r.url) : null),
 					// #613: only the home screens fall back to Today / home; any other route says it is offline
-					() =>
-						r.mode === 'navigate' && (u.pathname === '/' || u.pathname === '/today')
-							? c.match('/today')
-							: null,
-					() =>
-						r.mode === 'navigate' && (u.pathname === '/' || u.pathname === '/today') ? c.match('/') : null,
+					() => (r.mode === 'navigate' && isHome(u) ? c.match('/today') : null),
+					() => (r.mode === 'navigate' && isHome(u) ? c.match('/') : null),
 				);
-				if (hit) {
-					notifyOffline(true);
-					return hit;
-				}
+				notifyOffline(true);
+				if (hit) return hit;
 				if (r.mode === 'navigate') {
 					const off = await caches.match('/offline.html');
 					if (off) return off;
@@ -218,12 +246,22 @@ self.addEventListener('notificationclick', (e) => {
 	e.notification.close();
 	const d = e.notification.data || {};
 	if (d.reminderId && (e.action === 'done' || e.action === 'snooze10' || e.action === 'tomorrow')) {
+		const alertFailed = () =>
+			self.registration.showNotification(e.notification.title || 'Reminder', {
+				body: "Couldn't update reminder — tap to open",
+				icon: '/icon-192.png',
+				...(e.notification.tag ? { tag: `${e.notification.tag}-err` } : {}),
+				data: { route: d.route || '/' },
+			});
 		e.waitUntil(
 			fetch(`/api/reminders/${encodeURIComponent(d.reminderId)}`, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({ action: e.action }),
-			}).catch(() => {}),
+			}).then(
+				(res) => (res.ok ? undefined : alertFailed()),
+				() => alertFailed(),
+			),
 		);
 		return;
 	}

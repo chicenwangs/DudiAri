@@ -18,6 +18,7 @@ export const GET = api((e) => {
 			'content-disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
 			'cache-control': 'private, no-store',
 			'x-content-type-options': 'nosniff',
+			...(file.hasColumns ? { 'x-export-columns': '1' } : {}),
 		},
 	});
 });

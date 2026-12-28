@@ -84,9 +84,15 @@
 		};
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- plain lookup table, never rendered
 		const idx = new Map<string, number>();
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- plain lookup table, never rendered
+		const degree = new Map<string, number>();
+		for (const e of data.edges) {
+			degree.set(e.source, (degree.get(e.source) ?? 0) + 1);
+			if (e.target !== e.source) degree.set(e.target, (degree.get(e.target) ?? 0) + 1);
+		}
 		data.nodes.forEach((n, i) => {
 			idx.set(n.id, i);
-			const deg = data.edges.filter((e) => e.source === n.id || e.target === n.id).length;
+			const deg = degree.get(n.id) ?? 0;
 			const style = look?.(n, deg, t);
 			g.addNode(n.id, {
 				x: Math.cos(i) * Math.sqrt(i + 1),

@@ -17,6 +17,8 @@ import {
 	IMAGE_SRC,
 	MAX_DOC_BYTES,
 	PAGE_TOO_BIG,
+	PAGE_TOO_DEEP,
+	PAGE_TOO_MANY_BLOCKS,
 	SAFE_HREF,
 	safeRel,
 	safeTarget,
@@ -29,7 +31,7 @@ export const TRASH_DAYS = 30; // D-18
 export const SUGGEST_DAYS = 90; // PG-1b
 /** card 27 (Markdown import) measures each page against the same cap a normal save enforces */
 export { MAX_DOC_BYTES };
-/** the most top-level blocks one page may hold: the same cap `patchSchema` enforces on every save */
+/** the most direct blocks under `doc` and `column` one page may hold */
 export const MAX_BLOCKS = 5000;
 
 const db = () => handle().sqlite;
@@ -114,7 +116,7 @@ export function exportDescendants(ownerId: string, id: string, viewer: string): 
 
 // ---------- read ----------
 type Stored = { type?: string; text?: string; attrs?: Record<string, unknown>; marks?: unknown[]; content?: Stored[] }; // prettier-ignore
-const NEEDS_BLOCK = ['blockquote', 'callout', 'tableCell', 'tableHeader'];
+const NEEDS_BLOCK = ['blockquote', 'callout', 'column', 'tableCell', 'tableHeader'];
 const NEEDS_PARAGRAPH_FIRST = ['listItem', 'taskItem', 'toggle'];
 /** #775 #839: older versions stored empty texts, empty containers and headings under H3, which the editor cannot hold */
 function heal(n: Stored): Stored {
@@ -225,6 +227,8 @@ const NODES: Record<string, string[]> = {
 	database: ['databaseId'],
 	callout: ['emoji', 'tone'],
 	toggle: ['open'],
+	columns: [],
+	column: [],
 	toc: [],
 	text: [],
 };
@@ -236,12 +240,16 @@ const MARKS: Record<string, string[]> = {
 	code: [],
 	link: ['href', 'target', 'rel', 'class', 'title'],
 };
-function check(n: unknown, depth: number): void {
-	if (depth > 40) bad('Page is nested too deep.');
+function check(n: unknown, depth: number, parentType = '', count = { blocks: 0 }): void {
+	if (depth > 40) bad(PAGE_TOO_DEEP);
 	if (!n || typeof n !== 'object' || Array.isArray(n)) bad('bad block');
 	const node = n as { type?: unknown; attrs?: Record<string, unknown>; content?: unknown; marks?: unknown; text?: unknown };
-	const allowed = typeof node.type === 'string' ? NODES[node.type] : undefined;
+	const allowed = typeof node.type === 'string' && Object.hasOwn(NODES, node.type) ? NODES[node.type] : undefined;
 	if (!allowed) bad(`unknown block type: ${String(node.type).slice(0, 30)}`);
+	if (parentType === 'doc' || parentType === 'column') {
+		count.blocks++;
+		if (count.blocks > MAX_BLOCKS) bad(PAGE_TOO_MANY_BLOCKS);
+	}
 	for (const [k, v] of Object.entries(node.attrs ?? {})) {
 		// card 30 (D-V4-46): a compact block id on any block (top-level and task items); page TODO ids fit max 40
 		if (k === 'id') {
@@ -269,11 +277,22 @@ function check(n: unknown, depth: number): void {
 		if (tone !== undefined && !['grey', 'blue', 'yellow', 'red'].includes(String(tone))) bad('bad callout');
 	}
 	if (node.type === 'toggle' && node.attrs && 'open' in node.attrs && typeof node.attrs.open !== 'boolean') bad('bad toggle');
+	if (node.type === 'columns') {
+		if (depth !== 1 || parentType !== 'doc') bad('Columns can only be at the top level of a page.');
+		if (!Array.isArray(node.content) || node.content.length < 2 || node.content.length > 3)
+			bad('Columns must have 2 or 3 columns.');
+		for (const c of node.content as unknown[]) {
+			if (!c || typeof c !== 'object' || Array.isArray(c) || (c as { type?: unknown }).type !== 'column')
+				bad('Columns may only contain column blocks.');
+		}
+	}
+	if (node.type === 'column' && parentType !== 'columns') bad('Column must be inside columns.');
 	if (node.type === 'text' && typeof node.text !== 'string') bad('bad text');
 	if (node.marks !== undefined) {
 		if (!Array.isArray(node.marks)) bad('bad marks');
 		for (const m of node.marks as { type?: string; attrs?: Record<string, unknown> }[]) {
-			const ma = MARKS[m?.type ?? ''];
+			const mt = m && typeof m === 'object' && !Array.isArray(m) && typeof m.type === 'string' ? m.type : '';
+			const ma = Object.hasOwn(MARKS, mt) ? MARKS[mt] : undefined;
 			if (!ma) bad(`unknown mark: ${String(m?.type).slice(0, 20)}`);
 			for (const k of Object.keys(m.attrs ?? {})) if (!ma?.includes(k)) bad(`unknown attribute ${k}`);
 			if (m.type === 'link') {
@@ -286,7 +305,7 @@ function check(n: unknown, depth: number): void {
 	}
 	if (node.content !== undefined) {
 		if (!Array.isArray(node.content)) bad('bad content');
-		for (const c of node.content as unknown[]) check(c, depth + 1);
+		for (const c of node.content as unknown[]) check(c, depth + 1, String(node.type), count);
 	}
 } // prettier-ignore
 
@@ -334,7 +353,14 @@ export const patchSchema = z
 		icon: z.string().max(8).nullable(),
 		/** card 31: an attachment id (inline image) or null to remove the cover */
 		coverAttachmentId: z.string().max(40).nullable(),
-		doc: z.object({ type: z.literal('doc'), content: z.array(z.unknown()).max(MAX_BLOCKS) }).passthrough(),
+		doc: z
+			.object({
+				type: z.literal('doc'),
+				content: z.array(z.unknown()).max(MAX_BLOCKS, PAGE_TOO_MANY_BLOCKS),
+			})
+			.passthrough(),
+		/** the editor that wrote `doc` can hold columns: an older one shows such a page empty (see `hasColumns`) */
+		columns: z.literal(true),
 		/** optimistic lock (409 on mismatch, DESIGN §18) */
 		revision: z.number().int(),
 		/** the title a rename was based on (checked for record pages, which the table renames too) */
@@ -344,6 +370,10 @@ export const patchSchema = z
 	})
 	.partial()
 	.strict();
+
+/** the stored page holds columns, which an editor from before 4.3 would show, and save, as nothing */
+export const hasColumns = (id: string): boolean =>
+	!!db().prepare(`SELECT 1 FROM page_blocks WHERE page_id = ? AND block_type = 'columns' LIMIT 1`).get(id);
 
 const maxChildPos = (ownerId: string, parentId: string | null) =>
 	((db().prepare(`SELECT max(position) AS m FROM pages WHERE owner_id = ? AND parent_page_id IS ?`).get(ownerId, parentId) as { m: number | null }).m ?? 0) + 1; // prettier-ignore
@@ -475,9 +505,11 @@ function save(
 				const bid = newId('pbl');
 				ins.run(bid, id, node.type, i, JSON.stringify(node), now, now, actor);
 				// projection: only links to my own live pages (never reveals or stores anyone else's ids)
-				for (const t of linksIn(node))
-					if (t !== id && row(ownerId, t) && !row(ownerId, t)?.deleted_at)
-						link.run(newId('plk'), id, t, bid, now);
+				for (const t of linksIn(node)) {
+					if (t === id) continue;
+					const tr = row(ownerId, t);
+					if (tr && !tr.deleted_at) link.run(newId('plk'), id, t, bid, now);
+				}
 			});
 			// files in the doc are referenced by the page: kept from GC, readable by whoever can read the page
 			// whoever saves adds their own files and keeps every file this page already had (#179: the owner saving
@@ -728,31 +760,34 @@ export function trashed(ownerId: string) {
 }
 export function purgeTrash(now: number = Date.now()): void {
 	const cut = nowUtcIso(now - TRASH_DAYS * 86_400_000);
-	const ids = db()
-		.prepare(`SELECT id, owner_id FROM pages WHERE deleted_at IS NOT NULL AND deleted_at < ?`)
-		.all(cut) as { id: string; owner_id: string }[];
-	for (const r of ids) {
-		fts.unindex('page', r.id);
-		attachments.dropRefs('page_block', r.id);
-		attachments.dropRefs('page_cover', r.id);
-		db()
-			.prepare(
-				`DELETE FROM reminders WHERE owner_id = ? AND source_type = 'page_todo' AND substr(source_id, 1, ?) = ?`,
-			)
-			.run(r.owner_id, r.id.length + 1, `${r.id}:`);
-		db()
-			.prepare(
-				`DELETE FROM reminders WHERE owner_id = ? AND source_type = 'database_record' AND source_id IN (SELECT rec.id FROM database_records rec JOIN page_databases d ON d.id = rec.database_id WHERE d.page_id = ?)`,
-			)
-			.run(r.owner_id, r.id);
-	}
-	db().prepare(`DELETE FROM pages WHERE deleted_at IS NOT NULL AND deleted_at < ?`).run(cut);
+	// all or nothing: a stop halfway must not leave a note or page without its files and search entry
+	txImmediate(() => {
+		const ids = db()
+			.prepare(`SELECT id, owner_id FROM pages WHERE deleted_at IS NOT NULL AND deleted_at < ?`)
+			.all(cut) as { id: string; owner_id: string }[];
+		for (const r of ids) {
+			fts.unindex('page', r.id);
+			attachments.dropRefs('page_block', r.id);
+			attachments.dropRefs('page_cover', r.id);
+			db()
+				.prepare(
+					`DELETE FROM reminders WHERE owner_id = ? AND source_type = 'page_todo' AND substr(source_id, 1, ?) = ?`,
+				)
+				.run(r.owner_id, r.id.length + 1, `${r.id}:`);
+			db()
+				.prepare(
+					`DELETE FROM reminders WHERE owner_id = ? AND source_type = 'database_record' AND source_id IN (SELECT rec.id FROM database_records rec JOIN page_databases d ON d.id = rec.database_id WHERE d.page_id = ?)`,
+				)
+				.run(r.owner_id, r.id);
+		}
+		db().prepare(`DELETE FROM pages WHERE deleted_at IS NOT NULL AND deleted_at < ?`).run(cut);
+	});
 }
 
 /** Archive view: every archived page + "was in" path + link count; suggestions = live pages not opened in 90+ days */
 export function archived(ownerId: string) {
 	const rows = db()
-		.prepare(`SELECT p.id, p.title, p.archived_at AS archivedAt, p.last_opened_at AS lastOpenedAt, p.parent_page_id AS parentId, (SELECT count(*) FROM page_links l WHERE l.target_page_id = p.id) AS links FROM pages p WHERE p.owner_id = ? AND p.deleted_at IS NULL AND p.archived_at IS NOT NULL ORDER BY p.archived_at DESC`)
+		.prepare(`SELECT p.id, p.title, p.archived_at AS archivedAt, p.last_opened_at AS lastOpenedAt, p.parent_page_id AS parentId, (SELECT count(DISTINCT l.source_page_id) FROM page_links l JOIN pages s ON s.id = l.source_page_id WHERE l.target_page_id = p.id AND s.owner_id = p.owner_id AND s.deleted_at IS NULL) AS links FROM pages p WHERE p.owner_id = ? AND p.deleted_at IS NULL AND p.archived_at IS NOT NULL ORDER BY p.archived_at DESC`)
 		.all(ownerId) as { id: string; title: string; archivedAt: string; lastOpenedAt: string | null; parentId: string | null; links: number }[]; // prettier-ignore
 	return rows.map((r) => ({ ...r, wasIn: r.parentId ? (row(ownerId, r.parentId)?.title ?? '') : '' }));
 }
@@ -834,14 +869,18 @@ export function backlinks(ownerId: string, id: string, viewer = ownerId): Backli
 // ---------- pins (FEATURES §2, D-20: title = page title) ----------
 export function pins(userId: string): { id: string; title: string }[] {
 	return db()
-		.prepare(`SELECT p.id, p.title FROM page_shortcuts s JOIN pages p ON p.id = s.page_id WHERE s.user_id = ? AND p.owner_id = ? AND p.deleted_at IS NULL AND p.archived_at IS NULL ORDER BY s.slot`)
+		.prepare(`SELECT p.id, p.title FROM page_shortcuts s JOIN pages p ON p.id = s.page_id WHERE s.user_id = ? AND p.owner_id = ? AND p.deleted_at IS NULL AND p.archived_at IS NULL AND p.is_template = 0 ORDER BY s.slot`)
 		.all(userId, userId) as { id: string; title: string }[]; // prettier-ignore
 }
 /** full list in order (PUT): delete + insert in one txn so slot swaps never clash */
 export function setPins(userId: string, ids: string[]): void {
 	if (ids.length > MAX_PINS) bad(`You can pin ${MAX_PINS} pages. Unpin one first.`, 'pin_cap');
 	txImmediate(() => {
-		for (const id of ids) if (own(userId, id).archived_at) bad('Archived pages cannot be pinned.');
+		for (const id of ids) {
+			const row = own(userId, id);
+			if (row.archived_at) bad('Archived pages cannot be pinned.');
+			if (row.is_template) bad('Templates cannot be pinned.');
+		}
 		db().prepare(`DELETE FROM page_shortcuts WHERE user_id = ?`).run(userId);
 		const now = nowUtcIso();
 		[...new Set(ids)].forEach((id, i) => db().prepare(`INSERT INTO page_shortcuts (user_id, page_id, slot, created_at) VALUES (?, ?, ?, ?)`).run(userId, id, i, now)); // prettier-ignore

@@ -16,6 +16,18 @@
 	let selected = $state<string | null>(null);
 	const archivedCount = $derived(g0.nodes.filter((n) => n.archived).length);
 	const byId = $derived(new Map(g0.nodes.map((n) => [n.id, n])));
+	const counts = $derived.by(() => {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- built fresh inside $derived, never mutated after
+		const out = new Map<string, number>();
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- built fresh inside $derived, never mutated after
+		const inn = new Map<string, number>();
+		for (const e of g0.edges) {
+			if (e.relation !== 'link') continue;
+			out.set(e.source, (out.get(e.source) ?? 0) + 1);
+			inn.set(e.target, (inn.get(e.target) ?? 0) + 1);
+		}
+		return { out, inn };
+	});
 	const title = (id: string) => byId.get(id)?.title || 'Untitled';
 	const near = $derived.by(() => {
 		if (!around || !selected) return null;
@@ -70,18 +82,15 @@
 				><input type="checkbox" bind:checked={showArchived} /> <span class="sw arch"></span>Archived pages ({archivedCount})</label
 			>
 		</fieldset>
-		<label class="scope"
-			>Pages <select
-				aria-label="Scope"
-				title={selected ? undefined : 'Select a page first'}
-				bind:value={around}
-			>
+		<div class="scope">
+			<label for="graph-scope">Pages</label>
+			<select id="graph-scope" title={selected ? undefined : 'Select a page first'} bind:value={around}>
 				<option value={false}>All pages</option>
 				<option value={true} disabled={!selected}
 					>Only near {sel ? sel.title || 'Untitled' : 'the selected page'}</option
 				>
-			</select></label
-		>
+			</select>
+		</div>
 		<button class="btn sm" type="button" aria-pressed={list} onclick={() => (list = !list)}
 			>{list ? 'Show graph' : 'Show as list instead'}</button
 		>
@@ -116,14 +125,14 @@
 			{#if list}
 				<ul class="list" aria-label="Pages and their links">
 					{#each g0.nodes.filter((n) => visible(n.id)) as n (n.id)}
-						{@const out = g0.edges.filter((e) => e.source === n.id && e.relation === 'link').length}
-						{@const inn = g0.edges.filter((e) => e.target === n.id && e.relation === 'link').length}
+						{@const out = counts.out.get(n.id) ?? 0}
+						{@const inn = counts.inn.get(n.id) ?? 0}
 						<li>
 							<a href="/pages/{n.id}" class:arch={n.archived}
 								>{(n.icon ? `${n.icon} ` : '') + (n.title || 'Untitled')}</a
 							>
 							<span class="hint"
-								>{n.archived ? 'archived · ' : ''}{out} links out · {inn} in{n.parentId
+								>{n.archived ? 'archived · ' : ''}{out} link{out === 1 ? '' : 's'} out · {inn} in{n.parentId
 									? ` · in ${title(n.parentId)}`
 									: ''}</span
 							>
@@ -168,6 +177,21 @@
 	.top h1 {
 		margin: 0;
 		font-size: 22px;
+	}
+	.scope {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		max-width: 100%;
+	}
+	.scope label {
+		flex-shrink: 0;
+		white-space: nowrap;
+	}
+	.scope select {
+		min-width: 0;
+		max-width: 100%;
 	}
 	.show {
 		display: flex;
@@ -278,11 +302,31 @@
 		min-height: 24px;
 	}
 	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
-		.sel {
-			display: none;
+		.show label {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+			min-height: 48px;
+			padding: 0 4px;
 		}
-	}
-	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+		.show input[type='checkbox'] {
+			width: 20px;
+			height: 20px;
+			margin: 0;
+		}
+		.body {
+			flex-direction: column;
+		}
+		.sel {
+			width: 100%;
+			box-sizing: border-box;
+		}
+		.sel .btn,
+		.sel .lnk {
+			min-height: 48px;
+			display: inline-flex;
+			align-items: center;
+		}
 		.scope {
 			max-width: 100%;
 		}

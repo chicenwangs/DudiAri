@@ -8,7 +8,7 @@ import * as pages from './repo/pages';
 import { level, needDb } from './repo/shares';
 import type { DatabaseDTO, PageDTO } from '$lib/types';
 
-export type ExportFile = { name: string; body: string };
+export type ExportFile = { name: string; body: string; hasColumns?: boolean };
 
 type Mark = { type: string; attrs?: Record<string, unknown> };
 type Node = {
@@ -545,10 +545,15 @@ function blocks(nodes: Node[] | undefined, page: PageDTO, dbOf: DbOf, nested = f
 
 /** a level 1 heading anywhere at the top of the body would read as a new page */
 const hasTitleHeading = (page: PageDTO) =>
-	(page.doc.content as Node[]).some((n) => n.type === 'heading' && Number(n.attrs?.level ?? 1) === 1);
+	(page.doc.content as Node[])
+		.flatMap((n) => (n.type === 'columns' ? (n.content ?? []).flatMap((c) => c.content ?? []) : [n]))
+		.some((n) => n.type === 'heading' && Number(n.attrs?.level ?? 1) === 1);
 
 function body(page: PageDTO, dbOf: DbOf): string {
-	const nodes = (page.doc.content as Node[]).map(trimmed);
+	// columns are written one after the other, in reading order
+	const nodes = (page.doc.content as Node[])
+		.flatMap((n) => (n.type === 'columns' ? (n.content ?? []).flatMap((c) => c.content ?? []) : [n]))
+		.map(trimmed);
 	const only = nodes.length === 1 ? nodes[0] : null;
 	if (only?.type === 'paragraph' && !only.content?.length) return ''; // an empty page is an empty file
 	return blocks(nodes, page, dbOf);
@@ -574,10 +579,17 @@ function dbReader(viewer: string): (dbId: string) => DatabaseDTO | null {
 	};
 }
 
+const hasColumnsNode = (nodes: unknown[] | undefined): boolean =>
+	(nodes ?? []).some((n) => !!n && typeof n === 'object' && (n as { type?: unknown }).type === 'columns');
+
 /** one page -> one file */
 export function exportPage(ownerId: string, id: string, viewer: string): ExportFile {
 	const page = pages.get(ownerId, id, false, viewer); // no last_opened_at write (C6)
-	return { name: exportName(page.title), body: pageToMarkdown(page, dbReader(viewer)) };
+	return {
+		name: exportName(page.title),
+		body: pageToMarkdown(page, dbReader(viewer)),
+		hasColumns: hasColumnsNode(page.doc.content),
+	};
 }
 
 /** the page + every descendant the viewer can open, one file. The source body comes before the first `#` (the file
@@ -599,5 +611,9 @@ export function exportSubtree(ownerId: string, id: string, viewer: string): Expo
 	};
 	const parts = [body(root, dbOf), ...children.map(section)]; // no `# source title`: the file name carries it
 	if (marked) parts.unshift(ONE);
-	return { name: exportName(root.title), body: `${parts.filter(Boolean).join('\n\n')}\n` };
+	return {
+		name: exportName(root.title),
+		body: `${parts.filter(Boolean).join('\n\n')}\n`,
+		hasColumns: [root, ...children].some((c) => hasColumnsNode(c.doc.content)),
+	};
 }

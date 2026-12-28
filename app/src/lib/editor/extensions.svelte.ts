@@ -10,7 +10,7 @@ import {
 	type EditorState,
 	type Transaction,
 } from '@tiptap/pm/state';
-import { ReplaceAroundStep } from '@tiptap/pm/transform';
+import { ReplaceAroundStep, ReplaceStep } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import { Suggestion, exitSuggestion } from '@tiptap/suggestion';
 import { mount, unmount } from 'svelte';
@@ -51,7 +51,7 @@ export const PageLink = Node.create<{
 	addStorage() {
 		return { titles: { ...this.options.titles } };
 	},
-	// a code block holds text only: a link whose line became code leaves its name there
+	// a code block holds text only: a link whose line became code or joined into one leaves its name there
 	addProseMirrorPlugins() {
 		const titles = () => this.storage.titles as Record<string, { title: string } | null>;
 		return [
@@ -60,20 +60,41 @@ export const PageLink = Node.create<{
 				appendTransaction: (trs, old, state) => {
 					if (!trs.some((t) => t.docChanged) || trs.some(isHistoryTransaction)) return null;
 					const names: [number, string][] = [];
+					const steps = trs.flatMap((t) => t.steps);
+					const docs = trs.flatMap((t) => t.docs);
 					old.doc.descendants((node, pos) => {
 						if (node.type.name !== 'pageLink') return;
 						const at = old.doc.resolve(pos);
+						if (at.parent.type.spec.code) return;
 						let to = pos;
 						let block = at.before();
 						let turned = false;
-						// only the step that turns this very line into code counts: a moved or deleted line may map next to one
-						for (const step of trs.flatMap((t) => t.steps)) {
-							if (step instanceof ReplaceAroundStep && step.from === block)
+						let joined = false;
+						let deleted = false;
+						// only a step that turns this very line into code or joins it into a preceding code block counts:
+						// a moved or deleted line may map next to one without becoming code
+						for (let i = 0; i < steps.length; i++) {
+							const step = steps[i];
+							if (!step) continue;
+							const beforeStep = docs[i] ?? old.doc;
+							if (step instanceof ReplaceAroundStep && step.from === block) {
 								turned = !!step.slice.content.firstChild?.type.spec.code;
+							} else if (step instanceof ReplaceStep) {
+								if (step.from <= to && step.to > to && step.slice.size === 0) deleted = true;
+								else if (
+									step.toJSON().structure &&
+									step.slice.size === 0 &&
+									step.from < block &&
+									step.to > block &&
+									beforeStep.resolve(Math.min(step.from, beforeStep.content.size)).parent.type.spec.code
+								) {
+									joined = true;
+								}
+							}
 							to = step.getMap().map(to);
 							block = step.getMap().map(block, -1);
 						}
-						if (!turned) return;
+						if (!turned && !(joined && deleted)) return;
 						const t = titles()[node.attrs.pageId];
 						names.push([to, t ? t.title || 'Untitled' : 'Unavailable page']);
 					});
@@ -173,13 +194,21 @@ export const DatabaseBlock = Node.create<{ access: 'owner' | 'edit' | 'view'; on
 		return ({ node }) => {
 			const dom = document.createElement('div');
 			dom.contentEditable = 'false';
+			const curId = node.attrs.databaseId as string;
 			const comp = mount(DatabaseView, {
 				target: dom,
 				// D-V4-35: the page's access, so a shared page hides the controls its routes refuse
-				props: { databaseId: node.attrs.databaseId as string, access },
+				props: { databaseId: curId, access },
 			});
-			// the table is its own world: ProseMirror must not eat its keys, clicks or DOM changes
-			return { dom, stopEvent: () => true, ignoreMutation: () => true, destroy: () => void unmount(comp) };
+			// the table is its own world: ProseMirror must not eat its keys, clicks or DOM changes;
+			// keep the mounted view when BlockIds fills in attrs.id right after mount (avoids double fetch)
+			return {
+				dom,
+				update: (updated: PMNode) => updated.type.name === 'database' && updated.attrs.databaseId === curId,
+				stopEvent: () => true,
+				ignoreMutation: () => true,
+				destroy: () => void unmount(comp),
+			};
 		};
 	},
 });
@@ -192,20 +221,20 @@ function setNodeAttrs(editor: Editor, pos: number, attrs: Record<string, unknown
 	if (!node) return;
 	editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...attrs }));
 }
-/** a block put inside a closed toggle would go where nobody sees it: open it first. Typing in a new toggle lands
- *  on its empty title line, which can hold no block: a block picked there goes into the body. */
+/** a block put inside a closed toggle would go where nobody sees it: open it first. A toggle's title line
+ *  can hold no block, so a block command picked there (empty or populated) moves into the body. */
 function openToggles(editor: Editor, range: { from: number; to: number }, inline?: boolean) {
 	const at = editor.state.doc.resolve(range.from);
 	let title = false;
 	for (let d = at.depth - 1; d > 0; d--) {
 		const n = at.node(d);
-		if (n.type.name !== 'toggle' || n.attrs.open) continue;
+		if (n.type.name !== 'toggle') continue;
 		if (d === at.depth - 1 && at.index(d) === 0) {
-			// a title with words stays closed: Enter in the "/" menu never flips the toggle
-			if (inline || at.parent.content.size > range.to - range.from) continue;
+			// inline picks (e.g. page links) stay on the title line and never flip a closed toggle
+			if (inline) continue;
 			title = true;
 		}
-		setNodeAttrs(editor, at.before(d), { open: true });
+		if (!n.attrs.open) setNodeAttrs(editor, at.before(d), { open: true });
 	}
 	if (!title) return range;
 	const tr = editor.state.tr.delete(range.from, range.to);
@@ -429,6 +458,125 @@ export const Toggle = Node.create({
 	},
 });
 
+/** top-level doc allowing normal blocks OR top-level `columns` (keeps columns out of toggles/quotes/lists/columns) */
+export const PageDoc = Node.create({
+	name: 'doc',
+	topNode: true,
+	content: '(block | columns)+',
+});
+
+/** the caret is at the edge of a line with columns right next to it: deleting there would eat into them */
+function besideColumns(editor: Editor, back: boolean): boolean {
+	// a caret that moved a moment ago: read it from the page first, or the browser joins the lines by itself
+	(editor.view as unknown as { domObserver: { flush(): void } }).domObserver.flush();
+	const { empty, $from: at } = editor.state.selection;
+	if (!empty || !at.parent.isTextblock || at.depth < 1) return false;
+	if (at.pos !== (back ? at.start() : at.end())) return false;
+	for (let d = at.depth - 1; d > 0; d--)
+		if (at.index(d) !== (back ? 0 : at.node(d).childCount - 1)) return false;
+	return at.node(0).maybeChild(at.index(0) + (back ? -1 : 1))?.type.name === 'columns';
+}
+
+/** side-by-side columns container (4.3, max 3): top-level only, 2–3 `column` children */
+export const Columns = Node.create({
+	name: 'columns',
+	content: 'column{2,3}',
+	defining: true,
+	isolating: true,
+	// like a database: Delete or Backspace next to it must not select it, or the next press takes every column
+	selectable: false,
+	draggable: false,
+	priority: 10, // asked last: joining lines and removing an empty line stay as they are
+	addKeyboardShortcuts() {
+		// at the edge of columns the keys do nothing; left alone, the browser would merge the text itself
+		const stop = (back: boolean) => () => besideColumns(this.editor, back);
+		return {
+			Backspace: stop(true),
+			'Mod-Backspace': stop(true),
+			'Alt-Backspace': stop(true),
+			Delete: stop(false),
+			'Mod-Delete': stop(false),
+			'Alt-Delete': stop(false),
+		};
+	},
+	// on-screen keyboards name no key and the browser would delete by itself: do what the key does
+	addProseMirrorPlugins() {
+		return [
+			new Plugin({
+				props: {
+					handleDOMEvents: {
+						beforeinput: (view, e) => {
+							const way = /^delete.*(Backward|Forward)$/.exec(e.inputType)?.[1];
+							if (!way) return false;
+							const back = way === 'Backward';
+							if (!besideColumns(this.editor, back)) {
+								const { empty, $from: at } = view.state.selection;
+								const edge = empty && at.pos === (back ? at.start() : at.end());
+								if (!edge || at.depth < 2 || at.node(1).type.name !== 'columns') return false;
+							}
+							const key = new KeyboardEvent('keydown', { key: back ? 'Backspace' : 'Delete' });
+							view.someProp('handleKeyDown', (f) => f(view, key)); // an empty line still goes
+							e.preventDefault();
+							return true;
+						},
+					},
+				},
+			}),
+		];
+	},
+	parseHTML: () => [{ tag: 'div[data-columns]' }],
+	renderHTML: ({ node, HTMLAttributes }) => [
+		'div',
+		{
+			...HTMLAttributes,
+			'data-columns': '',
+			'data-count': String(node.childCount),
+			class: 'cols',
+			style: `--cols: ${node.childCount}`,
+		},
+		0,
+	],
+});
+
+/** single column inside `columns` (4.3): holds any standard block content, never nested `columns` */
+export const Column = Node.create({
+	name: 'column',
+	content: 'block+',
+	defining: true,
+	isolating: true,
+	draggable: false,
+	parseHTML: () => [{ tag: 'div[data-column]' }],
+	renderHTML: ({ HTMLAttributes }) => ['div', { ...HTMLAttributes, 'data-column': '', class: 'col' }, 0],
+});
+
+/** position/index info when the caret sits inside a block within a top-level `columns` node */
+export function columnContext(state: EditorState): {
+	topIndex: number;
+	colsPos: number;
+	colsNode: PMNode;
+	colIdx: number;
+	colCount: number;
+	blockIdx: number;
+	blockNode: PMNode;
+} | null {
+	const from = state.selection.$from;
+	if (from.depth < 3 || from.node(1).type.name !== 'columns' || from.node(2).type.name !== 'column')
+		return null;
+	const colsNode = from.node(1);
+	const colNode = from.node(2);
+	const colIdx = from.index(1);
+	const blockIdx = from.index(2);
+	return {
+		topIndex: from.index(0),
+		colsPos: from.before(1),
+		colsNode,
+		colIdx,
+		colCount: colsNode.childCount,
+		blockIdx,
+		blockNode: colNode.child(blockIdx),
+	};
+}
+
 /** table of contents (DESIGN §2.3): read-only live list of the page's H1–H3, click scrolls */
 export const TableOfContents = Node.create({
 	name: 'toc',
@@ -496,7 +644,12 @@ function current(state: EditorState) {
 	const index = rf.index(0);
 	return { index, pos: rf.posAtIndex(index, 0), node: state.doc.child(index) };
 }
-const selectAt = (tr: Transaction, pos: number) => tr.setSelection(NodeSelection.create(tr.doc, pos));
+const selectAt = (tr: Transaction, pos: number) =>
+	tr.setSelection(
+		tr.doc.nodeAt(pos)?.type.name === 'columns' // the caret goes inside: a key must not replace them all
+			? TextSelection.near(tr.doc.resolve(pos + 1))
+			: NodeSelection.create(tr.doc, pos),
+	);
 
 /** the top-level blocks, in order */
 const topNodes = (doc: PMNode): PMNode[] => Array.from({ length: doc.childCount }, (_, i) => doc.child(i));
@@ -552,7 +705,7 @@ export const BlockSelection = Extension.create({
 const ID_TYPES = [
 	'paragraph', 'heading', 'bulletList', 'orderedList', 'listItem', 'taskList', 'taskItem',
 	'horizontalRule', 'blockquote', 'codeBlock', 'image', 'pageLink', 'database', 'callout',
-	'toggle', 'toc', 'table', 'tableRow', 'tableCell', 'tableHeader',
+	'toggle', 'columns', 'toc', 'table', 'tableRow', 'tableCell', 'tableHeader',
 ]; // prettier-ignore
 
 /** a cheap pre-check: only pay for the full fill when a top-level block or the caret's to-do lacks/duplicates an id */
@@ -910,7 +1063,7 @@ export const blockOps = {
 	turnInto(view: EditorView, index: number, kind: TurnKind) {
 		const doc = view.state.doc;
 		const node = doc.child(index);
-		if (!node) return;
+		if (!node || node.type.name === 'columns') return;
 		const plan = turnPlan(kind, '');
 		if (node.type.name === plan.node && node.attrs.level === plan.level) return;
 		const from = topStart(doc, index);
@@ -927,9 +1080,125 @@ export const blockOps = {
 		const tr = view.state.tr.setNodeMarkup(topStart(doc, index), undefined, { ...node.attrs, tone });
 		send(view, tr);
 	},
+	/** 4.3: insert 2–3 empty columns at top level only (no-op when nested inside a column/toggle/box) */
+	insertColumns(editor: Editor, range: { from: number; to: number }, count: 2 | 3 = 2) {
+		const from = editor.state.selection.$from;
+		if (from.depth !== 1) return;
+		const { columns, column, paragraph } = editor.state.schema.nodes;
+		if (!columns || !column || !paragraph) return;
+		const colsNode = columns.create(
+			null,
+			Array.from({ length: count }, () => column.create(null, [paragraph.create()])),
+		);
+		const tr = editor.state.tr.delete(range.from, range.to);
+		const topIndex = from.index(0);
+		const blockStart = topStart(tr.doc, topIndex);
+		const curNode = tr.doc.child(topIndex);
+		if (curNode.isTextblock && curNode.content.size === 0) {
+			tr.replaceWith(blockStart, blockStart + curNode.nodeSize, colsNode);
+			tr.setSelection(TextSelection.near(tr.doc.resolve(blockStart + 3)));
+		} else {
+			const at = blockStart + curNode.nodeSize;
+			tr.insert(at, colsNode);
+			tr.setSelection(TextSelection.near(tr.doc.resolve(at + 3)));
+		}
+		send(editor.view, tr);
+		editor.commands.focus();
+	},
+	/** 4.3: split a top-level block into 2 or 3 columns, or resize an existing columns node between 2 and 3 */
+	splitIntoColumns(view: EditorView, index: number, count: 2 | 3) {
+		const { doc, schema } = view.state;
+		const { columns, column, paragraph } = schema.nodes;
+		if (!columns || !column || !paragraph) return;
+		const node = doc.child(index);
+		if (!node) return;
+		const from = topStart(doc, index);
+		let next: PMNode;
+		if (node.type.name === 'columns') {
+			const existing = children(node);
+			if (existing.length === count) return;
+			if (count === 3 && existing.length === 2) {
+				next = columns.create(node.attrs, [...existing, column.create(null, [paragraph.create()])]);
+			} else if (count === 2 && existing.length === 3) {
+				const [col0, col1, col2] = existing;
+				if (!col0 || !col1 || !col2) return;
+				const c1 = children(col1);
+				const c2 = children(col2);
+				const c1Empty = c1.length === 1 && c1[0]?.type.name === 'paragraph' && c1[0].content.size === 0;
+				const merged = c1Empty ? c2 : [...c1, ...c2];
+				next = columns.create(node.attrs, [col0, column.create(null, merged)]);
+			} else {
+				return;
+			}
+		} else {
+			next = columns.create(null, [
+				column.create(null, [node]),
+				...Array.from({ length: count - 1 }, () => column.create(null, [paragraph.create()])),
+			]);
+		}
+		const tr = view.state.tr.replaceWith(from, from + node.nodeSize, next);
+		tr.setSelection(TextSelection.near(tr.doc.resolve(from + 3)));
+		send(view, tr);
+	},
+	/** 4.3: flatten a `columns` node back to top-level blocks in reading order (col 1, then 2, then 3) */
+	removeColumns(view: EditorView, index: number) {
+		const doc = view.state.doc;
+		const node = doc.child(index);
+		if (!node || node.type.name !== 'columns') return;
+		const flat = children(node).flatMap((col) => children(col));
+		if (!flat.length) return;
+		const from = topStart(doc, index);
+		const tr = view.state.tr.replaceWith(from, from + node.nodeSize, flat);
+		tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(from + 1, tr.doc.content.size))));
+		send(view, tr);
+	},
+	/** 4.3: move the current block inside a column to the adjacent left (-1) or right (+1) column */
+	moveBetweenColumns(view: EditorView, dir: -1 | 1): boolean {
+		const ctx = columnContext(view.state);
+		if (!ctx) return false;
+		const targetIdx = ctx.colIdx + dir;
+		if (targetIdx < 0 || targetIdx >= ctx.colCount) return true; // boundary: safe no-op
+		const { columns, column, paragraph } = view.state.schema.nodes;
+		if (!columns || !column || !paragraph) return false;
+		const cols = children(ctx.colsNode);
+		let targetBlockIdx = 0;
+		const newCols = cols.map((col, ci) => {
+			const items = children(col);
+			if (ci === ctx.colIdx) {
+				const rest = items.filter((_, bi) => bi !== ctx.blockIdx);
+				return column.create(col.attrs, rest.length ? rest : [paragraph.create()]);
+			}
+			if (ci === targetIdx) {
+				const onlyEmpty =
+					items.length === 1 && items[0]?.type.name === 'paragraph' && items[0].content.size === 0;
+				const nextItems = onlyEmpty ? [ctx.blockNode] : [...items, ctx.blockNode];
+				targetBlockIdx = onlyEmpty ? 0 : items.length;
+				return column.create(col.attrs, nextItems);
+			}
+			return col;
+		});
+		const nextCols = columns.create(ctx.colsNode.attrs, newCols);
+		const tr = view.state.tr.replaceWith(ctx.colsPos, ctx.colsPos + ctx.colsNode.nodeSize, nextCols);
+		let offset = 1;
+		for (let i = 0; i < newCols.length; i++) {
+			const c = newCols[i];
+			if (!c) continue;
+			if (i === targetIdx) {
+				offset += 1;
+				for (let j = 0; j < targetBlockIdx; j++) offset += c.child(j).nodeSize;
+				break;
+			}
+			offset += c.nodeSize;
+		}
+		tr.setSelection(
+			TextSelection.near(tr.doc.resolve(Math.min(ctx.colsPos + offset + 1, tr.doc.content.size))),
+		);
+		send(view, tr);
+		return true;
+	},
 };
 
-/** Alt+↑ / Alt+↓ move the current block (or the whole selection) — the keyboard path for reorder */
+/** Alt+↑ / Alt+↓ move the current block (or the whole selection); Alt+Shift+← / → move between columns */
 export const BlockKeys = Extension.create({
 	name: 'blockKeys',
 	addKeyboardShortcuts() {
@@ -946,6 +1215,8 @@ export const BlockKeys = Extension.create({
 				else blockOps.move(this.editor.view, 1);
 				return true;
 			},
+			'Alt-Shift-ArrowLeft': () => blockOps.moveBetweenColumns(this.editor.view, -1),
+			'Alt-Shift-ArrowRight': () => blockOps.moveBetweenColumns(this.editor.view, 1),
 		};
 	},
 });
@@ -957,12 +1228,14 @@ export interface SlashItem {
 	keys?: string;
 	/** text, not a block: it may stay on a toggle's title line */
 	inline?: boolean;
+	/** only offered when the caret is at the top level of the page (e.g. Columns) */
+	topLevelOnly?: boolean;
 	run: (editor: import('@tiptap/core').Editor, range: { from: number; to: number }) => void;
 }
 
 /** "/" menu (PG-SLASH). Esc / cancel leaves "/text" as plain text. Not inside code. */
 export const SLASH_KEY = new PluginKey('slashMenu');
-export const Slash = Extension.create<{ items: (q: string) => SlashItem[] }>({
+export const Slash = Extension.create<{ items: (q: string, state?: EditorState) => SlashItem[] }>({
 	name: 'slash',
 	// the menu owns Enter while it is open: run before the toggle's Enter keymap (priority 1000)
 	priority: 2000,
@@ -976,7 +1249,7 @@ export const Slash = Extension.create<{ items: (q: string) => SlashItem[] }>({
 				char: '/',
 				pluginKey: SLASH_KEY,
 				allow: ({ state, range }) => !state.doc.resolve(range.from).parent.type.spec.code,
-				items: ({ query }) => items(query),
+				items: ({ query, editor }) => items(query, editor.state),
 				command: ({ editor, range, props }) => {
 					props.run(editor, openToggles(editor, range, props.inline));
 				},

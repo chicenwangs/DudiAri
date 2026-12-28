@@ -20,6 +20,7 @@
 	import IconPicker from '$lib/components/IconPicker.svelte';
 	import LocalGraph from '$lib/components/LocalGraph.svelte';
 	import MarkdownImport from '$lib/components/MarkdownImport.svelte';
+	import PagePdfDialog from '$lib/components/PagePdfDialog.svelte';
 	import BottomSheet from '$lib/components/BottomSheet.svelte';
 	import { isPhone } from '$lib/client/phone';
 	import { isApp } from '$lib/client/native';
@@ -63,9 +64,11 @@
 	let localOpen = $state(false);
 	let importing = $state(false);
 	let exporting = $state(false);
+	let pdfOpen = $state(false);
 	let copied = $state(false);
 	let online = $state(true);
 	let mdExport = $state<string | null>(null);
+	let mdExportCols = $state(false);
 	let duping = $state(false);
 	let templating = $state(false);
 	let iconBtn: HTMLButtonElement | undefined = $state();
@@ -102,6 +105,7 @@
 	});
 	// new page opened: take its title; a reload of the same page keeps what is being typed
 	let tt: ReturnType<typeof setTimeout> | null = null;
+	let coverRaf: number | null = null;
 	let titleDirty = false;
 	let titleEditId: string | null = null;
 	let pendingEditId: string | null = null;
@@ -131,6 +135,10 @@
 			if (tt) {
 				clearTimeout(tt);
 				tt = null;
+			}
+			if (coverRaf !== null) {
+				cancelAnimationFrame(coverRaf);
+				coverRaf = null;
 			}
 			blOpen = backlinks.length > 0 && backlinks.length <= 5;
 			starterHint = takeStarterHint(pg.id);
@@ -279,7 +287,7 @@
 		titleState = 'saving';
 		try {
 			const r = await to.save({ title: cutTitle(title) }, pendingEditId ?? undefined);
-			if (to !== shownLine) return true;
+			if (destroyed || to !== shownLine) return true;
 			serverTitle = r.page.title;
 			// more typed meanwhile: its own save is still to come (the text alone can't tell: it may be typed back)
 			if (n === titleSends && !tt) {
@@ -289,6 +297,7 @@
 			await refresh();
 			return true;
 		} catch (e) {
+			if (destroyed) return false;
 			if (to === shownLine) titleState = (e as { status?: number }).status === 409 ? 'conflict' : 'failed';
 			showError(e);
 			return false;
@@ -301,6 +310,14 @@
 	let destroyed = false;
 	onDestroy(() => {
 		destroyed = true;
+		if (tt) {
+			clearTimeout(tt);
+			tt = null;
+		}
+		if (coverRaf !== null) {
+			cancelAnimationFrame(coverRaf);
+			coverRaf = null;
+		}
 		sendLateTitle();
 	});
 	/** #591: Retry must resend a failed title save as well as any pending body save */
@@ -405,9 +422,11 @@
 					data.error?.message ?? `Request failed (${res.status})`,
 				);
 			}
+			const hasCols = res.headers?.get?.('x-export-columns') === '1';
 			const body = await res.text();
 			done();
 			if (phone) {
+				mdExportCols = hasCols;
 				mdExport = body; // the phone shows it in a BottomSheet with Copy
 				return;
 			}
@@ -415,7 +434,11 @@
 			const star = /filename\*=UTF-8''([^;]+)/i.exec(disp);
 			const plain = /filename="([^"]+)"/i.exec(disp);
 			const name = star ? decodeURIComponent(star[1] ?? '') : (plain?.[1] ?? `${pg.title || 'Untitled'}.md`);
-			showToast(`Exported "${name}"`);
+			showToast(
+				hasCols
+					? `Exported "${name}" — columns exported in reading order (import cannot rebuild them)`
+					: `Exported "${name}"`,
+			);
 			const url = URL.createObjectURL(new Blob([body], { type: 'text/markdown;charset=utf-8' }));
 			const a = document.createElement('a');
 			a.href = url;
@@ -458,6 +481,12 @@
 		const noAnswer = e instanceof TypeError || (e instanceof ApiError && e.status === 0);
 		if (!noAnswer && !titleDirty && !editor?.dirty()) await invalidateAll().catch(() => {});
 	}
+	function focusFree(...allowed: (HTMLElement | null | undefined)[]): boolean {
+		if (document.querySelector('[aria-modal="true"]')) return false;
+		const a = document.activeElement;
+		if (!a || a === document.body || !document.contains(a)) return true;
+		return allowed.some((el) => !!el && (a === el || el.contains(a)));
+	}
 	async function pickIcon(icon: string | null) {
 		closeIcon();
 		try {
@@ -465,7 +494,7 @@
 			if (!r) return;
 			await invalidateAll();
 			await tick();
-			iconBtn?.focus(); // #583: invalidateAll replaces the empty "Add icon" button with the icon button
+			if (!destroyed && focusFree(iconBtn)) iconBtn?.focus(); // #583: invalidateAll replaces the empty "Add icon" button with the icon button
 			const u = r.undo;
 			showToast(icon ? 'Icon set' : 'Icon removed', {
 				undo: u && (async () => void ((await undoLast(u.id)) && (await invalidateAll()))),
@@ -477,8 +506,14 @@
 	}
 
 	// card 31 (D-V4-47): the cover is one journaled pages mutation; a failed upload/PATCH keeps the old cover
-	function focusCover(id: string | null) {
-		requestAnimationFrame(() => (id ? coverArea : coverBtn)?.focus());
+	function focusCover(pageId: string, id: string | null) {
+		if (coverRaf !== null) cancelAnimationFrame(coverRaf);
+		if (!focusFree(coverArea, coverBtn)) return;
+		coverRaf = requestAnimationFrame(() => {
+			coverRaf = null;
+			if (!destroyed && pg.id === pageId && focusFree(coverArea, coverBtn))
+				(id ? coverArea : coverBtn)?.focus();
+		});
 	}
 	function pickCover() {
 		if (!canEdit || !online || coverBusy) return;
@@ -501,7 +536,7 @@
 			showToast(u.label, {
 				undo: async () => void ((await undoLast(u.id)) && (await invalidateAll())),
 			});
-		if (open()) focusCover(id);
+		if (open()) focusCover(pageId, id);
 	}
 	async function uploadCover(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
@@ -879,6 +914,9 @@
 				<button role="menuitem" type="button" disabled={exporting || !online} onclick={() => exportMarkdown()}
 					>{hasChildren ? 'Export with sub-pages (.md)' : 'Export Markdown'}</button
 				>
+				<button role="menuitem" type="button" onclick={() => ((pdfOpen = true), (menu = false))}
+					>Save as PDF</button
+				>
 				{#if mine && !rec}
 					<!-- card 27 (DESIGN §2.6 line 109): its own last group, before the archive/trash rows -->
 					<div class="rule" role="separator"></div>
@@ -1045,10 +1083,16 @@
 		{#if importing}
 			<MarkdownImport {tree} currentId={pg.id} onclose={() => (importing = false)} />
 		{/if}
+		{#if pdfOpen}
+			<PagePdfDialog pageId={pg.id} onclose={() => (pdfOpen = false)} />
+		{/if}
 		{#if mdExport !== null}
 			<!-- card 28 C9 (D-V4-44): the phone shows the Markdown with Copy; Back closes the sheet first -->
 			<BottomSheet label="Markdown" onclose={() => (mdExport = null)}>
 				<div class="mdsheet">
+					{#if mdExportCols}
+						<p class="hint">Columns exported in reading order (import cannot rebuild them).</p>
+					{/if}
 					<pre class="mdtext">{mdExport}</pre>
 					<button
 						class="btn primary"

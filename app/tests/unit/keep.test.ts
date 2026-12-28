@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { freshDb } from './helpers';
+import { handle } from '../../src/lib/server/db';
 import * as usersRepo from '../../src/lib/server/repo/users';
 import * as keep from '../../src/lib/server/repo/keep';
 import { readable, save } from '../../src/lib/server/attachments';
@@ -132,6 +133,34 @@ describe('Keep', () => {
 		keep.update(me, old.id, { trashed: true });
 		keep.purgeTrash(Date.now() + 31 * 86_400_000);
 		expect(() => keep.get(me, old.id)).toThrow(/Not found/);
+	});
+
+	it('purgeTrash rolls back FTS and attachment refs if DELETE fails (C8 #6)', async () => {
+		const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(20)]);
+		const a = await save(me, new Blob([new Uint8Array(png)]).stream(), 'pic.png', png.length);
+		const n = note({ title: 'keeppurge', body: 'unique', images: [a.id] });
+		keep.update(me, n.id, { trashed: true });
+		const sqlite = handle().sqlite;
+		// Re-insert FTS row so we can verify purgeTrash's unindex rolls back on DELETE failure.
+		sqlite
+			.prepare(
+				`INSERT INTO content_search (owner_id, kind, ref_id, archived, title, body) VALUES (?, 'note', ?, 0, 'keeppurge', 'unique')`,
+			)
+			.run(me, n.id);
+		sqlite.exec(
+			`CREATE TRIGGER fail_keep_del BEFORE DELETE ON keep_notes BEGIN SELECT RAISE(ABORT, 'boom'); END`,
+		);
+		expect(() => keep.purgeTrash(Date.now() + 31 * 86_400_000)).toThrow(/boom/);
+		expect(
+			sqlite.prepare(`SELECT 1 FROM content_search WHERE kind = 'note' AND ref_id = ?`).get(n.id),
+		).toBeTruthy();
+		expect(
+			sqlite
+				.prepare(`SELECT 1 FROM attachment_refs WHERE source_type = 'keep_note' AND source_id = ?`)
+				.get(n.id),
+		).toBeTruthy();
+		expect(sqlite.prepare(`SELECT 1 FROM keep_notes WHERE id = ?`).get(n.id)).toBeTruthy();
+		sqlite.exec(`DROP TRIGGER fail_keep_del`);
 	});
 
 	it('KEEP-014: search finds checklist text, % is literal', () => {

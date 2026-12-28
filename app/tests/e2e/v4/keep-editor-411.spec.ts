@@ -603,7 +603,7 @@ async function backWhileSaving(page: Page, status?: number) {
 	await page.goBack();
 	await expect(k.editor(page)).toBeHidden();
 	await reopen(page, note.t);
-	await expect(k.rows(page)).toHaveCount(3);
+	await expect(k.rows(page), 'the note as it is being saved').toHaveCount(2);
 	await k.undo(page);
 	release();
 	return note;

@@ -125,6 +125,8 @@ test('C1 desktop week bar ⋯ has one item, Print…, that opens the print page 
 	page,
 }) => {
 	await signIn(page);
+	const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' });
+	const itemId = await mkItem(page, { title: 'On paper', date: today }); // an empty week prints no grid
 	await page.goto('/week');
 	await page.getByRole('button', { name: 'Week menu' }).click();
 	const menu = page.getByRole('menu');
@@ -143,6 +145,7 @@ test('C1 desktop week bar ⋯ has one item, Print…, that opens the print page 
 	await expect(page.locator('section.sheet')).toHaveCount(2);
 	await page.emulateMedia({ media: 'print' });
 	await expect(page.getByRole('group', { name: 'Print range' })).toBeHidden();
+	await drop(page, 'items', itemId);
 });
 
 test('C2 at phone width no ⋯ / Print week entry shows and the phone week is unchanged', async ({ page }) => {

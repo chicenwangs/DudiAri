@@ -2,6 +2,7 @@ package io.github.chicenwangs.lifetracker;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
@@ -41,6 +42,15 @@ public class ShareInboxTest {
         ShareInboxPlugin.add(c, null, "shared while signed out");
         SessionPlugin.wipe(c, true);
         assertEquals(1, ShareInboxPlugin.list(c).length());
+    }
+
+    @Test
+    public void backgroundWipeKeepsOfflineQueueAndSignOutClearsIt() {
+        c.getSharedPreferences(OfflineStorePlugin.PREFS, 0).edit().putString("q", "[{\"id\":1}]").commit();
+        SessionPlugin.wipe(c, true);
+        assertEquals("[{\"id\":1}]", c.getSharedPreferences(OfflineStorePlugin.PREFS, 0).getString("q", null));
+        SessionPlugin.wipe(c, false);
+        assertNull(c.getSharedPreferences(OfflineStorePlugin.PREFS, 0).getString("q", null));
     }
 
     @Test

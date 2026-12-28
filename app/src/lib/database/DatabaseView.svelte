@@ -8,7 +8,7 @@
 	import { SvelteMap } from 'svelte/reactivity';
 	import { askConfirm, askText } from '$lib/client/dialog.svelte';
 	import { goto } from '$app/navigation';
-	import { del, get, patch, post, ApiError, isNoReply, NO_REPLY } from '$lib/client/api';
+	import { del, get, patch, post, ApiError, isNoReply, mayHaveLanded, NO_REPLY } from '$lib/client/api';
 	import { backCloses } from '$lib/client/layers';
 	import { isPhone } from '$lib/client/phone';
 	import { showError, showToast } from '$lib/client/toast.svelte';
@@ -21,8 +21,20 @@
 	import DbCell from './DbCell.svelte';
 	import GalleryView from './GalleryView.svelte';
 	import { uid } from '$lib/client/uid';
+	import { clampTitle } from '$lib/page-rules';
 
 	let { databaseId, access = 'view' }: { databaseId: string; access?: 'owner' | 'edit' | 'view' } = $props();
+
+	function onDbTitleInput(e: Event) {
+		const el = e.currentTarget as HTMLInputElement | null;
+		if (el && !(e as InputEvent | undefined)?.isComposing) {
+			const [fit, caret] = clampTitle(el.value, el.selectionStart ?? el.value.length);
+			if (fit !== el.value) {
+				el.value = fit;
+				el.setSelectionRange(caret, caret);
+			}
+		}
+	}
 	// D-V4-35: only the page owner may change the schema or a view (those routes are owner-scoped); an edit
 	// share may write records; a view share writes nothing.
 	const owner = $derived(access === 'owner');
@@ -71,6 +83,10 @@
 	const viewOps = new SvelteMap<string, ViewPatch[]>();
 	let online = $state(true);
 	let loadingMore = $state(false);
+	let serverOffset = 0; // #697: offset of rows loaded from the server, excluding locally added rows
+	let addSeq = 0; // guards more() from overwriting d.total with a pre-add snapshot
+	let addingRecord = false;
+	let pendingAddKey: string | null = null; // #593: reused across retries after a lost reply
 	let failedMsg = $state<string | null>(null); // #569: a failed load is a message + Retry, not an endless skeleton
 	let optDraft = $state<Record<string, string | undefined>>({}); // live preview of the choices being typed
 
@@ -137,6 +153,7 @@
 			}
 			const at = root?.querySelector<HTMLElement>('td :focus');
 			d = next;
+			serverOffset = next.rows.length;
 			loadingMore = false;
 			// a row that moved lets go of the focus: give it back, or the next keys go nowhere
 			if (at)
@@ -160,15 +177,20 @@
 		loadingMore = true;
 		const cur = d;
 		const seq = loadSeq;
+		const startAddSeq = addSeq;
 		try {
 			const r = await get<{ database: DatabaseDTO }>(
-				`/api/databases/${databaseId}?limit=100&offset=${d.rows.length}&view=${d.viewId}`,
+				`/api/databases/${databaseId}?limit=100&offset=${serverOffset}&view=${d.viewId}`,
 			);
 			// a load() meanwhile is newer than this reply
 			if (seq !== loadSeq || d !== cur) return;
 			// columns come with the rows: a choice added elsewhere must not be dropped by the next tick (#726)
 			d.props = r.database.props;
-			d.rows.push(...r.database.rows);
+			if (addSeq === startAddSeq) d.total = r.database.total;
+			// #697: advance by server rows fetched and deduplicate so locally added rows never trigger each_key_duplicate
+			serverOffset += r.database.rows.length;
+			const have = new Set(d.rows.map((x) => x.id));
+			d.rows.push(...r.database.rows.filter((x) => !have.has(x.id)));
 		} catch (e) {
 			if (seq === loadSeq && d === cur) showError(e);
 		} finally {
@@ -177,6 +199,8 @@
 	}
 	$effect(() => {
 		void databaseId;
+		pendingAddKey = null;
+		serverOffset = 0;
 		void load('');
 	});
 	onMount(() => {
@@ -633,19 +657,38 @@
 		}
 	}
 	// a new record joins the list as is, even when the current filter would hide it: it must be fillable
-	const addRecord = () =>
-		run(async () => {
-			try {
-				const r = await post<{ row: DbRow }>(`/api/databases/${databaseId}/records`, {});
-				d?.rows.push(r.row);
-				if (d) d.total++;
-			} catch (e) {
-				// #593: the POST may have landed with its reply lost: show what the server has before another click
+	async function addRecord() {
+		if (addingRecord) return;
+		addingRecord = true;
+		const wasRetry = pendingAddKey !== null;
+		const key = pendingAddKey ?? (pendingAddKey = uid());
+		try {
+			const r = await post<{ row: DbRow }>(
+				`/api/databases/${databaseId}/records`,
+				{},
+				{ 'x-idempotency-key': key },
+			);
+			pendingAddKey = null;
+			if (wasRetry) {
 				await load();
-				if (isNoReply(e)) return void showToast(NO_REPLY, { kind: 'error' });
-				throw e;
+			} else if (d && !d.rows.some((x) => x.id === r.row.id)) {
+				d.rows.push(r.row);
+				d.total++;
+				addSeq++;
 			}
-		}, false);
+		} catch (e) {
+			// #593: the POST may have landed with its reply lost: keep the key so retrying replays instead of duplicating
+			await load();
+			if (isNoReply(e)) {
+				showToast(NO_REPLY, { kind: 'error' });
+			} else {
+				if (!mayHaveLanded(e)) pendingAddKey = null;
+				showError(e);
+			}
+		} finally {
+			addingRecord = false;
+		}
+	}
 	const openRecord = (r: DbRow) =>
 		run(async () => {
 			const p = await post<{ pageId: string }>(`/api/database-records/${r.id}/page`);
@@ -790,8 +833,9 @@
 				class="dbtitle"
 				aria-label="Database name"
 				placeholder="Untitled database"
-				maxlength="300"
 				value={d.title}
+				oninput={onDbTitleInput}
+				oncompositionend={onDbTitleInput}
 				onchange={(e) => {
 					const t = e.currentTarget.value;
 					void run(() => patch(`/api/databases/${databaseId}`, { title: t }));
@@ -1314,7 +1358,7 @@
 								<td class="act">
 									<button
 										type="button"
-										class="mini"
+										class="mini open-row"
 										aria-label="Open {title(r)} as page"
 										disabled={!canOpen(r)}
 										onclick={() => openRecord(r)}>Open</button
@@ -1368,7 +1412,11 @@
 						>Load {Math.min(100, d.total - d.rows.length)} more</button
 					>
 				{:else}
-					{d.total} row{d.total === 1 ? '' : 's'}{(cfg.filters ?? []).length ? ' match the filters' : ''}
+					{d.total} row{d.total === 1 ? '' : 's'}{(cfg.filters ?? []).length
+						? d.total === 1
+							? ' matches the filters'
+							: ' match the filters'
+						: ''}
 				{/if}
 			</div>
 		{/if}
@@ -1556,6 +1604,8 @@
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
 		gap: 6px;
+		align-items: start;
+		align-content: start;
 	}
 	.types button {
 		font: inherit;
@@ -1595,6 +1645,9 @@
 			opacity: 0;
 			transition: opacity 100ms;
 		}
+		tbody tr td.act .mini.open-row {
+			opacity: 0.65;
+		}
 		tbody tr:hover td.act .mini,
 		tbody tr:focus-within td.act .mini {
 			opacity: 1;
@@ -1621,13 +1674,14 @@
 	.scroll::-webkit-scrollbar {
 		display: none;
 	}
-	table {
+	section.dbv table {
 		border-collapse: collapse;
+		table-layout: auto;
 		width: 100%;
 		margin: 0;
 	}
-	th,
-	td {
+	section.dbv th,
+	section.dbv td {
 		border: 0;
 		border-bottom: 1px solid var(--rule);
 		padding: 4px 8px;
@@ -1636,7 +1690,7 @@
 		white-space: nowrap;
 		min-width: 90px;
 	}
-	th {
+	section.dbv th {
 		position: relative;
 		border-bottom: 1.5px solid var(--ink);
 	}
@@ -1657,13 +1711,14 @@
 	span.th {
 		cursor: default;
 	}
-	.act {
+	section.dbv th.act,
+	section.dbv td.act {
 		min-width: 0;
 		width: 1%;
 	}
-	.ttl {
+	section.dbv td.ttl {
 		font-weight: 600;
-		min-width: 160px;
+		min-width: 200px;
 	}
 	.pmenu {
 		position: fixed;
@@ -1799,13 +1854,17 @@
 		tr.new {
 			border-style: dashed;
 		}
-		td {
+		section.dbv td {
 			display: flex;
 			gap: 8px;
 			align-items: center;
 			border: 0;
 			white-space: normal;
 			width: auto;
+			min-width: 0;
+		}
+		section.dbv td.ttl {
+			min-width: 0;
 		}
 		td[data-label]::before {
 			content: attr(data-label);
@@ -1816,7 +1875,7 @@
 		td.ttl::before {
 			display: none;
 		}
-		td.act {
+		section.dbv td.act {
 			width: auto; /* the table's 1% column width would squeeze "Open" in a card */
 		}
 	}
