@@ -109,8 +109,7 @@ function stripHtml(s: string): string {
 
 /** split text into text / [[wiki title]] / soft-break nodes, carrying any surrounding marks */
 function pushText(out: Node[], text: string, marks: Mark[]) {
-	const line = text.replace(/\r?\n$/, '');
-	line.split(/\r?\n/).forEach((part, i) => {
+	text.split(/\r?\n/).forEach((part, i) => {
 		if (i) out.push({ type: 'hardBreak' });
 		let at = 0;
 		for (const m of part.matchAll(/\[\[([^[\]]+)\]\]/g)) {
@@ -131,7 +130,7 @@ function inline(tokens: Token[] | undefined, marks: Mark[] = []): Node[] {
 	let exact = false; // inside <md-x>
 	let open: (Mark | null)[] = [];
 	let wiki: string | null = null; // inside <md-w>: a page link's title
-	for (const t of tokens ?? []) {
+	for (const [i, t] of (tokens ?? []).entries()) {
 		if (t.type === 'html') {
 			const tag = (t as Tokens.HTML).text.trim();
 			const [, close, name = ''] = tag.match(/^<(\/?)([a-z][a-z-]*)/i) ?? [];
@@ -177,9 +176,14 @@ function inline(tokens: Token[] | undefined, marks: Mark[] = []): Node[] {
 		}
 		switch (t.type) {
 			case 'text':
-			case 'escape':
-				pushText(out, (t as Tokens.Text).text ?? '', marks);
+			case 'escape': {
+				const text = (t as Tokens.Text).text ?? '';
+				// the last line's own end, or one a <br> follows, is no break; any other is, also next to a mark
+				const next = tokens?.[i + 1];
+				const drop = !next || /^<br\s*\/?>/i.test(next.raw);
+				pushText(out, drop ? text.replace(/\r?\n$/, '') : text, marks);
 				break;
+			}
 			case 'strong':
 				out.push(...inline((t as Tokens.Strong).tokens, [...marks, { type: 'bold' }]));
 				break;

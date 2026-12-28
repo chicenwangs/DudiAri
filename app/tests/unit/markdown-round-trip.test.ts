@@ -334,6 +334,18 @@ describe('round trip, one case per problem', () => {
 		same([tl(todo(false, p('Keep me')), todo(false, p()), todo(true, p()))]);
 		same([ul(li(p('[ ]')), li(p('[x]')))]);
 	});
+	it('a line break next to a mark stays, in text and in a toggle title', () => {
+		const text = (source: string) => {
+			const all = (n: N): string =>
+				n.type === 'hardBreak' ? '|' : (n.text ?? (n.content ?? []).map(all).join(''));
+			return (parseMarkdown('T.md', source).pages[0]?.doc.content as N[]).map(all);
+		};
+		expect(text('**a**\n**b**')).toEqual(['a|b']);
+		expect(text('one\n**b**\ntwo')).toEqual(['one|b|two']);
+		expect(text('<details><summary>**a**\n**b**</summary>\n\nx\n\n</details>')).toEqual(['a|bx']);
+		expect(text('- **a**\n  **b**')).toEqual(['a|b']);
+	});
+
 	it('#833 a heading with a line break is one heading', () => {
 		same([b('heading', [t('Before'), br, t('After')], { level: 2 })]);
 	});
