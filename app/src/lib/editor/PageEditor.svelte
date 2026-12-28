@@ -657,6 +657,7 @@
 			try {
 				await patch(`/api/pages/${sourceId}`, {
 					doc: { type: 'doc', content },
+					columns: true, // read just now and kept as it is
 					revision: r.page.revision,
 				});
 				return;
@@ -1421,8 +1422,12 @@
 				: []),
 			{ label: 'Move up', run: run(() => editor && blockOps.move(editor.view, -1)) },
 			{ label: 'Move down', run: run(() => editor && blockOps.move(editor.view, 1)) },
-			{ label: 'Duplicate', run: run(() => op('duplicate')) },
-			{ label: 'Delete block', danger: true, run: run(() => deletedWithUndo(() => op('remove'))) },
+			{ label: colInfo ? 'Duplicate columns' : 'Duplicate', run: run(() => op('duplicate')) },
+			{
+				label: colInfo ? 'Delete columns' : 'Delete block',
+				danger: true,
+				run: run(() => deletedWithUndo(() => op('remove'))),
+			},
 		]}
 		onclose={() => (blockMenu = false)}
 	/>

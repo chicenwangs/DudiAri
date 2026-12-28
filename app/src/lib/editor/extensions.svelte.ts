@@ -471,7 +471,30 @@ export const Columns = Node.create({
 	content: 'column{2,3}',
 	defining: true,
 	isolating: true,
+	// like a database: Delete or Backspace next to it must not select it, or the next press takes every column
+	selectable: false,
 	draggable: false,
+	priority: 10, // asked last: joining lines and removing an empty line stay as they are
+	addKeyboardShortcuts() {
+		// at the edge of columns the keys do nothing; left alone, the browser would merge the text itself
+		const stop = (back: boolean) => () => {
+			const { empty, $from: at } = this.editor.state.selection;
+			if (!empty || !at.parent.isTextblock || at.depth < 1) return false;
+			if (at.pos !== (back ? at.start() : at.end())) return false;
+			for (let d = at.depth - 1; d > 0; d--)
+				if (at.index(d) !== (back ? 0 : at.node(d).childCount - 1)) return false;
+			const doc = at.node(0);
+			return doc.maybeChild(at.index(0) + (back ? -1 : 1))?.type.name === 'columns';
+		};
+		return {
+			Backspace: stop(true),
+			'Mod-Backspace': stop(true),
+			'Alt-Backspace': stop(true),
+			Delete: stop(false),
+			'Mod-Delete': stop(false),
+			'Alt-Delete': stop(false),
+		};
+	},
 	parseHTML: () => [{ tag: 'div[data-columns]' }],
 	renderHTML: ({ node, HTMLAttributes }) => [
 		'div',
@@ -592,7 +615,12 @@ function current(state: EditorState) {
 	const index = rf.index(0);
 	return { index, pos: rf.posAtIndex(index, 0), node: state.doc.child(index) };
 }
-const selectAt = (tr: Transaction, pos: number) => tr.setSelection(NodeSelection.create(tr.doc, pos));
+const selectAt = (tr: Transaction, pos: number) =>
+	tr.setSelection(
+		tr.doc.nodeAt(pos)?.type.name === 'columns' // the caret goes inside: a key must not replace them all
+			? TextSelection.near(tr.doc.resolve(pos + 1))
+			: NodeSelection.create(tr.doc, pos),
+	);
 
 /** the top-level blocks, in order */
 const topNodes = (doc: PMNode): PMNode[] => Array.from({ length: doc.childCount }, (_, i) => doc.child(i));

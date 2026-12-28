@@ -88,3 +88,30 @@ test('phone Block sheet splits a block into 2 columns and removes columns (stack
 	await expect(page.locator('[data-columns]')).toHaveCount(0);
 	await expect(page.locator('.pm')).toContainText('SplitMe');
 });
+
+test('phone: Backspace at the start of the line after columns keeps them; the sheet says it acts on the columns', async () => {
+	const id = await mkPage(`Phone keep cols ${stamp()}`, [
+		{
+			type: 'columns',
+			content: [
+				{ type: 'column', content: [p('AAA')] },
+				{ type: 'column', content: [p('BBB')] },
+			],
+		},
+		p('after'),
+	]);
+	await page.locator('.pm > p', { hasText: 'after' }).click();
+	await page.keyboard.press('Home');
+	for (let i = 0; i < 4; i++) await page.keyboard.press('Backspace');
+	const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().endsWith(id));
+	await page.keyboard.type('x');
+	await saved;
+	await page.reload();
+	await expect(page.locator('.pm [data-column]')).toHaveText(['AAA', 'BBB']);
+	await expect(page.locator('.pm > p').first()).toHaveText('xafter');
+
+	await page.locator('[data-column]').first().click();
+	await page.getByRole('button', { name: 'Block actions' }).click();
+	await expect(page.getByRole('button', { name: 'Delete columns' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Duplicate columns' })).toBeVisible();
+});
