@@ -312,6 +312,14 @@ describe('races + setup gate (review 2026-11-08)', () => {
 		for (let i = 0; i < 10; i++) expect(await ask()).toMatchObject({ message: 'Username taken.' });
 		expect(await ask()).toMatchObject({ ok: false, status: 429 });
 	});
+	it('invite-only: a real code does not allow asking for every name', async () => {
+		const admin = await setupAdmin();
+		setSignupOpen(false);
+		const { code } = createInvite(admin);
+		const ask = () => signup({ code, username: 'jeremy', displayName: 'X', password: PW }, '10.9.9.8');
+		for (let i = 0; i < 10; i++) expect(await ask()).toMatchObject({ message: 'Username taken.' });
+		expect(await ask()).toMatchObject({ ok: false, status: 429 });
+	});
 	it('a disabled user is signed out and cannot log in', async () => {
 		const users = await import('../../src/lib/server/repo/users');
 		await setupAdmin();
@@ -356,4 +364,10 @@ describe('ipKey', () => {
 		const r = await auth.changePassword(admin, PW, 'new pass phrase 42', c, meta);
 		expect(r).toMatchObject({ ok: false, message: expect.stringMatching(/Too many/) });
 	});
+});
+
+it('a password far over the limit is refused at once', () => {
+	const t = performance.now();
+	expect(auth.passwordSchema.safeParse('1'.repeat(40_000) + 'a').success).toBe(false);
+	expect(performance.now() - t).toBeLessThan(200);
 });

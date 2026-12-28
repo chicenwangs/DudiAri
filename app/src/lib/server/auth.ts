@@ -37,6 +37,7 @@ const COMMON = new Set(
 );
 
 function isWeakPassword(raw: string): boolean {
+	if (raw.length > 128) return false; // max() refuses it; zod still runs this check
 	const low = raw.toLowerCase();
 	if (COMMON.has(low)) return true;
 	// all one repeated character (e.g. "aaaaaaaaaa", "1111111111")
