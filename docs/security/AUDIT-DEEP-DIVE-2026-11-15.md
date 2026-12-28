@@ -1,5 +1,7 @@
 # Audit deep dive — Sections A / B / C
 
+> **Checked again 2026-12-28 at v4.3.0:** both High findings are fixed. What was left on purpose is listed in [`SERVICE-HANDOFF.md`](../SERVICE-HANDOFF.md) §6. The text below describes v2.0.4, not the current app.
+
 **Target:** Life Tracker `v2.0.4` (`97e67fc`, HEAD at review time)
 **Companion:** [`SECURITY-AUDIT-2026-11-15.md`](./SECURITY-AUDIT-2026-11-15.md) — ranked findings H-1…L-9
 **Date:** 2026-11-15
@@ -230,7 +232,7 @@ The service worker caches **only** `/_app/immutable/*` and `/offline.html`; it n
 
 ### A14 — Android shell
 
-**What happens.** Capacitor WebView loads `https://planner.jeremyjosh.org` (no bundled app code), `allowMixedContent: false`, target/compile SDK 36 (cleartext blocked by platform default), `minSdk 26`. `Native.get()` sends the WebView cookie to `/api/native`; the sync JSON is cached in `SharedPreferences` and rendered by widgets. `Updater` polls GitHub Releases, downloads the first `.apk` asset and hands it to the installer. `allowBackup="true"`.
+**What happens.** Capacitor WebView loads `https://planner.example.org` (no bundled app code), `allowMixedContent: false`, target/compile SDK 36 (cleartext blocked by platform default), `minSdk 26`. `Native.get()` sends the WebView cookie to `/api/native`; the sync JSON is cached in `SharedPreferences` and rendered by widgets. `Updater` polls GitHub Releases, downloads the first `.apk` asset and hands it to the installer. `allowBackup="true"`.
 
 **Verdict: holds, with caveat.**
 

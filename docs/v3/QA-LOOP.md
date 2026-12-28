@@ -145,7 +145,7 @@ For `confirmed`, not `dupOf`, S1 first: `gh issue create`, **max 10 per night**.
 PowerShell as your user, once:
 
 ```powershell
-$a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File "C:\Users\jeremy josh\Desktop\life-tracker\qa\qa-night.ps1"' -WorkingDirectory 'C:\Users\jeremy josh\Desktop\life-tracker'
+$a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File "<repo>\qa\qa-night.ps1"' -WorkingDirectory '<repo>'
 $t = New-ScheduledTaskTrigger -Daily -At 1:13am
 $s = New-ScheduledTaskSettingsSet -WakeToRun -ExecutionTimeLimit (New-TimeSpan -Hours 6) -StartWhenAvailable
 Register-ScheduledTask -TaskName 'LifeTracker QA night' -Action $a -Trigger $t -Settings $s

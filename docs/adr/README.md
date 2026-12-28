@@ -1,7 +1,7 @@
 # ADRs — architecture decisions
 
 Caveman doc. One file per decision. Changed decision = new ADR that supersedes the old one (DESIGN §22).
-Spike code + how to re-run: `spikes/README.md`. Numbers below were measured 2026-11-13 on the owner's PC.
+Spike code was removed from the working tree and remains in git history (`spikes/README.md`). Numbers below were measured 2026-11-13 on the owner's PC.
 
 | ADR | Decision | Status | Proof |
 |---|---|---|---|
