@@ -11,7 +11,7 @@
 	import AccountSheet from './AccountSheet.svelte';
 	import { isPhone, finePointer } from '$lib/client/phone';
 	import { initTheme, setTheme, themeState } from '$lib/client/prefs.svelte';
-	import { resolveFeatures } from '$lib/features';
+	import { homeOf, resolveFeatures } from '$lib/features';
 
 	let { user }: { user: App.SafeUser } = $props();
 	const features = $derived(resolveFeatures(user.features));
@@ -91,7 +91,7 @@
 	initTheme(user);
 	const dark = $derived(themeState.value === 'dark');
 	const auto = $derived(themeState.mode === 'auto');
-	const homeHref = $derived(features.calendar ? '/' : features.notes ? '/keep' : '/pages');
+	const homeHref = $derived(homeOf(features));
 	const themeTip = $derived(
 		auto
 			? `Auto: ${dark ? `dark until ${themeState.light}` : `light until ${themeState.dark}`}. Click for ${dark ? 'light' : 'dark'}.`
