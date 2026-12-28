@@ -27,7 +27,8 @@
 		} catch (e) {
 			if (isNoReply(e)) {
 				const field = Object.keys(p)[0] as keyof ItemTypeDTO | undefined;
-				const wanted = field ? p[field] : undefined;
+				const asked = field ? p[field] : undefined;
+				const wanted = typeof asked === 'string' ? asked.trim() : asked; // the server trims names
 				await invalidateAll().catch(() => {});
 				const fresh = types.find((x) => x.id === t.id);
 				if (fresh && field) {

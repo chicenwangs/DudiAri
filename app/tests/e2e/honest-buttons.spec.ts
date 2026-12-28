@@ -669,3 +669,34 @@ test('week start goes back when the save is refused', async ({ page }) => {
 	await expect(page.getByText('Broken', { exact: true })).toBeVisible();
 	await expect(week.getByLabel(before ?? '')).toBeChecked();
 });
+
+test('the last of two links clicked during a slow save is followed', async ({ browser }) => {
+	const ctx = await browser.newContext({ serviceWorkers: 'block' });
+	const page = await ctx.newPage();
+	await signIn(page);
+	await page.goto('/settings/preferences');
+	const slow = (url: string, ms: number) =>
+		page.route(url, async (r) => {
+			await new Promise((ok) => setTimeout(ok, ms));
+			await r.continue().catch(() => {});
+		});
+	await slow('**/api/me/prefs', 600);
+	await slow('**/settings/sessions/__data.json**', 1500);
+	await slow('**/settings/calendar-feed/__data.json**', 1500);
+	const week = page.getByRole('group', { name: 'Week starts on' });
+	const radio = week.getByRole('radio');
+	const was = await radio.evaluateAll((rs) => rs.findIndex((r) => (r as HTMLInputElement).checked));
+	const saved = page.waitForResponse('**/api/me/prefs');
+	await radio.nth(was ? 0 : 1).click();
+	await page.getByRole('link', { name: 'Devices', exact: true }).click();
+	await saved;
+	await page.waitForTimeout(300); // the refresh after the save is waiting for the first link now
+	await page.getByRole('link', { name: 'Calendar feed', exact: true }).click();
+	await expect(page).toHaveURL(/\/settings\/calendar-feed$/);
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+	await page.goto('/settings/preferences');
+	const back = page.waitForResponse('**/api/me/prefs');
+	await radio.nth(was).click();
+	await back;
+	await ctx.close();
+});

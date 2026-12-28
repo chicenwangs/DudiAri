@@ -377,7 +377,6 @@
 	}
 	[role='listbox'].loading {
 		opacity: 0.55;
-		pointer-events: none;
 	}
 	.status {
 		margin: 0;
