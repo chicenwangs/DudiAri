@@ -3,6 +3,16 @@
 Caveman doc. Was P1-NOTES.md (renamed in v2 P1). Wins over REQUIREMENTS + TECHNICAL where they differ. History is in git log.
 Newest first. Latest release = v4.2.1 (2026-12-28, data safety, no migration; v4.2.0 2026-12-28, new Add, one item model, planner polish, hardening, migrations 0013 + 0014; v4.1.1 2026-12-23, Undo, saving, repeating items, databases, hardening, no migration; v4.1.0 2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
 
+## v4.3 (in progress)
+
+- Markdown export then import gives the same page: each line is written plain, read back with the importer, and escaped or tagged only when it would read differently.
+- Private marks in the file, hidden or dropped by other apps: `<md-x>` (exact text), `<md-cell>` (blocks or spans in a table cell), `<!--md:p-->` empty paragraph, `<!--md:toc-->`, `<!--md:h1-->` + `<!--md:page-->` (level 1 heading in a body: only marked `#` lines start a page), `md-ws=` (code tabs inside lists and quotes).
+- Not the same after a round trip: toggle closes, underline is dropped, a database becomes heading + table, a link to a page the viewer cannot open becomes words, two pages with one title link to the first, image pixel size is dropped.
+- Import: own uploaded picture alone on a line is an image block again; `- [ ]` with no text is an empty to-do; nested `<details>` close in the right place; empty lines at the end of a code block stay.
+- Hardening: import.
+- Import window: Importing… and no closing while it runs; only the newest file's preview shows; second-tree note also for archived and template pages; a lost reply is asked for once more under the same key, so pages are not doubled.
+- Export: Exporting… when slow; a lost reply is not called offline.
+
 ## v4.2.1 (2026-12-28, data safety, no migration)
 
 - Hardening: seed import.
