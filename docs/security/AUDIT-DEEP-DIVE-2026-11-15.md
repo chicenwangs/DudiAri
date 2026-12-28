@@ -1,5 +1,7 @@
 # Audit deep dive — Sections A / B / C
 
+> **Checked again 2026-12-28 at v4.3.0:** both High findings are fixed. What was left on purpose is listed in [`SERVICE-HANDOFF.md`](../SERVICE-HANDOFF.md) §6. The text below describes v2.0.4, not the current app.
+
 **Target:** Life Tracker `v2.0.4` (`97e67fc`, HEAD at review time)
 **Companion:** [`SECURITY-AUDIT-2026-11-15.md`](./SECURITY-AUDIT-2026-11-15.md) — ranked findings H-1…L-9
 **Date:** 2026-11-15

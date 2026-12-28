@@ -1,5 +1,7 @@
 # Security audit — Life Tracker
 
+> **Checked again 2026-12-28 at v4.3.0:** both High findings are fixed. What was left on purpose is listed in [`SERVICE-HANDOFF.md`](../SERVICE-HANDOFF.md) §6. The text below describes v2.0.4, not the current app.
+
 Date: 2026-11-15 · Code audited: `v2.0.4` (`97e67fc`) · Live: `https://planner.example.org`
 Status: audit only — no source changes made, nothing deployed.
 

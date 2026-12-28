@@ -167,6 +167,7 @@ echo "$GHCR_PAT" | docker login ghcr.io -u chicenwangs --password-stdin
 - Files: the app makes `app.db` mode 600; `backup.sh`/`restore.sh` use umask 077. Run once after creating it: `sudo chmod 700 data`.
 - A stranger can lock one username for 15 min with 50 wrong tries. Fix for the owner: `reset-password` (§5, clears it) or wait.
 - Accepted for now (from the 2026-11-08 security review): two low SvelteKit advisories fixed only in Kit 3 (enhanced-form redirect to a foreign URL, prerender cache-control XSS; the app has neither foreign redirects nor prerendered pages). `/healthz` shows the version (ops needs it). One `APP_SECRET` keys all HMACs (codes are random 60-bit, no practical clash). GitHub Actions pinned by major tag, not SHA.
+- Accepted after the check of 2026-12-28 (audit of 2026-11-15): no second factor in the app (use Cloudflare Access below if you want one); users can be disabled, not deleted, and passwords are reset on the command line; failed sign-ins are not logged; base images are pinned by tag (Dependabot watches them); opening a page writes its "last opened" time.
 - Optional extra layer: Cloudflare Access in front (email one-time PIN for the known users).
 
 ## 7. Troubleshooting
