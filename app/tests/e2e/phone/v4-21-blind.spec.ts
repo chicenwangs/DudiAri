@@ -1,5 +1,5 @@
 // Blind tests for card 21 C10 (phone), from its Done-when line only: the sheet is full-screen with
-// 48 dp controls (close, Depth 1 / Depth 2, Open full graph), a tapped node opens its page, Back
+// 48 dp controls (close, Nearby / Two steps out, Open full graph), a tapped node opens its page, Back
 // closes the sheet before the page, no desktop wording is visible or read out, and sigma logs no
 // "no width" error in portrait or landscape. No builder test was opened.
 import { expect, test, type Page } from '@playwright/test';
@@ -233,7 +233,7 @@ test.afterAll(async () => {
 	await page.context().close();
 });
 
-test('C10 phone: a full-screen sheet with 48 dp close, Depth 1 / Depth 2 and Open full graph, no desktop wording and no sigma error', async () => {
+test('C10 phone: a full-screen sheet with 48 dp close, Nearby / Two steps out and Open full graph, no desktop wording and no sigma error', async () => {
 	const errs: string[] = [];
 	const onConsole = (m: { type: () => string; text: () => string }) => {
 		if (m.type() === 'error') errs.push(m.text());
@@ -258,15 +258,15 @@ test('C10 phone: a full-screen sheet with 48 dp close, Depth 1 / Depth 2 and Ope
 
 	// the four named controls are 48 dp
 	const close = await localDialog().getByRole('button', { name: 'Close' }).boundingBox();
-	const d1 = await localDialog().getByRole('button', { name: 'Depth 1' }).boundingBox();
-	const d2 = await localDialog().getByRole('button', { name: 'Depth 2' }).boundingBox();
+	const d1 = await localDialog().getByRole('button', { name: 'Nearby' }).boundingBox();
+	const d2 = await localDialog().getByRole('button', { name: 'Two steps out' }).boundingBox();
 	const open = await localDialog().getByRole('link', { name: 'Open full graph' }).boundingBox();
-	for (const [name, b] of Object.entries({ close, 'Depth 1': d1, 'Depth 2': d2, open })) {
+	for (const [name, b] of Object.entries({ close, Nearby: d1, 'Two steps out': d2, open })) {
 		expect(b, name).not.toBeNull();
 		expect(Math.round(b!.width), `${name} width`).toBeGreaterThanOrEqual(48);
 		expect(Math.round(b!.height), `${name} height`).toBeGreaterThanOrEqual(48);
 	}
-	await expect(localDialog().getByRole('button', { name: 'Depth 2' })).toHaveAttribute(
+	await expect(localDialog().getByRole('button', { name: 'Two steps out' })).toHaveAttribute(
 		'aria-pressed',
 		'true',
 	);

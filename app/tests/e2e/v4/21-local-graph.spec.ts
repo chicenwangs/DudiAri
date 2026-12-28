@@ -167,18 +167,18 @@ test('C1 C2 C4 C5 ⋯ → Local graph is a 900 × 640 dialog, depth 2 by default
 	expect(Math.round(box.height)).toBe(640);
 	// D-V4-33: depth 2 by default = this page, its two sources, their one link
 	await expect(nodeItems(page)).toHaveCount(4);
-	await expect(page.getByRole('button', { name: 'Depth 2' })).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByRole('button', { name: 'Two steps out' })).toHaveAttribute('aria-pressed', 'true');
 	const canvas = dlg.locator('.canvas');
 	const dots2 = await settledDots(page, canvas, 4);
 	expect(dots2.length, 'four node dots drawn at depth 2').toBeGreaterThanOrEqual(4);
-	await page.getByRole('button', { name: 'Depth 1' }).click();
+	await page.getByRole('button', { name: 'Nearby' }).click();
 	await expect(nodeItems(page)).toHaveCount(3);
-	await expect(page.getByRole('button', { name: 'Depth 1' })).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByRole('button', { name: 'Nearby' })).toHaveAttribute('aria-pressed', 'true');
 	// the drawn canvas really changed, not only the text twin (SHOULD 4); both reads are settled
 	const dots1 = await settledDots(page, canvas, 3);
 	expect(dots1.length, 'three node dots drawn at depth 1').toBeGreaterThanOrEqual(3);
 	expect(dots1.length).toBeLessThan(dots2.length);
-	await page.getByRole('button', { name: 'Depth 2' }).click();
+	await page.getByRole('button', { name: 'Two steps out' }).click();
 	await expect(nodeItems(page)).toHaveCount(4);
 	// label = icon + title: the icon rides the graph DTO (card 16), the centre is drawn big in --ink by the canvas
 	await expect(nodeItems(page).filter({ hasText: `Local three ${tag}` })).toHaveCount(1);
@@ -347,8 +347,8 @@ test('C11 opening, changing depth and closing write no row, no journal entry and
 	const before = await read();
 	await page.goto(`/pages/${target}`);
 	await openLocal(page);
-	await page.getByRole('button', { name: 'Depth 1' }).click();
-	await page.getByRole('button', { name: 'Depth 2' }).click();
+	await page.getByRole('button', { name: 'Nearby' }).click();
+	await page.getByRole('button', { name: 'Two steps out' }).click();
 	await page.getByRole('button', { name: 'Close' }).click();
 	await expect(page.locator('.toast')).toHaveCount(0);
 	const after = await read();
