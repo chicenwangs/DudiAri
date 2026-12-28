@@ -6,7 +6,7 @@ import { Lexer, lexer, type Token, type Tokens } from 'marked';
 import { txImmediate } from './db';
 import { bad } from './http';
 import * as pages from './repo/pages';
-import { cutTitle as cut, docBytes, SAFE_HREF } from '$lib/page-rules';
+import { cutTitle as cut, docBytes, IMAGE_SRC, SAFE_HREF } from '$lib/page-rules';
 
 export const MAX_BYTES = 1_000_000;
 const TONES: Record<string, string> = {
@@ -38,6 +38,44 @@ export type Preview = {
 	pages: { title: string; depth: number }[];
 	links: { connect: number; text: number };
 };
+
+// Our export writes what Markdown cannot say as private tags and comments; other apps drop them, text stays.
+export const ONE = '<!--md:h1-->'; // first line: `#` headings are headings, only marked ones start a page
+export const PAGE = '<!--md:page-->';
+export const EMPTY = '<!--md:p-->';
+export const TOC = '<!--md:toc-->';
+/** tags that carry a mark inside <md-x>, where text is read as written (no [[links]], no Markdown) */
+export const TAG_MARKS: Record<string, string> = {
+	strong: 'bold',
+	em: 'italic',
+	del: 'strike',
+	'md-c': 'code',
+	a: 'link',
+};
+const refs = (s: string) =>
+	s.replace(/&#(\d{1,7});/g, (m, n: string) => (Number(n) > 0x10ffff ? m : String.fromCodePoint(Number(n))));
+const attr = (tag: string, name: string): string | null => {
+	const m = tag.match(new RegExp(` ${name}="([^"<>]*)"`));
+	return m ? refs(m[1] ?? '') : null;
+};
+/** a JSON value kept in a marker comment or tag; anything broken is nothing */
+function kept(s: string | undefined | null): Record<string, unknown> {
+	try {
+		const v: unknown = JSON.parse(decodeURIComponent(s ?? ''));
+		return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+	} catch {
+		return {};
+	}
+}
+
+function keptList(s: string | undefined): string[] {
+	try {
+		const v: unknown = JSON.parse(decodeURIComponent(s ?? ''));
+		return Array.isArray(v) ? v.map(String) : [];
+	} catch {
+		return [];
+	}
+}
 
 const textNode = (text: string, marks: Mark[] = []): Node => ({
 	type: 'text',
@@ -88,7 +126,53 @@ function pushText(out: Node[], text: string, marks: Mark[]) {
 
 function inline(tokens: Token[] | undefined, marks: Mark[] = []): Node[] {
 	const out: Node[] = [];
+	let exact = false; // inside <md-x>
+	let open: (Mark | null)[] = [];
+	let wiki: string | null = null; // inside <md-w>: a page link's title
 	for (const t of tokens ?? []) {
+		if (t.type === 'html') {
+			const tag = (t as Tokens.HTML).text.trim();
+			const [, close, name = ''] = tag.match(/^<(\/?)([a-z][a-z-]*)/i) ?? [];
+			if (name === 'md-x') {
+				exact = !close;
+				open = [];
+				wiki = null;
+				continue;
+			}
+			if (exact && name === 'md-w') {
+				if (!close) wiki = '';
+				else if (wiki !== null) {
+					const m = [...marks, ...open.filter((x) => !!x)];
+					out.push({ type: 'mdLink', attrs: { title: wiki }, ...(m.length ? { marks: m } : {}) });
+					wiki = null;
+				}
+				continue;
+			}
+			const type = exact ? TAG_MARKS[name] : undefined;
+			if (type) {
+				if (close) open.pop();
+				// there are five marks: a file that opens thousands must not copy them all onto every word
+				else if (open.length >= 8) continue;
+				else if (type !== 'link') open.push({ type });
+				else {
+					const href = attr(tag, 'href') ?? '';
+					const title = attr(tag, 'title');
+					open.push(SAFE_HREF.test(href) ? { type, attrs: { href, ...(title ? { title } : {}) } } : null);
+				}
+				continue;
+			}
+		}
+		if (exact && (t.type === 'text' || t.type === 'escape')) {
+			const text = (t as Tokens.Text).text;
+			if (wiki !== null) wiki += text;
+			else if (text) out.push(textNode(text, [...marks, ...open.filter((x) => !!x)]));
+			continue;
+		}
+		if (exact && t.type === 'br') continue;
+		if (exact && t.type === 'html' && /^<br\s*\/?>$/i.test((t as Tokens.HTML).text.trim())) {
+			out.push({ type: 'hardBreak' });
+			continue;
+		}
 		switch (t.type) {
 			case 'text':
 			case 'escape':
@@ -147,19 +231,33 @@ function inline(tokens: Token[] | undefined, marks: Mark[] = []): Node[] {
 			}
 		}
 	}
-	return out;
+	// neighbouring text with the same marks is one piece of text, as the editor holds it
+	const joined: Node[] = [];
+	const same: string[] = [];
+	out.forEach((n) => {
+		const key = n.type === 'text' ? JSON.stringify(n.marks ?? []) : '';
+		const last = joined[joined.length - 1];
+		if (key && last?.type === 'text' && same[same.length - 1] === key) last.text += n.text!;
+		else {
+			joined.push(n);
+			same.push(key);
+		}
+	});
+	return joined;
 }
 
-/** inline content of a token that may itself carry inline children (a tight list item's text) */
-const itemInline = (t: Token): Node[] => {
-	const nested = (t as { tokens?: Token[] }).tokens;
-	return inline(nested?.length ? nested : [t]);
-};
-
-function listNodes(t: Tokens.List): Node[] {
+function listNodes(t: Tokens.List, depth: number): Node[] {
+	// marked wants text after a checkbox: a bare `- [ ]` is an empty to-do all the same
+	for (const it of t.items) {
+		const bare = !it.task && it.tokens[0]?.raw.match(/^\[([ xX])\]\s*$/);
+		if (!bare) continue;
+		it.task = true;
+		it.checked = bare[1] !== ' ';
+		it.tokens = it.tokens.slice(1);
+	}
 	const make = (items: Tokens.ListItem[], task: boolean): Node => {
 		const content = items.map((it) => {
-			const body = itemBlocks(it);
+			const body = itemBlocks(it, depth);
 			return task
 				? { type: 'taskItem', attrs: { checked: !!it.checked }, content: body }
 				: { type: 'listItem', content: body };
@@ -177,42 +275,61 @@ function listNodes(t: Tokens.List): Node[] {
 	}
 	return runs.map((r) => make(r.items, r.task));
 }
-function itemBlocks(it: Tokens.ListItem): Node[] {
-	const out: Node[] = [];
-	for (const t of it.tokens) {
-		if (t.type === 'checkbox' || t.type === 'space' || t.type === 'def') continue;
-		if (t.type === 'list') out.push(...listNodes(t as Tokens.List));
-		else if (t.type === 'paragraph') {
-			const n = inline((t as Tokens.Paragraph).tokens);
-			out.push(n.length ? { type: 'paragraph', content: n } : { type: 'paragraph' });
-		} else if (t.type === 'text' || t.type === 'escape') {
-			const n = itemInline(t);
-			out.push(n.length ? { type: 'paragraph', content: n } : { type: 'paragraph' });
-		} else out.push(...blocks([t]));
-	}
+/** an item's blocks are read together (a toggle's tags are separate tokens); a tight item's bare text is a paragraph */
+function itemBlocks(it: Tokens.ListItem, depth: number): Node[] {
+	const tokens = it.tokens
+		.filter((t) => t.type !== 'checkbox')
+		.map((t) =>
+			t.type === 'text' || t.type === 'escape'
+				? ({ type: 'paragraph', raw: t.raw, tokens: (t as Tokens.Text).tokens ?? [t] } as unknown as Token)
+				: t,
+		);
+	const out = blocks(tokens, depth);
 	// the editor wants a list item to start with a paragraph
 	return out[0]?.type === 'paragraph' ? out : [{ type: 'paragraph' }, ...out];
 }
 
-function tableNode(t: Tokens.Table): Node {
-	const cell = (c: Tokens.TableCell, header: boolean): Node => {
+/** a cell our export wrote as blocks (or with settings a Markdown table has no room for) */
+const CELL = /^<md-cell(?: a="([^"<>]*)")?><\/md-cell>/;
+const cellText = (s: string) =>
+	s.replaceAll('<br>', '\n').replaceAll('&lt;', '<').replaceAll('&#124;', '|').replaceAll('&amp;', '&');
+
+function tableNode(t: Tokens.Table, depth: number): Node {
+	const cell = (c: Tokens.TableCell, header: boolean): Node | null => {
+		if (c.text === '<md-none></md-none>') return null; // fills a row that is shorter than the table
+		const m = depth < 20 ? c.text.match(CELL) : null;
+		if (m) {
+			const set = kept(m[1]);
+			const attrs: Record<string, unknown> = {};
+			// bounded: the editor lays a table out as width x height, so a huge span would hang the page
+			const span = (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 100;
+			for (const k of ['colspan', 'rowspan']) if (span(set[k])) attrs[k] = set[k];
+			const w = set.colwidth;
+			if (Array.isArray(w) && w.length <= 100 && w.every((v) => Number.isInteger(v) && v >= 0 && v <= 10_000))
+				attrs.colwidth = w;
+			if (['left', 'center', 'right'].includes(set.align as string)) attrs.align = set.align;
+			const content = blocks(lexer(cellText(c.text.slice(m[0].length))) as Token[], depth + 1);
+			return {
+				type: (set.th ?? header) ? 'tableHeader' : 'tableCell',
+				...(Object.keys(attrs).length ? { attrs } : {}),
+				content: content.length ? content : [{ type: 'paragraph' }],
+			};
+		}
 		const n = inline(c.tokens);
 		return {
 			type: header ? 'tableHeader' : 'tableCell',
 			content: [n.length ? { type: 'paragraph', content: n } : { type: 'paragraph' }],
 		};
 	};
-	return {
-		type: 'table',
-		content: [
-			{ type: 'tableRow', content: t.header.map((c) => cell(c, true)) },
-			...t.rows.map((r) => ({ type: 'tableRow', content: r.map((c) => cell(c, false)) })),
-		],
-	};
+	const row = (cells: Tokens.TableCell[], header: boolean) => ({
+		type: 'tableRow',
+		content: cells.map((c) => cell(c, header)).filter((c) => c !== null),
+	});
+	return { type: 'table', content: [row(t.header, true), ...t.rows.map((r) => row(r, false))] };
 }
 
 /** Obsidian callouts (D-V4-49) and `<details>` -> toggle; anything else in a quote stays a quote */
-function quoteNode(t: Tokens.Blockquote): Node {
+function quoteNode(t: Tokens.Blockquote, depth: number): Node {
 	const first = t.tokens[0];
 	if (first?.type === 'paragraph') {
 		const lines = (first as Tokens.Paragraph).text.split(/\r?\n/);
@@ -220,18 +337,45 @@ function quoteNode(t: Tokens.Blockquote): Node {
 		const tone = m ? TONES[(m[1] ?? '').toLowerCase()] : undefined;
 		if (tone) {
 			// the marker line goes; its optional title stays as the callout's first line (no text is lost)
-			const rest = [m?.[2] ?? '', ...lines.slice(1)].join('\n').trim();
+			let title = m?.[2] ?? '';
+			const own = title.match(/^ <!--md:e=([^ <>]*)-->$/);
+			if (own) title = '';
+			const rest = [title, ...lines.slice(1)].join('\n').trim();
 			const body = [...(rest ? (lexer(rest) as Token[]) : []), ...t.tokens.slice(1)];
-			const content = blocks(body);
+			const content = blocks(body, depth);
+			const emoji = kept(own?.[1]).e;
 			return {
 				type: 'callout',
-				attrs: { tone, emoji: CALLOUT_EMOJI },
+				attrs: { tone, emoji: typeof emoji === 'string' && emoji.length <= 32 ? emoji : CALLOUT_EMOJI },
 				content: content.length ? content : [{ type: 'paragraph' }],
 			};
 		}
 	}
-	const content = blocks(t.tokens);
+	const content = blocks(t.tokens, depth);
 	return { type: 'blockquote', content: content.length ? content : [{ type: 'paragraph' }] };
+}
+
+/** the text with comments blanked out, positions kept. Linear: an unclosed `<!--` is left alone. */
+function noComments(s: string): string {
+	let out = '';
+	let at = 0;
+	for (;;) {
+		const open = s.indexOf('<!--', at);
+		const close = open < 0 ? -1 : s.indexOf('-->', open + 4);
+		if (close < 0) return out + s.slice(at);
+		out += s.slice(at, open) + ' '.repeat(close + 3 - open);
+		at = close + 3;
+	}
+}
+
+/** where the toggle that is `depth` deep ends in this text; else how deep the text leaves us */
+function detailsEnd(html: string, depth: number): { depth: number; at: number; end: number } {
+	if (!/<\/?details/i.test(html)) return { depth, at: -1, end: -1 };
+	for (const m of noComments(html).matchAll(/<(\/?)details\b[^<>]*>/gi)) {
+		depth += m[1] ? -1 : 1;
+		if (m[1] && depth <= 0) return { depth: 0, at: m.index, end: m.index + m[0].length };
+	}
+	return { depth, at: -1, end: -1 };
 }
 
 /** a `<details>` open token: its summary and the raw text up to the matching `</details>` (marked may put the
@@ -242,6 +386,7 @@ function detailsParts(html: string): {
 	inner: string;
 	tail: string;
 	closed: boolean;
+	depth: number;
 } | null {
 	const m = html.match(/<details\b([^<>]*)>/i);
 	if (!m) return null;
@@ -252,15 +397,17 @@ function detailsParts(html: string): {
 	const end = from.match(/<\/summary>/i);
 	const summaryRaw = end ? from.slice(0, end.index ?? 0) : '';
 	const rest = end ? from.slice((end.index ?? 0) + end[0].length) : after;
-	const close = rest.match(/<\/details\s*>/i);
+	const close = detailsEnd(rest, 1);
+	const closed = close.at >= 0;
 	// one line of inline text: "1. Install" or "# 1 rule" is a title, not a list or a heading
 	const summary = inline(new Lexer().inlineTokens(summaryRaw.trim()));
 	return {
 		open: /\bopen\b/i.test(m[1] ?? ''),
 		summary,
-		inner: close ? rest.slice(0, close.index ?? 0) : rest,
-		tail: close ? rest.slice((close.index ?? 0) + close[0].length) : '',
-		closed: !!close,
+		inner: closed ? rest.slice(0, close.at) : rest,
+		tail: closed ? rest.slice(close.end) : '',
+		closed,
+		depth: close.depth,
 	};
 }
 
@@ -275,6 +422,11 @@ function blocks(tokens: Token[], toggles = 0): Node[] {
 		if (!t) continue;
 		switch (t.type) {
 			case 'paragraph': {
+				const image = ownImage(t);
+				if (image) {
+					out.push(image);
+					break;
+				}
 				const n = inline((t as Tokens.Paragraph).tokens);
 				out.push(n.length ? { type: 'paragraph', content: n } : { type: 'paragraph' });
 				break;
@@ -290,17 +442,29 @@ function blocks(tokens: Token[], toggles = 0): Node[] {
 				break;
 			}
 			case 'list':
-				out.push(...listNodes(t as Tokens.List));
+				out.push(...listNodes(t as Tokens.List, toggles));
 				break;
 			case 'blockquote':
-				out.push(quoteNode(t as Tokens.Blockquote));
+				out.push(quoteNode(t as Tokens.Blockquote, toggles));
 				break;
 			case 'code': {
 				const c = t as Tokens.Code;
-				const code = c.text.replace(/\n$/, '');
+				// marked has taken the closing fence's line break: the rest belongs to the code
+				let code = c.text;
+				let language = c.lang ?? '';
+				// our export's note of the whitespace each line starts with
+				const note = language.match(/(^| )md-ws=(\S+)$/);
+				if (note) {
+					language = language.slice(0, note.index);
+					const leads = keptList(note[2]);
+					code = code
+						.split('\n')
+						.map((l, n) => (/^[ \t]*$/.test(leads[n] ?? '-') ? leads[n] + l.replace(/^[ \t]*/, '') : l))
+						.join('\n');
+				}
 				out.push({
 					type: 'codeBlock',
-					...(c.lang ? { attrs: { language: c.lang } } : {}),
+					...(language ? { attrs: { language } } : {}),
 					content: code ? [textNode(code)] : [],
 				});
 				break;
@@ -309,10 +473,19 @@ function blocks(tokens: Token[], toggles = 0): Node[] {
 				out.push({ type: 'horizontalRule' });
 				break;
 			case 'table':
-				out.push(tableNode(t as Tokens.Table));
+				out.push(tableNode(t as Tokens.Table, toggles));
 				break;
 			case 'html': {
 				let html = (t as Tokens.HTML).text;
+				const mark = html.trim();
+				if (mark === EMPTY) {
+					out.push({ type: 'paragraph' });
+					break;
+				}
+				if (mark === TOC) {
+					out.push({ type: 'toc' });
+					break;
+				}
 				for (;;) {
 					const parts = toggles < 20 ? detailsParts(html) : null;
 					if (!parts) {
@@ -324,16 +497,20 @@ function blocks(tokens: Token[], toggles = 0): Node[] {
 					let tail = parts.tail;
 					if (!parts.closed) {
 						let j = i + 1;
+						let depth = parts.depth;
 						for (; j < tokens.length; j++) {
 							const tk = tokens[j];
 							if (!tk) break;
-							const text = tk.type === 'html' ? (tk as Tokens.HTML).text : '';
-							const close = text.match(/<\/details\s*>/i);
-							if (close) {
-								const head = text.slice(0, close.index ?? 0);
-								if (head.trim()) body.push({ type: 'html', raw: head, text: head } as Token);
-								tail = text.slice((close.index ?? 0) + close[0].length);
-								break;
+							if (tk.type === 'html') {
+								const text = (tk as Tokens.HTML).text;
+								const close = detailsEnd(text, depth);
+								if (close.at >= 0) {
+									const head = text.slice(0, close.at);
+									if (head.trim()) body.push({ type: 'html', raw: head, text: head } as Token);
+									tail = text.slice(close.end);
+									break;
+								}
+								depth = close.depth;
 							}
 							body.push(tk);
 						}
@@ -370,34 +547,46 @@ function blocks(tokens: Token[], toggles = 0): Node[] {
 	return out;
 }
 
-/** the inline tokens' plain text: a heading title shows `Bold`, not `**Bold**` (decoration is not part of a title) */
-function plainInline(tokens: Token[] | undefined): string {
-	return (tokens ?? [])
-		.map((t) => {
-			const text = (t as { text?: string }).text;
-			if (typeof text === 'string') return text;
-			const nested = (t as { tokens?: Token[] }).tokens;
-			return nested ? plainInline(nested) : '';
-		})
-		.join('');
+/** a picture this app stores, alone on its line, is an image block again; any other picture stays a link */
+function ownImage(t: Token): Node | null {
+	const only = (t as { tokens?: Token[] }).tokens;
+	const im = only?.length === 1 ? (only[0] as Tokens.Image) : null;
+	if (im?.type !== 'image' || !IMAGE_SRC.test(im.href) || !im.text.trim()) return null;
+	const title = im.title ? refs(im.title) : null;
+	return { type: 'image', attrs: { src: im.href, alt: refs(im.text), ...(title ? { title } : {}) } };
 }
+
+/** a heading title is the words alone, read the way the body is read */
+const words = (nodes: Node[]): string =>
+	nodes
+		.map((n) =>
+			n.type === 'mdLink' ? `[[${String(n.attrs?.title)}]]` : n.type === 'hardBreak' ? ' ' : (n.text ?? ''),
+		)
+		.join('');
 
 /** split the flat token list into the root body and one section per `#` heading (a `#` inside `<details>` stays inside) */
 function split(source: string): { root: Token[]; sections: { title: string; tokens: Token[] }[] } {
 	const tokens = lexer(source) as Token[];
 	const root: Token[] = [];
 	const sections: { title: string; tokens: Token[] }[] = [];
-	let inDetails = false;
-	for (const t of tokens) {
-		const html = t.type === 'html' ? (t as Tokens.HTML).text : '';
-		if (!inDetails && /<details\b/i.test(html)) inDetails = true;
+	const marked = tokens[0]?.type === 'html' && (tokens[0] as Tokens.HTML).text.trim() === ONE;
+	let depth = 0; // toggles open
+	for (const t of marked ? tokens.slice(1) : tokens) {
 		const last = sections[sections.length - 1];
 		const bucket = last ? last.tokens : root;
-		if (!inDetails && t.type === 'heading' && (t as Tokens.Heading).depth === 1) {
+		if (
+			depth === 0 &&
+			t.type === 'heading' &&
+			(t as Tokens.Heading).depth === 1 &&
+			(!marked || (t as Tokens.Heading).text.endsWith(PAGE))
+		) {
 			const h = t as Tokens.Heading;
-			sections.push({ title: cut((plainInline(h.tokens) || h.text).trim()), tokens: [] });
+			const tokens = marked ? h.tokens.slice(0, -1) : h.tokens;
+			sections.push({ title: cut(words(inline(tokens)).trim()), tokens: [] });
 		} else bucket.push(t);
-		if (inDetails && /<\/details\s*>/i.test(html)) inDetails = false;
+		if (t.type === 'html')
+			for (const m of noComments((t as Tokens.HTML).text).matchAll(/<(\/?)details\b[^<>]*>/gi))
+				depth = Math.max(0, depth + (m[1] ? -1 : 1));
 	}
 	return { root, sections };
 }
@@ -405,6 +594,12 @@ function split(source: string): { root: Token[]; sections: { title: string; toke
 /** file name -> root title: no `.md`, trimmed, 300 characters, `Imported page` when empty (D-V4-43) */
 export function rootTitle(fileName: string): string {
 	return cut(fileName.replace(/\.md$/i, '').trim()) || 'Imported page';
+}
+
+/** the export reads its own lines back with the importer's eyes, and picks a safer spelling when they differ */
+export function readBlocks(source: string): unknown[] {
+	reread = 50_000_000;
+	return blocks(lexer(source) as Token[]);
 }
 
 export function parseMarkdown(fileName: string, source: string): Parsed {
