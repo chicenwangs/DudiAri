@@ -12,6 +12,13 @@ DudiAri is built to be forked and adapted to your own workflow, whether you edit
 
 ---
 
+![Month calendar with the day planner beside it](docs/images/home.png)
+
+<p>
+  <img src="docs/images/notes.png" alt="Notes and checklists in colours" width="68%">
+  <img src="docs/images/phone-today.png" alt="Today on a phone" width="22%">
+</p>
+
 ## Features
 
 ### Calendar and day planner

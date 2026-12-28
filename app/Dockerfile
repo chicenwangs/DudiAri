@@ -9,9 +9,9 @@ RUN npm run build && npm prune --omit=dev
 FROM node:22-bookworm-slim
 ARG VERSION=dev
 ARG REVISION=unknown
-LABEL org.opencontainers.image.title="life-tracker" \
-      org.opencontainers.image.description="Life Tracker planner: calendar + day planner + calendar sharing" \
-      org.opencontainers.image.source="https://github.com/chicenwangs/lifetracker" \
+LABEL org.opencontainers.image.title="DudiAri" \
+      org.opencontainers.image.description="DudiAri: calendar, day planner, notes and pages for you and the people you share with" \
+      org.opencontainers.image.source="https://github.com/chicenwangs/DudiAri" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
 ENV NODE_ENV=production PORT=3000 HOST=0.0.0.0 \

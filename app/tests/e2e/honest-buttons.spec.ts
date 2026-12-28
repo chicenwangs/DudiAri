@@ -732,3 +732,21 @@ test('a link that never answers does not hold up the refresh of a save', async (
 	await back;
 	await ctx.close();
 });
+
+test('a field that has the focus shows a solid ring, light and dark', async ({ browser }) => {
+	const ctx = await browser.newContext();
+	const page = await ctx.newPage();
+	await signIn(page);
+	await page.goto('/settings/account');
+	for (const scheme of ['light', 'dark'] as const) {
+		await page.emulateMedia({ colorScheme: scheme });
+		const field = page.locator('input.input:visible').first();
+		await field.focus();
+		const ring = await field.evaluate((e) => {
+			const c = getComputedStyle(e);
+			return `${c.outlineStyle} ${c.outlineWidth}`;
+		});
+		expect(ring).toBe('solid 2px');
+	}
+	await ctx.close();
+});
