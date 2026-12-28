@@ -214,7 +214,9 @@
 		const over = typedOver[key];
 		typedOver[key] = undefined;
 		// loaded while typing hid it: not seen, so not to be overwritten
-		if (over && cellNow(propId) !== over.was && !savedHere[key]?.includes(cellNow(propId)))
+		const mine = savedHere[key] ?? [];
+		const since = over && mine.slice(mine.lastIndexOf(over.was) + 1); // an older own value is someone else's change by now
+		if (over && cellNow(propId) !== over.was && !since?.includes(cellNow(propId)))
 			return Promise.resolve('Changed elsewhere');
 		const next = (recChains[id] ?? Promise.resolve()).then(() => setValueNow(row, propId, v));
 		recChains[id] = next.catch(() => null);
