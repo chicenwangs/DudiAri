@@ -337,7 +337,7 @@ test('Today counts what is done, and ticks once when the last one is', async () 
 
 test('a reminder already on its way waits for the Undo toast to go', async () => {
 	const y = year();
-	const title = uniq('Undo stays');
+	const title = uniq(`Undo stays ${test.info().retry}`); // a retry must not find the first try's entry
 	await mkBlock(title, `${y}-07-07`);
 	let release: (() => void) | undefined;
 	let armed = false;

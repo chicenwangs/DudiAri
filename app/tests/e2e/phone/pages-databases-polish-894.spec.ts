@@ -75,6 +75,11 @@ test('#690 & #549 PAGES-16: phone graph shows Selected panel with Open page, 48 
 });
 
 test('#778 & #549 PAGES-15: phone local graph depth buttons match visible text', async ({ page }) => {
+	// new accounts start with Graph off
+	await page.request.patch('/api/me/prefs', {
+		headers: { Origin: new URL(page.url()).origin },
+		data: { features: { graph: true } },
+	});
 	const p1 = (
 		await apiPost<{ page: { id: string } }>(page, '/api/pages', {
 			title: `PLocalA ${Date.now()}`,
