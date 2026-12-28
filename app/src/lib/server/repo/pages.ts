@@ -17,6 +17,8 @@ import {
 	IMAGE_SRC,
 	MAX_DOC_BYTES,
 	PAGE_TOO_BIG,
+	PAGE_TOO_DEEP,
+	PAGE_TOO_MANY_BLOCKS,
 	SAFE_HREF,
 	safeRel,
 	safeTarget,
@@ -237,7 +239,7 @@ const MARKS: Record<string, string[]> = {
 	link: ['href', 'target', 'rel', 'class', 'title'],
 };
 function check(n: unknown, depth: number): void {
-	if (depth > 40) bad('Page is nested too deep.');
+	if (depth > 40) bad(PAGE_TOO_DEEP);
 	if (!n || typeof n !== 'object' || Array.isArray(n)) bad('bad block');
 	const node = n as { type?: unknown; attrs?: Record<string, unknown>; content?: unknown; marks?: unknown; text?: unknown };
 	const allowed = typeof node.type === 'string' ? NODES[node.type] : undefined;
@@ -334,7 +336,12 @@ export const patchSchema = z
 		icon: z.string().max(8).nullable(),
 		/** card 31: an attachment id (inline image) or null to remove the cover */
 		coverAttachmentId: z.string().max(40).nullable(),
-		doc: z.object({ type: z.literal('doc'), content: z.array(z.unknown()).max(MAX_BLOCKS) }).passthrough(),
+		doc: z
+			.object({
+				type: z.literal('doc'),
+				content: z.array(z.unknown()).max(MAX_BLOCKS, PAGE_TOO_MANY_BLOCKS),
+			})
+			.passthrough(),
 		/** optimistic lock (409 on mismatch, DESIGN §18) */
 		revision: z.number().int(),
 		/** the title a rename was based on (checked for record pages, which the table renames too) */

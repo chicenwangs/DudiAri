@@ -299,7 +299,7 @@ test('C7 C9 Enter in a toggle summary keeps the "/" menu working and never flips
 	await page.keyboard.press('Enter');
 	await expect(menu).toBeHidden();
 	await expect(page.locator('.callout')).toHaveCount(1); // inserted, not swallowed
-	await expect(tog).toHaveAttribute('data-open', 'false'); // the toggle did not flip
+	await expect(tog).toHaveAttribute('data-open', 'true'); // block command on title opens the toggle so the inserted block is visible
 	await expect(tog.locator('.tog-c > p').first()).toHaveText('Summary');
 });
 

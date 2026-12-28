@@ -21,8 +21,20 @@
 	import DbCell from './DbCell.svelte';
 	import GalleryView from './GalleryView.svelte';
 	import { uid } from '$lib/client/uid';
+	import { clampTitle } from '$lib/page-rules';
 
 	let { databaseId, access = 'view' }: { databaseId: string; access?: 'owner' | 'edit' | 'view' } = $props();
+
+	function onDbTitleInput(e: Event) {
+		const el = e.currentTarget as HTMLInputElement | null;
+		if (el && !(e as InputEvent | undefined)?.isComposing) {
+			const [fit, caret] = clampTitle(el.value, el.selectionStart ?? el.value.length);
+			if (fit !== el.value) {
+				el.value = fit;
+				el.setSelectionRange(caret, caret);
+			}
+		}
+	}
 	// D-V4-35: only the page owner may change the schema or a view (those routes are owner-scoped); an edit
 	// share may write records; a view share writes nothing.
 	const owner = $derived(access === 'owner');
@@ -177,7 +189,6 @@
 			if (addSeq === startAddSeq) d.total = r.database.total;
 			// #697: advance by server rows fetched and deduplicate so locally added rows never trigger each_key_duplicate
 			serverOffset += r.database.rows.length;
-			// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local lookup set, never rendered
 			const have = new Set(d.rows.map((x) => x.id));
 			d.rows.push(...r.database.rows.filter((x) => !have.has(x.id)));
 		} catch (e) {
@@ -822,8 +833,9 @@
 				class="dbtitle"
 				aria-label="Database name"
 				placeholder="Untitled database"
-				maxlength="300"
 				value={d.title}
+				oninput={onDbTitleInput}
+				oncompositionend={onDbTitleInput}
 				onchange={(e) => {
 					const t = e.currentTarget.value;
 					void run(() => patch(`/api/databases/${databaseId}`, { title: t }));

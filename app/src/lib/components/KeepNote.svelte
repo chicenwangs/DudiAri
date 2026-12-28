@@ -45,6 +45,7 @@
 	import { openEditors, undoLast } from '$lib/client/undo.svelte';
 	import type { AttachmentDTO, BinderDTO, ChecklistItem, LabelDTO, UndoRef } from '$lib/types';
 	import { uid } from '$lib/client/uid';
+	import { clampTitle } from '$lib/page-rules';
 	import { BODY_MAX, putBack, regroup, ROWS_MAX, textToRows, toLine } from '$lib/keep-rows';
 
 	let {
@@ -193,6 +194,18 @@
 		saveState = 'saving';
 		if (timer) clearTimeout(timer);
 		timer = setTimeout(flush, 600);
+	}
+	/** at most 300 characters as a person counts them: `maxlength` counts an emoji twice */
+	function onTitle(e: Event & { currentTarget: HTMLInputElement }) {
+		const el = e.currentTarget;
+		if (!(e as Partial<InputEvent>).isComposing) {
+			const [fit, caret] = clampTitle(el.value, el.selectionStart ?? el.value.length);
+			if (fit !== el.value) {
+				title = el.value = fit;
+				el.setSelectionRange(caret, caret);
+			}
+		}
+		changed();
 	}
 	async function flush(): Promise<void> {
 		if (timer) clearTimeout(timer);
@@ -1173,8 +1186,8 @@
 			autocomplete="off"
 			placeholder="Title"
 			bind:value={title}
-			oninput={changed}
-			maxlength="300"
+			oninput={onTitle}
+			oncompositionend={onTitle}
 			autofocus={!start}
 		/>
 		{#if type === 'text'}
