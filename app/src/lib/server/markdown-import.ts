@@ -237,7 +237,7 @@ function inline(tokens: Token[] | undefined, marks: Mark[] = []): Node[] {
 	out.forEach((n) => {
 		const key = n.type === 'text' ? JSON.stringify(n.marks ?? []) : '';
 		const last = joined[joined.length - 1];
-		if (key && last?.type === 'text' && same[same.length - 1] === key) last.text += n.text!;
+		if (key && last?.type === 'text' && same[same.length - 1] === key) last.text += n.text ?? '';
 		else {
 			joined.push(n);
 			same.push(key);

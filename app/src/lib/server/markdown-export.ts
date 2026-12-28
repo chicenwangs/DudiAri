@@ -124,15 +124,17 @@ function spell(nodes: Node[], page: PageDTO, o: Inline): string {
 	const exact = o.way === 'exact';
 	const to = (want: Mark[]) => {
 		let keep = 0;
-		while (keep < open.length && keep < want.length && sameMark(open[keep]!, want[keep]!)) keep++;
-		for (let i = open.length - 1; i >= keep; i--) out += tag(open[i]!, false, o);
-		for (let i = keep; i < want.length; i++) out += tag(want[i]!, true, o);
+		while (keep < open.length && keep < want.length && sameMark(open[keep] as Mark, want[keep] as Mark))
+			keep++;
+		for (let i = open.length - 1; i >= keep; i--) out += tag(open[i] as Mark, false, o);
+		for (let i = keep; i < want.length; i++) out += tag(want[i] as Mark, true, o);
 		open = want;
 	};
 	nodes.forEach((n, i) => {
 		if (n.type === 'hardBreak') {
 			// a mark that goes on after the break stays open over it
-			const next = nodes[i + 1] ? marksOf(nodes[i + 1]!) : [];
+			const after = nodes[i + 1];
+			const next = after ? marksOf(after) : [];
 			to(open.filter((m) => next.some((x) => sameMark(m, x))));
 			out += exact || o.oneLine ? '<br>' : '  \n';
 			return;
@@ -199,16 +201,16 @@ function line(
 	reject: RegExp | null = null,
 ): string {
 	if (!nodes.length) return '';
-	const only = nodes.length === 1 ? nodes[0]! : null;
-	if (only?.type === 'text' && !only.marks?.length && PLAIN.test(only.text ?? '')) return only.text!;
+	const only = nodes.length === 1 ? nodes[0] : null;
+	if (only?.type === 'text' && !only.marks?.length && PLAIN.test(only.text ?? '')) return only.text ?? '';
 	// a picture inside a line is nothing the editor makes: written plain
 	if (nodes.some((n) => n.type === 'image')) return spell(nodes, page, { ...o, way: 'plain' });
 	const want = seen(nodes, page);
 	const size = nodes.reduce((a, n) => a + (n.text?.length ?? 0), 0);
 	const risky = size > PLAIN_MAX && nodes.some((n) => /[^\p{L}\p{N}\s.,]/u.test(n.text ?? ''));
 	// a space or a break at either end is lost once something follows the line
-	const loose = [nodes[0]!, nodes[nodes.length - 1]!].some(
-		(n, i) => n.type === 'hardBreak' || (i ? /\s$/ : /^\s/).test(n.text ?? ''),
+	const loose = [nodes[0], nodes[nodes.length - 1]].some(
+		(n, i) => n?.type === 'hardBreak' || (i ? /\s$/ : /^\s/).test(n?.text ?? ''),
 	);
 	const ways = loose ? [] : risky ? (['escaped'] as const) : (['plain', 'escaped'] as const);
 	for (const way of ways) {
@@ -225,7 +227,7 @@ function line(
 	return spell(nodes, page, { ...o, way: 'exact' });
 }
 
-const firstLine = (read: Node[]) => (read.length === 1 ? (read[0]!.content ?? []) : undefined);
+const firstLine = (read: Node[]) => (read.length === 1 ? (read[0]?.content ?? []) : undefined);
 
 /** a paragraph where it stands: the first line starts with `prefix` (`- `, `> `, nothing), the rest with `next` */
 function paragraph(
@@ -334,8 +336,8 @@ function table(node: Node, page: PageDTO, dbOf: DbOf): string {
 			if (colwidth) set.colwidth = colwidth;
 			if (align) set.align = align;
 			const inner = c.content ?? [];
-			const one = inner.length === 1 && inner[0]!.type === 'paragraph';
-			if (one && !Object.keys(set).length) return cellLine(inner[0]!.content ?? [], page);
+			const one = inner.length === 1 && inner[0]?.type === 'paragraph';
+			if (one && !Object.keys(set).length) return cellLine(inner[0]?.content ?? [], page);
 			const a = Object.keys(set).length ? ` a="${encodeURIComponent(JSON.stringify(set))}"` : '';
 			return `<md-cell${a}></md-cell>${fold(blocks(inner, page, dbOf))}`;
 		});
@@ -381,7 +383,7 @@ function image(n: Node): string {
 	const plain = write(alt, title);
 	const got = alt.length + title.length <= PLAIN_MAX ? (readBlocks(plain) as Node[]) : [];
 	const a = got[0]?.attrs;
-	if (got.length === 1 && got[0]!.type === 'image' && a?.alt === alt && (a?.title ?? '') === title)
+	if (got.length === 1 && got[0]?.type === 'image' && a?.alt === alt && (a?.title ?? '') === title)
 		return plain;
 	return write(exactAttr(alt), exactAttr(title));
 }
@@ -409,7 +411,7 @@ function codeBlock(n: Node, nested: boolean): string {
 	// #574: the fence must be longer than any backtick run inside the code
 	const runs = code.match(/`+/g) ?? [];
 	const fence = '`'.repeat(Math.max(3, ...runs.map((r) => r.length + 1)));
-	const leads = code.split('\n').map((l) => /^[ \t]*/.exec(l)![0]);
+	const leads = code.split('\n').map((l) => /^[ \t]*/.exec(l)?.[0] ?? '');
 	const note =
 		nested && leads.some((l) => l.includes('\t'))
 			? ` md-ws=${encodeURIComponent(JSON.stringify(leads))}`
@@ -452,7 +454,7 @@ function block(n: Node, page: PageDTO, dbOf: DbOf, nested = false): string {
 				page,
 				{ oneLine: true },
 				(s) => `<details>\n<summary>${s}</summary>\n</details>`,
-				(read) => (read.length === 1 ? (read[0]!.content?.[0]?.content ?? []) : undefined),
+				(read) => (read.length === 1 ? (read[0]?.content?.[0]?.content ?? []) : undefined),
 			);
 			const rest = n.content?.slice(1) ?? [];
 			const body = blocks(rest, page, dbOf, nested);
@@ -491,7 +493,7 @@ const hasTitleHeading = (page: PageDTO) =>
 
 function body(page: PageDTO, dbOf: DbOf): string {
 	const nodes = page.doc.content as Node[];
-	const only = nodes.length === 1 ? nodes[0]! : null;
+	const only = nodes.length === 1 ? nodes[0] : null;
 	if (only?.type === 'paragraph' && !only.content?.length) return ''; // an empty page is an empty file
 	return blocks(nodes, page, dbOf);
 }
