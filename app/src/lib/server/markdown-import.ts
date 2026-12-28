@@ -38,7 +38,7 @@ export type Preview = {
 	pages: { title: string; depth: number }[];
 	links: { connect: number; text: number };
 	/** a page with the top page's title exists, archived and template ones too: this makes a second tree */
-	rootExists: boolean;
+	rootExists?: boolean;
 };
 
 // Our export writes what Markdown cannot say as private tags and comments; other apps drop them, text stays.
@@ -717,8 +717,7 @@ function previewOf(ownerId: string, parsed: Parsed): Preview {
 
 export function previewMarkdown(ownerId: string, fileName: string, source: string): Preview {
 	const parsed = parseMarkdown(fileName, source);
-	if (parsed.empty)
-		return { count: 0, empty: true, pages: [], links: { connect: 0, text: 0 }, rootExists: false };
+	if (parsed.empty) return { count: 0, empty: true, pages: [], links: { connect: 0, text: 0 } };
 	checkCount(parsed);
 	for (const p of parsed.pages) checkPage(p);
 	return previewOf(ownerId, parsed);
