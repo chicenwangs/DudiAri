@@ -9,7 +9,7 @@
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { apiFetch, del, patch, post } from '$lib/client/api';
-	import { queuedNotes, type Op } from '$lib/client/offline';
+	import { queuedNotes, resolveQueuedImages, type Op } from '$lib/client/offline';
 	import { shareSeed, takeShare } from '$lib/client/share';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { keepFocus } from '$lib/client/modal';
@@ -38,7 +38,7 @@
 			items: Array.isArray(p.items) ? p.items : [],
 			labels: Array.isArray(p.labels) ? p.labels : [],
 			binders: Array.isArray(p.binders) ? p.binders : [],
-			images: [],
+			images: resolveQueuedImages(op),
 			_queuedKey: op.key,
 			_queuedFailed: !!op.failed,
 			_queuedExisting: op.noteId !== null,
@@ -56,6 +56,7 @@
 			...(Array.isArray(p.items) ? { items: p.items } : {}),
 			...(Array.isArray(p.labels) ? { labels: p.labels } : {}),
 			...(Array.isArray(p.binders) ? { binders: p.binders } : {}),
+			...(Array.isArray(p.images) ? { images: resolveQueuedImages(op, n.images) } : {}),
 			_queuedKey: op.key,
 			_queuedFailed: !!op.failed,
 			_queuedExisting: true,

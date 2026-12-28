@@ -137,11 +137,15 @@
 		if (!data.user || !waiting) return;
 		const r = await flushQueue();
 		waiting = queued();
-		if (r.sent || r.copies || r.copyFailed || r.planner) serverDown = false;
-		if (r.copyFailed) {
+		if (r.sent || r.copies || r.copyFailed || r.planner || r.plannerFailed) serverDown = false;
+		const failedParts: string[] = [];
+		if (r.copyFailed) failedParts.push(`${r.copyFailed} offline ${r.copyFailed === 1 ? 'note' : 'notes'}`);
+		if (r.plannerFailed)
+			failedParts.push(`${r.plannerFailed} planner ${r.plannerFailed === 1 ? 'change' : 'changes'}`);
+		if (failedParts.length) {
 			const ok = r.sent || r.copies || r.planner;
 			const suffix = ok ? ` (${r.sent + r.planner} synced)` : '';
-			showToast(`Couldn't sync ${r.copyFailed} offline ${r.copyFailed === 1 ? 'note' : 'notes'}${suffix}`, {
+			showToast(`Couldn't sync ${failedParts.join(' and ')}${suffix}`, {
 				kind: 'error',
 			});
 			if (ok) await invalidateAll();

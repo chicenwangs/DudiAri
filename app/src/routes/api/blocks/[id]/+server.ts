@@ -3,7 +3,7 @@ import { api, body, me } from '$lib/server/http';
 import * as blocks from '$lib/server/repo/blocks';
 import { familyTargets } from '$lib/server/repo/items';
 import { undoable } from '$lib/server/undo';
-import { recalcOwner } from '$lib/server/reminders';
+import { recalcOwner, splitSeries } from '$lib/server/reminders';
 import { queuedInfo } from '$lib/server/queued';
 import { splitOccId } from '$lib/rrule';
 import { utcToLocal } from '$lib/time';
@@ -33,6 +33,8 @@ export const PATCH = api(async (e) => {
 			created: [...made(cur.id, result), ...(own ? [{ t: 'items' as const, id: result.itemId as string }] : [])], // prettier-ignore
 		};
 	});
+	if (p.scope === 'following' && r.result.id !== cur.id)
+		splitSeries(u.id, cur.id, r.result.id, Date.now(), 'planner_block');
 	recalcOwner(u.id);
 	const { occDate } = splitOccId(id);
 	const day = p.startAt ? utcToLocal(p.startAt, u.timezone).date : occDate;

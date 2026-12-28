@@ -213,16 +213,66 @@ export function importSeed(dir: string, ownerUsername: string): ImportResult {
 	const updated: Record<string, number> = {};
 	const counts: Record<string, number> = {};
 	const sqlite = handle().sqlite;
+	const calendarTables = ['items', 'blocks'] as const;
+	const ownerTables = ['workout_split', 'places', 'lists', 'people', 'ideas'] as const;
+	const childTables = [
+		{ table: 'list_items', parent: 'lists', fk: 'list_id' },
+		{ table: 'person_facts', parent: 'people', fk: 'person_id' },
+	] as const;
 
-	// never move rows between accounts: a seed already imported into someone else stays theirs
-	for (const t of ['items', 'blocks'] as const) {
-		const other = sqlite.prepare(`SELECT 1 FROM ${t} WHERE id = ? AND calendar_id <> ?`);
-		for (const r of data[t])
-			if (other.get(r.id, cal.id))
-				throw new Error(`This seed was already imported into another account (${t} ${String(r.id)}).`);
-	}
+	const assertNoCrossAccountCollision = () => {
+		// never move rows between accounts: a seed already imported into someone else stays theirs
+		for (const t of calendarTables) {
+			const other = sqlite.prepare(`SELECT 1 FROM ${t} WHERE id = ? AND calendar_id <> ?`);
+			for (const r of data[t])
+				if (other.get(r.id, cal.id))
+					throw new Error(`This seed was already imported into another account (${t} ${String(r.id)}).`);
+		}
+		for (const t of ownerTables) {
+			const other = sqlite.prepare(`SELECT 1 FROM ${t} WHERE id = ? AND owner_id <> ?`);
+			for (const r of data[t])
+				if (other.get(r.id, owner.id))
+					throw new Error(`This seed was already imported into another account (${t} ${String(r.id)}).`);
+		}
+		for (const { table, parent, fk } of childTables) {
+			const otherChild = sqlite.prepare(
+				`SELECT 1 FROM ${table} c JOIN ${parent} p ON p.id = c.${fk} WHERE c.id = ? AND p.owner_id <> ?`,
+			);
+			const otherParent = sqlite.prepare(`SELECT 1 FROM ${parent} WHERE id = ? AND owner_id <> ?`);
+			for (const r of data[table]) {
+				if (otherChild.get(r.id, owner.id))
+					throw new Error(`This seed was already imported into another account (${table} ${String(r.id)}).`);
+				if (otherParent.get(r[fk], owner.id))
+					throw new Error(
+						`This seed was already imported into another account (${parent} ${String(r[fk])}).`,
+					);
+			}
+		}
+	};
+
+	const ownedCheck = (t: Table): ((rowId: string) => boolean) => {
+		if (t === 'items' || t === 'blocks') {
+			const stmt = sqlite.prepare(`SELECT 1 FROM ${t} WHERE id = ? AND calendar_id = ?`);
+			return (rowId) => Boolean(stmt.get(rowId, cal.id));
+		}
+		if (t === 'list_items') {
+			const stmt = sqlite.prepare(
+				`SELECT 1 FROM list_items c JOIN lists p ON p.id = c.list_id WHERE c.id = ? AND p.owner_id = ?`,
+			);
+			return (rowId) => Boolean(stmt.get(rowId, owner.id));
+		}
+		if (t === 'person_facts') {
+			const stmt = sqlite.prepare(
+				`SELECT 1 FROM person_facts c JOIN people p ON p.id = c.person_id WHERE c.id = ? AND p.owner_id = ?`,
+			);
+			return (rowId) => Boolean(stmt.get(rowId, owner.id));
+		}
+		const stmt = sqlite.prepare(`SELECT 1 FROM ${t} WHERE id = ? AND owner_id = ?`);
+		return (rowId) => Boolean(stmt.get(rowId, owner.id));
+	};
 
 	sqlite.transaction(() => {
+		assertNoCrossAccountCollision();
 		for (const t of ORDER) {
 			inserted[t] = 0;
 			updated[t] = 0;
@@ -257,10 +307,11 @@ export function importSeed(dir: string, ownerUsername: string): ImportResult {
 					inserted[t] += ins.run(...vals).changes;
 				}
 			}
-			// every seed id must now exist (+ belong to owner for owned tables)
+			// every seed id must now exist and belong to this owner
 			const ids = rows.map((r) => r.id as string);
+			const isOwned = ownedCheck(t);
 			let present = 0;
-			for (const i of ids) if (exists.get(i)) present++;
+			for (const i of ids) if (isOwned(i)) present++;
 			counts[t] = present;
 			const want = report.counts[t];
 			if (want !== undefined && want !== rows.length)

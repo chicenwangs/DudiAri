@@ -21,7 +21,15 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { apiFetch, ApiError, onSignedOut, get, patch, post, apiRaw } from '$lib/client/api';
 	import { isPhone } from '$lib/client/phone';
-	import { dropQueued, enqueue, isOffline, noteQueued, queuedOp, syncedNote } from '$lib/client/offline';
+	import {
+		dropQueued,
+		enqueue,
+		isOffline,
+		noteQueued,
+		queuedOp,
+		resolveQueuedImages,
+		syncedNote,
+	} from '$lib/client/offline';
 	import {
 		canDictate,
 		dictate,
@@ -32,7 +40,7 @@
 	} from '$lib/client/speech';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { openEditors, undoLast } from '$lib/client/undo.svelte';
-	import type { BinderDTO, ChecklistItem, LabelDTO, UndoRef } from '$lib/types';
+	import type { AttachmentDTO, BinderDTO, ChecklistItem, LabelDTO, UndoRef } from '$lib/types';
 	import { uid } from '$lib/client/uid';
 	import { BODY_MAX, putBack, regroup, ROWS_MAX, textToRows, toLine } from '$lib/keep-rows';
 
@@ -118,7 +126,9 @@
 	let noteBinders = $state<string[]>(
 		Array.isArray(initPayload.binders) ? initPayload.binders : (start?.binders ?? []),
 	);
-	let images = $state(start?.images ?? []);
+	let images = $state<AttachmentDTO[]>(
+		initialOp ? resolveQueuedImages(initialOp, start?.images ?? []) : (start?.images ?? []),
+	);
 	let brokenImgs = $state<string[]>([]); // previews that failed to load: filename card (#312)
 	let saveState = $state<'idle' | 'saving' | 'saved' | 'failed' | 'offline'>(
 		initialOp ? (initialOp.failed ? 'failed' : 'offline') : initialQueuedKey ? 'offline' : 'idle',
@@ -153,6 +163,9 @@
 
 	const hasContent = () =>
 		!!(title.trim() || body.trim() || items.some((i) => i.text.trim()) || images.length);
+	const imageMeta = () => ({
+		images: images.map(({ id, name, mime, size, url }) => ({ id, name, mime, size, url })),
+	});
 	const payload = () => sharedAs ? { type, title, body, items: rows() } : ({
 		type,
 		title,
@@ -210,6 +223,7 @@
 						key: id ?? localKey,
 						noteId: id,
 						revision,
+						...(sharedAs ? {} : { meta: imageMeta() }),
 						payload: id ? payload() : { ...payload(), id: newNoteId },
 					})
 				) {
@@ -229,12 +243,15 @@
 		await saving;
 	}
 	/** an Undo ran while the note is open: take the server's copy, or the next autosave writes the undone text back */
+	let reloadSeq = 0;
 	async function reload() {
-		if (!id || deleted || saveState === 'failed' || saveState === 'offline') return;
+		if (!id || gone || deleted || saveState === 'failed' || saveState === 'offline') return;
+		const reqId = id;
+		const seq = ++reloadSeq;
 		try {
-			const n = (await get<{ note: NoteDTO }>(`/api/keep/notes/${id}`)).note;
-			// typed while the undo ran: keep the old revision, so that save conflicts instead of overwriting
-			if (dirty || saving) return;
+			const n = (await get<{ note: NoteDTO }>(`/api/keep/notes/${reqId}`)).note;
+			// typed while the undo ran, or note closed/switched: keep the old revision
+			if (gone || seq !== reloadSeq || id !== reqId || dirty || saving) return;
 			revision = n.revision;
 			type = n.type;
 			title = n.title;
@@ -250,6 +267,7 @@
 			}
 			saveState = 'idle';
 		} catch (e) {
+			if (gone || seq !== reloadSeq || id !== reqId) return;
 			if (!(e instanceof ApiError && e.status === 404)) return showError(e);
 			deleted = true; // the undone step was "Add note"
 			onclose();
@@ -328,8 +346,10 @@
 			saveState = 'saved';
 			queuedFailed = false;
 			if (!id) return;
+			const reqId = id;
 			try {
-				revision = (await get<{ note: NoteDTO }>(`/api/keep/notes/${id}`)).note.revision;
+				const rev = (await get<{ note: NoteDTO }>(`/api/keep/notes/${reqId}`)).note.revision;
+				if (!gone && id === reqId && rev > revision) revision = rev;
 			} catch {
 				/* the next save reports it */
 			}
@@ -349,6 +369,30 @@
 		if (!gone) onclose(); // gone: a newer share already took its place
 	}
 	let closing: Promise<void> | null = null; // the last save of a closed editor, or its queueing
+	function keepClosed() {
+		closing = flush().then(() => {
+			if (deleted || saveState !== 'failed') return;
+			// a clear no from the server stays on the device as "Couldn't sync"; 409 goes on to keep both copies
+			const refused =
+				queuedFailed ||
+				(lastSaveStatus >= 400 && lastSaveStatus < 500 && ![401, 408, 409, 429].includes(lastSaveStatus));
+			enqueue({
+				key: id ?? localKey,
+				noteId: id,
+				revision,
+				...(refused ? { failed: true } : {}),
+				...(sharedAs ? {} : { meta: imageMeta() }),
+				payload: id ? payload() : { ...payload(), id: newNoteId },
+			});
+			initialSeed?.done?.();
+			showToast(
+				refused
+					? "Couldn't sync note · kept on this device"
+					: 'Note not saved yet · kept on this device, tries again later',
+				refused ? { kind: 'error' } : undefined,
+			);
+		});
+	}
 	// Shared text / link (#117): opens filled in, saved when you close it (Back too) or type, like any new note.
 	// Not on open: a link to /keep?text=… must not plant a note nobody looked at.
 	$effect(() => {
@@ -357,28 +401,7 @@
 			// #664: if the note is already kept locally as refused (Couldn't sync) with no new edits, leave it failed
 			if (deleted || (queuedFailed && !dirty)) return;
 			// closed without close() (Android Back unmounts it, #209): a save that still fails waits on this device
-			if (dirty || saving || saveState === 'failed')
-				closing = flush().then(() => {
-					if (deleted || saveState !== 'failed') return;
-					// a clear no from the server stays on the device as "Couldn't sync"; 409 goes on to keep both copies
-					const refused =
-						queuedFailed ||
-						(lastSaveStatus >= 400 && lastSaveStatus < 500 && ![401, 408, 409, 429].includes(lastSaveStatus));
-					enqueue({
-						key: id ?? localKey,
-						noteId: id,
-						revision,
-						...(refused ? { failed: true } : {}),
-						payload: id ? payload() : { ...payload(), id: newNoteId },
-					});
-					initialSeed?.done?.();
-					showToast(
-						refused
-							? "Couldn't sync note · kept on this device"
-							: 'Note not saved yet · kept on this device, tries again later',
-						refused ? { kind: 'error' } : undefined,
-					);
-				});
+			if (dirty || saving || saveState === 'failed') keepClosed();
 		};
 	});
 
@@ -523,7 +546,7 @@
 		const keep = () => {
 			if (deleted || !(dirty || saving || saveState === 'failed') || (queuedFailed && !dirty)) return true;
 			if (!id && !hasContent()) return true;
-			const stored = enqueue({ key: id ?? localKey, noteId: id, revision, attempted: !!saving, payload: id ? payload() : { ...payload(), id: newNoteId } }); // prettier-ignore
+			const stored = enqueue({ key: id ?? localKey, noteId: id, revision, attempted: !!saving, ...(sharedAs ? {} : { meta: imageMeta() }), payload: id ? payload() : { ...payload(), id: newNoteId } }); // prettier-ignore
 			if (stored) initialSeed?.done?.();
 			return stored;
 		};
@@ -553,6 +576,10 @@
 	});
 	onDestroy(() => {
 		gone = true;
+		if (timer) {
+			clearTimeout(timer);
+			timer = null;
+		}
 		if (listening) stopDictation(); // C5: closing the note takes the microphone with it
 	});
 	let dragged = false; // a real drag must not also count as a tap on the grip
@@ -696,7 +723,13 @@
 				// no fresh copy to be had: what this editor last saved waits on this device
 				const r = fit({ type, items: rows(), body }, theirs);
 				if (!r) return false;
-				enqueue({ key: id, noteId: id, revision, payload: { ...payload(), ...r } });
+				enqueue({
+					key: id,
+					noteId: id,
+					revision,
+					...(sharedAs ? {} : { meta: imageMeta() }),
+					payload: { ...payload(), ...r },
+				});
 			}
 		}
 		onchanged();
@@ -751,9 +784,15 @@
 					body: f,
 				});
 				const j = await r.json();
+				if (deleted) return;
 				if (!r.ok) throw new Error(j?.error?.message ?? 'Upload failed');
 				images = [...images, j.attachment];
-				changed();
+				if (!gone) changed();
+				else {
+					// closed while the photo was on its way: save it now, no one is left to run the autosave
+					dirty = true;
+					keepClosed();
+				}
 			} catch (e) {
 				// note itself is kept; pick the file again to retry
 				showError(e instanceof TypeError ? new Error('Upload failed: no connection. The note is safe, pick the image again.') : e); // prettier-ignore
