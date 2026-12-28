@@ -94,7 +94,7 @@ test('header wordmark, favicon SVG colors, titles, print header, and one-time re
 		['/', 'Home · DudiAri'],
 		['/today', 'Today · DudiAri'],
 		['/week', 'Week · DudiAri'],
-		['/keep', 'Keep · DudiAri'],
+		['/notes', 'Notes · DudiAri'],
 		['/pages', 'Pages · DudiAri'],
 		['/settings', 'Settings · DudiAri'],
 	] as const) {

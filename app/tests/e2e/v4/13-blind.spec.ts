@@ -1,5 +1,5 @@
 // Blind tests for card 13 on desktop, from its Done-when lines only: C4 (a browser has no mic, no
-// rationale sheet and no microphone code path on /keep) and C11 (dictation adds no undo entry and no
+// rationale sheet and no microphone code path on /notes) and C11 (dictation adds no undo entry and no
 // toast; the note's existing autosave stays the only writer). No builder test was opened.
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { tryLogin } from '../signin';
@@ -68,14 +68,14 @@ const makeNote = (p: Page, title: string, body: string) =>
 	);
 
 async function openNote(p: Page, title: string) {
-	await p.goto('/keep');
+	await p.goto('/notes');
 	await p.locator('article.note', { hasText: title }).getByText(title).click();
 	const dlg = p.getByRole('dialog', { name: title, exact: true });
 	await expect(dlg).toBeVisible();
 	return dlg;
 }
 
-test('C4 a browser: no mic button, no rationale sheet and no microphone code path on /keep', async ({
+test('C4 a browser: no mic button, no rationale sheet and no microphone code path on /notes', async ({
 	browser,
 }) => {
 	const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

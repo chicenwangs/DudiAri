@@ -54,7 +54,7 @@ test('Shared with me has no Select mode', async () => {
 	const p = other.p;
 	const own = `Own${stamp()}`;
 	await api(p, 'POST', '/api/keep/notes', { title: own });
-	await p.goto('/keep');
+	await p.goto('/notes');
 	await expect(async () => {
 		await longPress(p, p.locator('article.note', { hasText: own }));
 		await expect(p.getByRole('toolbar', { name: 'Selected notes' })).toBeVisible({ timeout: 1000 });

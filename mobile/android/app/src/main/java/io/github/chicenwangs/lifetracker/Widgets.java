@@ -208,7 +208,7 @@ final class Widgets {
         }
         String msg = status(c, j);
         if (msg.isEmpty()) msg = "No notes yet. Tap + to write one.";
-        RemoteViews v = frame(c, t, "Keep", n > 0 ? "Recent notes · pinned first" : "", "", "/keep", "/keep?new", msg, 20);
+        RemoteViews v = frame(c, t, "Notes", n > 0 ? "Recent notes · pinned first" : "", "", "/keep", "/keep?new", msg, 20);
         list(c, v, widgetId, b, all);
         return v;
     }

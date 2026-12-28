@@ -242,8 +242,8 @@ const addWith = (rowName?: string) => async (p: Page) => {
 	await sheet
 		.getByRole('combobox', { name: 'What and when' })
 		.fill(`${long('Add', 60)} fri 7pm /both /remind 1d`);
-	await sheet.getByRole('button', { name: /^Repeat, notes, page/ }).click();
-	await sheet.getByLabel('Notes').fill(long('Notes'));
+	await sheet.getByRole('button', { name: /^Repeat, details, page/ }).click();
+	await sheet.getByLabel('Details').fill(long('Notes'));
 	if (rowName) await sheet.getByRole('button', { name: new RegExp(`^${rowName}\\b`) }).click();
 };
 test('add sheet, every row filled', () => fits('/today', addWith()));
@@ -263,19 +263,19 @@ test('delete toast (#699)', () =>
 		me,
 		'.toast',
 	));
-test('Keep (binders, labels)', () => fits('/keep'));
-test('Keep note', () => fits('/keep', (p) => p.locator('article.note').getByText(d.note).first().click()));
+test('Keep (binders, labels)', () => fits('/notes'));
+test('Keep note', () => fits('/notes', (p) => p.locator('article.note').getByText(d.note).first().click()));
 test('Keep checklist', () =>
-	fits('/keep', (p) => p.locator('article.note').getByText(d.list).first().click()));
+	fits('/notes', (p) => p.locator('article.note').getByText(d.list).first().click()));
 test('Keep labels and binders sheet (was #285)', () =>
-	fits('/keep', async (p) => {
+	fits('/notes', async (p) => {
 		await p.locator('article.note').getByText(d.note).first().click();
 		await p.getByRole('button', { name: 'Note menu' }).click();
 		await p.getByRole('button', { name: 'Labels and binders' }).click();
 	}));
-test('Keep archive', () => fits('/keep?scope=archive'));
-test('Keep trash', () => fits('/keep?scope=trash'));
-test('Keep shared', () => fits('/keep?scope=shared'));
+test('Notes archive', () => fits('/notes?scope=archive'));
+test('Keep trash', () => fits('/notes?scope=trash'));
+test('Keep shared', () => fits('/notes?scope=shared'));
 test('Pages', () => fits('/pages'));
 test('new page sheet', () => fits('/pages', (p) => bottomBar(p).locator('button.add').click()));
 test('page (#820, was #634)', () => fits(`/pages/${d.page}`));

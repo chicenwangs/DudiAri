@@ -40,7 +40,7 @@ test('Keep note "Edited / Created": account zone, 24 h, no seconds', async ({ pa
 		title: 'tz note 42',
 		body: 'x',
 	});
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.getByText('tz note 42', { exact: true }).first().click();
 	await expect(page.locator('.hint.meta')).toHaveText(
 		`Edited ${when(note.updatedAt)} · Created ${day(note.createdAt)}`,

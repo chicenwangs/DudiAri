@@ -17,7 +17,7 @@ test.afterAll(() => page.context().close());
 test.beforeEach(() => {});
 
 test('tab screens: no Back, no desktop nav, search + avatar 48 dp', async () => {
-	for (const p of ['/today', '/week', '/keep', '/pages']) {
+	for (const p of ['/today', '/week', '/notes', '/pages']) {
 		await page.goto(p);
 		await expect(back()).toHaveCount(0);
 		await expect(page.getByRole('navigation', { name: 'Main' })).toBeHidden();

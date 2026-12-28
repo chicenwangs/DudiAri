@@ -31,7 +31,7 @@ const KINDS = [
 		/^\/(api\/)?(pages|databases|database-records)(\/|$)/,
 		/^\/(pages|api\/(pages|databases|database-records|attachments|search|graph|page-shortcuts))(\/|$)/,
 	],
-	[/^\/(api\/)?keep(\/|$)/, /^\/(keep|api\/(keep|attachments|search))(\/|$)/],
+	[/^\/(notes|(api\/)?keep)(\/|$)/, /^\/(notes|keep|api\/(keep|attachments|search))(\/|$)/],
 ];
 const plain = (url) => new URL(url).pathname.replace(/\/__data\.json$/, '') || '/';
 async function forget(store, url) {
@@ -70,7 +70,7 @@ async function trim(c) {
 	for (const k of keys.slice(0, Math.max(0, keys.length - MAX_ENTRIES))) await c.delete(k);
 }
 // parts of a link that only say what to open on the page: the server never reads them
-const OPENS = { '/keep': ['note', 'new', 'share', 'text', 'title', 'url'], '/month': ['d'] };
+const OPENS = { '/notes': ['note', 'new', 'share', 'text', 'title', 'url'], '/month': ['d'] };
 // #225: the address without those and SvelteKit's invalidation param, keeping scope/filter/date params
 function dataKey(url) {
 	const next = new URL(url);
@@ -126,6 +126,9 @@ self.addEventListener('fetch', (e) => {
 	// the calendar feed is public machine data, never cached here: after Rotate / Turn off an old URL must
 	// stop working at once, and an offline copy would keep serving it (card 07 C4)
 	if (u.pathname.startsWith('/cal/')) return;
+	// the old address of Notes: also offline, where the server cannot send it on
+	if (r.mode === 'navigate' && u.pathname === '/keep')
+		return e.respondWith(Response.redirect(`${u.origin}/notes${u.search}`, 307));
 	if (
 		u.pathname.startsWith('/_app/immutable/') ||
 		u.pathname === '/manifest.webmanifest' ||

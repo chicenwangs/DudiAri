@@ -528,7 +528,7 @@ async function flushOnce(): Promise<Flushed> {
 					// #629: do not drop the op or claim a copy was saved if the copy POST failed transiently
 					if (keepForLater(copyErr)) break;
 					copyFailed++;
-					// #629: keep refused text locally (not auto-retried) so the user can open, copy/edit, or delete it on /keep
+					// #629: keep refused text locally (not auto-retried) so the user can open, copy/edit, or delete it on /notes
 					const failedOp: Op = {
 						key: `failed_${Date.now()}_${Math.random().toString(36).slice(2)}`,
 						user: op.user,

@@ -124,7 +124,7 @@ test('palette: typing fills the chips, the button says where, exactly those fiel
 	const box = palette();
 	await expect(chip(box, 'Time')).toContainText('Pick a time');
 	await expect(chip(box, 'Show on')).toContainText('Planner');
-	await expect(box.locator('.chips button')).toHaveText([/^Day/, /^Time/, /^Show on/, /^Type/, /^Remind/, /^Repeat/, /^Notes/, /^Page/]); // prettier-ignore
+	await expect(box.locator('.chips button')).toHaveText([/^Day/, /^Time/, /^Show on/, /^Type/, /^Remind/, /^Repeat/, /^Details/, /^Page/]); // prettier-ignore
 	await expect(chip(box, 'Repeat')).toHaveClass(/empty/);
 	await expect(box.getByText('Green = filled from what you typed')).toHaveCount(0);
 	await expect(submit(box)).toBeDisabled();
@@ -176,7 +176,7 @@ test('keyboard only: Tab order, Space opens, arrows move, Escape and picking ret
 	await expect(title(box)).toBeFocused();
 	const name = uniq('keys');
 	await page.keyboard.type(name);
-	for (const f of ['Day', 'Time', 'Show on', 'Type', 'Remind', 'Repeat', 'Notes', 'Page']) {
+	for (const f of ['Day', 'Time', 'Show on', 'Type', 'Remind', 'Repeat', 'Details', 'Page']) {
 		await page.keyboard.press('Tab');
 		await expect(chip(box, f)).toBeFocused();
 	}
@@ -198,9 +198,9 @@ test('keyboard only: Tab order, Space opens, arrows move, Escape and picking ret
 	await page.keyboard.press('Enter');
 	await expect(chip(box, 'Show on')).toBeFocused();
 	await expect(chip(box, 'Show on')).toContainText('Calendar');
-	await chip(box, 'Notes').focus();
+	await chip(box, 'Details').focus();
 	await page.keyboard.press('Enter');
-	await expect(box.getByRole('textbox', { name: 'Notes' })).toBeFocused();
+	await expect(box.getByRole('textbox', { name: 'Details' })).toBeFocused();
 	await page.keyboard.type('from the keyboard');
 	const { sent } = await added(() => page.keyboard.press('Control+Enter'));
 	expect(sent.add).toMatchObject({ title: name, on: 'calendar', notes: 'from the keyboard' });
@@ -255,15 +255,15 @@ test('palette drafts keep every field over closing and a reload; an old lt_qa_dr
 	await chip(box, 'Day').click();
 	await panel(box, 'Day').getByLabel('Date').fill('2031-03-11');
 	await page.keyboard.press('Escape');
-	await chip(box, 'Notes').click();
-	await box.getByRole('textbox', { name: 'Notes' }).fill('a note');
+	await chip(box, 'Details').click();
+	await box.getByRole('textbox', { name: 'Details' }).fill('a note');
 	await page.keyboard.press('Escape');
 	await box.getByRole('button', { name: 'Cancel' }).click();
 	await page.reload({ waitUntil: 'networkidle' });
 	await page.keyboard.press('n');
 	await expect(title(box)).toHaveValue('keep me 3pm');
 	await expect(chip(box, 'Day')).toContainText('11 Mar 2031');
-	await expect(chip(box, 'Notes')).toContainText('a note');
+	await expect(chip(box, 'Details')).toContainText('a note');
 	await box.getByRole('button', { name: 'Clear', exact: true }).click();
 	await page.keyboard.press('Escape');
 	await expect(box).toHaveCount(0); // N does nothing while the palette is still fading out
@@ -346,8 +346,8 @@ test('offline popup add is queued with its draft; refused, it opens in the palet
 	await dragHome('2031-03-17', 540, 600);
 	const name = uniq('offline');
 	await title(popup()).fill(name);
-	await chip(popup(), 'Notes').click();
-	await popup().getByRole('textbox', { name: 'Notes' }).fill('do not lose me');
+	await chip(popup(), 'Details').click();
+	await popup().getByRole('textbox', { name: 'Details' }).fill('do not lose me');
 	await page.route('**/api/quickadd', (route) => route.abort('internetdisconnected'));
 	await submit(popup()).click();
 	await expect(page.locator('.toast')).toContainText('Waiting to sync');
@@ -368,7 +368,7 @@ test('offline popup add is queued with its draft; refused, it opens in the palet
 	await expect(title(box)).toHaveValue(name);
 	await expect(chip(box, 'Day')).toContainText('17 Mar 2031');
 	await expect(chip(box, 'Time')).toContainText('09:00 – 10:00');
-	await expect(chip(box, 'Notes')).toContainText('do not lose me');
+	await expect(chip(box, 'Details')).toContainText('do not lose me');
 	await expect(page.getByRole('dialog', { name: 'Add', exact: true })).toHaveCount(0); // not the phone sheet too
 	await page.unroute('**/api/quickadd');
 	await added(() => submit(box).click());
@@ -488,8 +488,8 @@ test('what is typed or picked while an add is on its way stays, in the palette a
 test('a pick made while an add is on its way stays alone: the sent picks go', async () => {
 	await openPalette();
 	await title(palette()).fill(`${uniq('picked')} 7pm`);
-	await chip(palette(), 'Notes').click();
-	await palette().getByRole('textbox', { name: 'Notes' }).fill('sent note');
+	await chip(palette(), 'Details').click();
+	await palette().getByRole('textbox', { name: 'Details' }).fill('sent note');
 	const release = await hold();
 	await title(palette()).press('Control+Enter');
 	await chip(palette(), 'Show on').click();
@@ -497,26 +497,26 @@ test('a pick made while an add is on its way stays alone: the sent picks go', as
 	await release();
 	await expect(title(palette())).toHaveValue('');
 	await expect(chip(palette(), 'Show on')).toContainText('Calendar');
-	await expect(chip(palette(), 'Notes')).not.toContainText('sent note');
-	await expect(palette().getByRole('textbox', { name: 'Notes' })).toHaveCount(0);
+	await expect(chip(palette(), 'Details')).not.toContainText('sent note');
+	await expect(palette().getByRole('textbox', { name: 'Details' })).toHaveCount(0);
 });
 
 test('a queued add keeps the fields it was sent with, not what was picked since', async () => {
 	await dblDay('2031-03-24');
 	await title(popup()).fill(uniq('queued'));
-	await chip(popup(), 'Notes').click();
-	await popup().getByRole('textbox', { name: 'Notes' }).fill('sent note');
+	await chip(popup(), 'Details').click();
+	await popup().getByRole('textbox', { name: 'Details' }).fill('sent note');
 	let fail = () => {};
 	const held = new Promise<void>((r) => (fail = r));
 	await page.route('**/api/quickadd', async (route) => (await held, route.abort('internetdisconnected')));
 	await submit(popup()).click();
-	await popup().getByRole('textbox', { name: 'Notes' }).fill('newer note');
+	await popup().getByRole('textbox', { name: 'Details' }).fill('newer note');
 	fail();
 	await expect(page.locator('.toast')).toContainText('Waiting to sync');
 	const queued = await page.evaluate(() => localStorage.getItem('lt_action_queue') ?? '');
 	expect(queued).toContain('sent note');
 	expect(queued).not.toContain('newer note');
-	await expect(popup().getByRole('textbox', { name: 'Notes' })).toHaveValue('newer note');
+	await expect(popup().getByRole('textbox', { name: 'Details' })).toHaveValue('newer note');
 });
 
 test('a late answer leaves the draft of the form opened since alone', async () => {
@@ -552,7 +552,7 @@ test('24 px targets and 200 % text at 1024 x 700', async () => {
 	const [pal, side] = [(await box.boundingBox())!, (await page.locator('.tlp').boundingBox())!];
 	expect(side.x).toBeGreaterThanOrEqual(pal.x + pal.width);
 	expect(side.x + side.width).toBeLessThanOrEqual(1024);
-	for (const f of ['Day', 'Time', 'Show on', 'Type', 'Remind', 'Repeat', 'Notes', 'Page']) {
+	for (const f of ['Day', 'Time', 'Show on', 'Type', 'Remind', 'Repeat', 'Details', 'Page']) {
 		await chip(box, f).click();
 		expect([f, await small()]).toEqual([f, []]);
 	}

@@ -16,7 +16,7 @@
 	const NAV = [
 		{ href: '/', label: 'Home', match: (p: string) => p === '/' },
 		{ href: '/week', label: 'Week', match: (p: string) => p.startsWith('/week') },
-		{ href: '/keep', label: 'Keep', match: (p: string) => p.startsWith('/keep') },
+		{ href: '/notes', label: 'Notes', match: (p: string) => p.startsWith('/notes') },
 		{
 			href: '/pages',
 			label: 'Pages',
@@ -27,15 +27,15 @@
 	let acct = $state(false); // phone: account sheet instead of the dropdown (#88)
 
 	// phone top bar (#89): tab screens = mark · search · avatar; deeper screens = Back + title (+ the same 2 actions)
-	const TAB_ROOTS = ['/', '/today', '/week', '/month', '/keep', '/pages']; // month = the Calendar tab's other view (#95)
+	const TAB_ROOTS = ['/', '/today', '/week', '/month', '/notes', '/pages']; // month = the Calendar tab's other view (#95)
 	const path = $derived(page.url.pathname);
 	const scope = $derived(page.url.searchParams.get('scope'));
 	const deep = $derived(!(TAB_ROOTS.includes(path) && !scope));
 	const title = $derived.by(() => {
 		if (page.error) return page.status === 404 ? 'Not found' : 'Error'; // the error screen has its own H1 (#286)
 		if (path.startsWith('/settings')) return SECTIONS.find((x) => x.href === path)?.label ?? 'Settings';
-		if (path === '/keep')
-			return scope === 'archive' ? 'Keep archive' : scope === 'shared' ? 'Shared notes' : 'Keep';
+		if (path === '/notes')
+			return scope === 'archive' ? 'Notes archive' : scope === 'shared' ? 'Shared notes' : 'Notes';
 		if (path === '/pages/shared') return 'Shared with me';
 		if (path === '/pages/archive') return 'Archive';
 		if (path === '/pages/trash') return 'Pages trash';
@@ -53,8 +53,8 @@
 			? '/settings'
 			: path.startsWith('/pages/')
 				? '/pages'
-				: path === '/keep'
-					? '/keep'
+				: path === '/notes'
+					? '/notes'
 					: path === '/month'
 						? '/week'
 						: '/today',

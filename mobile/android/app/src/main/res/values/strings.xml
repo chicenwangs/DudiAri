@@ -9,7 +9,7 @@
     <!-- widgets: picker name + what it is for -->
     <string name="wname_timeline">Today timeline</string>
     <string name="wdesc_timeline">Your day, scrolled to now. Tick things off, + adds a plan.</string>
-    <string name="wname_keep">Keep notes</string>
+    <string name="wname_keep">Notes</string>
     <string name="wdesc_keep">Scroll your recent notes, tap one to open it, + for a new note.</string>
     <string name="wname_now">Now and next</string>
     <string name="wdesc_now">What is on, how long is left, and what comes after.</string>

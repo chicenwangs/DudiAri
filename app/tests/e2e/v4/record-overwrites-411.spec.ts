@@ -424,7 +424,7 @@ test('keep checklist: delete a parent after outdenting its child, the note keeps
 		title,
 		items: ['parent', 'child', 'other'].map((text) => ({ text, checked: false, parentId: null })),
 	});
-	await page.goto(`/keep?note=${note.id}`);
+	await page.goto(`/notes?note=${note.id}`);
 	const editor = page.locator('div.note[role="dialog"]');
 	const rows = editor.locator('.items input.it');
 	const stored = async () =>

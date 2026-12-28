@@ -159,7 +159,7 @@
 	}
 	// what the Android app holds (#732 #734): one note at a time, the next one when this one closes
 	async function openShare() {
-		if (location.pathname !== '/keep') return;
+		if (location.pathname !== '/notes') return;
 		const s = await takeShare();
 		if (!s) return;
 		show('new', s);
@@ -213,7 +213,7 @@
 			`/api/keep/notes/${encodeURIComponent(id)}`,
 		)
 			.then((r) => {
-				if (open || location.pathname !== '/keep') return;
+				if (open || location.pathname !== '/notes') return;
 				linked = r.access === 'owner' ? undefined : { id: r.note.id, access: r.access };
 				const op = queuedNotes().find((o) => o.noteId === r.note.id); // unsent offline edits win
 				start(op ? mergeQueued(r.note, op) : r.note);
@@ -402,7 +402,7 @@
 		});
 </script>
 
-<svelte:head><title>{title} · Keep · DudiAri</title></svelte:head>
+<svelte:head><title>{title === 'Notes' ? '' : `${title} · `}Notes · DudiAri</title></svelte:head>
 
 <main class="keep">
 	<div class="top">
@@ -426,13 +426,13 @@
 				>{selecting ? 'Done' : 'Select notes'}</button
 			>{/if}
 	</div>
-	<nav class="side card" aria-label="Keep">
-		<a href="/keep" class:on={data.scope === 'active' && !data.binder}>Notes</a>
+	<nav class="side card" aria-label="Notes">
+		<a href="/notes" class:on={data.scope === 'active' && !data.binder}>All notes</a>
 		<div class="grp">
 			<span class="label">Binders</span>
 			{#each data.binders as b (b.id)}
 				<div class="row">
-					<a href="/keep?binder={b.id}" class:on={data.binder === b.id}
+					<a href="/notes?binder={b.id}" class:on={data.binder === b.id}
 						>▣ {b.name} <span class="n">{b.count}</span></a
 					>
 					<button
@@ -469,9 +469,9 @@
 				</div>
 			{:else}<span class="hint">Add labels inside a note.</span>{/each}
 		</div>
-		<a href="/keep?scope=shared" class:on={data.scope === 'shared'}>Shared with me</a>
-		<a href="/keep?scope=archive" class:on={data.scope === 'archive'}>Archive</a>
-		<a href="/keep?scope=trash" class:on={data.scope === 'trash'}>Trash</a>
+		<a href="/notes?scope=shared" class:on={data.scope === 'shared'}>Shared with me</a>
+		<a href="/notes?scope=archive" class:on={data.scope === 'archive'}>Archive</a>
+		<a href="/notes?scope=trash" class:on={data.scope === 'trash'}>Trash</a>
 	</nav>
 
 	<section class="main" use:keepFocus={'article.note'}>

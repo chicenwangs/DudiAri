@@ -45,7 +45,7 @@ test('#678: label and body saved inside a note show immediately on close without
 	expect(made.s).toBe(201);
 	const id = made.j.note.id as string;
 
-	await page.goto('/keep');
+	await page.goto('/notes');
 	const card = page.locator(`article.note[data-id="${id}"]`);
 	await expect(card).toBeVisible();
 	await card.locator('button.open').click();
@@ -89,24 +89,24 @@ test('#679: note archived before trashing restores into active list', async ({ p
 	const id = made.j.note.id as string;
 	const card = page.locator(`article.note[data-id="${id}"]`);
 
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await card.hover();
 	await card.getByRole('button', { name: 'Archive', exact: true }).click();
 	await expect(page.locator('.toast')).toContainText('Note archived');
 
-	await page.goto('/keep?scope=archive');
+	await page.goto('/notes?scope=archive');
 	await card.hover();
 	await card.getByRole('button', { name: 'Delete', exact: true }).click();
 	await expect(page.locator('.toast')).toContainText('Moved to Trash');
 
-	await page.goto('/keep?scope=trash');
+	await page.goto('/notes?scope=trash');
 	await card.hover();
 	await card.getByRole('button', { name: 'Restore', exact: true }).click();
 	await expect(page.locator('.toast')).toContainText('Restored');
 
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await expect(card).toBeVisible();
-	await page.goto('/keep?scope=archive');
+	await page.goto('/notes?scope=archive');
 	await expect(card).toHaveCount(0);
 
 	// cleanup
@@ -127,7 +127,7 @@ test('#685: bulk Archive is all-or-nothing, says so, drops the gone note, and Re
 		ids.push(r.j.note.id as string);
 	}
 
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.getByRole('button', { name: 'Select notes' }).click();
 	for (const id of ids) {
 		await page.locator(`article.note[data-id="${id}"] input[type=checkbox]`).check();
@@ -182,7 +182,7 @@ test('#695: binder and label counts match active list after archiving', async ({
 		})
 	).j.note;
 
-	await page.goto(`/keep?binder=${binder.id}`);
+	await page.goto(`/notes?binder=${binder.id}`);
 	const bChip = page.locator('nav.side a', { hasText: bName });
 	const lChip = page.locator('nav.side button.lab', { hasText: lName });
 	await expect(bChip.locator('.n')).toHaveText('1');
@@ -203,13 +203,13 @@ test('#695: binder and label counts match active list after archiving', async ({
 	await api(page, 'DELETE', `/api/keep/labels/${label.id}`);
 });
 
-test('#705: /keep?note=<id> opens a note that is not in the shown list', async ({ page }) => {
+test('#705: /notes?note=<id> opens a note that is not in the shown list', async ({ page }) => {
 	await signIn(page);
 	const title = `Deep705 ${Date.now().toString(36)}`;
 	const id = (await api(page, 'POST', '/api/keep/notes', { title, body: 'deep' })).j.note.id as string;
 	// not in the list the page loads: the same path as a note past the 1000-note window
 	await api(page, 'PATCH', `/api/keep/notes/${id}`, { archived: true });
-	await page.goto(`/keep?note=${id}`);
+	await page.goto(`/notes?note=${id}`);
 	const dlg = page.locator('.note.card[role=dialog]');
 	await expect(dlg.locator('input.title')).toHaveValue(title);
 	await expect(page).not.toHaveURL(/note=/);
@@ -217,7 +217,7 @@ test('#705: /keep?note=<id> opens a note that is not in the shown list', async (
 	await expect(dlg.getByText('Saved', { exact: true })).toBeVisible();
 	expect((await api(page, 'GET', `/api/keep/notes/${id}`)).j.note.body).toBe('edited from a link');
 
-	await page.goto('/keep?note=kn_nothingthere');
+	await page.goto('/notes?note=kn_nothingthere');
 	await expect(page.locator('.toast')).toContainText('Not found');
 	await expect(dlg).toHaveCount(0);
 	await api(page, 'PATCH', `/api/keep/notes/${id}`, { trashed: true });
@@ -239,7 +239,7 @@ test('#727: deleting a label while its filter is active clears the filter and re
 		})
 	).j.note;
 
-	await page.goto(`/keep?label=${label.id}`);
+	await page.goto(`/notes?label=${label.id}`);
 	await expect(page.locator(`article.note[data-id="${note.id}"]`)).toBeVisible();
 
 	await page.getByRole('button', { name: `Rename or delete label ${lName}` }).click();
@@ -262,7 +262,7 @@ test('#730: Shared scope never shows a label as an active filter', async ({ page
 	await signIn(page);
 	const name = `L730${Date.now().toString(36)}`;
 	const lab = (await api(page, 'POST', '/api/keep/labels', { name })).j.label;
-	await page.goto(`/keep?scope=shared&label=${lab.id}`);
+	await page.goto(`/notes?scope=shared&label=${lab.id}`);
 	await expect(page.locator('nav.side button.lab[aria-pressed=true]')).toHaveCount(0);
 	await expect(page.locator('.filters')).toHaveCount(0);
 

@@ -22,7 +22,7 @@
 		{
 			"name": "New note",
 			"short_name": "New note",
-			"url": "/keep?new=1",
+			"url": "/notes?new=1",
 			"icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
 		},
 		{
@@ -33,7 +33,7 @@
 		}
 	],
 	"share_target": {
-		"action": "/keep",
+		"action": "/notes",
 		"method": "GET",
 		"enctype": "application/x-www-form-urlencoded",
 		"params": {

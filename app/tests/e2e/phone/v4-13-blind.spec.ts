@@ -132,7 +132,7 @@ async function openNote() {
 		});
 		return ((await r.json()) as { note: { id: string } }).note.id;
 	}, T);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: T }).getByText(T).click();
 	await expect(note()).toBeVisible();
 	await body().fill('Hello world');
@@ -359,7 +359,7 @@ test('C9 a note shared view-only never shows the mic, the rationale sheet or the
 			body: JSON.stringify({ title, body: 'mine' }),
 		});
 	}, ownTitle);
-	await vp.goto('/keep');
+	await vp.goto('/notes');
 	await vp.locator('article.note', { hasText: ownTitle }).getByText(ownTitle).click();
 	const own = vp.getByRole('dialog', { name: ownTitle, exact: true });
 	await expect(own).toBeVisible();
@@ -383,7 +383,7 @@ test('C9 a note shared view-only never shows the mic, the rationale sheet or the
 	expect(shared.status, JSON.stringify(shared.json)).toBe(200);
 
 	// the viewer opens it from Shared with me: no mic, no rationale, no listening state
-	await vp.goto('/keep?scope=shared');
+	await vp.goto('/notes?scope=shared');
 	await vp.locator('article.note', { hasText: T }).getByText(T).click();
 	const sharedNote = vp.getByRole('dialog', { name: T, exact: true });
 	await expect(sharedNote).toBeVisible();

@@ -7,9 +7,9 @@
 </script>
 
 <div class="doc" data-part="notes">
-	<span class="cap">Notes</span>
+	<span class="cap">Details</span>
 	{#if iv.editingNotes}
-		<label class="sr-only" for="iv-notes">Notes (Markdown)</label>
+		<label class="sr-only" for="iv-notes">Details (Markdown)</label>
 		<textarea
 			id="iv-notes"
 			class="notes-in"
@@ -23,7 +23,8 @@
 					iv.endNotes();
 				}
 			}}
-			placeholder={iv.phone ? 'Add notes' : 'Write anything. Use - for a list, # for a heading.'}></textarea>
+			placeholder={iv.phone ? 'Add details' : 'Write anything. Use - for a list, # for a heading.'}
+		></textarea>
 		<div class="savestate" aria-live="polite">
 			{iv.saveState === 'saving'
 				? 'Saving…'
@@ -41,7 +42,7 @@
 		<button class="btn sm ghost editbtn" type="button" onclick={() => iv.startNotes()}>Edit</button>
 	{:else}
 		<button class="empty" type="button" onclick={() => iv.startNotes()}>
-			{iv.phone ? 'Tap to write notes' : 'Click to write. Use - for a list, # for a heading.'}
+			{iv.phone ? 'Tap to write details' : 'Click to write. Use - for a list, # for a heading.'}
 		</button>
 	{/if}
 </div>

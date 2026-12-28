@@ -164,7 +164,7 @@ test('#557 SHELL-11 Keep trash shows 30-day rule even with notes in it', async (
 	const created = await api(page, 'POST', '/api/keep/notes', { title: 'Trash hint note', body: 'temp' });
 	const noteId = (created.j as { note: { id: string } }).note.id;
 	await api(page, 'PATCH', `/api/keep/notes/${noteId}`, { trashed: true });
-	await page.goto('/keep?scope=trash');
+	await page.goto('/notes?scope=trash');
 	await expect(page.getByText(/deleted for good after 30 days/i)).toBeVisible();
 	await api(page, 'DELETE', `/api/keep/notes/${noteId}`);
 });

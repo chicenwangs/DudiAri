@@ -231,7 +231,7 @@
 			type="checkbox"
 			checked={u.notifyKeep}
 			onchange={(e) => kind({ notifyKeep: e.currentTarget.checked }, e.currentTarget)}
-		/> Keep notes</label
+		/> Notes</label
 	>
 	<label class="opt"
 		><input

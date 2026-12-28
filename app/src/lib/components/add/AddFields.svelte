@@ -30,7 +30,7 @@
 	{#if extra}
 		{@render row('repeat', 'Repeat')}
 		<label class="notes">
-			Notes
+			Details
 			<textarea
 				rows="2"
 				value={form.picks.notes ?? ''}
@@ -39,7 +39,7 @@
 		{@render row('page', 'Page')}
 	{:else}
 		<button class="f more" type="button" aria-expanded="false" onclick={() => (opened = true)}>
-			<span>Repeat, notes, page</span><span aria-hidden="true">+</span>
+			<span>Repeat, details, page</span><span aria-hidden="true">+</span>
 		</button>
 	{/if}
 </div>

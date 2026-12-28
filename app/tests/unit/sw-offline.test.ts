@@ -185,17 +185,17 @@ const freshRes = (body: string, contentType = 'text/plain', date = new Date().to
 	new Response(body, { headers: { 'content-type': contentType, date } });
 
 describe('sw.js offline matching (#2)', () => {
-	it('does not fall back to cached /keep for /keep?scope=trash navigation', async () => {
+	it('does not fall back to cached /notes for /notes?scope=trash navigation', async () => {
 		const sw = loadSw({
 			fetch: async () => {
 				throw new TypeError('Failed to fetch');
 			},
 			shellEntries: { '/offline.html': freshRes('<h1>offline</h1>', 'text/html') },
-			dataEntries: { '/keep': freshRes('<h1>active notes</h1>', 'text/html') },
+			dataEntries: { '/notes': freshRes('<h1>active notes</h1>', 'text/html') },
 		});
 		await sw.seed();
 
-		const res = await sw.dispatchFetch('/keep?scope=trash', 'navigate');
+		const res = await sw.dispatchFetch('/notes?scope=trash', 'navigate');
 		expect(await res.response?.text()).toBe('<h1>offline</h1>');
 		expect(sw.postedMessages).toContainEqual({ type: 'lt:sw-offline', offline: true, live: false });
 	});
@@ -220,7 +220,10 @@ describe('sw.js offline matching (#2)', () => {
 				throw new TypeError('Failed to fetch');
 			},
 			dataEntries: {
-				'/keep/__data.json?a=1&b=2&x-sveltekit-invalidated=01': freshRes('{"nodes":[1]}', 'application/json'),
+				'/notes/__data.json?a=1&b=2&x-sveltekit-invalidated=01': freshRes(
+					'{"nodes":[1]}',
+					'application/json',
+				),
 				'/day/__data.json?date=2026-01-01&x-sveltekit-invalidated=01': freshRes(
 					'{"day":"jan1"}',
 					'application/json',
@@ -229,10 +232,10 @@ describe('sw.js offline matching (#2)', () => {
 		});
 		await sw.seed();
 
-		const hit = await sw.dispatchFetch('/keep/__data.json?b=2&x-sveltekit-invalidated=10&a=1');
+		const hit = await sw.dispatchFetch('/notes/__data.json?b=2&x-sveltekit-invalidated=10&a=1');
 		expect(await hit.response?.text()).toBe('{"nodes":[1]}');
 
-		const wrongScope = await sw.dispatchFetch('/keep/__data.json?scope=trash&x-sveltekit-invalidated=10');
+		const wrongScope = await sw.dispatchFetch('/notes/__data.json?scope=trash&x-sveltekit-invalidated=10');
 		expect((wrongScope.error as Error)?.message).toBe('offline');
 
 		const wrongDate = await sw.dispatchFetch('/day/__data.json?date=2026-01-02&x-sveltekit-invalidated=01');
@@ -246,21 +249,21 @@ describe('sw.js offline matching (#2)', () => {
 				throw new TypeError('Failed to fetch');
 			},
 			dataEntries: {
-				'/keep/__data.json?binder=b1&x-sveltekit-invalidated=01': freshRes(
+				'/notes/__data.json?binder=b1&x-sveltekit-invalidated=01': freshRes(
 					'stale',
 					'application/json',
 					staleDate,
 				),
-				'/keep/__data.json?binder=b1&x-sveltekit-invalidated=10': freshRes('fresh-b1', 'application/json'),
-				'/keep/__data.json?label=l1&x-sveltekit-invalidated=01': freshRes('fresh-l1', 'application/json'),
+				'/notes/__data.json?binder=b1&x-sveltekit-invalidated=10': freshRes('fresh-b1', 'application/json'),
+				'/notes/__data.json?label=l1&x-sveltekit-invalidated=01': freshRes('fresh-l1', 'application/json'),
 			},
 		});
 		await sw.seed();
 
-		const b1 = await sw.dispatchFetch('/keep/__data.json?binder=b1&x-sveltekit-invalidated=11');
+		const b1 = await sw.dispatchFetch('/notes/__data.json?binder=b1&x-sveltekit-invalidated=11');
 		expect(await b1.response?.text()).toBe('fresh-b1');
 
-		const l1 = await sw.dispatchFetch('/keep/__data.json?label=l1&x-sveltekit-invalidated=11');
+		const l1 = await sw.dispatchFetch('/notes/__data.json?label=l1&x-sveltekit-invalidated=11');
 		expect(await l1.response?.text()).toBe('fresh-l1');
 	});
 
@@ -302,11 +305,11 @@ describe('sw.js offline: what a link opens is not what a page loads', () => {
 	};
 
 	it.each(['new=1', 'new', 'note=kn_1', 'share=1', 'text=milk&title=Shop&url=https%3A%2F%2Fa.example'])(
-		'/keep?%s opens the saved notes',
+		'/notes?%s opens the saved notes',
 		async (q) => {
-			expect(await open({ '/keep': 'notes' }, `/keep?${q}`)).toBe('notes');
-			expect(await open({ '/keep?scope=trash': 'trash' }, `/keep?${q}`)).toBe('offline');
-			expect(await open({ '/keep?scope=trash': 'trash' }, `/keep?scope=trash&${q}`)).toBe('trash');
+			expect(await open({ '/notes': 'notes' }, `/notes?${q}`)).toBe('notes');
+			expect(await open({ '/notes?scope=trash': 'trash' }, `/notes?${q}`)).toBe('offline');
+			expect(await open({ '/notes?scope=trash': 'trash' }, `/notes?scope=trash&${q}`)).toBe('trash');
 		},
 	);
 
@@ -320,10 +323,10 @@ describe('sw.js offline: what a link opens is not what a page loads', () => {
 		const sw = loadSw({
 			fetch: down,
 			shellEntries: offline,
-			dataEntries: { '/keep/__data.json?x-sveltekit-invalidated=01': freshRes('notes', 'application/json') },
+			dataEntries: { '/notes/__data.json?x-sveltekit-invalidated=01': freshRes('notes', 'application/json') },
 		});
 		await sw.seed();
-		const r = await sw.dispatchFetch('/keep/__data.json?new=1&x-sveltekit-invalidated=11');
+		const r = await sw.dispatchFetch('/notes/__data.json?new=1&x-sveltekit-invalidated=11');
 		expect(await r.response?.text()).toBe('notes');
 	});
 

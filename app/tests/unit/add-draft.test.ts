@@ -300,7 +300,7 @@ describe('computer: the chips under the title', () => {
 
 	it('has the eight fields in order, labelled, with no People', () => {
 		expect(deskChips(d(''), {}, prefs.today).map((c) => c.label)).toEqual(
-			['Day', 'Time', 'Show on', 'Type', 'Remind', 'Repeat', 'Notes', 'Page'], // prettier-ignore
+			['Day', 'Time', 'Show on', 'Type', 'Remind', 'Repeat', 'Details', 'Page'], // prettier-ignore
 		);
 	});
 	it('shows values without this year, and leaves empty optional ones blank and dashed', () => {

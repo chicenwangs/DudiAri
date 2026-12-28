@@ -29,7 +29,7 @@ test('Week row opens the item sheet; Back closes it and stays on Week', async ()
 	await expect(sheet()).toBeVisible();
 	await expect(page).toHaveURL(new RegExp(`/item/${id}$`));
 	await expect(sheet().getByRole('navigation', { name: 'Breadcrumb' })).toBeHidden();
-	await expect(sheet().getByText('Tap to write notes')).toBeVisible();
+	await expect(sheet().getByText('Tap to write details')).toBeVisible();
 	await noDesktopHints(page);
 	await page.goBack();
 	await expect(sheet()).toBeHidden();

@@ -71,7 +71,7 @@ test("Calendar on another week: + adds on that week's first day", async () => {
 });
 
 test('Keep: + makes a note; no second New note button', async () => {
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await expect(page.getByRole('button', { name: 'New note', exact: true })).toHaveCount(1); // the bar's +
 	await plus().click();
 	await expect(page.getByRole('dialog')).toBeVisible();

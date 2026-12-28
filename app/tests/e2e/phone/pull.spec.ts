@@ -26,7 +26,7 @@ test.beforeAll(async ({ browser }, info) => {
 	).newPage();
 	await signIn(page);
 	tag = `${info.project.name} ${info.retry}`; // a retry must not find the notes of the first try
-	await page.goto('/keep', { waitUntil: 'networkidle' });
+	await page.goto('/notes', { waitUntil: 'networkidle' });
 });
 test.afterAll(() => page.context().close());
 
@@ -47,7 +47,7 @@ test('short pull: nothing; long pull: new data', async () => {
 
 test('tap path: re-tap the open tab at the top; Refresh button for TalkBack', async () => {
 	await addNote(`Tapped in ${tag}`);
-	await bottomBar(page).getByRole('link', { name: 'Keep' }).click();
+	await bottomBar(page).getByRole('link', { name: 'Notes' }).click();
 	await expect(page.getByText(`Tapped in ${tag}`).first()).toBeVisible();
 	await addNote(`Read out in ${tag}`);
 	await page.getByRole('button', { name: 'Refresh', exact: true }).dispatchEvent('click'); // sr-only: how TalkBack activates it
@@ -55,7 +55,7 @@ test('tap path: re-tap the open tab at the top; Refresh button for TalkBack', as
 });
 
 test('back to the front after a while = fresh data, no pull (#113)', async () => {
-	await page.goto('/keep', { waitUntil: 'networkidle' }); // the page must be listening before it is hidden
+	await page.goto('/notes', { waitUntil: 'networkidle' }); // the page must be listening before it is hidden
 	await addNote(`Resumed in ${tag}`);
 	await page.evaluate(() => {
 		const hide = (h: boolean) => {

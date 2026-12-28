@@ -89,7 +89,7 @@ test.describe('pictures and files · phone', () => {
 		);
 		createdNotes.push(noteId);
 
-		await page.goto('/keep');
+		await page.goto('/notes');
 		await page.locator('article.note', { hasText: title }).getByText(title).click();
 		const note = page.getByRole('dialog', { name: title, exact: true });
 		await expect(note).toBeVisible();
@@ -226,7 +226,7 @@ test.describe('pictures and files · phone', () => {
 	test('#852 pasting an image into a Keep note on phone attaches and saves it', async () => {
 		const info = test.info();
 		const title = `Phone paste ${info.project.name} ${Date.now().toString(36)}`;
-		await page.goto('/keep');
+		await page.goto('/notes');
 		await page.getByRole('button', { name: /New note/ }).click();
 		await page.getByPlaceholder('Title').fill(title);
 		const ta = page.locator('textarea.body');

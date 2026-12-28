@@ -18,7 +18,7 @@ const toggle = (page: Page, name: 'Checklist' | 'Plain text') =>
 	k.editor(page).getByRole('button', { name, exact: true }).click();
 const add = (page: Page) => k.editor(page).getByRole('button', { name: '+ List item' }).click();
 async function newChecklist(page: Page, t: string) {
-	await page.goto('/keep?new');
+	await page.goto('/notes?new');
 	await k.editor(page).locator('input.title').fill(t);
 	await toggle(page, 'Checklist');
 	await add(page);
@@ -292,7 +292,7 @@ test('#760: a nested row whose parent is gone comes back at the top level', asyn
 
 test('a checklist written offline, closed, opened again takes a new row and syncs', async ({ page }) => {
 	const t = k.title('offline');
-	await page.goto('/keep?new');
+	await page.goto('/notes?new');
 	await expect(k.editor(page)).toBeVisible();
 	// let the page finish loading first: a chunk or the app shell still on its way would fail offline
 	await page.evaluate(() => navigator.serviceWorker?.ready.then(() => null));
@@ -503,7 +503,7 @@ test('closed editor Undo when the reopened note is plain text now', async ({ pag
 
 test('closed editor Undo on a note only made offline', async ({ page }) => {
 	const t = k.title('local');
-	await page.goto('/keep?new');
+	await page.goto('/notes?new');
 	await expect(k.editor(page)).toBeVisible();
 	await page.evaluate(() => navigator.serviceWorker?.ready.then(() => null));
 	await page.waitForLoadState('networkidle');
@@ -539,7 +539,7 @@ test('closed editor Undo on a note shared with edit rights', async ({ page, brow
 	});
 	await k.api(page, 'POST', `/api/shares/note/${id}`, { username: other.user, permission: 'edit' });
 	const p = other.page;
-	await p.goto('/keep?scope=shared');
+	await p.goto('/notes?scope=shared');
 	await p.locator('article.note button.open').click();
 	await delB(p);
 	await k.saved(p);
@@ -568,7 +568,7 @@ test('Ctrl+Z on a tick box in a note shared with me undoes that tick, not an old
 	const undos: string[] = [];
 	p.on('request', (r) => r.url().endsWith('/api/undo') && undos.push(r.url()));
 
-	await p.goto('/keep?scope=shared');
+	await p.goto('/notes?scope=shared');
 	await p.locator('article.note button.open').click();
 	const box = p.getByRole('checkbox', { name: 'Done: row' });
 	await box.check();
@@ -645,7 +645,7 @@ test('closed editor Undo offline, the draft already sent by another tab: nothing
 	page,
 }) => {
 	const t = k.title('othertab');
-	await page.goto('/keep?new');
+	await page.goto('/notes?new');
 	await expect(k.editor(page)).toBeVisible();
 	await page.evaluate(() => navigator.serviceWorker?.ready.then(() => null));
 	await page.waitForLoadState('networkidle');

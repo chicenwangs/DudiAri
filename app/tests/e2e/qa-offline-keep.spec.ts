@@ -45,7 +45,7 @@ test.describe('Keep offline images and upload close', () => {
 		});
 		const page = await ctx.newPage();
 		await signIn(page);
-		await page.goto('/keep');
+		await page.goto('/notes');
 
 		const title = `QA1-new-${Date.now().toString(36)}`;
 		await page.getByRole('button', { name: /new note/i }).click();
@@ -107,7 +107,7 @@ test.describe('Keep offline images and upload close', () => {
 		});
 		const page = await ctx.newPage();
 		await signIn(page);
-		await page.goto('/keep');
+		await page.goto('/notes');
 
 		const title = `QA1-del-${Date.now().toString(36)}`;
 		const img1 = await uploadImage(page, 'keep-1.png');
@@ -125,7 +125,7 @@ test.describe('Keep offline images and upload close', () => {
 		);
 		createdNotes.push(noteId);
 
-		await page.goto('/keep');
+		await page.goto('/notes');
 		await page.locator('article.note', { hasText: title }).locator('button.open').click();
 		const dlg = page.getByRole('dialog');
 		await expect(dlg.locator('figure')).toHaveCount(2);
@@ -167,7 +167,7 @@ test.describe('Keep offline images and upload close', () => {
 		});
 		const page = await ctx.newPage();
 		await signIn(page);
-		await page.goto('/keep');
+		await page.goto('/notes');
 
 		const title = `QA8-close-${Date.now().toString(36)}`;
 		let uploadStarted!: () => void;
@@ -209,7 +209,7 @@ test.describe('Keep offline images and upload close', () => {
 			releaseUpload();
 		};
 
-		await page.goto('/keep');
+		await page.goto('/notes');
 		await page
 			.locator('article.note', { hasText: `${title}-old` })
 			.locator('button.open')

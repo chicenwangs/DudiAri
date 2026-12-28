@@ -107,20 +107,20 @@ test('C3 desktop Delete -> Trash -> Restore; C7 the empty Trash has no Restore',
 	const title = `C3 restore ${Date.now()}`;
 	const made = await api(page, 'POST', '/api/keep/notes', { title, body: 'x' });
 	expect(made.s).toBe(201);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	const card = page.locator('article.note', { hasText: title });
 	await expect(card).toBeVisible();
 	await card.getByRole('button', { name: 'Delete' }).click();
 	await expect(card).toHaveCount(0);
 
-	await page.goto('/keep?scope=trash');
+	await page.goto('/notes?scope=trash');
 	const trashed = page.locator('article.note', { hasText: title });
 	await expect(trashed).toBeVisible();
 	await trashed.getByRole('button', { name: 'Restore', exact: true }).click();
 	await expect(page.getByText('Trash is empty.')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Restore', exact: true })).toHaveCount(0); // C7: nothing to restore
 
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await expect(page.locator('article.note', { hasText: title })).toBeVisible();
 });
 
@@ -132,7 +132,7 @@ test('C4 Undo after Restore sends {trashed:true} and puts the note back in Trash
 	const id = made.j.note.id as string;
 	expect((await api(page, 'PATCH', `/api/keep/notes/${id}`, { trashed: true })).s).toBe(200);
 
-	await page.goto('/keep?scope=trash');
+	await page.goto('/notes?scope=trash');
 	const card = page.locator('article.note', { hasText: title });
 	await card.getByRole('button', { name: 'Restore', exact: true }).click();
 	const toast = page.locator('.toast');

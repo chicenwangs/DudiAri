@@ -6,7 +6,7 @@
 	const LINKS = [
 		{ href: '/settings', label: 'Settings' },
 		{ href: '/pages/shared', label: 'Shared with me' },
-		{ href: '/keep?scope=archive', label: 'Keep archive' },
+		{ href: '/notes?scope=archive', label: 'Notes archive' },
 		{ href: '/trash', label: 'Trash' },
 		{ href: '/settings/help', label: 'Help + tour' },
 	];

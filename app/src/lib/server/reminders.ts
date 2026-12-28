@@ -150,7 +150,7 @@ export function sourceInfo(ownerId: string, type: Source, rawId: string): Source
 				title: r.title || r.body.slice(0, 60) || 'Note',
 				ref: null,
 				live: !r.deleted_at,
-				route: `/keep?${r.archived_at ? 'scope=archive&' : ''}note=${id}`, // D-16: archived notes remind too
+				route: `/notes?${r.archived_at ? 'scope=archive&' : ''}note=${id}`, // D-16: archived notes remind too
 				kind: 'keep',
 			}
 		);

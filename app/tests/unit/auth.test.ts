@@ -305,6 +305,13 @@ describe('races + setup gate (review 2026-11-08)', () => {
 		const r = await signup({ code: 'INV-0000-0000-0000', username: 'jeremy', displayName: 'X', password: PW }, IP); // prettier-ignore
 		expect(r).toMatchObject({ ok: false, message: 'Invite code not valid.' });
 	});
+	it('open sign-up: asking for taken usernames is limited', async () => {
+		await setupAdmin();
+		setSignupOpen(true);
+		const ask = () => signup({ username: 'jeremy', displayName: 'X', password: PW }, '10.9.9.9');
+		for (let i = 0; i < 10; i++) expect(await ask()).toMatchObject({ message: 'Username taken.' });
+		expect(await ask()).toMatchObject({ ok: false, status: 429 });
+	});
 	it('a disabled user is signed out and cannot log in', async () => {
 		const users = await import('../../src/lib/server/repo/users');
 		await setupAdmin();

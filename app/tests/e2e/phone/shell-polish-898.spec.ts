@@ -126,7 +126,7 @@ test('#552 SHELL-17 / SHELL-21 phone Shared with me hides archive hint and phone
 }) => {
 	await signIn(page);
 	await setHints(page, []); // hints enabled
-	await page.goto('/keep?scope=shared');
+	await page.goto('/notes?scope=shared');
 	await expect(page.getByRole('note').filter({ hasText: 'Swipe a note' })).toHaveCount(0);
 
 	await page.goto('/today');

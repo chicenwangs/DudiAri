@@ -20,7 +20,7 @@ test.beforeAll(async ({ browser }, info) => {
 	await page.evaluate(async (title) => {
 		await fetch('/api/keep/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title, body: 'hello' }) }); // prettier-ignore
 	}, T);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: T }).getByText(T).click();
 	await expect(note()).toBeVisible();
 });
@@ -96,7 +96,7 @@ test('checklist row: grip is a named button; tap → Move down / Indent; Back cl
 	await page.evaluate(async (t) => {
 		await fetch('/api/keep/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: t, type: 'checklist', items: ['milk', 'eggs', 'tea'].map((text) => ({ text, checked: false, parentId: null })) }) }); // prettier-ignore
 	}, title);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: title }).getByText(title).click();
 	const dlg = page.getByRole('dialog', { name: title, exact: true });
 	const texts = () =>
@@ -133,7 +133,7 @@ test('checklist row: unfocused right side does not delete, input has room, delet
 			}),
 		});
 	}, title);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: title }).getByText(title).click();
 	const dlg = page.getByRole('dialog', { name: title, exact: true });
 	const firstInput = dlg.getByPlaceholder('List item').first();
@@ -165,7 +165,7 @@ test('note menu buttons are never covered by an active toast (#618)', async () =
 			}),
 		});
 	}, title);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: title }).getByText(title).click();
 	const dlg = page.getByRole('dialog', { name: title, exact: true });
 	await dlg.getByPlaceholder('List item').first().focus();

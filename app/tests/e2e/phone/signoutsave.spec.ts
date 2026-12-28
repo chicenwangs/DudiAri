@@ -16,7 +16,7 @@ test('sign out right after typing notes keeps the notes', async ({ browser }, in
 	await page.goto('/week?w=2030-05-13');
 	await page.getByRole('link', { name: new RegExp(T) }).click();
 	const sheet = page.getByRole('dialog', { name: 'Item' });
-	await sheet.getByText('Tap to write notes').click();
+	await sheet.getByText('Tap to write details').click();
 	await page.keyboard.type(BODY);
 	// no wait: the autosave timer is still pending when the sign-out form is submitted
 	await page.evaluate(() => {

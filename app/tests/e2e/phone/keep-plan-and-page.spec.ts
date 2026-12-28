@@ -24,7 +24,7 @@ test('open note shows Plan this and Make page buttons (48 dp) and in ⋮ menu', 
 		});
 	}, title);
 
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: title }).getByText(title).click();
 	const dlg = page.getByRole('dialog', { name: title, exact: true });
 	await expect(dlg).toBeVisible();
@@ -73,7 +73,7 @@ test('Make page on phone moves note to page and Undo restores it', async () => {
 		});
 	}, title);
 
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: title }).getByText(title).click();
 	const dlg = page.getByRole('dialog', { name: title, exact: true });
 	await dlg.getByRole('button', { name: 'Make page', exact: true }).click();
@@ -82,6 +82,6 @@ test('Make page on phone moves note to page and Undo restores it', async () => {
 	const toast = page.locator('.toast');
 	await expect(toast).toContainText('Note is now a page');
 	await toast.getByRole('button', { name: 'Undo' }).click();
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await expect(page.locator('article.note', { hasText: title })).toBeVisible();
 });

@@ -450,7 +450,7 @@
 		void mine.end.then(() => onTheWay.get(noteId) === mine && onTheWay.delete(noteId));
 	}
 	// Shared text / link (#117): opens filled in, saved when you close it (Back too) or type, like any new note.
-	// Not on open: a link to /keep?text=… must not plant a note nobody looked at.
+	// Not on open: a link to /notes?text=… must not plant a note nobody looked at.
 	$effect(() => {
 		if (!start && !id && (initialSeed?.title || initialSeed?.body)) dirty = true;
 		return () => {
@@ -1102,7 +1102,7 @@
 			showToast(`Note is now a page${r.reminderOff ? ' · its reminder is off' : ''}`, {
 				undo: async () => {
 					if (await undoLast(r.undo.id)) {
-						if (typeof location !== 'undefined' && location.pathname === target) void goto('/keep');
+						if (typeof location !== 'undefined' && location.pathname === target) void goto('/notes');
 						else onchanged();
 					}
 				},

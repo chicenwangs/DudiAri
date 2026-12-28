@@ -63,7 +63,7 @@ const active = () =>
 
 async function notes() {
 	for (let i = 0; i < 3; i++) await api('POST', '/api/keep/notes', { title: uniq('D42 note'), body: 'x' });
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.waitForLoadState('networkidle');
 }
 

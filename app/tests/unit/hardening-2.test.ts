@@ -61,7 +61,7 @@ beforeEach(() => {
 	onSignedOut.clear();
 	vi.stubGlobal('localStorage', storage(local));
 	vi.stubGlobal('sessionStorage', storage(session));
-	vi.stubGlobal('location', { href: '', pathname: '/keep', search: '' });
+	vi.stubGlobal('location', { href: '', pathname: '/notes', search: '' });
 	setTabUser('anna');
 });
 const note = (body: string, key = 'kn_1') => enqueue({ key, noteId: 'kn_1', revision: 1, payload: { body } });
@@ -356,6 +356,6 @@ describe('a 401', () => {
 		local.set('lt_last_user', 'anna');
 		reply(401);
 		await expect(apiFetch('GET', '/api/x')).rejects.toThrow();
-		expect(location.href).toBe('/login?next=%2Fkeep');
+		expect(location.href).toBe('/login?next=%2Fnotes');
 	});
 });

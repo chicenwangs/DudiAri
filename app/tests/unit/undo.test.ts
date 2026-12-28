@@ -253,7 +253,7 @@ describe('undo journal', () => {
 		expect(JSON.stringify(restoredPage.doc)).toContain('row page notes');
 	});
 
-	it('#542: Keep archive/trash/pin are journaled so Ctrl+Z after toast fades undoes Keep, not an older planner item', async () => {
+	it('#542: Notes archive/trash/pin are journaled so Ctrl+Z after toast fades undoes Keep, not an older planner item', async () => {
 		const plannerItem = mk('Older planner task');
 		const note = keep.create(me, { title: 'KeepNote542', body: 'hello' });
 		const patchKeep = async (payload: Record<string, unknown>) => {
@@ -277,7 +277,7 @@ describe('undo journal', () => {
 		const arch = await patchKeep({ archived: true });
 		expect(arch.undo?.id).toBeTruthy();
 		expect(keep.get(me, note.id).archived).toBe(true);
-		// global undo (Ctrl+Z with no id) undoes Keep archive, leaving the older planner item intact
+		// global undo (Ctrl+Z with no id) undoes Notes archive, leaving the older planner item intact
 		undo(me);
 		expect(keep.get(me, note.id).archived).toBe(false);
 		expect(items.getOwn(me, plannerItem.id)).toBeDefined();

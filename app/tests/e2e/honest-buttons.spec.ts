@@ -497,7 +497,7 @@ test('#861 Notifications lost reply while online refreshes state instead of blam
 }) => {
 	await signIn(page);
 	await page.goto('/settings/notifications');
-	const keep = page.getByLabel('Keep notes');
+	const keep = page.getByLabel('Notes', { exact: true });
 	if (!(await keep.isChecked())) {
 		await keep.click();
 		await expect(keep).toBeChecked();

@@ -18,13 +18,13 @@ test.beforeAll(async ({ browser }, info) => {
 test.afterAll(() => page.context().close());
 
 test('New binder asks in an in-app text dialog; Back cancels it', async () => {
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.getByRole('button', { name: 'New binder' }).click();
 	const dlg = page.getByRole('alertdialog');
 	await expect(dlg).toContainText('Binder name');
 	await page.goBack();
 	await expect(dlg).toBeHidden();
-	expect(new URL(page.url()).pathname).toBe('/keep');
+	expect(new URL(page.url()).pathname).toBe('/notes');
 
 	await page.getByRole('button', { name: 'New binder' }).click();
 	await expectTappable(dlg.getByRole('button'));
@@ -43,7 +43,7 @@ test('delete for good asks with a red Delete; Cancel keeps the note', async () =
 		const id = ((await r.json()) as { note: { id: string } }).note.id;
 		await fetch(`/api/keep/notes/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trashed: true }) }); // prettier-ignore
 	});
-	await page.goto('/keep?scope=trash');
+	await page.goto('/notes?scope=trash');
 	await page.getByRole('button', { name: 'Delete forever' }).first().click();
 	const dlg = page.getByRole('alertdialog');
 	const del = dlg.getByRole('button', { name: 'Delete' });

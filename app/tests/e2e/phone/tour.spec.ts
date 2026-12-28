@@ -33,7 +33,7 @@ test('restart from Help: phone steps, no desktop words, Finish ends it', async (
 		}
 		await dlg.getByRole('button', { name: 'Next' }).click();
 	}
-	expect(seen).toEqual(['Welcome to DudiAri', 'Today', 'Add', 'Your plans', 'Calendar', 'Keep', 'Pages', "You're set"]); // prettier-ignore
+	expect(seen).toEqual(['Welcome to DudiAri', 'Today', 'Add', 'Your plans', 'Calendar', 'Notes', 'Pages', "You're set"]); // prettier-ignore
 	await expect(page.getByRole('button', { name: 'Skip tour' })).toHaveCount(0);
 });
 

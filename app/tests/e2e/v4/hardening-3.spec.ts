@@ -92,7 +92,7 @@ test('Shared with me has no Select mode and drops the selection', async () => {
 	const n = await sharedNote(owner, other.username);
 	const p = other.p;
 	await api(p, 'POST', '/api/keep/notes', { title: `Own${stamp()}` });
-	await p.goto('/keep');
+	await p.goto('/notes');
 	await p.getByRole('button', { name: 'Select notes' }).click();
 	await expect(p.getByRole('toolbar', { name: 'Selected notes' })).toBeVisible();
 	await p.getByRole('link', { name: 'Shared with me' }).click();

@@ -52,7 +52,7 @@ test('C4 a browser note editor has no mic and no microphone rationale', async ({
 			body: JSON.stringify({ title: t, body: 'hello' }),
 		});
 	}, title);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: title }).getByText(title).click();
 	const note = page.getByRole('dialog', { name: title, exact: true });
 	await expect(note).toBeVisible();
@@ -83,7 +83,7 @@ test('C5/C6/C10 desktop: the rationale sheet sits above the note and Continue is
 			body: JSON.stringify({ title: t, body: 'hello' }),
 		});
 	}, title);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: title }).getByText(title).click();
 	const note = page.getByRole('dialog', { name: title, exact: true });
 	await expect(note).toBeVisible();

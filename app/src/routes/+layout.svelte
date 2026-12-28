@@ -81,7 +81,7 @@
 
 	// #732: something another app sent is waiting in the Android app: Keep opens it (signed in only)
 	async function toShare() {
-		if (data.user && (await hasShare()) && location.pathname !== '/keep') await goto('/keep');
+		if (data.user && (await hasShare()) && location.pathname !== '/notes') await goto('/notes');
 	}
 	afterNavigate(() => void setTimeout(toShare)); // also after signing in
 	onMount(() => {
@@ -101,7 +101,7 @@
 	// #568 review: the warning stays while nothing is queued (page and database edits are not queued offline)
 	const badge = $derived(
 		!effectiveOnline
-			? `Offline · ${waiting ? `Waiting to sync (${waiting})` : "changes aren't saved (Keep notes wait on this device)"}`
+			? `Offline · ${waiting ? `Waiting to sync (${waiting})` : "changes aren't saved (notes wait on this device)"}`
 			: waiting
 				? `Waiting to sync (${waiting})`
 				: '',

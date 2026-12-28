@@ -5,7 +5,7 @@ import { signIn } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
 let page: Page;
-const SCREENS = ['/today', '/week', '/month', '/keep', '/pages', '/settings'];
+const SCREENS = ['/today', '/week', '/month', '/notes', '/pages', '/settings'];
 
 test.beforeAll(async ({ browser }, info) => {
 	const { viewport, isMobile, hasTouch, userAgent, deviceScaleFactor } = info.project.use;

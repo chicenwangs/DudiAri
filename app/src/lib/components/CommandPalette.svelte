@@ -37,11 +37,11 @@
 
 	const ACTIONS: Row[] = [
 		{ group: 'Actions', label: 'Quick add', sub: 'N', run: () => onquickadd?.() },
-		{ group: 'Actions', label: 'New note', run: () => goto('/keep?new=1') },
+		{ group: 'Actions', label: 'New note', run: () => goto('/notes?new=1') },
 		{ group: 'Actions', label: 'New page', run: async () => { const r = await post<{ page: { id: string } }>('/api/pages', { parentId: null }); await goto(`/pages/${r.page.id}`); } },
 		{ group: 'Actions', label: 'Go to Home', run: () => goto('/') },
 		{ group: 'Actions', label: 'Go to Week', run: () => goto('/week') },
-		{ group: 'Actions', label: 'Go to Keep', run: () => goto('/keep') },
+		{ group: 'Actions', label: 'Go to Notes', run: () => goto('/notes') },
 		{ group: 'Actions', label: 'Go to Pages', run: () => goto('/pages') },
 		{ group: 'Actions', label: 'Pages archive', run: () => goto('/pages/archive') },
 		{ group: 'Actions', label: 'Knowledge graph', run: () => goto('/pages/graph') },
@@ -170,7 +170,7 @@
 						group: 'Notes',
 						label: h.title || h.snippet || 'Note',
 						sub: h.archived ? 'archived' : h.title ? h.snippet : '',
-						go: { to: `/keep?${h.archived ? 'scope=archive&' : ''}note=${h.id}` },
+						go: { to: `/notes?${h.archived ? 'scope=archive&' : ''}note=${h.id}` },
 					}),
 				);
 			const plan = r.items.map((i): Row =>
@@ -297,7 +297,7 @@
 		<div id="cmdk-list" role="listbox" aria-label="Results" aria-busy={loading} class:loading>
 			{#each results as r, i (i)}
 				{#if i === 0 || results[i - 1]?.group !== r.group}<div class="grp">
-						{phone && r.group === 'Notes' ? 'Keep' : r.group}
+						{r.group}
 					</div>{/if}
 				<!-- svelte-ignore a11y_click_events_have_key_events -->
 				<div

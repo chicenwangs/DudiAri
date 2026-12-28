@@ -57,7 +57,7 @@ async function openNote(page: Page, title: string, body: string) {
 		},
 		[title, body] as const,
 	);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: title }).getByText(title).click();
 	const note = page.getByRole('dialog', { name: title, exact: true });
 	await expect(note).toBeVisible();

@@ -100,7 +100,7 @@ test('Keep note: Offline status clears once the queued text is synced (#286)', a
 	await page.evaluate(async (t) => {
 		await fetch('/api/keep/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: t, body: 'hello' }) }); // prettier-ignore
 	}, title);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: title }).getByText(title).click();
 	const note = page.getByRole('dialog', { name: title, exact: true });
 	const status = note.getByRole('status');
@@ -150,7 +150,7 @@ test('a settings form submitted offline stays on the page with the typed value',
 // #547: an offline-created Keep note appears immediately with a Waiting to sync tag, can be edited offline, and syncs on reconnect
 test('offline-created Keep note shows Waiting to sync, can be edited offline, and syncs (#547)', async () => {
 	const title = `OfflineNote547 ${test.info().project.name}`;
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.context().setOffline(true);
 	await page.getByRole('button', { name: 'New note' }).click();
 	const dlg = page.getByRole('dialog');
@@ -174,7 +174,7 @@ test('offline-created Keep note shows Waiting to sync, can be edited offline, an
 // #547: waiting-to-sync note disables Share/Duplicate/Archive with hint, and Delete closes the editor cleanly
 test('waiting-to-sync note disables Archive/Duplicate/Share and Delete closes the editor (#547)', async () => {
 	const title = `WaitingDel ${test.info().project.name}`;
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.context().setOffline(true);
 	await page.getByRole('button', { name: 'New note' }).click();
 	const dlg = page.getByRole('dialog');
@@ -207,7 +207,7 @@ test('waiting-to-sync note disables Archive/Duplicate/Share and Delete closes th
 
 // #629: refused 4xx conflict copy always shows error toast even when another note synced
 test('refused 4xx conflict copy shows error toast even when another note syncs (#629)', async () => {
-	await page.goto('/keep');
+	await page.goto('/notes');
 	const existingId = await page.evaluate(async () => {
 		const r = await fetch('/api/keep/notes', {
 			method: 'POST',
@@ -260,7 +260,7 @@ test('refused 4xx conflict copy shows error toast even when another note syncs (
 	await page.context().setOffline(true);
 	await page.context().setOffline(false);
 	await expect(page.getByRole('alert')).toContainText("Couldn't sync 1 offline note");
-	// refused conflict copy stays reachable on /keep as a local "Couldn't sync" card and is not auto-retried
+	// refused conflict copy stays reachable on /notes as a local "Couldn't sync" card and is not auto-retried
 	const failedCard = page.locator('article.note', { hasText: 'Conflicted629 (offline copy)' });
 	await expect(failedCard).toBeVisible();
 	await expect(failedCard.getByText("Couldn't sync")).toBeVisible();
@@ -310,7 +310,7 @@ test('refused 4xx conflict copy shows error toast even when another note syncs (
 
 test('Delete pressed while initial note create is in flight keeps text typed during create (#547)', async () => {
 	const title = `InFlightDel ${test.info().project.name} ${Date.now()}`;
-	await page.goto('/keep');
+	await page.goto('/notes');
 	let createStarted: () => void = () => {};
 	const started = new Promise<void>((r) => (createStarted = r));
 	let releaseCreate: () => void = () => {};

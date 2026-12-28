@@ -116,7 +116,7 @@ test.describe('pictures and files · desktop', () => {
 		);
 		createdNotes.push(noteId);
 
-		await page.goto('/keep');
+		await page.goto('/notes');
 		await page.locator('article.note', { hasText: title }).getByText(title).click();
 		const note = page.getByRole('dialog', { name: title, exact: true });
 		await expect(note).toBeVisible();
@@ -258,7 +258,7 @@ test.describe('pictures and files · desktop', () => {
 		});
 
 		const title = `Paste desk ${Date.now().toString(36)}`;
-		await page.goto('/keep');
+		await page.goto('/notes');
 		await page.getByRole('button', { name: 'New note' }).click();
 		await page.getByPlaceholder('Title').fill(title);
 		const ta = page.locator('textarea.body');
@@ -297,7 +297,7 @@ test.describe('pictures and files · desktop', () => {
 	});
 
 	test('#852 a pasted picture with no file extension still attaches', async () => {
-		await page.goto('/keep');
+		await page.goto('/notes');
 		await page.getByRole('button', { name: 'New note' }).click();
 		await page.locator('textarea.body').evaluate((el, b64) => {
 			const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -309,7 +309,7 @@ test.describe('pictures and files · desktop', () => {
 	});
 
 	test('#852 a pasted picture of a type notes cannot hold says so', async () => {
-		await page.goto('/keep');
+		await page.goto('/notes');
 		await page.getByRole('button', { name: 'New note' }).click();
 		await page.locator('textarea.body').evaluate((el) => {
 			const dt = new DataTransfer();
@@ -321,7 +321,7 @@ test.describe('pictures and files · desktop', () => {
 	});
 
 	test('#852 a paste that also carries text stays a text paste', async () => {
-		await page.goto('/keep');
+		await page.goto('/notes');
 		await page.getByRole('button', { name: 'New note' }).click();
 		const ta = page.locator('textarea.body');
 		await ta.click();
@@ -367,7 +367,7 @@ test.describe('pictures and files · desktop', () => {
 			}, noteId);
 			expect(shared).toBe(200);
 
-			await page.goto(`/keep?scope=shared&note=${noteId}`);
+			await page.goto(`/notes?scope=shared&note=${noteId}`);
 			const note = page.getByRole('dialog', { name: title, exact: true });
 			await expect(note).toBeVisible();
 			const ta = note.locator('textarea.body');

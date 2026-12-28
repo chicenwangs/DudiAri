@@ -38,10 +38,10 @@ test('#542: Keep toast Undo still unarchives after note text changed (both card 
 }) => {
 	await signIn(page);
 
-	// 1. Card quick() path on /keep
+	// 1. Card quick() path on /notes
 	const t1 = `QuickArch ${Date.now()}`;
 	const n1 = (await api(page, 'POST', '/api/keep/notes', { title: t1, body: 'v1' })).j.note.id as string;
-	await page.goto('/keep');
+	await page.goto('/notes');
 	const card1 = page.locator('article.note', { hasText: t1 });
 	await expect(card1).toBeVisible();
 	await card1.getByRole('button', { name: 'Archive', exact: true }).click();
@@ -65,7 +65,7 @@ test('#542: Keep toast Undo still unarchives after note text changed (both card 
 	// 2. Open KeepNote editor act() path
 	const t2 = `EditorArch ${Date.now()}`;
 	const n2 = (await api(page, 'POST', '/api/keep/notes', { title: t2, body: 'e1' })).j.note.id as string;
-	await page.goto('/keep');
+	await page.goto('/notes');
 	const card2 = page.locator('article.note', { hasText: t2 });
 	await expect(card2).toBeVisible();
 	await card2.click();

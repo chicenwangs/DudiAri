@@ -60,13 +60,13 @@ async function close(p: Page) {
 	await expect(sheet(p)).toBeHidden();
 }
 async function keep() {
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await expect(page.getByRole('heading', { name: 'Notes' })).toBeVisible();
 }
 
 test('#733 a shared line over 200 characters keeps all its text', async () => {
 	const text = `${tag}long ` + 'abcdefghi '.repeat(120).trim();
-	await page.goto(`/keep?share=1&text=${encodeURIComponent(text)}`);
+	await page.goto(`/notes?share=1&text=${encodeURIComponent(text)}`);
 	await expect(sheet(page).getByPlaceholder('Note')).toHaveValue(text);
 	expect((await sheet(page).getByPlaceholder('Title').inputValue()).length).toBeLessThanOrEqual(200);
 	await close(page);
@@ -96,7 +96,7 @@ test('#734 a text over the note limit is cut and says so', async () => {
 test('#732 a share on another screen opens Keep with it', async () => {
 	await page.goto('/today');
 	await share(page, `${tag}elsewhere`);
-	await expect(page).toHaveURL(/\/keep$/);
+	await expect(page).toHaveURL(/\/notes$/);
 	await expect(sheet(page).getByPlaceholder('Title')).toHaveValue(`${tag}elsewhere`);
 	await close(page);
 	await expect.poll(() => titles(page, `${tag}elsewhere`)).toHaveLength(1);

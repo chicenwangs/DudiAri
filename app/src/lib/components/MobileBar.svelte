@@ -27,10 +27,10 @@
 		},
 		null,
 		{
-			href: '/keep',
-			label: 'Keep',
+			href: '/notes',
+			label: 'Notes',
 			icon: 'M5 3h10l4 4v14H5zM9 12h6M9 16h4',
-			match: (p: string) => p.startsWith('/keep'),
+			match: (p: string) => p.startsWith('/notes'),
 		},
 		{
 			href: '/pages',
@@ -46,7 +46,7 @@
 	});
 	const on = (href: string) => (current ?? last) === href;
 	const addLabel = $derived(
-		page.url.pathname.startsWith('/keep')
+		page.url.pathname.startsWith('/notes')
 			? 'New note'
 			: page.url.pathname.startsWith('/pages')
 				? 'New page'
@@ -104,7 +104,7 @@
 		const from = { x: r.x + r.width / 2, y: r.y + r.height / 2 };
 		buzz('tick');
 		const p = page.url.pathname;
-		if (p.startsWith('/keep')) {
+		if (p.startsWith('/notes')) {
 			const u = new URL(page.url);
 			u.searchParams.set('new', '');
 			return goto(u, { noScroll: true, keepFocus: true });

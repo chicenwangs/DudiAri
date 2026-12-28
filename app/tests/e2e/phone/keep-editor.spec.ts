@@ -33,7 +33,7 @@ const grip = (page: Page, text: string) =>
 
 test('#740: a new row keeps focus and every letter across the save', async ({ page }) => {
 	const t = k.title('740');
-	await page.goto('/keep?new');
+	await page.goto('/notes?new');
 	await k.editor(page).locator('input.title').fill(t);
 	await toggle(page, 'Checklist');
 	await add(page);
@@ -132,7 +132,7 @@ test('#760: Undo after switching to plain text, and after switching back', async
 
 test('a checklist written offline, closed, opened again takes a new row and syncs', async ({ page }) => {
 	const t = k.title('offline');
-	await page.goto('/keep?new');
+	await page.goto('/notes?new');
 	await expect(k.editor(page)).toBeVisible();
 	// let the page finish loading first: a chunk or the app shell still on its way would fail offline
 	await page.evaluate(() => navigator.serviceWorker?.ready.then(() => null));
@@ -165,7 +165,7 @@ test('a shared note with edit rights: typing goes on across the save', async ({ 
 		items: [{ text: 'milk', checked: false, parentId: null }],
 	});
 	await k.api(page, 'POST', `/api/shares/note/${id}`, { username: other.user, permission: 'edit' });
-	await other.page.goto('/keep?scope=shared');
+	await other.page.goto('/notes?scope=shared');
 	await other.page.locator('article.note button.open').click();
 	await k.rows(other.page).first().press('Enter');
 	await other.page.keyboard.type('egg');
