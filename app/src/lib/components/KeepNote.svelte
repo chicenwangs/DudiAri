@@ -916,6 +916,8 @@
 			const opp = {
 				...('archived' in p ? { archived: !p.archived } : {}),
 				...('trashed' in p ? { trashed: !p.trashed } : {}),
+				// back where it was: a restore on its own would leave Archive (#679)
+				...(p.trashed && (lastSaved ?? note)?.archived ? { archived: true } : {}),
 			};
 			showToast(msg, {
 				undo: async () => {

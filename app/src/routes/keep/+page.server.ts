@@ -7,9 +7,11 @@ export const load: PageServerLoad = ({ locals, url }) => {
 	const me = (locals.user as App.SafeUser).id;
 	const s = url.searchParams.get('scope');
 	const scope = s === 'archive' || s === 'trash' || s === 'shared' ? s : 'active';
-	const q = url.searchParams.get('q')?.slice(0, 200) ?? '';
-	const labels = url.searchParams.getAll('label').slice(0, 10);
-	const binder = url.searchParams.get('binder') ?? '';
+	// #730: the Shared list is never searched or filtered, so it must not look as if it were
+	const filtering = scope !== 'shared';
+	const q = (filtering && url.searchParams.get('q')?.slice(0, 200)) || '';
+	const labels = filtering ? url.searchParams.getAll('label').slice(0, 10) : [];
+	const binder = (filtering && url.searchParams.get('binder')) || '';
 	// shared with me (FEATURES §8): other people's notes, each re-checked; nothing else of theirs
 	const shared =
 		scope === 'shared'

@@ -1,7 +1,7 @@
 // Select mode: several notes archived or trashed (or back) in one request = one undo entry, all or nothing.
 import { json } from '@sveltejs/kit';
 import { z } from 'zod';
-import { api, body, me } from '$lib/server/http';
+import { api, ApiFail, body, me } from '$lib/server/http';
 import * as keep from '$lib/server/repo/keep';
 import { recalcOwner } from '$lib/server/reminders';
 import { undoable } from '$lib/server/undo';
@@ -19,11 +19,19 @@ const schema = z
 export const POST = api(async (e) => {
 	const u = me(e);
 	const { ids: sent, ...flag } = await body(e, schema);
-	// only the notes that really change are counted and journalled; get() answers 404 for one that is not mine
-	const ids = [...new Set(sent)].filter((id) => {
-		const n = keep.get(u.id, id);
-		return flag.trashed === undefined ? n.archived !== flag.archived : n.trashed !== flag.trashed;
-	});
+	const notes = [...new Set(sent)].map((id) => (keep.exists(u.id, id) ? keep.get(u.id, id) : null));
+	// #685: deleted for good, or (archiving) moved to Trash meanwhile; someone else's id reads the same
+	const gone = notes.filter((n) => !n || (flag.trashed === undefined && n.trashed)).length;
+	if (gone)
+		throw new ApiFail(
+			404,
+			'gone',
+			`Nothing changed: ${gone} selected note${gone === 1 ? ' is' : 's are'} no longer here.`,
+		);
+	// only the notes that really change are counted and journalled
+	const ids = (notes as keep.NoteDTO[])
+		.filter((n) => (flag.trashed === undefined ? n.archived !== flag.archived : n.trashed !== flag.trashed))
+		.map((n) => n.id);
 	if (!ids.length) return json({ count: 0 });
 	const verb =
 		flag.trashed === true ? 'Delete' : flag.archived === true ? 'Archive' : flag.archived === false ? 'Unarchive' : 'Restore'; // prettier-ignore
