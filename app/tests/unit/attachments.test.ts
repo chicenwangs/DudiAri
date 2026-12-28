@@ -1,11 +1,14 @@
 // DESIGN §12 / ADR-005 / D-12.
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { RequestEvent } from '@sveltejs/kit';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshDb } from './helpers';
+import { handle } from '../../src/lib/server/db';
 import * as usersRepo from '../../src/lib/server/repo/users';
 import { addRef, cleanName, gc, readable, save } from '../../src/lib/server/attachments';
+import { GET as downloadGet } from '../../src/routes/api/attachments/[id]/+server';
 
 let me: string;
 let other: string;
@@ -83,5 +86,94 @@ describe('attachments', () => {
 		expect(readable(me, keep.id)).toBeTruthy();
 		expect(() => readable(me, drop.id)).toThrow(/Not found/);
 		expect(existsSync(path)).toBe(false);
+	});
+
+	it('GC keeps disk file when DB delete fails, and continues past an unlink error', async () => {
+		const first = await save(me, body(Buffer.from('one')), 'one.txt', 3);
+		const firstPath = readable(me, first.id).path;
+		const sqlite = handle().sqlite;
+		sqlite.exec(
+			`CREATE TRIGGER fail_del BEFORE DELETE ON attachments BEGIN SELECT RAISE(ABORT, 'delete failed'); END`,
+		);
+		expect(() => gc(Date.now() + 8 * 86_400_000)).toThrow(/delete failed/);
+		expect(existsSync(firstPath)).toBe(true);
+		expect(readable(me, first.id).row.status).toBe('ready');
+		sqlite.exec(`DROP TRIGGER fail_del`);
+
+		// Replace the first file with a directory so rmSync(path, { force: true }) throws (EISDIR),
+		// verifying the second dead row is still removed from DB and disk.
+		const second = await save(me, body(Buffer.from('two')), 'two.txt', 3);
+		const secondPath = readable(me, second.id).path;
+		rmSync(firstPath);
+		mkdirSync(firstPath);
+		const errLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+		try {
+			gc(Date.now() + 8 * 86_400_000);
+		} finally {
+			errLog.mockRestore();
+		}
+		expect(() => readable(me, first.id)).toThrow(/Not found/);
+		expect(() => readable(me, second.id)).toThrow(/Not found/);
+		expect(existsSync(secondPath)).toBe(false);
+	});
+
+	it('GET /api/attachments/[id] returns 404 when the backing file is missing on disk', async () => {
+		const a = await save(me, body(PNG), 'gone.png', PNG.length);
+		const path = readable(me, a.id).path;
+		const ev = {
+			locals: { user: { id: me } },
+			params: { id: a.id },
+		} as unknown as RequestEvent;
+
+		const ok = await downloadGet(ev);
+		expect(ok.status).toBe(200);
+		expect(Buffer.from(await ok.arrayBuffer()).equals(PNG)).toBe(true);
+
+		rmSync(path);
+		const errLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+		try {
+			const res = await downloadGet(ev);
+			expect(res.status).toBe(404);
+			expect(await res.json()).toEqual({ error: { code: 'not_found', message: 'Not found' } });
+		} finally {
+			errLog.mockRestore();
+		}
+	});
+
+	it('save() throws 409 upload_expired and removes the moved file if the row was reaped mid-upload', async () => {
+		let deleted = 0;
+		const stream = new ReadableStream<Uint8Array>(
+			{
+				pull(c) {
+					c.enqueue(new Uint8Array(PNG));
+					deleted = handle().sqlite.prepare(`DELETE FROM attachments WHERE owner_id = ?`).run(me).changes;
+					c.close();
+				},
+			},
+			{ highWaterMark: 0 },
+		);
+		await expect(save(me, stream, 'slow.png', PNG.length)).rejects.toMatchObject({
+			status: 409,
+			code: 'upload_expired',
+		});
+		expect(deleted).toBe(1);
+		expect(tmpLeft()).toBe(0);
+		const stored = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((d) => d.isFile());
+		expect(stored).toHaveLength(0);
+	});
+
+	it('save() cleans up the moved file when the final ready UPDATE throws', async () => {
+		const sqlite = handle().sqlite;
+		sqlite.exec(
+			`CREATE TRIGGER fail_ready BEFORE UPDATE ON attachments WHEN NEW.status = 'ready' BEGIN SELECT RAISE(ABORT, 'write failed'); END`,
+		);
+		await expect(save(me, body(PNG), 'fail.png', PNG.length)).rejects.toThrow(/write failed/);
+		expect(tmpLeft()).toBe(0);
+		const stored = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((d) => d.isFile());
+		expect(stored).toHaveLength(0);
+		const row = sqlite.prepare(`SELECT status FROM attachments WHERE owner_id = ?`).get(me) as {
+			status: string;
+		};
+		expect(row.status).toBe('failed');
 	});
 });

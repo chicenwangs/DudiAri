@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { handle } from './db';
 import { zIsoZ } from './validate';
 import { newId } from './crypto';
-import { bad, notFound } from './http';
+import { ApiFail, bad, notFound } from './http';
 import { itemRef, offsetMs, parseOffset, OFFSET_HELP, type Unit } from '$lib/remind';
 import { baseItemId, expandRRule, parseExdates } from '$lib/rrule';
 import {
@@ -703,7 +703,8 @@ function apply(
 					if (result.id !== r.source_id) made.push(result.id);
 					if (result.doneCopyId) made.push(result.doneCopyId);
 				})();
-			} catch {
+			} catch (e) {
+				if (!(e instanceof ApiFail && e.status === 404)) throw e;
 				/* item gone meanwhile: the reminder is still marked handled */
 				made.length = 0;
 				markSent();

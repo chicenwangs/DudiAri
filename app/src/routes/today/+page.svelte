@@ -23,6 +23,7 @@
 	import { peerSwipe } from '$lib/client/peerSwipe';
 	import { buzz } from '$lib/client/haptics';
 	import { afterNavigate, goto, replaceState } from '$app/navigation';
+	import { page } from '$app/state';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { onMount, tick } from 'svelte';
 	import { pendingPatch } from '$lib/client/offline';
@@ -35,7 +36,7 @@
 	import { openAdd } from '$lib/client/mobile.svelte';
 	import StatusSquare from '$lib/components/StatusSquare.svelte';
 	import TodayWords from '$lib/components/TodayWords.svelte';
-	import { addDays, clock, isDate, nowLocalMinutes, prettyDate, utcToLocal } from '$lib/time';
+	import { addDays, clock, isDate, nowLocalMinutes, prettyDate, todayLocal, utcToLocal } from '$lib/time';
 	import { get } from '$lib/client/api';
 	import { baseItemId } from '$lib/rrule';
 	import { nextStatus, type BlockDTO, type ItemDTO, type Status } from '$lib/types';
@@ -54,7 +55,15 @@
 		});
 	});
 	onMount(() => {
-		const tick = () => (now = Date.now());
+		let rolling = false;
+		const tick = () => {
+			now = Date.now();
+			// left open past midnight: show the new day, unless another day was chosen
+			if (rolling || document.visibilityState === 'hidden' || page.url.searchParams.get('d')) return;
+			if (todayLocal(tz, now) === data.today) return;
+			rolling = true;
+			void invalidateAll().finally(() => (rolling = false));
+		};
 		const t = setInterval(tick, 30_000);
 		document.addEventListener('visibilitychange', tick); // back to the front: Now jumps to the real time (#113)
 		return () => {
