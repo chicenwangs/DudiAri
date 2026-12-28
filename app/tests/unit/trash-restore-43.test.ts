@@ -1,4 +1,4 @@
-// 4.3: pages come back from Trash and Archive as they were (#674, #719, to-do reminders).
+// 4.3: pages come back from Trash and Archive as they were (#674, #719).
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshDb } from './helpers';
 import { handle } from '../../src/lib/server/db';
@@ -6,9 +6,7 @@ import * as usersRepo from '../../src/lib/server/repo/users';
 import * as pages from '../../src/lib/server/repo/pages';
 import * as dbs from '../../src/lib/server/repo/databases';
 import * as shares from '../../src/lib/server/repo/shares';
-import * as rem from '../../src/lib/server/reminders';
 import { undo } from '../../src/lib/server/undo';
-import { todoSourceId } from '../../src/lib/block-ids';
 import { POST as openRecord } from '../../src/routes/api/database-records/[id]/page/+server';
 import { POST as restorePage } from '../../src/routes/api/pages/[id]/restore/+server';
 
@@ -113,40 +111,5 @@ describe('#719 Archive', () => {
 		pages.restoreArchived(me, p.id);
 		expect(pages.tree(me).find((n) => n.id === c.id)?.parentId).toBe(p.id);
 		expect(pages.tree(me).find((n) => n.id === g.id)?.parentId).toBe(c.id);
-	});
-});
-
-describe('to-do reminders of a trashed page', () => {
-	const todo = (nodeId: string, checked = false) => ({
-		type: 'taskItem',
-		attrs: { id: nodeId, checked },
-		content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Call' }] }],
-	});
-	const doc = (...items: unknown[]) => ({
-		type: 'doc' as const,
-		content: [{ type: 'taskList', content: items }],
-	});
-	const status = (id: string) =>
-		(handle().sqlite.prepare(`SELECT status FROM reminders WHERE id = ?`).get(id) as { status: string })
-			.status;
-	const setup = () => {
-		const p = page('Todos');
-		pages.update(me, p.id, { doc: doc(todo('todo0001'), todo('todo0002')) });
-		const at = new Date(Date.now() + 3_600_000).toISOString().slice(0, 19) + 'Z';
-		const later = new Date(Date.now() + 7_200_000).toISOString().slice(0, 19) + 'Z';
-		const open = rem.add(me, 'page_todo', todoSourceId(p.id, 'todo0001'), { at });
-		const ticked = rem.add(me, 'page_todo', todoSourceId(p.id, 'todo0002'), { at: later });
-		pages.updateWithTodoReminders(me, p.id, { doc: doc(todo('todo0001'), todo('todo0002', true)) });
-		return { p: p.id, open: open.id, ticked: ticked.id };
-	};
-
-	it('stops while the page is in Trash and is back after restore; a ticked one stays off', () => {
-		const { p, open, ticked } = setup();
-		const { batch } = pages.trash(me, p);
-		expect(status(open)).toBe('cancelled');
-		expect(rem.upcoming(me)).toEqual([]);
-		pages.restoreTrashed(me, batch);
-		expect(status(open)).toBe('scheduled');
-		expect(status(ticked)).toBe('cancelled');
 	});
 });

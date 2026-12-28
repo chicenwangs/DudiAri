@@ -1,5 +1,5 @@
 // 4.3: pictures and files open where you expect (#686, #776, #852).
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Dialog, type Page } from '@playwright/test';
 import { partner } from '../keep-editor-helpers';
 import { signIn } from '../phone/helpers';
 
@@ -174,6 +174,23 @@ test.describe('pictures and files · desktop', () => {
 		const [download] = await Promise.all([page.waitForEvent('download', { timeout: 8000 }), link.click()]);
 		expect(download.suggestedFilename()).toContain('notes-892.txt');
 		expect(new URL(page.url()).pathname).toBe(`/pages/${pid}`);
+
+		// text still on its way: the download must not ask "Leave site?"
+		const asked: string[] = [];
+		const onDialog = (d: Dialog) => (asked.push(d.type()), void d.dismiss());
+		page.on('dialog', onDialog);
+		await page.route(`**/api/pages/${pid}`, async (r) => {
+			await new Promise((ok) => setTimeout(ok, 3000));
+			await r.continue();
+		});
+		await page.locator('.ProseMirror').click({ position: { x: 5, y: 5 } });
+		await page.keyboard.press('Control+End');
+		await page.keyboard.type(' more');
+		await Promise.all([page.waitForEvent('download', { timeout: 8000 }), link.click()]);
+		expect(asked).toEqual([]);
+		page.off('dialog', onDialog);
+		await page.unroute(`**/api/pages/${pid}`);
+		await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible({ timeout: 15_000 }); // nothing left for the next test
 	});
 
 	test('#686 clicking an inline image attachment link opens the lightbox instead of leaving the page', async () => {

@@ -43,8 +43,6 @@ export interface SourceInfo {
 	};
 	/** trashed / deleted / gone = reminders stop (D-16: archived notes still remind) */
 	live: boolean;
-	/** page to-do: ticked */
-	done?: boolean;
 	route: string;
 	kind: 'planner' | 'keep' | 'pages';
 }
@@ -99,7 +97,6 @@ export function sourceInfo(ownerId: string, type: Source, rawId: string): Source
 			title: hit?.text || 'To-do',
 			ref: null,
 			live: !p.deleted_at,
-			done: !!hit?.checked,
 			route: `/pages/${pageId}`,
 			kind: 'pages',
 		};
@@ -353,8 +350,9 @@ export function recalc(ownerId: string, type: Source, sourceId: string, now = Da
 	const info = sourceInfo(ownerId, type, sourceId);
 	const t = nowUtcIso(now);
 	for (const r of rows) {
-		// D-V4-46: unticking never brings a reminder back. A trashed page's own cancellation does end with the restore.
-		if (type === 'page_todo' && r.status === 'cancelled' && info?.done) continue;
+		// D-V4-46: a page to-do cancellation is final — a tick, a deleted block and a trashed page all cancel it, and
+		// unticking or restoring the page must not bring it back. Only the tick's toast Undo (a journal restore) does.
+		if (type === 'page_todo' && r.status === 'cancelled') continue;
 		// #635: a row that already fired and was cancelled (a completion) stays dead; only the undo journal brings
 		// it back. Unfired cancellations (trash, past due) still follow the source as before.
 		if (r.status === 'cancelled' && (r.seen_at || r.sent_at)) continue;
