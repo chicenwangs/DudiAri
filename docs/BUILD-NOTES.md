@@ -15,6 +15,9 @@ Newest first. Latest release = v4.2.1 (2026-12-28, data safety, no migration; v4
 - Hardening: import.
 - Import window: Importing… and no closing while it runs; only the newest file's preview shows; second-tree note also for archived and template pages; a lost reply is asked for once more under the same key, so pages are not doubled.
 - Export: Exporting… when slow; a lost reply is not called offline.
+- Keep "Plan this" and "Make page" (`repo/keep-move.ts`, `POST /api/keep/notes/<id>/plan` and `/page`): moves the note, never copies. Text, ticks, pictures go along; labels, binders, colour, shares do not. One Undo puts the note back (shares never come back). Owner only, not from Trash, not with unsaved or queued text. A shared note asks first and names who loses it. The note's own reminder goes; the message says so unless the plan has a new one.
+- Database: empty text and empty choice lists sort last both ways; a number is digits with optional sign, commas in threes, decimals (`.5` too) or an exponent, no hex. A filter whose value does not fit its column is refused; the app drops the same ones (`filterError`).
+- Search keeps combining marks inside a word.
 
 ## v4.2.1 (2026-12-28, data safety, no migration)
 
