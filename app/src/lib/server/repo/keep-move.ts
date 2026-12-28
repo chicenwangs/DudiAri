@@ -149,10 +149,10 @@ function checklistToTaskList(items: ChecklistItem[]): TiptapNode | null {
 export function noteToPageDoc(note: NoteDTO): { type: 'doc'; content: unknown[] } {
 	const content: TiptapNode[] = [];
 	if (note.body.trim()) {
-		for (const line of note.body.split('\n')) {
-			if (!line) continue;
-			content.push({ type: 'paragraph', content: [{ type: 'text', text: line }] });
-		}
+		for (const line of note.body.trimEnd().split('\n'))
+			content.push(
+				line ? { type: 'paragraph', content: [{ type: 'text', text: line }] } : { type: 'paragraph' },
+			);
 	}
 	const list = checklistToTaskList(note.items);
 	if (list) content.push(list);
@@ -205,7 +205,10 @@ function removeNoteForMove(ownerId: string, noteId: string, remIds: string[]): v
 	db().prepare(`DELETE FROM keep_notes WHERE id = ? AND owner_id = ?`).run(noteId, ownerId);
 }
 
-export function makePage(u: App.SafeUser, noteId: string): { page: PageDTO; undo: UndoRef } {
+export function makePage(
+	u: App.SafeUser,
+	noteId: string,
+): { page: PageDTO; reminderOff: boolean; undo: UndoRef } {
 	const note = ownLive(u.id, noteId);
 	const title = noteTitle(note, 'Untitled');
 	const doc = noteToPageDoc(note);
@@ -224,14 +227,14 @@ export function makePage(u: App.SafeUser, noteId: string): { page: PageDTO; undo
 			created: [{ t: 'pages', id: made.id }, ...refTargets('page_block', made.id)],
 		};
 	});
-	return { page: r.result, undo: r.undo };
+	return { page: r.result, reminderOff: remIds.length > 0, undo: r.undo };
 }
 
 export function planNote(
 	u: App.SafeUser,
 	noteId: string,
 	p: PlanInput,
-): { item: ItemDTO; block?: BlockDTO; reminderSkipped?: boolean; undo: UndoRef } {
+): { item: ItemDTO; block?: BlockDTO; reminderSkipped?: boolean; reminderOff: boolean; undo: UndoRef } {
 	const note = ownLive(u.id, noteId);
 	itemTypesRepo.mustHave(u.id, p.type);
 	if (p.endTime && !p.startTime) bad('End time needs a start time.');
@@ -325,5 +328,6 @@ export function planNote(
 			created,
 		};
 	});
-	return { ...r.result, undo: r.undo };
+	// the plan's own reminder takes the place of the note's
+	return { ...r.result, reminderOff: p.remind === 'none' && remIds.length > 0, undo: r.undo };
 }

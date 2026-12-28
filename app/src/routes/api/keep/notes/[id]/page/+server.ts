@@ -6,5 +6,5 @@ import { makePage } from '$lib/server/repo/keep-move';
 export const POST = api((e) => {
 	const u = me(e);
 	const r = makePage(u, e.params.id ?? '');
-	return json({ page: r.page, undo: r.undo }, { status: 201 });
+	return json(r, { status: 201 });
 });

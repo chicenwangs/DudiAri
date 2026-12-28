@@ -12,6 +12,7 @@ export const POST = api(async (e) => {
 			item: r.item,
 			...(r.block ? { block: r.block } : {}),
 			...(r.reminderSkipped ? { reminderSkipped: true } : {}),
+			reminderOff: r.reminderOff,
 			undo: r.undo,
 		},
 		{ status: 201 },

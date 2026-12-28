@@ -10,11 +10,10 @@ import type { Target } from '../undo';
 import {
 	checkValue,
 	compare,
+	filterError,
 	isEmptyValue,
 	isValidFilter,
 	matches,
-	NO_VALUE_OPS,
-	OPS,
 	PROP_TYPES,
 	type PropConfig,
 	type PropType,
@@ -547,27 +546,8 @@ export const viewPatchSchema = z
 function checkConfig(dbId: string, c: ViewConfig, type: DbView['type']) {
 	const ps = props(dbId);
 	for (const f of c.filters ?? []) {
-		const p = ps.find((x) => x.id === f.prop);
-		if (!p || !OPS[p.type].includes(f.op)) bad('That filter does not fit the property type.');
-		if (!NO_VALUE_OPS.includes(f.op) && p) {
-			if (p.type === 'number' && (typeof f.value !== 'number' || !Number.isFinite(f.value)))
-				bad('Number filters need a number.');
-			if (p.type === 'checkbox' && typeof f.value !== 'boolean') bad('Checkbox filters need true or false.');
-			if (
-				p.type === 'date' &&
-				(typeof f.value !== 'string' || (f.value !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(f.value)))
-			)
-				bad('Date filters need a YYYY-MM-DD date.');
-			if (
-				(p.type === 'select' ||
-					p.type === 'multi_select' ||
-					p.type === 'text' ||
-					p.type === 'title' ||
-					p.type === 'url') &&
-				typeof f.value !== 'string'
-			)
-				bad('Filter value must be text.');
-		}
+		const wrong = filterError(f, ps);
+		if (wrong) bad(wrong);
 	}
 	if (c.sort && !ps.some((p) => p.id === c.sort?.prop)) bad('unknown sort property');
 	if (c.groupBy && ps.find((p) => p.id === c.groupBy)?.type !== 'select')

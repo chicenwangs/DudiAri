@@ -96,7 +96,7 @@ export const OPS: Record<PropType, readonly string[]> = {
 export const OP_LABEL: Record<string, string> = { contains: 'contains', not_contains: "doesn't contain", is: 'is', is_not: 'is not', is_empty: 'is empty', not_empty: 'is not empty', eq: '=', ne: '≠', gt: '>', lt: '<', gte: '≥', lte: '≤', before: 'is before', after: 'is after' }; // prettier-ignore
 export const NO_VALUE_OPS = ['is_empty', 'not_empty'];
 
-const NUMBER_RE = /^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+const NUMBER_RE = /^[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + 'T00:00:00Z')) && new Date(s + 'T00:00:00Z').toISOString().startsWith(s); // prettier-ignore
 
 /** check one value for a property. null = empty (always allowed, except an empty title shows "Untitled"). */
@@ -147,13 +147,18 @@ export interface Filter {
 	op: string;
 	value?: unknown;
 }
-/** true when a filter still references an existing column with a valid operator and value type (#752) */
-export function isValidFilter(f: Filter, props: { id: string; type: PropType }[]): boolean {
+/** what is wrong with a filter: its column, its operator or the kind of its value; null = nothing (#752) */
+export function filterError(f: Filter, props: { id: string; type: PropType }[]): string | null {
 	const p = props.find((x) => x.id === f.prop);
-	if (!p || !OPS[p.type].includes(f.op)) return false;
-	if (!NO_VALUE_OPS.includes(f.op) && p.type === 'number' && typeof f.value !== 'number') return false;
-	return true;
+	if (!p || !OPS[p.type].includes(f.op)) return 'That filter does not fit the property type.';
+	if (NO_VALUE_OPS.includes(f.op)) return null;
+	if (p.type === 'number') return Number.isFinite(f.value) ? null : 'Number filters need a number.';
+	if (p.type === 'checkbox')
+		return typeof f.value === 'boolean' ? null : 'Checkbox filters need true or false.';
+	if (typeof f.value !== 'string') return 'Filter value must be text.';
+	return p.type !== 'date' || !f.value || isDate(f.value) ? null : 'Date filters need a YYYY-MM-DD date.';
 }
+export const isValidFilter = (f: Filter, props: { id: string; type: PropType }[]) => !filterError(f, props);
 export interface ViewConfig {
 	sort?: { prop: string; dir: 'asc' | 'desc' } | null;
 	filters?: Filter[];

@@ -3,6 +3,12 @@
 Caveman doc. Was P1-NOTES.md (renamed in v2 P1). Wins over REQUIREMENTS + TECHNICAL where they differ. History is in git log.
 Newest first. Latest release = v4.2.1 (2026-12-28, data safety, no migration; v4.2.0 2026-12-28, new Add, one item model, planner polish, hardening, migrations 0013 + 0014; v4.1.1 2026-12-23, Undo, saving, repeating items, databases, hardening, no migration; v4.1.0 2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
 
+## v4.3 (in progress)
+
+- Keep "Plan this" and "Make page" (`repo/keep-move.ts`, `POST /api/keep/notes/<id>/plan` and `/page`): moves the note, never copies. Text, ticks, pictures go along; labels, binders, colour, shares do not. One Undo puts the note back (shares never come back). Owner only, not from Trash, not with unsaved or queued text. A shared note asks first and names who loses it. The note's own reminder goes; the message says so unless the plan has a new one.
+- Database: empty text and empty choice lists sort last both ways; a number is digits with optional sign, commas in threes, decimals (`.5` too) or an exponent, no hex. A filter whose value does not fit its column is refused; the app drops the same ones (`filterError`).
+- Search keeps combining marks inside a word.
+
 ## v4.2.1 (2026-12-28, data safety, no migration)
 
 - Hardening: seed import.

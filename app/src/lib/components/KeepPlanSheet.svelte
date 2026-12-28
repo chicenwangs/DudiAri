@@ -4,8 +4,10 @@
 	import { typesState } from '$lib/client/itemtypes.svelte';
 	import { backCloses } from '$lib/client/layers';
 	import { modal } from '$lib/client/modal';
+	import { isPhone } from '$lib/client/phone';
 	import { showError } from '$lib/client/toast.svelte';
 	import { addDays, prettyDate, todayLocal } from '$lib/time';
+	import BottomSheet from './BottomSheet.svelte';
 	import type { BlockDTO, ItemDTO, UndoRef } from '$lib/types';
 
 	let {
@@ -19,7 +21,13 @@
 		title: string;
 		tz: string;
 		onclose: () => void;
-		onmoved: (r: { item: ItemDTO; block?: BlockDTO; reminderSkipped?: boolean; undo: UndoRef }) => void;
+		onmoved: (r: {
+			item: ItemDTO;
+			block?: BlockDTO;
+			reminderSkipped?: boolean;
+			reminderOff: boolean;
+			undo: UndoRef;
+		}) => void;
 	} = $props();
 
 	// svelte-ignore state_referenced_locally
@@ -54,6 +62,7 @@
 				item: ItemDTO;
 				block?: BlockDTO;
 				reminderSkipped?: boolean;
+				reminderOff: boolean;
 				undo: UndoRef;
 			}>(`/api/keep/notes/${noteId}/plan`, {
 				date,
@@ -72,16 +81,7 @@
 	}
 </script>
 
-<div class="scrim" role="presentation" onclick={onclose}></div>
-<div
-	class="sheet card"
-	role="dialog"
-	aria-modal="true"
-	aria-label="Plan {title || 'note'}"
-	tabindex="-1"
-	use:backCloses={onclose}
-	use:modal={onclose}
->
+{#snippet panel()}
 	<div class="head">
 		<div>
 			<h2>{title || 'Note'}</h2>
@@ -167,7 +167,26 @@
 			{busy ? 'Moving…' : `Move to ${shortLabel}`}
 		</button>
 	</form>
-</div>
+{/snippet}
+
+{#if isPhone()}
+	<BottomSheet label="Plan {title || 'note'}" {onclose} initialFull
+		><div class="panel">{@render panel()}</div></BottomSheet
+	>
+{:else}
+	<div class="scrim" role="presentation" onclick={onclose}></div>
+	<div
+		class="sheet card"
+		role="dialog"
+		aria-modal="true"
+		aria-label="Plan {title || 'note'}"
+		tabindex="-1"
+		use:backCloses={onclose}
+		use:modal={onclose}
+	>
+		{@render panel()}
+	</div>
+{/if}
 
 <style>
 	.scrim {
@@ -191,6 +210,11 @@
 		gap: 14px;
 		background: var(--card);
 		color: var(--ink);
+	}
+	.panel {
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
 	}
 	.head {
 		display: flex;
@@ -319,18 +343,6 @@
 		margin-top: 4px;
 	}
 	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
-		.sheet {
-			left: 0;
-			right: 0;
-			top: auto;
-			bottom: 0;
-			translate: none;
-			width: 100%;
-			max-height: 92dvh;
-			border-radius: 16px 16px 0 0;
-			padding: 18px calc(16px + env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom))
-				calc(16px + env(safe-area-inset-left));
-		}
 		.x {
 			width: 48px;
 			height: 48px;

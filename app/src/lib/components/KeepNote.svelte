@@ -1001,11 +1001,11 @@
 			movingOut = false;
 		}
 	}
-	function onPlanned(r: { reminderSkipped?: boolean; undo: UndoRef }) {
+	function onPlanned(r: { reminderSkipped?: boolean; reminderOff: boolean; undo: UndoRef }) {
 		deleted = true;
 		dirty = false;
 		planning = false;
-		const msg = r.reminderSkipped ? 'Moved out of Keep · reminder time already passed' : 'Moved out of Keep';
+		const msg = `Moved out of Keep${r.reminderSkipped ? ' · reminder time already passed' : r.reminderOff ? ' · its reminder is off' : ''}`;
 		showToast(msg, {
 			undo: async () => {
 				if (await undoLast(r.undo.id)) onchanged();
@@ -1028,11 +1028,13 @@
 			await flush();
 			if (!id || unsavedAfterFlush()) return;
 			if (!(await confirmIfShared(id))) return;
-			const r = await post<{ page: { id: string }; undo: UndoRef }>(`/api/keep/notes/${id}/page`);
+			const r = await post<{ page: { id: string }; reminderOff: boolean; undo: UndoRef }>(
+				`/api/keep/notes/${id}/page`,
+			);
 			deleted = true;
 			dirty = false;
 			const target = `/pages/${r.page.id}`;
-			showToast('Note is now a page', {
+			showToast(`Note is now a page${r.reminderOff ? ' · its reminder is off' : ''}`, {
 				undo: async () => {
 					if (await undoLast(r.undo.id)) {
 						if (typeof location !== 'undefined' && location.pathname === target) void goto('/keep');
