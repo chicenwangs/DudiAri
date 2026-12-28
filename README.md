@@ -4,7 +4,7 @@ A self-hosted planner, notebook and wiki in one app. It runs as a single service
 
 **[Download the latest release](https://github.com/chicenwangs/DudiAri/releases/latest)** · **[Docker image: `ghcr.io/chicenwangs/lifetracker`](https://github.com/chicenwangs/DudiAri/pkgs/container/lifetracker)** · **Current version: 4.3.0**
 
-![Life Tracker](https://img.shields.io/badge/version-4.3.0-blue) ![Tests](https://img.shields.io/badge/tests-2061%20unit%20%7C%201022%20desktop%20%7C%201008%20phone-green)
+![Life Tracker](https://img.shields.io/badge/version-4.3.0-blue) ![Tests](https://img.shields.io/badge/tests-2190%20unit%20%7C%201086%20desktop%20%7C%201060%20phone-green)
 
 ---
 
