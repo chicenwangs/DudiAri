@@ -9,6 +9,8 @@ async function signIn(page: Page) {
 	await page.goto('/');
 	if (page.url().endsWith('/setup')) {
 		await page.fill('#tk', 'e2e-setup-token-long-enough');
+		await page.fill('#u', 'jeremy');
+		await page.fill('#dn', 'Jeremy');
 		await page.fill('#p', PW);
 		await page.fill('#cp', PW);
 		await page.click('button[type=submit]');
@@ -36,7 +38,7 @@ test('#601 a double click on Make a code makes one code', async ({ page }) => {
 test('#631 a failed reminder-kind save puts the checkbox back', async ({ page }) => {
 	await signIn(page);
 	await page.goto('/settings/notifications');
-	const box = page.getByLabel('Keep notes');
+	const box = page.getByLabel('Notes', { exact: true });
 	const before = await box.isChecked();
 	await page.context().setOffline(true);
 	await box.click();
@@ -76,7 +78,7 @@ test('#580 the Change password button is disabled while the request runs', async
 	await page.fill('#cur', 'not my current password');
 	await page.fill('#np', 'a fine new password 1');
 	await page.fill('#cp', 'a fine new password 1');
-	const btn = page.getByRole('button', { name: 'Change password' });
+	const btn = page.locator('form', { has: page.locator('#cur') }).locator('button[type=submit]'); // its text changes
 	let release!: () => void;
 	const gate = new Promise<void>((ok) => (release = ok));
 	const pwPost = (url: URL) => url.pathname === '/settings/account' && url.search.includes('/password');

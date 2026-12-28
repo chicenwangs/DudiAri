@@ -139,6 +139,7 @@ export function redeem(meId: string, input: string): RedeemResult {
 			permission: 'view' as const,
 			visibleTypes: k.visibleTypes,
 			hiddenAs: k.hiddenAs,
+			inOverlap: true,
 			revokedAt: null,
 		};
 		if (existing) {
@@ -148,7 +149,7 @@ export function redeem(meId: string, input: string): RedeemResult {
 		const id = newId('grt');
 		db()
 			.insert(grants)
-			.values({ id, calendarId: k.calendarId, granteeId: meId, inOverlap: true, createdAt: now, ...settings })
+			.values({ id, calendarId: k.calendarId, granteeId: meId, createdAt: now, ...settings })
 			.run();
 		return { ok: true, grantId: id, calendarId: k.calendarId };
 	});

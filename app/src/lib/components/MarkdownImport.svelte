@@ -5,12 +5,13 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { ApiError, del, apiRaw, onSignedOut } from '$lib/client/api';
+	import { ApiError, del, failedText, apiRaw, onSignedOut } from '$lib/client/api';
 	import { backCloses, leave, STAY } from '$lib/client/layers';
 	import { modal } from '$lib/client/modal';
 	import { isPhone } from '$lib/client/phone';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { showError, showToast } from '$lib/client/toast.svelte';
+	import { copyText } from '$lib/client/clipboard';
 	import { revealTree } from '$lib/client/tree.svelte';
 	import { uid } from '$lib/client/uid';
 	import type { PageNode } from '$lib/types';
@@ -53,7 +54,7 @@
 	let pasted = $state('');
 	let copied = $state(false);
 	const SAMPLE = '# First page\nSome text…\n\n# Second page\n- [ ] a to-do';
-	const PROMPT = `Turn my notes into one Markdown document I can import into Life Tracker.
+	const PROMPT = `Turn my notes into one Markdown document I can import into DudiAri.
 Rules:
 - Start with one short paragraph. It becomes the top page.
 - Put every note under its own level-1 heading: "# Note title". Each one becomes a page.
@@ -64,10 +65,13 @@ Rules:
 - Link one note to another with [[Exact note title]].
 - No HTML and no images. Reply with only the Markdown, in one code block.`;
 	async function copyPrompt() {
-		await navigator.clipboard?.writeText(PROMPT).catch(() => {});
-		copied = true;
-		showToast('Prompt copied');
-		setTimeout(() => (copied = false), 2000);
+		if (await copyText(PROMPT)) {
+			copied = true;
+			showToast('Prompt copied');
+			setTimeout(() => (copied = false), 2000);
+		} else {
+			showToast("Couldn't copy the prompt.", { kind: 'error' });
+		}
 	}
 	function usePasted() {
 		const t = pasted.trim();
@@ -152,13 +156,13 @@ Rules:
 		// a cut-off answer, or a proxy's error page: the server may have done it all the same
 		if (!data || (res.status >= 500 && !data.error)) {
 			if (res.ok || res.status >= 500) throw noReply(mode);
-			throw new ApiError(res.status, 'error', `Request failed (${res.status})`);
+			throw new ApiError(res.status, 'error', failedText(res.status));
 		}
 		if (!res.ok)
 			throw new ApiError(
 				res.status,
 				data.error?.code ?? 'error',
-				data.error?.message ?? `Request failed (${res.status})`,
+				data.error?.message ?? failedText(res.status),
 			);
 		return data;
 	}

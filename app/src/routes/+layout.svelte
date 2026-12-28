@@ -1,9 +1,6 @@
 <script lang="ts">
 	import '@fontsource-variable/inter';
-	import '@fontsource-variable/fredoka';
-	import '@fontsource/lilita-one';
 	import '../app.css';
-	import '../duck.css';
 	import '../block-notes.css';
 	import { closePeek, openItem, peek } from '$lib/client/peek.svelte';
 	import AppHeader from '$lib/components/AppHeader.svelte';
@@ -25,6 +22,7 @@
 	import { invalidateAll } from '$lib/client/refresh';
 	import { leavingPage } from '$lib/client/layers';
 	import Tour from '$lib/components/Tour.svelte';
+	import RenameNotice, { renameSeen } from '$lib/components/RenameNotice.svelte';
 	import { patch, setTabUser, getTabUser, leaveForOtherAccount } from '$lib/client/api';
 	import {
 		claimQueue,
@@ -83,7 +81,7 @@
 
 	// #732: something another app sent is waiting in the Android app: Keep opens it (signed in only)
 	async function toShare() {
-		if (data.user && (await hasShare()) && location.pathname !== '/keep') await goto('/keep');
+		if (data.user && (await hasShare()) && location.pathname !== '/notes') await goto('/notes');
 	}
 	afterNavigate(() => void setTimeout(toShare)); // also after signing in
 	onMount(() => {
@@ -103,7 +101,7 @@
 	// #568 review: the warning stays while nothing is queued (page and database edits are not queued offline)
 	const badge = $derived(
 		!effectiveOnline
-			? `Offline · ${waiting ? `Waiting to sync (${waiting})` : "changes aren't saved (Keep notes wait on this device)"}`
+			? `Offline · ${waiting ? `Waiting to sync (${waiting})` : "changes aren't saved (notes wait on this device)"}`
 			: waiting
 				? `Waiting to sync (${waiting})`
 				: '',
@@ -324,6 +322,7 @@
 		if (data.user?.tourState === 'new') tourOn = true;
 	});
 	async function endTour(state: 'done' | 'skipped') {
+		renameSeen(); // someone new never knew the old name
 		tourOn = false;
 		await patch('/api/me/prefs', { tourState: state }).catch(() => {});
 		await invalidateAll();
@@ -350,6 +349,7 @@
 <Dialog />
 {#if badge}<div class="offline" role="status">{badge}</div>{/if}
 {#if tourOn && data.user}<Tour onend={endTour} />{/if}
+{#if data.user && !tourOn}<RenameNotice />{/if}
 <svelte:window onkeydown={(e) => data.user && onUndoKey(e)} />
 
 <style>

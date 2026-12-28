@@ -18,7 +18,7 @@ test.afterAll(async () => {
 
 test('phone Keep: offline reload shows queued edit as Waiting to sync and keeps it on further edits (#818)', async () => {
 	const title = `Ph818-${Date.now().toString(36)}-${test.info().project.name}`;
-	await page.goto('/keep');
+	await page.goto('/notes');
 	const made = await page.evaluate(async (t) => {
 		const r = await fetch('/api/keep/notes', {
 			method: 'POST',
@@ -31,7 +31,7 @@ test('phone Keep: offline reload shows queued edit as Waiting to sync and keeps 
 	await page.evaluate(async () => {
 		await navigator.serviceWorker?.ready;
 	});
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: title }).locator('button.open').click();
 	const dlg = page.getByRole('dialog');
 

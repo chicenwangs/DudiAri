@@ -12,6 +12,8 @@ async function signIn(page: Page) {
 	await page.goto('/');
 	if (page.url().endsWith('/setup')) {
 		await page.fill('#tk', 'e2e-setup-token-long-enough');
+		await page.fill('#u', 'jeremy');
+		await page.fill('#dn', 'Jeremy');
 		await page.fill('#p', PW);
 		await page.fill('#cp', PW);
 		await page.click('button[type=submit]');
@@ -331,6 +333,11 @@ test('#593 switching groupBy/dateProp after a lost reply sends a fresh idempoten
 test('#778 & #549 PAGES-15: local graph and full graph labels match visible text and Show sits outside seg', async ({
 	page,
 }) => {
+	// new accounts start with Graph off
+	await page.request.patch('/api/me/prefs', {
+		headers: { Origin: new URL(page.url()).origin },
+		data: { features: { graph: true } },
+	});
 	const p1 = (
 		await apiPost<{ page: { id: string } }>(page, '/api/pages', {
 			title: `GraphA ${Date.now()}`,

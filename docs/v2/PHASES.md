@@ -1,6 +1,6 @@
 # Life Tracker v2 — build phases
 
-Caveman doc. 2026-11-13 (status table kept current; newest release v4.3.0, 2026-12-28). Entry point for Claude Code. One phase per session/PR. Phases P0-P10 are DONE (v2.0.0 released 2026-11-14). Agents never deploy.
+Caveman doc. 2026-11-13 (status table kept current; newest release v4.4.0, 2026-12-29). Entry point for Claude Code. One phase per session/PR. Phases P0-P10 are DONE (v2.0.0 released 2026-11-14). Agents never deploy.
 Release plan (history, done): live stayed on v1.1.0 while v2 was built on branch `v2`, then one big release v2.0.0. Since then work goes branch + PR per issue off `main`. Releases: see Status table (newest = v4.2.1, `app/package.json` 4.2.1).
 
 ## Read order (every session)
@@ -52,7 +52,7 @@ Close now in one go so phases don't stall. Owner ticks or overrides; Claude Code
 | **P7** | Sharing + import | Page + note shares (view/edit), file access via source, revoke; co-edit per ADR-008 (cut line: may slip to v2.1); Keep Takeout import + export; one-time importer for dormant v1 tables (D-22). Calendar sharing stays as v1.1.0 + custom types. | SettingsSharing | Security matrix (DESIGN §21) all pass |
 | **P8** | Mobile rest + PWA + help | Week/Month/More/Settings/Login phone screens, PWA manifest + icons + service worker, offline Keep queue, onboarding tour, Settings › Help, **dark theme pass on every new screen** (THEME.md), a11y + perf pass, no visible scrollbars rule. | MWeek, MMonth, MMore, MSettings, MLogin, MStates | MOB-001..010, ONB-001..007, axe clean, Home < 1.5 s LAN |
 | **P9** | Release prep (no deploy) | Feature freeze. Full regression (v1 + v2). **Migration rehearsal on real backup copy** (restore → migrate → integrity_check → every v1 item/block/grant/theme intact). Backup + restore drill incl. uploads. Update SERVICE-HANDOFF (new env: UPLOAD_DIR, MAX_UPLOAD_BYTES, VAPID_*, JOBS_ENABLED; outbound 443; backup uploads), DEPLOYMENT, README, release notes `docs/v2/RELEASE-NOTES.md`. | all | Rehearsal log clean; owner clicks through every board vs app |
-| **P10** | **v2.0.0** | Merge `v2` → `main`, bump `package.json` 2.0.0, tag `v2.0.0` → CI → GHCR. Hand to deploy chat with SERVICE-HANDOFF diff. Backup live DB **before** pulling the new image. Rollback = previous image + restore backup (forward-only migrations). | — | Live on planner.jeremyjosh.org, smoke test passed |
+| **P10** | **v2.0.0** | Merge `v2` → `main`, bump `package.json` 2.0.0, tag `v2.0.0` → CI → GHCR. Hand to deploy chat with SERVICE-HANDOFF diff. Backup live DB **before** pulling the new image. Rollback = previous image + restore backup (forward-only migrations). | — | Live on planner.example.org, smoke test passed |
 
 **Cut line if it gets long:** P7 co-edit and Takeout import, P4 extra views, P5 local graph → v2.1. Everything else is v2.0.
 
@@ -75,6 +75,7 @@ Close now in one go so phases don't stall. Owner ticks or overrides; Claude Code
 | P10 | **DONE (release)** · `v2` merged into `main`, `app/package.json` 2.0.0, tag `v2.0.0` → release workflow → GHCR image + GitHub Release with deploy bundle. **Not deployed** (owner backs up live, then upgrades per SERVICE-HANDOFF §5). "Live + smoke test" = owner. | 2026-11-14 | tag |
 | v4.2.0 | **DONE** · New Add, one item model, dialogs, small screens, planner polish, hardening. **2015 unit (1 skipped) · desktop e2e 1002 · phone e2e 541 + 467 landscape (74 skipped)**. Migrations 0013, 0014. | `release/4.2.0` |
 | v4.2.1 | **DONE** · Data safety: table cells, offline, reminders, migrations, backups, hardening. **2061 unit (1 skipped) · desktop e2e 1022 · phone e2e 541 + 467 landscape (74 skipped)**. No migration. | `fix/data-safety` |
+| v4.4.0 | **DONE** · DudiAri name and logo, Keep is Notes, feature switches (0015), honest settings and sharing, open-repo files. Test counts: `AGENTS.md`. |
 | v4.3.0 | **DONE** · Pages and Keep: columns, PDF, print choices, export and import, Keep to plan or page, Trash, files. **2190 unit (1 skipped) · desktop e2e 1086 · phone e2e 567 + 493 landscape (74 skipped)**. No migration. | `feat/v4.3`, `feat/v4.3-part2` |
 | v4.1.1 | **DONE** · Undo, saving, repeating items, databases, Keep, Android and hardening. **1618 unit (1 skipped) · desktop e2e 857 · phone e2e 413 + 399 landscape (14 skipped)**. No migration. | `release/4.1.1` |
 | v4.1.0 | **DONE (live)** · Reliability, offline, phone polish & hardening release: 77 QA-loop fixes + partial #542/#544 across Keep/offline, Pages save/sync/undo, Databases conflicts/retry/view merge, Undo journal, Planner/repeats/reminders/print, Phone 48 dp/320 px/Add draft, Desktop header/tables, Ops backup/restore, and hardening. No migration. Unit 980 (1 skipped), e2e desktop 544, phone 351 + 337 landscape (14 skipped). | 2026-12-11 | #639–#659 |

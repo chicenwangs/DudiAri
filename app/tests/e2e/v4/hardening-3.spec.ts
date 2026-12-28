@@ -19,6 +19,8 @@ async function signIn(browser: Browser) {
 	await page.goto('/');
 	if (page.url().endsWith('/setup')) {
 		await page.fill('#tk', 'e2e-setup-token-long-enough');
+		await page.fill('#u', 'jeremy');
+		await page.fill('#dn', 'Jeremy');
 		await page.fill('#p', 'good pass phrase');
 		await page.fill('#cp', 'good pass phrase');
 		await page.click('button[type=submit]');
@@ -92,7 +94,7 @@ test('Shared with me has no Select mode and drops the selection', async () => {
 	const n = await sharedNote(owner, other.username);
 	const p = other.p;
 	await api(p, 'POST', '/api/keep/notes', { title: `Own${stamp()}` });
-	await p.goto('/keep');
+	await p.goto('/notes');
 	await p.getByRole('button', { name: 'Select notes' }).click();
 	await expect(p.getByRole('toolbar', { name: 'Selected notes' })).toBeVisible();
 	await p.getByRole('link', { name: 'Shared with me' }).click();

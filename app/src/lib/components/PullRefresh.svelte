@@ -9,7 +9,7 @@
 	import { buzz } from '$lib/client/haptics';
 	import { invalidateAll } from '$lib/client/refresh';
 
-	const ROOTS = ['/', '/today', '/week', '/month', '/keep', '/pages'];
+	const ROOTS = ['/', '/today', '/week', '/month', '/notes', '/pages'];
 	const LINE = 72; // px of pull (after damping) that refreshes
 	let pull = $state(0);
 	let busy = false;

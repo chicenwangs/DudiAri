@@ -57,7 +57,7 @@ async function openNote(page: Page, title: string, body: string) {
 		},
 		[title, body] as const,
 	);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: title }).getByText(title).click();
 	const note = page.getByRole('dialog', { name: title, exact: true });
 	await expect(note).toBeVisible();
@@ -105,7 +105,7 @@ test('C5/C6/C10 faked app: 48 dp mic, sheet first, Not now asks nothing, Continu
 	await speak.click();
 	const sheet = page.getByRole('dialog', { name: 'Use the microphone?' });
 	await expect(sheet).toBeVisible();
-	await expect(sheet.getByText('Life Tracker only listens while this button is on.')).toBeVisible();
+	await expect(sheet.getByText('DudiAri only listens while this button is on.')).toBeVisible();
 	await expect(
 		sheet.getByText("Speech is turned into text by Android's speech service, on your phone when it can."),
 	).toBeVisible(); // O-7 verbatim
@@ -157,7 +157,7 @@ test('C5 a second tap stops and keeps what arrived; C7 a denial greys the mic bu
 	await speak.click();
 	await fail(page, { code: 'permission', message: 'denied' });
 	await expect(page.locator('.toast')).toHaveText(
-		/Microphone is off for Life Tracker\. Turn it on in Android settings\./,
+		/Microphone is off for DudiAri\. Turn it on in Android settings\./,
 	);
 	await expect(speak).toHaveClass(/denied/);
 	await expect(speak).toBeEnabled(); // never disabled: a grant in Android settings works on the next tap

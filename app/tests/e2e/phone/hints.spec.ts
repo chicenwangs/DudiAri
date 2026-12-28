@@ -24,7 +24,7 @@ for (const [path, words] of [
 	['/today', 'other days'],
 	['/week', 'week before or after'],
 	['/month', 'month sideways'],
-	['/keep', 'archive it'],
+	['/notes', 'archive it'],
 ] as const)
 	test(`${path}: hint once, Got it = gone for good`, async () => {
 		await page.goto(path);

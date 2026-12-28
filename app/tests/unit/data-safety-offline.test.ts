@@ -14,7 +14,7 @@ beforeEach(() => {
 		setItem: (k: string, v: string) => store.set(k, v),
 		removeItem: (k: string) => store.delete(k),
 	});
-	vi.stubGlobal('location', { href: '', pathname: '/keep', search: '' });
+	vi.stubGlobal('location', { href: '', pathname: '/notes', search: '' });
 });
 
 /** the server: the note routes over the real repo */
@@ -71,7 +71,7 @@ describe('a refused create', () => {
 		]);
 	});
 
-	it('whose copy is refused too waits on the device under no server id, so /keep shows it', async () => {
+	it('whose copy is refused too waits on the device under no server id, so /notes shows it', async () => {
 		const me = mine();
 		lostReply(me);
 		serve(me, true);

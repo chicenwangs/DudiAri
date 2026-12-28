@@ -1,4 +1,4 @@
-> **Superseded 2026-11-19.** This is the v2.0.4 snapshot (2026-11-14). Latest release is **v4.0.0** (2026-11-26, owner tags; live last verified 2026-11-19 at v3.0.0). For a new chat read `AGENTS.md` → `docs/HANDOFF.md` instead. The §v2.1 backlog at the bottom is parked; the v4 sprint lives in `sprint/v4/`.
+> **Superseded 2026-11-19.** This is the v2.0.4 snapshot (2026-11-14). Latest release is **v4.0.0** (2026-11-26, owner tags; live last verified 2026-11-19 at v3.0.0). For a new chat read `AGENTS.md` → `docs/HANDOFF.md` instead. The §v2.1 backlog at the bottom is parked; the v4 sprint archive (`sprint/v4/`) was removed from the working tree and remains in git history.
 
 # Life Tracker — chat handoff (2026-11-14, v2.0.4)
 
@@ -6,10 +6,10 @@ Paste this into a new chat. It is the full context. Caveman style.
 
 ## 1. What it is
 - Self-hosted life planner for one household (owner + partner). 2–5 users, one server, one Node process, one SQLite file.
-- Repo `github.com/chicenwangs/lifetracker`. Local `C:\Users\jeremy josh\Desktop\life-tracker`, app in `app/`.
+- Repo `github.com/chicenwangs/lifetracker`. Local `<repo>`, app in `app/`.
 - Stack: Node 22 · SvelteKit 2 + Svelte 5 runes · better-sqlite3 (pinned) · Drizzle migrations · zod `.strict()` · Tiptap · sigma 4 · Vitest · Playwright.
 - Features: Home (month + day planner), Week, quick add (N), item types, undo, Keep notes, Pages + databases + graph, Ctrl+K search, reminders + Web Push, page/note sharing, calendar sharing by code, phone screens + PWA, welcome tour.
-- Live today = **v1.1.0** at `https://planner.jeremyjosh.org` (homelab, Docker Compose, Cloudflare Tunnel). **Claude never deploys.** Owner does.
+- Live today = **v1.1.0** at `https://planner.example.org` (homelab, Docker Compose, Cloudflare Tunnel). **Claude never deploys.** Owner does.
 
 ## 2. Where things stand
 - **v2.0.4 released** 2026-11-14. Tag `v2.0.4` → GitHub Actions → image `ghcr.io/chicenwangs/lifetracker:2.0.4` (+ `:2.0`, `:sha-…`) + GitHub Release with `deploy-v2.0.4.tar.gz`, `SERVICE-HANDOFF.md` and `life-tracker-2.0.4.apk`.
@@ -37,7 +37,7 @@ mkdir -p data && sudo chown -R 1000:1000 data && sudo chmod 700 data
 echo "$GHCR_PAT" | docker login ghcr.io -u chicenwangs --password-stdin   # PAT with read:packages
 docker compose --profile tunnel up -d
 docker compose ps                                           # app healthy, cloudflared up
-curl -s https://planner.jeremyjosh.org/healthz              # "version":"2.0.4"
+curl -s https://planner.example.org/healthz              # "version":"2.0.4"
 ```
 Then `/setup` with `SETUP_TOKEN` → admin → remove `SETUP_TOKEN` from `.env` → `docker compose up -d`.
 Make secrets: `openssl rand -base64 48` (APP_SECRET). Push keys (optional): `docker compose run --rm app npx web-push generate-vapid-keys` → `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT=mailto:…`.
@@ -52,7 +52,7 @@ tar -xzf deploy-v2.0.4.tar.gz                      # new compose/backup/restore;
 nano .env                                          # APP_VERSION=2.0.4 (+ optional VAPID_*, UPLOAD_DIR, MAX_UPLOAD_BYTES)
 docker compose pull app && docker compose up -d app
 docker compose logs -f app                         # wait for: [boot] v2.0.4 db ready … jobs=true push=on|off
-curl -s https://planner.jeremyjosh.org/healthz     # "version":"2.0.4","jobs":true
+curl -s https://planner.example.org/healthz     # "version":"2.0.4","jobs":true
 ```
 Then run the checklist in SERVICE-HANDOFF §8 (v2 lines included).
 With VAPID keys: allow outbound HTTPS 443 to the push services (SERVICE-HANDOFF §1).
@@ -71,7 +71,7 @@ sudo ./backup.sh
 nano .env                                          # APP_VERSION=X.Y.Z
 docker compose pull app && docker compose up -d app
 docker compose logs -f app                         # [boot] vX.Y.Z
-curl -s https://planner.jeremyjosh.org/healthz
+curl -s https://planner.example.org/healthz
 ```
 Rollback when the release notes say **no migration**: set the old `APP_VERSION`, `docker compose up -d app`. When they say **migration**: old version + `sudo ./restore.sh <pre-upgrade backup>`.
 If the release changed `deploy/` files (compose, backup, restore), unpack its `deploy-vX.Y.Z.tar.gz` first (keep `.env`, `tunnel.env`).

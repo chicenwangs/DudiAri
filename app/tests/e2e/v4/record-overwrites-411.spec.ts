@@ -9,6 +9,8 @@ async function signIn(page: Page) {
 	await page.goto('/');
 	if (page.url().endsWith('/setup')) {
 		await page.fill('#tk', 'e2e-setup-token-long-enough');
+		await page.fill('#u', 'jeremy');
+		await page.fill('#dn', 'Jeremy');
 		await page.fill('#p', PW);
 		await page.fill('#cp', PW);
 		await page.click('button[type=submit]');
@@ -424,7 +426,7 @@ test('keep checklist: delete a parent after outdenting its child, the note keeps
 		title,
 		items: ['parent', 'child', 'other'].map((text) => ({ text, checked: false, parentId: null })),
 	});
-	await page.goto(`/keep?note=${note.id}`);
+	await page.goto(`/notes?note=${note.id}`);
 	const editor = page.locator('div.note[role="dialog"]');
 	const rows = editor.locator('.items input.it');
 	const stored = async () =>

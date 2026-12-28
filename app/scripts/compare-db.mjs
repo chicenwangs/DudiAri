@@ -18,9 +18,9 @@ const problems = [];
 const bad = (m) => problems.push(m);
 
 // ---------- the allow list for 0013 ----------
-// 4.2 is 0013 and 0014 (users.week_start) in one step
-const NEW_COLUMNS = { items: ['page_id'], users: ['week_start'] }; // empty on every row
-const MIGRATION_ROWS = 2; // in __drizzle_migrations
+// 0013, 0014 (users.week_start) and 0015 (users.features_json) in one step
+const NEW_COLUMNS = { items: ['page_id'], users: ['week_start', 'features_json'] }; // empty on every row
+const MIGRATION_ROWS = 3; // in __drizzle_migrations
 // + one item per block that had none, and that block's item_id (checked below)
 
 const objects = (db) =>

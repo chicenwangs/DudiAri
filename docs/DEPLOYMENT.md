@@ -8,7 +8,7 @@ Caveman doc. Rev 2026-11-08: the app ships as a released container image. Server
 | A | Jeremy PC (Windows) dev | http://localhost:5173 | dev chat |
 | Release | GitHub Actions → GHCR | `ghcr.io/chicenwangs/lifetracker:X.Y.Z` | dev chat (push tag) |
 | B | Ubuntu homelab, Docker, LAN test | http://<homelab-ip>:3000 | deploy chat |
-| C | Cloudflare Tunnel | https://planner.jeremyjosh.org | deploy chat, then users |
+| C | Cloudflare Tunnel | https://planner.example.org | deploy chat, then users |
 
 ## 0. Env vars (dev)
 
@@ -72,7 +72,7 @@ SemVer: fix = PATCH, feature = MINOR, breaking/ops change = MAJOR. Say "migratio
 
 Image rules: build context = repo root, `.dockerignore` keeps out `data/`, `.env*`, `.git`, docs. No personal data or secrets in any layer. Seed is read at runtime from the mounted `data/seed`.
 
-Prod-mode run without Docker (to test the built server): `npm run build`, then `node build` with prod env (`ORIGIN=https://planner.jeremyjosh.org ADDRESS_HEADER=CF-Connecting-IP …`): `/healthz` 200 without header, other paths 400 without `CF-Connecting-IP`, cookies `__Host-lt_session; Secure`.
+Prod-mode run without Docker (to test the built server): `npm run build`, then `node build` with prod env (`ORIGIN=https://planner.example.org ADDRESS_HEADER=CF-Connecting-IP …`): `/healthz` 200 without header, other paths 400 without `CF-Connecting-IP`, cookies `__Host-lt_session; Secure`.
 
 ## Repo hygiene
 

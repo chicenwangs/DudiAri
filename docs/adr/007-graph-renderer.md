@@ -1,6 +1,6 @@
 # ADR-007 — graph renderer
 
-Status: **GO with limits** (2026-11-13). Spike S-2 `spikes/s2-graph`, **14/14 checks**. Tested: `sigma 4.0.6`, `graphology 0.26`, `graphology-layout-forceatlas2 0.10.1`.
+Status: **GO with limits** (2026-11-13). Spike S-2 (`spikes/s2-graph`, removed; in git history), **14/14 checks**. Tested: `sigma 4.0.6`, `graphology 0.26`, `graphology-layout-forceatlas2 0.10.1`.
 Machine: owner's laptop, integrated AMD Radeon, 1440×900, 144 Hz. Real browser window (see "headless" below).
 
 ## Decision

@@ -11,6 +11,8 @@ async function signIn(page: Page) {
 	await page.goto('/');
 	if (page.url().endsWith('/setup')) {
 		await page.fill('#tk', 'e2e-setup-token-long-enough');
+		await page.fill('#u', 'jeremy');
+		await page.fill('#dn', 'Jeremy');
 		await page.fill('#p', PW);
 		await page.fill('#cp', PW);
 		await page.click('button[type=submit]');
@@ -106,7 +108,7 @@ test('emoji title limit: 300-char emoji titles work in ItemView, KeepNote, and D
 	expect(nr.s).toBe(201);
 	const noteId = (nr.j as { note: { id: string } }).note.id;
 	cleanupNotes.push(noteId);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: '😀' }).first().click();
 	const noteBox = page.getByRole('dialog').locator('input.title');
 	await expect(noteBox).toBeVisible();
@@ -186,7 +188,7 @@ test('Keep: reopening a note while its last save is still in flight does not say
 	const noteId = (nr.j as { note: { id: string } }).note.id;
 	cleanupNotes.push(noteId);
 
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: t }).click();
 	await expect(k.editor(page)).toBeVisible();
 
@@ -252,7 +254,7 @@ for (const [end, pause] of [
 		expect(nr.s, JSON.stringify(nr.j)).toBe(201);
 		const noteId = (nr.j as { note: { id: string } }).note.id;
 		cleanupNotes.push(noteId);
-		await page.goto('/keep');
+		await page.goto('/notes');
 		const card = page.locator('article.note', { hasText: t });
 		await card.click();
 

@@ -46,7 +46,7 @@ test('C6 phone path: Trash shows Restore and Delete forever at >= 48 dp; tap Res
 	const id = noteOf(made).id;
 	expect((await api(page, 'PATCH', `/api/keep/notes/${id}`, { trashed: true })).status).toBe(200);
 
-	await page.goto('/keep?scope=trash');
+	await page.goto('/notes?scope=trash');
 	const card = page.locator('article.note', { hasText: title });
 	await expect(card).toBeVisible();
 	const restore = card.getByRole('button', { name: 'Restore', exact: true });
@@ -63,7 +63,7 @@ test('C6 phone path: Trash shows Restore and Delete forever at >= 48 dp; tap Res
 	await restore.click();
 	await expect(page.locator('.toast')).toContainText('Restored');
 	await expect(page.getByText('Trash is empty.')).toBeVisible();
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await expect(page.locator('article.note', { hasText: title })).toBeVisible();
 	expect(notesOf(await api(page, 'GET', '/api/keep/notes')).map((n) => n.id)).toContain(id);
 	await noDesktopHints(page);
@@ -72,7 +72,7 @@ test('C6 phone path: Trash shows Restore and Delete forever at >= 48 dp; tap Res
 test('C7 phone empty state: "Trash is empty." shows and there is no Restore', async ({ page }) => {
 	await signIn(page);
 	await purgeTrash(page);
-	await page.goto('/keep?scope=trash');
+	await page.goto('/notes?scope=trash');
 	await expect(page.getByText('Trash is empty.')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Restore' })).toHaveCount(0);
 });

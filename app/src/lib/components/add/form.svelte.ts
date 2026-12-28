@@ -34,7 +34,7 @@ export const PICKERS = {
 	remind: { label: 'Remind me', key: 'reminders', shows: 'remind' },
 	repeat: { label: 'Repeat', key: 'rrule', shows: 'repeat' },
 	/** a picker on the computer only: the phone has the box in its rows */
-	notes: { label: 'Notes', key: 'notes', shows: 'notes' },
+	notes: { label: 'Details', key: 'notes', shows: 'notes' },
 	page: { label: 'Page', key: 'page', shows: 'page' },
 } as const;
 export type Field = keyof typeof PICKERS;

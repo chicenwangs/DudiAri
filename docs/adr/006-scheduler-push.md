@@ -1,6 +1,6 @@
 # ADR-006 — scheduler + Web Push
 
-Status: **GO with conditions** (2026-11-13). Spike S-4 `spikes/s4-push`, **6/6 checks, Edge only**. The scheduler itself is design only (DESIGN §13, §19), not spiked.
+Status: **GO with conditions** (2026-11-13). Spike S-4 (`spikes/s4-push`, removed; in git history), **6/6 checks, Edge only**. The scheduler itself is design only (DESIGN §13, §19), not spiked.
 
 ## Decision
 - **Jobs:** in-process runner, started after migrations, stopped on SIGTERM before the DB closes. One replica (ADR-001), so no leader election. Claim due rows in a txn, send outside it, mark the result. One row = one send.

@@ -27,25 +27,25 @@ test('Calendar reopens on the week you left', async () => {
 	await page.getByRole('link', { name: 'Next week' }).click();
 	await expect(page).toHaveURL(/\/week\?w=/);
 	const week = page.url();
-	await tab('Keep').click();
-	await expect(page).toHaveURL(/\/keep/);
+	await tab('Notes').click();
+	await expect(page).toHaveURL(/\/notes/);
 	await tab('Calendar').click();
 	await expect(page).toHaveURL(week);
 });
 
 test('Keep keeps its scroll; re-tap the active tab = top', async () => {
-	await tab('Keep').click();
+	await tab('Notes').click();
 	await expect(page.getByText('Scroll note 23').first()).toBeVisible();
 	await page.evaluate(() => scrollTo(0, 600));
 	await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(500);
 	await tab('Today').click();
 	await expect(page).toHaveURL(/\/today/);
 	const t0 = Date.now();
-	await tab('Keep').click();
+	await tab('Notes').click();
 	await expect(page.getByText('Scroll note 0').first()).toBeAttached();
 	console.log(`tab switch to content: ${Date.now() - t0} ms`);
 	await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(500);
-	await tab('Keep').click();
+	await tab('Notes').click();
 	await expect.poll(() => page.evaluate(() => scrollY)).toBeLessThan(5);
 });
 

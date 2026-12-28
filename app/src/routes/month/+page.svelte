@@ -17,6 +17,7 @@
 	import MoveSheet from '$lib/components/MoveSheet.svelte';
 	import { openAdd } from '$lib/client/mobile.svelte';
 	import { shortDay } from '$lib/item-sheet';
+	import FeatureOffBanner from '$lib/components/FeatureOffBanner.svelte';
 	import ActionSheet from '$lib/components/ActionSheet.svelte';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { calendarBus } from '$lib/client/bus.svelte';
@@ -104,8 +105,9 @@
 	const heads = $derived(cells.slice(0, 7).map((c) => new Date(c.date + 'T12:00:00Z').toLocaleDateString('en', { weekday: 'narrow', timeZone: 'UTC' }))); // prettier-ignore
 </script>
 
-<svelte:head><title>Month · Life Tracker</title></svelte:head>
+<svelte:head><title>Month · DudiAri</title></svelte:head>
 
+<FeatureOffBanner feature="calendar" />
 <main class="pm">
 	<CalSwitch on="month" week="/week?w={sel}" month="/month?m={data.ym}" />
 	<OverlapToggle />

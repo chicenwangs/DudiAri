@@ -30,7 +30,7 @@ test('Keep checklist: checkbox and grip are 48 dp (#285)', async () => {
 	await page.evaluate(async (t) => {
 		await fetch('/api/keep/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: t, type: 'checklist', items: [{ text: 'milk', checked: false, parentId: null }, { text: 'eggs', checked: true, parentId: null }] }) }); // prettier-ignore
 	}, title);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: title }).getByText(title).click();
 	const note = page.getByRole('dialog', { name: title, exact: true });
 	await expect(note.getByRole('checkbox').first()).toBeVisible();

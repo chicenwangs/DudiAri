@@ -70,13 +70,13 @@ test('Back closes the account sheet; a link in it navigates once', async () => {
 
 test('Back closes an open Keep note', async () => {
 	await post('/api/keep/notes', { title: 'Back test note', body: 'hello' });
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.getByText('Back test note').first().click();
 	const note = page.getByRole('dialog');
 	await expect(note).toBeVisible();
 	await page.goBack();
 	await expect(note).toBeHidden();
-	expect(path()).toBe('/keep');
+	expect(path()).toBe('/notes');
 });
 
 test('Back closes the page menu', async () => {

@@ -1,4 +1,4 @@
-// Search on phone (#99): full screen, no desktop actions or key hints, Planner · Keep · Pages, big rows,
+// Search on phone (#99): full screen, no desktop actions or key hints, Planner · Notes · Pages, big rows,
 // opened results come back first; Back / the ‹ button close it.
 import { expect, test, type Page } from '@playwright/test';
 import { expectTargets48, noDesktopHints, signIn } from './helpers';

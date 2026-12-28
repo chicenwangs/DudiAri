@@ -1,7 +1,25 @@
 # Build notes — what the app does now
 
 Caveman doc. Was P1-NOTES.md (renamed in v2 P1). Wins over REQUIREMENTS + TECHNICAL where they differ. History is in git log.
-Newest first. Latest release = v4.3.0 (2026-12-28, pages and Keep, no migration; v4.2.1 2026-12-28, data safety; v4.2.0 2026-12-28, new Add, one item model, planner polish, hardening, migrations 0013 + 0014; v4.1.1 2026-12-23, Undo, saving, repeating items, databases, hardening, no migration; v4.1.0 2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
+Newest first. Latest release = v4.4.0 (2026-12-29, DudiAri, Notes, feature switches, migration 0015; v4.3.0 2026-12-28, pages and Keep; v4.2.1 2026-12-28, data safety; v4.2.0 2026-12-28, new Add, one item model, planner polish, hardening, migrations 0013 + 0014; v4.1.1 2026-12-23, Undo, saving, repeating items, databases, hardening, no migration; v4.1.0 2026-12-11, QA-loop reliability, offline, phone polish & hardening release, no migration; earlier v4.0.0 2026-11-26, v3.1.2 2026-11-24, v3.1.1 + v3.1.0 2026-11-20, v3.0.0 2026-11-18). Sections below cover v4.0.0, v2 phases, then the v1.1.0 state from 2026-11-08. Live was last verified at v3.0.0 on 2026-11-19; v4.x is not deployed. Read `AGENTS.md` for current bugs.
+
+## v4.4.0 (2026-12-29, DudiAri, Notes, feature switches, migration 0015)
+
+- Duck Pond look removed (#544 #572): Classic, light, dark or auto. The old `lt_look` cookie is deleted at the next visit. Two fonts fewer.
+- Search (#672 #673 #736 #765): Enter waits for the results of what is typed; the picked row always exists; Ctrl+K also from the Add box (its text is kept); a failed search says so with Retry.
+- Settings and sharing (#737 #793 #794 #797 #802 #805 #828 #854 #855 #857 #860 #861 #862): one submit at a time, with a busy word; "Copied" only when it was (`copyText`); a refused change goes back on screen; a lost reply looks at the server first; quick theme changes are saved in order.
+- Settings > Features: Calendar and Today, Notes, Pages, Graph on or off per account (`users.features_json`, **migration 0015**, NULL = all on; new accounts start with Graph off). Only hides: links still open and offer the switch, reminders and sharing go on. One of the first three stays on. The app opens on the first part that is on (`homeOf`).
+- `/setup` starts blank.
+- Android start picture has the new logo. Archiving a pinned note says the pin goes. A server error reads "The server had a problem. Try again." No phone tab is lit before one was opened.
+- Fields show the same solid focus ring as buttons. The tour's first step says what Calendar, Notes and Pages are for.
+- Releases publish the Docker image as `dudiari` too; the live server keeps pulling `lifetracker`, so never drop that name.
+- Keep is called **Notes** and lives at `/notes`. `/keep` (links, widgets, reminders, Android shares) redirects with its query, offline in `sw.js`. Code, database and `/api/keep` keep the old name. A plan's text field is called **Details**.
+- Open sign-up: asking for taken usernames is limited like wrong codes.
+- Name and logo: DudiAri, one word, everywhere people read it (app, manifest, offline page, Android app, widgets, messages). Package id, image name, file names, cookies and database stay `lifetracker`/`lt_`. Logo files and the icon script are in `/brand`. People who used the old name see one note, once per device; whoever takes the welcome tour does not.
+- Share window: offers people you already share a page, note or calendar with (`people` in the share answer), never all accounts.
+- New passwords: a common word with digits behind it, one repeated character and counting digits are refused. Old passwords keep working.
+- Calendar import: a file that is no calendar is refused; the first 5 events are shown before the import. A calendar hidden and left shows again when its new code is entered (#792).
+- A link clicked while a save refreshes the page is followed: `refresh.ts` waits for a navigation on its way.
 
 ## v4.3.0 (2026-12-28, pages and Keep, no migration)
 

@@ -293,7 +293,7 @@ const CHIPS: [ChipField, string, keyof AddPicks][] = [
 	['type', 'Type', 'type'],
 	['remind', 'Remind', 'reminders'],
 	['repeat', 'Repeat', 'rrule'],
-	['notes', 'Notes', 'notes'],
+	['notes', 'Details', 'notes'],
 	['page', 'Page', 'page'],
 ];
 

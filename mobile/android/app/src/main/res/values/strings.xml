@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Life Tracker</string>
-    <string name="title_activity_main">Life Tracker</string>
+    <string name="app_name">DudiAri</string>
+    <string name="title_activity_main">DudiAri</string>
     <string name="package_name">io.github.chicenwangs.lifetracker</string>
     <string name="custom_url_scheme">io.github.chicenwangs.lifetracker</string>
     <!-- keep in step with server.url in capacitor.config.json -->
@@ -9,7 +9,7 @@
     <!-- widgets: picker name + what it is for -->
     <string name="wname_timeline">Today timeline</string>
     <string name="wdesc_timeline">Your day, scrolled to now. Tick things off, + adds a plan.</string>
-    <string name="wname_keep">Keep notes</string>
+    <string name="wname_keep">Notes</string>
     <string name="wdesc_keep">Scroll your recent notes, tap one to open it, + for a new note.</string>
     <string name="wname_now">Now and next</string>
     <string name="wdesc_now">What is on, how long is left, and what comes after.</string>

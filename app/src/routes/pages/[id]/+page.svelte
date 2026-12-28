@@ -8,9 +8,21 @@
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { askConfirm } from '$lib/client/dialog.svelte';
 	import { invalidateAll, refreshing } from '$lib/client/refresh';
-	import { del, get, patch, post, apiFetch, ApiError, NO_UNDO, onSignedOut, apiRaw } from '$lib/client/api';
+	import {
+		del,
+		get,
+		patch,
+		post,
+		apiFetch,
+		ApiError,
+		failedText,
+		NO_UNDO,
+		onSignedOut,
+		apiRaw,
+	} from '$lib/client/api';
 	import { dropPageDraft, pageDraft } from '$lib/client/offline';
 	import { takeFocusTitle, takeStarterHint } from '$lib/client/newPage';
+	import { copyText } from '$lib/client/clipboard';
 	import { closeToast, showError, showToast, toast } from '$lib/client/toast.svelte';
 	import { openEditors, undoLast } from '$lib/client/undo.svelte';
 	import { saveLine, type SaveLine } from '$lib/client/page-saves';
@@ -19,6 +31,7 @@
 	import ShareDialog from '$lib/components/ShareDialog.svelte';
 	import IconPicker from '$lib/components/IconPicker.svelte';
 	import LocalGraph from '$lib/components/LocalGraph.svelte';
+	import { resolveFeatures } from '$lib/features';
 	import MarkdownImport from '$lib/components/MarkdownImport.svelte';
 	import PagePdfDialog from '$lib/components/PagePdfDialog.svelte';
 	import BottomSheet from '$lib/components/BottomSheet.svelte';
@@ -419,7 +432,7 @@
 				throw new ApiError(
 					res.status,
 					data.error?.code ?? 'error',
-					data.error?.message ?? `Request failed (${res.status})`,
+					data.error?.message ?? failedText(res.status),
 				);
 			}
 			const hasCols = res.headers?.get?.('x-export-columns') === '1';
@@ -777,7 +790,7 @@
 	}
 </script>
 
-<svelte:head><title>{pg.title || 'Untitled'} · Pages · Life Tracker</title></svelte:head>
+<svelte:head><title>{pg.title || 'Untitled'} · Pages · DudiAri</title></svelte:head>
 
 {#if pg.archived && mine}
 	<div class="arch" role="status">
@@ -888,19 +901,19 @@
 						>{pg.isTemplate ? 'Turn back into a page' : 'Save as template'}</button
 					>
 				{/if}
-				<button role="menuitem" type="button" onclick={() => ((localOpen = true), (menu = false))}
-					>Show links around this page</button
-				>
+				{#if resolveFeatures(data.user?.features).graph}
+					<button role="menuitem" type="button" onclick={() => ((localOpen = true), (menu = false))}
+						>Show links around this page</button
+					>
+				{/if}
 				<button
 					role="menuitem"
 					type="button"
 					onclick={async () => {
 						menu = false;
-						try {
-							if (!navigator.clipboard) throw new Error('no clipboard');
-							await navigator.clipboard.writeText(location.href);
+						if (await copyText(location.href)) {
 							showToast('Link copied');
-						} catch {
+						} else {
 							// #638: never claim a copy that did not happen
 							showToast(
 								isApp() ? "Couldn't copy the link." : "Couldn't copy the link. Copy it from the address bar.",
@@ -1097,10 +1110,13 @@
 					<button
 						class="btn primary"
 						type="button"
-						onclick={() => {
-							navigator.clipboard?.writeText(mdExport ?? '');
-							copied = true;
-							setTimeout(() => (copied = false), 1500);
+						onclick={async () => {
+							if (await copyText(mdExport ?? '')) {
+								copied = true;
+								setTimeout(() => (copied = false), 1500);
+							} else {
+								showToast("Couldn't copy the Markdown.", { kind: 'error' });
+							}
 						}}>{copied ? 'Copied' : 'Copy'}</button
 					>
 				</div>

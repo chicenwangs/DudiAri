@@ -82,8 +82,8 @@ test.beforeAll(async ({ browser }, info) => {
 		['Today', '/today'],
 		['Week', '/week'],
 		['Month', '/month'],
-		['Keep', '/keep'],
-		['Keep trash', '/keep?scope=trash'],
+		['Notes', '/notes'],
+		['Keep trash', '/notes?scope=trash'],
 		['Pages', '/pages'],
 		['a page, editor open', pagePath],
 		['an item', itemPath],
@@ -260,7 +260,7 @@ test('C7 reading the screens creates no undo entry and loses none', async () => 
 	}, title);
 
 	// read-only sweep: a few screens and one layer, no save, no tap on a mutating control
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.goto('/pages');
 	await page.goto(pagePath);
 	await page.getByLabel('Page content').click();

@@ -25,7 +25,7 @@ test('broken image preview becomes a filename card', async ({ browser }, info) =
 	}, title);
 	expect(id).toBeTruthy();
 	await page.route(`**/api/attachments/${id}`, (r) => r.fulfill({ status: 404, body: 'gone' }));
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: title }).getByText(title).click();
 	const note = page.getByRole('dialog', { name: title, exact: true });
 	const fig = note.locator('figure');

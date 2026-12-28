@@ -22,6 +22,7 @@
 	import { previewBlock, type AddFields } from '$lib/add-draft';
 	import WeekMap from '$lib/components/WeekMap.svelte';
 	import OverlapToggle from '$lib/components/OverlapToggle.svelte';
+	import FeatureOffBanner from '$lib/components/FeatureOffBanner.svelte';
 	import { del } from '$lib/client/api';
 	import { blockScope, removeBlock, removeItem } from '$lib/client/remove';
 	import { undoLast } from '$lib/client/undo.svelte';
@@ -268,8 +269,9 @@
 	});
 </script>
 
-<svelte:head><title>Week · Life Tracker</title></svelte:head>
+<svelte:head><title>Week · DudiAri</title></svelte:head>
 
+<FeatureOffBanner feature="calendar" />
 <!-- phone (< 700 px): read-first agenda; the grid below is for the PC -->
 <main class="phone" aria-label="Week agenda">
 	<CalSwitch on="week" week="/week?w={data.from}" month="/month?m={data.from.slice(0, 7)}" />

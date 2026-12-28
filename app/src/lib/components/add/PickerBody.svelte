@@ -69,7 +69,7 @@
 	<RepeatPicker date={add.date} value={add.rrule ?? ''} onpick={(rrule) => pick({ rrule })} />
 {:else if field === 'notes'}
 	<label class="lab"
-		>Notes<textarea
+		>Details<textarea
 			class="fld"
 			rows="3"
 			value={form.picks.notes ?? ''}

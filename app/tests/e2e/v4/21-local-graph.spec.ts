@@ -12,6 +12,8 @@ async function signIn(page: Page) {
 	await page.goto('/');
 	if (page.url().endsWith('/setup')) {
 		await page.fill('#tk', 'e2e-setup-token-long-enough');
+		await page.fill('#u', 'jeremy');
+		await page.fill('#dn', 'Jeremy');
 		await page.fill('#p', PW);
 		await page.fill('#cp', PW);
 		await page.click('button[type=submit]');
@@ -22,6 +24,7 @@ async function signIn(page: Page) {
 	const skip = page.getByRole('button', { name: 'Skip tour' });
 	await skip.waitFor({ state: 'visible', timeout: 1000 }).catch(() => {});
 	if (await skip.isVisible().catch(() => false)) await skip.click();
+	expect((await api(page, 'PATCH', '/api/me/prefs', { features: { graph: true } })).s).toBe(200);
 }
 
 const api = (page: Page, m: string, p: string, b?: unknown) =>
@@ -140,6 +143,10 @@ const tokenColor = (page: Page, name: string, prop: 'background' | 'color') =>
 
 test.beforeEach(async ({ page }) => {
 	await signIn(page);
+});
+
+test.afterEach(async ({ page }) => {
+	await api(page, 'PATCH', '/api/me/prefs', { features: { graph: false } }).catch(() => {});
 });
 
 test('C1 C2 C4 C5 ⋯ → Local graph is a 900 × 640 dialog, depth 2 by default, depth 1 cuts, a node opens its page', async ({

@@ -1,4 +1,4 @@
-<!-- Pages › Shared with me: same card + rows as Archive. Notes shared with me live in Keep › Shared with me. -->
+<!-- Pages › Shared with me: same card + rows as Archive. Notes shared with me live in Notes › Shared with me. -->
 <script lang="ts">
 	let { data } = $props();
 	let q = $state('');
@@ -7,13 +7,13 @@
 	);
 </script>
 
-<svelte:head><title>Shared with me · Pages · Life Tracker</title></svelte:head>
+<svelte:head><title>Shared with me · Pages · DudiAri</title></svelte:head>
 
 <section class="card panel">
 	<h1>Shared with me</h1>
 	<p class="hint">Pages other people shared with you.</p>
 	<p class="hint">
-		Notes shared with you are in <a href="/keep?scope=shared">Keep › Shared with me</a>{data.notes
+		Notes shared with you are in <a href="/notes?scope=shared">Notes › Shared with me</a>{data.notes
 			? ` (${data.notes})`
 			: ''}.
 	</p>

@@ -41,7 +41,7 @@ test('#683: long-pressing a note selects only that note, never the one above', a
 		});
 		made.push(r.j.note.id as string);
 	}
-	await page.goto(`/keep?binder=${binder}`);
+	await page.goto(`/notes?binder=${binder}`);
 	const cards = page.locator('article.note');
 	await expect(cards).toHaveCount(3);
 	const heldId = (await cards.nth(1).getAttribute('data-id'))!;
@@ -74,7 +74,7 @@ test('#684: phone Archive and Trash support long-press select mode and bulk Rest
 	await api(page, 'PATCH', `/api/keep/notes/${n2}`, { archived: true });
 
 	// Archive: long-press enters select mode with Unarchive + Delete
-	await page.goto('/keep?scope=archive');
+	await page.goto('/notes?scope=archive');
 	const a1 = page.locator(`article.note[data-id="${n1}"]`);
 	await expect(a1).toBeVisible();
 	await longPress(page, a1);
@@ -87,7 +87,7 @@ test('#684: phone Archive and Trash support long-press select mode and bulk Rest
 	// Trash: long-press enters select mode, tapping 2nd card selects it too, bulk Restore works
 	await api(page, 'PATCH', `/api/keep/notes/${n1}`, { trashed: true });
 	await api(page, 'PATCH', `/api/keep/notes/${n2}`, { trashed: true });
-	await page.goto('/keep?scope=trash');
+	await page.goto('/notes?scope=trash');
 	const t1 = page.locator(`article.note[data-id="${n1}"]`);
 	const t2 = page.locator(`article.note[data-id="${n2}"]`);
 	await expect(t1).toBeVisible();
@@ -123,7 +123,7 @@ test('#685: phone bulk Archive is all-or-nothing and Retry archives remaining no
 		});
 		ids.push(r.j.note.id as string);
 	}
-	await page.goto(`/keep?binder=${binder}`);
+	await page.goto(`/notes?binder=${binder}`);
 	await longPress(page, page.locator(`article.note[data-id="${ids[0]}"]`));
 	const bar = page.getByRole('toolbar', { name: 'Selected notes' });
 	await expect(bar).toContainText('1 selected');
@@ -163,7 +163,7 @@ test('#727: phone deleting a label clears its active filter and restores list', 
 		await api(page, 'POST', '/api/keep/notes', { title: `PKeep727 ${P}`, body: 'x', labels: [label.id] })
 	).j.note;
 
-	await page.goto(`/keep?label=${label.id}`);
+	await page.goto(`/notes?label=${label.id}`);
 	await expect(page.locator(`article.note[data-id="${note.id}"]`)).toBeVisible();
 
 	await page.getByRole('button', { name: `Rename or delete label ${lName}` }).click();

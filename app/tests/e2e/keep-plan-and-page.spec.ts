@@ -10,6 +10,8 @@ async function signIn(page: Page) {
 	await page.goto('/');
 	if (page.url().endsWith('/setup')) {
 		await page.fill('#tk', 'e2e-setup-token-long-enough');
+		await page.fill('#u', 'jeremy');
+		await page.fill('#dn', 'Jeremy');
 		await page.fill('#p', PW);
 		await page.fill('#cp', PW);
 		await page.click('button[type=submit]');
@@ -46,7 +48,7 @@ test('Make page moves note to a top-level page and Undo restores it', async ({ p
 	expect(made.s).toBe(201);
 	const noteId = made.j.note.id as string;
 
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: title }).getByText(title).click();
 	const dlg = page.getByRole('dialog', { name: title, exact: true });
 	await expect(dlg).toBeVisible();
@@ -69,7 +71,7 @@ test('Make page takes no typing while the page is being made', async ({ page }) 
 	await signIn(page);
 	const title = `Slow page ${Date.now()}`;
 	expect((await api(page, 'POST', '/api/keep/notes', { title, body: 'first' })).s).toBe(201);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: title }).getByText(title).click();
 	const dlg = page.getByRole('dialog', { name: title, exact: true });
 	let go = () => {};
@@ -106,7 +108,7 @@ test('Plan this opens sheet, moves note with checklist tick boxes, and Undo rest
 	expect(made.s).toBe(201);
 	const noteId = made.j.note.id as string;
 
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: title }).getByText(title).click();
 	const dlg = page.getByRole('dialog', { name: title, exact: true });
 	await dlg.getByRole('button', { name: 'Plan this', exact: true }).click();
@@ -141,7 +143,7 @@ test('Shared note asks confirmation naming grantee before moving', async ({ page
 		});
 		expect(shared.s).toBe(200);
 
-		await page.goto('/keep');
+		await page.goto('/notes');
 		await page.locator('article.note', { hasText: title }).getByText(title).click();
 		const dlg = page.getByRole('dialog', { name: title, exact: true });
 		await dlg.getByRole('button', { name: 'Make page', exact: true }).click();

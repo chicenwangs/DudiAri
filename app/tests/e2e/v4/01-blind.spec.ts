@@ -20,6 +20,8 @@ async function signIn(page: Page) {
 	await page.goto('/');
 	if (page.url().endsWith('/setup')) {
 		await page.fill('#tk', 'e2e-setup-token-long-enough');
+		await page.fill('#u', 'jeremy');
+		await page.fill('#dn', 'Jeremy');
 		await page.fill('#p', PW);
 		await page.fill('#cp', PW);
 		await page.click('button[type=submit]');
@@ -154,27 +156,27 @@ test('C2 permission (API): another user and a shared-with user get 404 not_found
 	}
 });
 
-test('C3 desktop: delete a note, Trash -> Restore makes Trash empty and the note visible on /keep', async ({
+test('C3 desktop: delete a note, Trash -> Restore makes Trash empty and the note visible on /notes', async ({
 	page,
 }) => {
 	await signIn(page);
 	await purgeTrash(page);
 	const title = `C3 blind ${RUN}`;
 	await createNote(page, title);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	const card = page.locator('article.note', { hasText: title });
 	await expect(card).toBeVisible();
 	await card.getByRole('button', { name: 'Delete', exact: true }).click();
 	await expect(page.locator('.toast')).toContainText('Moved to Trash');
 	await expect(card).toHaveCount(0);
 
-	await page.goto('/keep?scope=trash');
+	await page.goto('/notes?scope=trash');
 	const trashed = page.locator('article.note', { hasText: title });
 	await expect(trashed).toBeVisible();
 	await trashed.getByRole('button', { name: 'Restore', exact: true }).click();
 	await expect(page.locator('.toast')).toContainText('Restored');
 	await expect(page.getByText('Trash is empty.')).toBeVisible();
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await expect(page.locator('article.note', { hasText: title })).toBeVisible();
 });
 
@@ -185,7 +187,7 @@ test('C4 undo: the Restored toast Undo sends {trashed:true} and puts the note ba
 	const title = `C4 blind ${RUN}`;
 	const id = await createNote(page, title);
 	await trashNote(page, id);
-	await page.goto('/keep?scope=trash');
+	await page.goto('/notes?scope=trash');
 
 	// any single undo PATCH that carries {trashed:true} is enough; a retry/replay must not fail this
 	const undo = page.waitForRequest((r) => {
@@ -227,9 +229,9 @@ test('C7 states: empty Trash shows "Trash is empty." with no Restore; the page i
 	await signIn(page);
 	await purgeTrash(page);
 	// no loading skeleton: the server-rendered HTML already carries the final state
-	const html = await (await page.request.get('/keep?scope=trash')).text();
+	const html = await (await page.request.get('/notes?scope=trash')).text();
 	expect(html).toContain('Trash is empty.');
-	await page.goto('/keep?scope=trash');
+	await page.goto('/notes?scope=trash');
 	await expect(page.getByText('Trash is empty.')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Restore' })).toHaveCount(0);
 });
@@ -240,7 +242,7 @@ test('C8 docs: no Keep-restore line in Known issues or CLAUDE.md; both docs say 
 		.find((s) => s.startsWith('Known issues'));
 	expect(known).toBeTruthy();
 	const items = (known as string).split('\n').filter((l) => /^\d+\. /.test(l));
-	expect(items.join('\n')).not.toMatch(/keep|restore/i);
+	expect(items.join('\n')).not.toMatch(/notes|restore/i);
 
 	const claude = repoFile('CLAUDE.md')
 		.split('\n')

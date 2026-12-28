@@ -24,11 +24,11 @@ test('manifest declares Add item, New note, Today shortcuts and share_target', a
 	});
 	expect(m.shortcuts.map((s) => [s.name, s.url])).toEqual([
 		['Add item', '/today?add=1'],
-		['New note', '/keep?new=1'],
+		['New note', '/notes?new=1'],
 		['Today', '/today'],
 	]);
 	expect(m.share_target).toMatchObject({
-		action: '/keep',
+		action: '/notes',
 		params: { title: 'title', text: 'text', url: 'url' },
 	});
 });
@@ -39,7 +39,7 @@ test('Add item and New note shortcuts open their editors directly', async () => 
 	await page.goBack();
 	await expect(page.getByRole('dialog', { name: 'Add' })).toBeHidden();
 
-	await page.goto('/keep?new=1');
+	await page.goto('/notes?new=1');
 	const note = page.locator('.note[role="dialog"]');
 	await expect(note).toBeVisible();
 	await page.goBack();
@@ -47,7 +47,7 @@ test('Add item and New note shortcuts open their editors directly', async () => 
 });
 
 test('sharing a link with a page title creates a new Keep note and opens it for editing', async () => {
-	await page.goto('/keep?share=1&title=Svelte+5+Runes&text=https%3A%2F%2Fsvelte.dev%2Fdocs');
+	await page.goto('/notes?share=1&title=Svelte+5+Runes&text=https%3A%2F%2Fsvelte.dev%2Fdocs');
 	const dlg = page.locator('.note[role="dialog"]');
 	await expect(dlg).toBeVisible();
 	await expect(dlg.getByPlaceholder('Title')).toHaveValue('Svelte 5 Runes');
@@ -58,7 +58,7 @@ test('sharing a link with a page title creates a new Keep note and opens it for 
 });
 
 test('sharing multi-line text uses the first line as title and the rest as body', async () => {
-	await page.goto('/keep?share=1&text=Shared+first+line%0ASecond+line%0AThird+line');
+	await page.goto('/notes?share=1&text=Shared+first+line%0ASecond+line%0AThird+line');
 	const dlg = page.locator('.note[role="dialog"]');
 	await expect(dlg).toBeVisible();
 	await expect(dlg.getByPlaceholder('Title')).toHaveValue('Shared first line');
@@ -75,7 +75,7 @@ test('a share link alone saves nothing: the note is saved only when you close it
 			const r = await fetch(`/api/keep/notes?q=${w}`);
 			return ((await r.json()) as { notes: unknown[] }).notes.length;
 		}, word);
-	await page.goto(`/keep?share=1&text=${word}`);
+	await page.goto(`/notes?share=1&text=${word}`);
 	await expect(page.locator('.note[role="dialog"]')).toBeVisible();
 	await page.waitForTimeout(1500); // longer than the 600 ms autosave
 	expect(await count()).toBe(0);

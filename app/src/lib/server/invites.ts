@@ -115,7 +115,10 @@ async function signupOnce(input: unknown, ip: string): Promise<SignupResult> {
 				status: 429,
 				message: `Too many new accounts. Try again in ${made.minutesLeft} min.`,
 			};
-		if (usersRepo.byUsername(p.data.username)) return { ok: false, status: 400, message: 'Username taken.' };
+		if (usersRepo.byUsername(p.data.username)) {
+			rl.fail(key, 10); // else anyone can ask for every name
+			return { ok: false, status: 400, message: 'Username taken.' };
+		}
 		const hash = await hashPassword(p.data.password);
 		const userId = newId('usr');
 		const created = txImmediate(() => {
@@ -150,7 +153,10 @@ async function signupOnce(input: unknown, ip: string): Promise<SignupResult> {
 		rl.fail(key, 10);
 		return { ok: false, status: 400, message: BAD };
 	}
-	if (usersRepo.byUsername(p.data.username)) return { ok: false, status: 400, message: 'Username taken.' };
+	if (usersRepo.byUsername(p.data.username)) {
+		rl.fail(key, 10);
+		return { ok: false, status: 400, message: 'Username taken.' };
+	}
 	const hash = await hashPassword(p.data.password);
 	const now = nowUtcIso();
 	const userId = newId('usr');

@@ -59,7 +59,7 @@ test('#279 the Today ⋯ sheet keeps Tab inside, Escape closes it and focus retu
 test('#279 opening a note moves focus into it without raising the keyboard', async () => {
 	const title = uniq('D42 phone note');
 	await api('POST', '/api/keep/notes', { title, body: 'x' });
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.waitForLoadState('networkidle');
 	await page.getByRole('button', { name: `Open note ${title}` }).tap();
 	const note = sheet(title);

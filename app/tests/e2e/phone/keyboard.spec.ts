@@ -50,7 +50,7 @@ test('Keep note: the note fits above the keyboard', async () => {
 		() =>
 		fetch('/api/keep/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Keyboard note', body: 'a\nb\nc' }) }), // prettier-ignore
 	);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.getByText('Keyboard note').first().click();
 	const note = page.getByRole('dialog');
 	await expect(note).toBeVisible();

@@ -153,6 +153,6 @@ describe('another account signs in on this device', () => {
 	it('the service worker treats the sign-up page like the sign-in page', () => {
 		const line = /const toSignIn = .*/.exec(readFileSync('static/sw.js', 'utf8'))![0];
 		const toSignIn = new Function(`${line} return toSignIn;`)() as (url: string) => boolean;
-		expect(['/login', '/signup', '/signup/x', '/signups', '/keep'].map((p) => toSignIn(`http://a${p}`))).toEqual([true, true, true, false, false]); // prettier-ignore
+		expect(['/login', '/signup', '/signup/x', '/signups', '/notes'].map((p) => toSignIn(`http://a${p}`))).toEqual([true, true, true, false, false]); // prettier-ignore
 	});
 });

@@ -12,6 +12,8 @@ async function signIn(p: Page) {
 	await p.goto('/');
 	if (p.url().endsWith('/setup')) {
 		await p.fill('#tk', 'e2e-setup-token-long-enough');
+		await p.fill('#u', 'jeremy');
+		await p.fill('#dn', 'Jeremy');
 		await p.fill('#p', PW);
 		await p.fill('#cp', PW);
 		await p.click('button[type=submit]');
@@ -63,7 +65,7 @@ const active = () =>
 
 async function notes() {
 	for (let i = 0; i < 3; i++) await api('POST', '/api/keep/notes', { title: uniq('D42 note'), body: 'x' });
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.waitForLoadState('networkidle');
 }
 
@@ -130,7 +132,7 @@ test('#830 Remove in the share dialog keeps focus inside', async () => {
 	await page.goto(`/pages/${pg.id}`);
 	await page.getByRole('button', { name: 'Share', exact: true }).click();
 	const dlg = page.getByRole('dialog', { name: `Share ${pg.title}` });
-	await dlg.getByRole('textbox', { name: 'Username' }).fill('d42mate'); // made by #825
+	await dlg.getByLabel('Username').fill('d42mate'); // made by #825
 	await page.keyboard.press('Enter');
 	const remove = dlg.getByRole('button', { name: 'Remove' });
 	await remove.focus();
@@ -337,7 +339,7 @@ test('#279 the delete-type dialog takes the focus and keeps it', async () => {
 async function tour() {
 	await api('PATCH', '/api/me/prefs', { tourState: 'new' });
 	await page.goto('/');
-	const card = page.getByRole('dialog', { name: 'Welcome to Life Tracker' });
+	const card = page.getByRole('dialog', { name: 'Welcome to DudiAri' });
 	await expect(card).toBeVisible();
 	await page.waitForTimeout(300);
 	return card;

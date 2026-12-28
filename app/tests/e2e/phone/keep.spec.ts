@@ -25,7 +25,7 @@ test.beforeAll(async ({ browser }, info) => {
 			([title, b]) => fetch('/api/keep/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title, body: 'x', binders: [b] }) }), // prettier-ignore
 			[`${t} ${P}`, binder],
 		);
-	await page.goto(`/keep?binder=${binder}`);
+	await page.goto(`/notes?binder=${binder}`);
 });
 test.afterAll(() => page.context().close());
 
@@ -38,7 +38,7 @@ test('phone: no Select button, no visible ↑ ↓ (still there for TalkBack)', a
 
 test('swipe a card = archive, Undo brings it back', async () => {
 	await swipe(page, card(`K two ${P}`), 'left');
-	await expect(page.locator('.toast')).toContainText('Archived');
+	await expect(page.locator('.toast')).toContainText('Note archived');
 	await expect(card(`K two ${P}`)).toBeHidden();
 	await page.locator('.toast').getByRole('button', { name: 'Undo' }).click();
 	await expect(card(`K two ${P}`)).toBeVisible();
@@ -90,7 +90,7 @@ test('C6 phone Trash: Restore + Delete forever are 48 dp; Restore brings the not
 		const { note } = (await r.json()) as { note: { id: string } };
 		await fetch(`/api/keep/notes/${note.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trashed: true }) }); // prettier-ignore
 	}, title);
-	await page.goto('/keep?scope=trash');
+	await page.goto('/notes?scope=trash');
 	const card = page.locator('article.note', { hasText: title });
 	await expect(card).toBeVisible();
 	for (const name of ['Restore', 'Delete forever']) {
@@ -104,12 +104,12 @@ test('C6 phone Trash: Restore + Delete forever are 48 dp; Restore brings the not
 	await noDesktopHints(page);
 	await card.getByRole('button', { name: 'Restore', exact: true }).click();
 	await expect(card).toBeHidden();
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await expect(page.locator('article.note', { hasText: title })).toBeVisible();
 });
 
 // #615: a long unbroken checklist word wraps inside the card without horizontal page scroll
-test('long unbroken checklist word does not scroll /keep sideways (#615)', async () => {
+test('long unbroken checklist word does not scroll /notes sideways (#615)', async () => {
 	const word = 'W'.repeat(120);
 	await page.evaluate(async (w) => {
 		await fetch('/api/keep/notes', {
@@ -122,7 +122,7 @@ test('long unbroken checklist word does not scroll /keep sideways (#615)', async
 			}),
 		});
 	}, word);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await expect(page.locator('article.note').first()).toBeVisible();
 	const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 	expect(overflow).toBeLessThanOrEqual(1);

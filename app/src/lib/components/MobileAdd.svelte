@@ -31,6 +31,9 @@
 	import PlanTab from './add/PlanTab.svelte';
 	import { AddForm, DRAFT_KEYS, watchRefused } from './add/form.svelte';
 
+	import { defaultAddTab, resolveFeatures } from '$lib/features';
+
+	const features = $derived(resolveFeatures(page.data.user?.features));
 	const form = new AddForm({
 		get text() {
 			return addSheet.text;
@@ -65,6 +68,8 @@
 		void JSON.stringify([form.picks, form.keep]); // a pick alone is worth keeping too
 		if (!syncedOpen) {
 			syncedOpen = true;
+			if (!features[addSheet.tab === 'plan' ? 'calendar' : addSheet.tab === 'note' ? 'notes' : 'pages'])
+				addSheet.tab = defaultAddTab(features);
 			untrack(() => {
 				note = restoreAddDrafts(noteText);
 				form.restore();
@@ -189,24 +194,30 @@
 	>
 		<div class="add">
 			<div class="tabs" role="tablist">
-				<button
-					type="button"
-					role="tab"
-					aria-selected={addSheet.tab === 'plan'}
-					onclick={() => (addSheet.tab = 'plan')}>Plan it</button
-				>
-				<button
-					type="button"
-					role="tab"
-					aria-selected={addSheet.tab === 'note'}
-					onclick={() => (addSheet.tab = 'note')}>Quick note</button
-				>
-				<button
-					type="button"
-					role="tab"
-					aria-selected={addSheet.tab === 'page'}
-					onclick={() => (addSheet.tab = 'page')}>Page</button
-				>
+				{#if features.calendar}
+					<button
+						type="button"
+						role="tab"
+						aria-selected={addSheet.tab === 'plan'}
+						onclick={() => (addSheet.tab = 'plan')}>Plan it</button
+					>
+				{/if}
+				{#if features.notes}
+					<button
+						type="button"
+						role="tab"
+						aria-selected={addSheet.tab === 'note'}
+						onclick={() => (addSheet.tab = 'note')}>Quick note</button
+					>
+				{/if}
+				{#if features.pages}
+					<button
+						type="button"
+						role="tab"
+						aria-selected={addSheet.tab === 'page'}
+						onclick={() => (addSheet.tab = 'page')}>Page</button
+					>
+				{/if}
 			</div>
 			{#if addSheet.tab === 'plan'}
 				<PlanTab {form} onclose={close} />

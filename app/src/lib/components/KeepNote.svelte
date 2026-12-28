@@ -450,7 +450,7 @@
 		void mine.end.then(() => onTheWay.get(noteId) === mine && onTheWay.delete(noteId));
 	}
 	// Shared text / link (#117): opens filled in, saved when you close it (Back too) or type, like any new note.
-	// Not on open: a link to /keep?text=… must not plant a note nobody looked at.
+	// Not on open: a link to /notes?text=… must not plant a note nobody looked at.
 	$effect(() => {
 		if (!start && !id && (initialSeed?.title || initialSeed?.body)) dirty = true;
 		return () => {
@@ -1102,7 +1102,7 @@
 			showToast(`Note is now a page${r.reminderOff ? ' · its reminder is off' : ''}`, {
 				undo: async () => {
 					if (await undoLast(r.undo.id)) {
-						if (typeof location !== 'undefined' && location.pathname === target) void goto('/keep');
+						if (typeof location !== 'undefined' && location.pathname === target) void goto('/notes');
 						else onchanged();
 					}
 				},
@@ -1471,8 +1471,11 @@
 					type="button"
 					disabled={!id || queuedFailed}
 					title={!id || queuedFailed ? unsyncedLabel : undefined}
-					onclick={() => act({ archived: !start.archived }, start.archived ? 'Unarchived' : 'Note archived')}
-					>{start.archived ? 'Unarchive' : 'Archive'}</button
+					onclick={() =>
+						act(
+							{ archived: !start.archived },
+							start.archived ? 'Unarchived' : pinned ? 'Note archived and unpinned' : 'Note archived',
+						)}>{start.archived ? 'Unarchive' : 'Archive'}</button
 				>
 				<button class="mini wide" type="button" onclick={() => act({ trashed: true }, 'Moved to Trash')}
 					>Delete</button
@@ -1594,7 +1597,11 @@
 							label: start.archived ? 'Unarchive' : 'Archive',
 							disabled: !id || queuedFailed,
 							hint: !id || queuedFailed ? unsyncedLabel : undefined,
-							run: () => act({ archived: !start.archived }, start.archived ? 'Unarchived' : 'Note archived'),
+							run: () =>
+								act(
+									{ archived: !start.archived },
+									start.archived ? 'Unarchived' : pinned ? 'Note archived and unpinned' : 'Note archived',
+								),
 						},
 						{ label: 'Delete', danger: true, run: () => act({ trashed: true }, 'Moved to Trash') },
 					]
@@ -1637,7 +1644,7 @@
 {:else if sheet === 'speak'}
 	<BottomSheet label="Use the microphone?" onclose={() => (sheet = null)}>
 		<h2 class="sh">Use the microphone?</h2>
-		<p class="micnote">Life Tracker only listens while this button is on.</p>
+		<p class="micnote">DudiAri only listens while this button is on.</p>
 		<p class="micnote">Speech is turned into text by Android's speech service, on your phone when it can.</p>
 		<div class="microw">
 			<button class="btn ghost" type="button" onclick={() => (sheet = null)}>Not now</button>

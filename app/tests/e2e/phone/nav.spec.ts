@@ -1,4 +1,4 @@
-// Tab bar (#88): Today · Calendar · + · Keep · Pages; account sheet from the avatar; theme not in the phone header.
+// Tab bar (#88): Today · Calendar · + · Notes · Pages; account sheet from the avatar; theme not in the phone header.
 import { expect, test, type Page } from '@playwright/test';
 import { bottomBar, expectTappable, signIn } from './helpers';
 
@@ -19,12 +19,12 @@ test.beforeEach(() => {});
 test('four tabs + Add, each one tap away, active tab marked', async () => {
 	await page.goto('/today');
 	const bar = bottomBar(page);
-	await expect(bar.getByRole('link')).toHaveText(['Today', 'Calendar', 'Keep', 'Pages']);
+	await expect(bar.getByRole('link')).toHaveText(['Today', 'Calendar', 'Notes', 'Pages']);
 	await expectTappable(bar.getByRole('link'));
 	await expectTappable(bar.getByRole('button', { name: 'Add' }));
 	for (const [label, url] of [
 		['Calendar', /\/week/],
-		['Keep', /\/keep/],
+		['Notes', /\/notes/],
 		['Pages', /\/pages/],
 		['Today', /\/today/],
 	] as const) {
@@ -34,18 +34,24 @@ test('four tabs + Add, each one tap away, active tab marked', async () => {
 	}
 });
 
+test('SHELL-20: Trash opened by its address lights no tab', async () => {
+	await page.goto('/trash');
+	await expect(bottomBar(page)).toBeVisible();
+	await expect(bottomBar(page).locator('[aria-current="page"]')).toHaveCount(0);
+});
+
 test('Month and screens outside the tabs keep a tab lit', async () => {
 	const bar = bottomBar(page);
 	await page.goto('/week');
 	await page.getByRole('link', { name: 'Month' }).click();
 	await expect(page).toHaveURL(/\/month/);
 	await expect(bar.getByRole('link', { name: 'Calendar' })).toHaveAttribute('aria-current', 'page');
-	await page.goto('/keep');
-	await bar.getByRole('link', { name: 'Keep' }).click();
+	await page.goto('/notes');
+	await bar.getByRole('link', { name: 'Notes' }).click();
 	await page.getByRole('button', { name: 'Account menu' }).click();
 	await page.getByRole('dialog', { name: 'Account' }).getByRole('link', { name: 'Trash' }).click();
 	await expect(page).toHaveURL(/\/trash/);
-	await expect(bar.getByRole('link', { name: 'Keep' })).toHaveAttribute('aria-current', 'page');
+	await expect(bar.getByRole('link', { name: 'Notes' })).toHaveAttribute('aria-current', 'page');
 });
 
 test('account sheet has everything the old More had; theme toggle is in Settings, not the header', async () => {
@@ -56,7 +62,7 @@ test('account sheet has everything the old More had; theme toggle is in Settings
 	await expect(sheet.getByRole('link')).toHaveText([
 		/Settings/,
 		/Shared with me/,
-		/Keep archive/,
+		/Notes archive/,
 		/Trash/,
 		/Help \+ tour/,
 	]);

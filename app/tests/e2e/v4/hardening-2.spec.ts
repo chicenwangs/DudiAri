@@ -11,6 +11,8 @@ async function signIn(page: Page) {
 	await page.goto('/');
 	if (page.url().endsWith('/setup')) {
 		await page.fill('#tk', 'e2e-setup-token-long-enough');
+		await page.fill('#u', 'jeremy');
+		await page.fill('#dn', 'Jeremy');
 		await page.fill('#p', PW);
 		await page.fill('#cp', PW);
 		await page.click('button[type=submit]');
@@ -84,18 +86,18 @@ test.afterEach(async () => {
 
 test('waiting work is sent only for its own account, once', async () => {
 	const t = `waiting ${stamp}`;
-	await page.goto('/keep', { waitUntil: 'networkidle' });
+	await page.goto('/notes', { waitUntil: 'networkidle' });
 	await ctx.route('**/api/keep/notes', (r) =>
 		r.request().method() === 'POST' ? r.abort('internetdisconnected') : r.continue(),
 	);
-	await page.goto('/keep?new');
+	await page.goto('/notes?new');
 	await page.locator('.note[role="dialog"] textarea.body').fill(t);
 	await expect.poll(() => page.evaluate(() => localStorage.getItem('lt_keep_queue'))).toContain(t);
 	await ctx.clearCookies();
 	await ctx.unrouteAll({ behavior: 'ignoreErrors' });
 
 	await signInOther(page);
-	await page.goto('/keep', { waitUntil: 'networkidle' });
+	await page.goto('/notes', { waitUntil: 'networkidle' });
 	await page.waitForTimeout(1500);
 	expect(await count(page, t)).toBe(0);
 	await expect(page.locator('body')).not.toContainText(t);
@@ -119,7 +121,7 @@ async function deafTab() {
 test('a tab left open sends nothing into the account signed in since', async () => {
 	const t = `stale ${stamp}`;
 	const tab1 = await deafTab();
-	await tab1.goto('/keep?new', { waitUntil: 'networkidle' });
+	await tab1.goto('/notes?new', { waitUntil: 'networkidle' });
 	const tab2 = await ctx.newPage();
 	await ctx.clearCookies();
 	await signInOther(tab2);
@@ -135,7 +137,7 @@ test('a tab left open sends nothing into the account signed in since', async () 
 test('text typed in a note when the session ends is sent after sign-in', async () => {
 	const t = `note expiry ${stamp}`;
 	const made = await api(page, 'POST', '/api/keep/notes', { title: t, body: 'first' });
-	await page.goto(`/keep?note=${made.j.note.id}`, { waitUntil: 'networkidle' });
+	await page.goto(`/notes?note=${made.j.note.id}`, { waitUntil: 'networkidle' });
 	const body = page.locator('.note[role="dialog"] textarea.body');
 	await expect(body).toHaveValue('first');
 	await ctx.clearCookies();
@@ -225,7 +227,7 @@ test('desktop quick add text not yet sent is still there after sign-in', async (
 });
 
 test('sign-out leaves nothing in another open tab', async () => {
-	await page.goto('/keep', { waitUntil: 'networkidle' });
+	await page.goto('/notes', { waitUntil: 'networkidle' });
 	await page.evaluate(() => sessionStorage.setItem(`lt_add_note_draft:${localStorage.getItem('lt_last_user')}`, 'left over')); // prettier-ignore
 	const tab2 = await ctx.newPage();
 	await tab2.goto('/more', { waitUntil: 'networkidle' });
@@ -243,7 +245,7 @@ test('an edit on a share taken away says so and keeps the text', async ({ browse
 	const other = await browser.newContext({ baseURL: info.project.use.baseURL, serviceWorkers: 'block' });
 	const p = await other.newPage();
 	await signInOther(p);
-	await p.goto(`/keep?scope=shared`, { waitUntil: 'networkidle' });
+	await p.goto(`/notes?scope=shared`, { waitUntil: 'networkidle' });
 	await p.getByRole('button', { name: new RegExp(t) }).click();
 	const dlg = p.locator('.note[role="dialog"]');
 	await expect(dlg.locator('textarea.body')).toHaveValue('shared');
@@ -254,7 +256,7 @@ test('an edit on a share taken away says so and keeps the text', async ({ browse
 	p.on('dialog', (d) => void d.accept());
 	await p.goBack();
 	await expect(p.locator('.toast')).toContainText("Couldn't sync");
-	await p.goto('/keep');
+	await p.goto('/notes');
 	const card = p.locator('article.note', { hasText: 'my unsent words' });
 	await expect(card).toContainText("Couldn't sync");
 	await expect(p.locator('body')).not.toContainText('Waiting to sync');
@@ -265,7 +267,7 @@ test('an edit refused for good says so and keeps the text', async () => {
 	const t = `refused ${stamp}`;
 	const made = await api(page, 'POST', '/api/keep/notes', { title: t, body: 'first' });
 	const id = made.j.note.id as string;
-	await page.goto(`/keep?note=${id}`, { waitUntil: 'networkidle' });
+	await page.goto(`/notes?note=${id}`, { waitUntil: 'networkidle' });
 	const dlg = page.locator('.note[role="dialog"]');
 	await expect(dlg.locator('textarea.body')).toHaveValue('first');
 	await ctx.route(`**/api/keep/notes/${id}`, (r) =>
@@ -301,12 +303,12 @@ test('entries held from the old version are offered once to each account', async
 	await expect(ask.getByRole('button', { name: 'No', exact: true })).toBeFocused(); // Enter never sends
 	await page.keyboard.press('Escape'); // closing is not an answer
 	await expect(ask).toHaveCount(0);
-	await page.getByRole('link', { name: 'Keep', exact: true }).first().click();
+	await page.getByRole('link', { name: 'Notes', exact: true }).first().click();
 	await page.waitForTimeout(1000);
 	await expect(ask).toHaveCount(0); // not again in this page visit
 	await page.reload();
 	await ask.getByRole('button', { name: 'No', exact: true }).click();
-	await page.goto('/keep', { waitUntil: 'networkidle' });
+	await page.goto('/notes', { waitUntil: 'networkidle' });
 	await page.waitForTimeout(1000);
 	await expect(ask).toHaveCount(0);
 	await expect(page.locator('body')).not.toContainText(t);
@@ -370,7 +372,7 @@ test('kept text newer than the copy on screen waits for the fresh page', async (
 
 test('a tab of the account before leaves, keeping what was typed', async () => {
 	const t = `left ${stamp}`;
-	await page.goto('/keep?new', { waitUntil: 'networkidle' });
+	await page.goto('/notes?new', { waitUntil: 'networkidle' });
 	await ctx.route('**/api/keep/notes', (r) => (r.request().method() === 'POST' ? new Promise(() => {}) : r.continue())); // prettier-ignore
 	await page.locator('.note[role="dialog"] textarea.body').fill(t);
 	const tab2 = await ctx.newPage();
@@ -412,7 +414,7 @@ const itemNow = async (id: string) =>
 async function writeNotes(id: string, text: string) {
 	await page.goto(`/item/${id}`, { waitUntil: 'networkidle' });
 	await page.getByRole('button', { name: /to write/ }).click();
-	await page.getByLabel('Notes (Markdown)').fill(text);
+	await page.getByLabel('Details (Markdown)').fill(text);
 }
 /** another tab signs the other account in; what it sends to `id` is collected */
 async function otherSignsIn(id: string) {
@@ -450,7 +452,7 @@ test('item notes typed as the session ends are sent after sign-in', async () => 
 	await page.goto(`/item/${id}`, { waitUntil: 'networkidle' });
 	await page.getByRole('button', { name: /to write/ }).click();
 	await ctx.clearCookies();
-	await page.getByLabel('Notes (Markdown)').fill(t);
+	await page.getByLabel('Details (Markdown)').fill(t);
 	await expect(page).toHaveURL(/\/login/);
 	await signIn(page);
 	await expect.poll(async () => (await itemNow(id)).notes).toBe(t);

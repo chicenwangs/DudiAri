@@ -28,7 +28,7 @@ test('selected notes: Archive, then one Undo brings them all back', async ({ pag
 	const s = Date.now().toString(36);
 	const titles = [`psel1 ${s}`, `psel2 ${s}`];
 	for (const title of titles) expect(await post(page, '/api/keep/notes', { title })).toBe(201);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	const card = (t: string) => page.locator('article.note', { hasText: t });
 
 	await longPress(page, card(titles[1]!));

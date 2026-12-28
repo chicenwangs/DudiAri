@@ -9,7 +9,7 @@ test('offline image attach shows an upload error and no page error', async ({ br
 	const errors: string[] = [];
 	page.on('pageerror', (e) => errors.push(e.message));
 	await signIn(page);
-	await page.goto('/keep', { waitUntil: 'networkidle' });
+	await page.goto('/notes', { waitUntil: 'networkidle' });
 	await page.getByRole('button', { name: /New note/ }).click();
 	await page.getByRole('textbox', { name: /title/i }).fill(`Attach offline ${info.project.name}`);
 	await expect(page.getByText('Saved').first()).toBeVisible();

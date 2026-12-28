@@ -36,7 +36,7 @@ test('phone: KeepNote title allows 300 emoji code points', async ({ page }) => {
 	const nr = await api(page, 'POST', '/api/keep/notes', { type: 'text', title: emoji151, body: 'hi' });
 	expect(nr.s).toBe(201);
 	cleanupNotes.push((nr.j as { note: { id: string } }).note.id);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: '😀' }).first().tap();
 	const box = page.getByRole('dialog').locator('input.title');
 	await expect(box).toBeVisible();

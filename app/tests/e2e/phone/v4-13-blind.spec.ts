@@ -8,9 +8,9 @@ import { HINTS, expectTargets48, noDesktopHints, setHints } from './helpers';
 
 const PW = 'good pass phrase';
 const RESET_PW = 'reset pass phrase 1'; // a desktop run resets jeremy's password
-const RATIONALE = 'Life Tracker only listens while this button is on.';
+const RATIONALE = 'DudiAri only listens while this button is on.';
 const O7 = "Speech is turned into text by Android's speech service, on your phone when it can.";
-const PERMISSION = 'Microphone is off for Life Tracker. Turn it on in Android settings.';
+const PERMISSION = 'Microphone is off for DudiAri. Turn it on in Android settings.';
 
 /** C3's bridge, injected before the app loads: isNativePlatform + Plugins.Speech.listen(opts) -> { text } */
 async function installFakeSpeech(context: BrowserContext) {
@@ -51,6 +51,8 @@ async function signIn(p: Page) {
 	await p.goto('/');
 	if (p.url().endsWith('/setup')) {
 		await p.fill('#tk', 'e2e-setup-token-long-enough');
+		await p.fill('#u', 'jeremy');
+		await p.fill('#dn', 'Jeremy');
 		await p.fill('#p', PW);
 		await p.fill('#cp', PW);
 		await p.click('button[type=submit]');
@@ -132,7 +134,7 @@ async function openNote() {
 		});
 		return ((await r.json()) as { note: { id: string } }).note.id;
 	}, T);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: T }).getByText(T).click();
 	await expect(note()).toBeVisible();
 	await body().fill('Hello world');
@@ -359,7 +361,7 @@ test('C9 a note shared view-only never shows the mic, the rationale sheet or the
 			body: JSON.stringify({ title, body: 'mine' }),
 		});
 	}, ownTitle);
-	await vp.goto('/keep');
+	await vp.goto('/notes');
 	await vp.locator('article.note', { hasText: ownTitle }).getByText(ownTitle).click();
 	const own = vp.getByRole('dialog', { name: ownTitle, exact: true });
 	await expect(own).toBeVisible();
@@ -383,7 +385,7 @@ test('C9 a note shared view-only never shows the mic, the rationale sheet or the
 	expect(shared.status, JSON.stringify(shared.json)).toBe(200);
 
 	// the viewer opens it from Shared with me: no mic, no rationale, no listening state
-	await vp.goto('/keep?scope=shared');
+	await vp.goto('/notes?scope=shared');
 	await vp.locator('article.note', { hasText: T }).getByText(T).click();
 	const sharedNote = vp.getByRole('dialog', { name: T, exact: true });
 	await expect(sharedNote).toBeVisible();

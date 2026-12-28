@@ -36,13 +36,16 @@ test.beforeAll(async ({ browser }) => {
 test('fresh DB -> /setup -> admin; /setup then 404', async () => {
 	await page.goto('/');
 	await expect(page).toHaveURL(/\/setup$/);
+	await expect(page.locator('#u')).toHaveValue(''); // nobody else's name
 	await page.fill('#tk', 'e2e-setup-token-long-enough');
+	await page.fill('#u', 'jeremy');
+	await page.fill('#dn', 'Jeremy');
 	await page.fill('#p', PW);
 	await page.fill('#cp', PW);
 	await page.click('button[type=submit]');
 	await expect(page).toHaveURL(/\/$/);
 	// ONB-001/002/004: the tour opens on first sign-in, Skip is saved, it never comes back by itself
-	const tour = page.getByRole('dialog', { name: 'Welcome to Life Tracker' });
+	const tour = page.getByRole('dialog', { name: 'Welcome to DudiAri' });
 	await expect(tour).toBeVisible();
 	await tour.getByRole('button', { name: 'Skip tour' }).click();
 	await expect(tour).toHaveCount(0);
@@ -840,7 +843,7 @@ test('v2 P1: type bar hides a type, new custom type, Ctrl+Z undo, 24 px hit area
 });
 
 test('v2 P2 Keep: note, checklist nesting, label + binder filters, pin/archive/trash, search', async () => {
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await expect(page.getByText('No notes yet.')).toBeVisible();
 	// KEEP-001: title + body, autosave, close
 	await page.getByRole('button', { name: 'New note' }).first().click();
@@ -891,10 +894,10 @@ test('v2 P2 Keep: note, checklist nesting, label + binder filters, pin/archive/t
 	await expect(page.getByRole('heading', { name: 'Pinned' })).toBeVisible();
 	await page.locator('article.note', { hasText: 'Trip' }).getByRole('button', { name: 'Archive' }).click();
 	await expect(page.getByRole('heading', { name: 'Pinned' })).toHaveCount(0);
-	await page.goto('/keep?scope=archive');
+	await page.goto('/notes?scope=archive');
 	await page.locator('article.note', { hasText: 'Trip' }).getByRole('button', { name: 'Unarchive' }).click();
 	await expect(page.locator('article.note', { hasText: 'Trip' })).toHaveCount(0);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await expect(page.locator('article.note', { hasText: 'Trip' })).toBeVisible();
 	// KEEP-012/013: trash -> delete forever needs a confirm
 	await page
@@ -902,21 +905,21 @@ test('v2 P2 Keep: note, checklist nesting, label + binder filters, pin/archive/t
 		.getByRole('button', { name: 'Delete' })
 		.click();
 	await expect(page.locator('article.note', { hasText: 'Groceries' })).toHaveCount(0); // delete landed
-	await page.goto('/keep?scope=trash');
+	await page.goto('/notes?scope=trash');
 	// #244: Restore must bring the owner's note back instead of 404ing
 	await page
 		.locator('article.note', { hasText: 'Groceries' })
 		.getByRole('button', { name: 'Restore' })
 		.click();
 	await expect(page.getByText('Trash is empty.')).toBeVisible();
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await expect(page.locator('article.note', { hasText: 'Groceries' })).toBeVisible();
 	// trash again, then delete forever (needs a confirm)
 	await page
 		.locator('article.note', { hasText: 'Groceries' })
 		.getByRole('button', { name: 'Delete' })
 		.click();
-	await page.goto('/keep?scope=trash');
+	await page.goto('/notes?scope=trash');
 	await page.getByRole('button', { name: 'Delete forever' }).click();
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click(); // in-app confirm (#109)
 	await expect(page.getByText('Trash is empty.')).toBeVisible();
@@ -1002,11 +1005,11 @@ test('v2 P2 phone: opens on Today, Now card, + Add, Keep quick note, no sideways
 	await ph.getByRole('button', { name: 'Save note' }).click();
 	await expect(ph.locator('.toast')).toContainText('Note saved');
 	await expect(ph.getByRole('dialog', { name: 'Add' })).toBeHidden();
-	await ph.getByRole('link', { name: 'Keep' }).click();
+	await ph.getByRole('link', { name: 'Notes' }).click();
 	await expect(ph.locator('article.note', { hasText: 'phone idea' })).toBeVisible();
 	// MOB-008: no horizontal overflow at 360 px on the phone screens
 	await ph.setViewportSize({ width: 360, height: 780 });
-	for (const p of ['/today', '/keep', '/more'])
+	for (const p of ['/today', '/notes', '/more'])
 		await ph
 			.goto(p)
 			.then(async () =>
@@ -1225,7 +1228,7 @@ test('v2 P7 Sharing: share a page view-only, they read it but cannot edit, revok
 	await n.fill('#p', PW + ' 2');
 	await n.click('button[type=submit]');
 	await n.waitForURL((u) => u.pathname === '/');
-	await n.goto('/keep?scope=shared');
+	await n.goto('/notes?scope=shared');
 	await expect(n.locator('article.note', { hasText: 'Packing list' })).toContainText('view only');
 	await n.goto('/shared'); // old URL -> Pages › Shared with me
 	await expect(n).toHaveURL(/\/pages\/shared$/);
@@ -1295,7 +1298,7 @@ test('v2 P8: phone Week/Month/More, PWA manifest, offline badge + Keep queue, He
 	// MOB-010: offline is visible; a Keep edit waits on the device and is sent when back online
 	const d = await ctx.newPage();
 	await d.setViewportSize({ width: 1280, height: 800 });
-	await d.goto('/keep');
+	await d.goto('/notes');
 	await d.getByRole('button', { name: 'New note' }).click();
 	await d.getByPlaceholder('Title').fill('offline idea');
 	await expect(d.locator('[role=dialog].note .state')).toHaveText('Saved');
@@ -1311,7 +1314,7 @@ test('v2 P8: phone Week/Month/More, PWA manifest, offline badge + Keep queue, He
 	// ONB-005/006: Help restarts the tour; a resize mid-tour keeps it usable; Finish is saved
 	await d.goto('/settings/help');
 	await d.getByRole('button', { name: 'Restart the tour' }).click();
-	await expect(d.getByRole('dialog', { name: 'Welcome to Life Tracker' })).toBeVisible();
+	await expect(d.getByRole('dialog', { name: 'Welcome to DudiAri' })).toBeVisible();
 	await d.locator('.tcard').getByRole('button', { name: 'Next', exact: true }).click();
 	await d.setViewportSize({ width: 380, height: 780 });
 	for (
@@ -1341,7 +1344,7 @@ test('v2 P8 a11y: axe finds no serious or critical issues on the main screens (l
 			const p = await ctx.newPage();
 			await p.goto('/');
 			await p.evaluate((s) => document.documentElement.setAttribute('data-theme', s), scheme);
-			for (const url of ['/?desktop=1', '/today', '/week', '/month', '/keep', '/pages', '/pages/shared', '/keep?scope=shared', '/settings/preferences', '/settings/help', '/more']) {
+			for (const url of ['/?desktop=1', '/today', '/week', '/month', '/notes', '/pages', '/pages/shared', '/notes?scope=shared', '/settings/preferences', '/settings/help', '/more']) {
 				await p.goto(url);
 				await p.evaluate((s) => document.documentElement.setAttribute('data-theme', s), scheme);
 				await p.waitForTimeout(700); // let theme transitions finish
@@ -1363,7 +1366,7 @@ test('accessible names contain visible text, external links are underlined and 2
 	const pg = (await api('POST', '/api/pages', { title: 'Links' })).j.page.id;
 	const link = { type: 'text', text: 'example', marks: [{ type: 'link', attrs: { href: 'https://example.com', target: '_blank' } }] }; // prettier-ignore
 	await api('PATCH', `/api/pages/${pg}`, { revision: 1, doc: { type: 'doc', content: [{ type: 'paragraph', content: [link] }] } }); // prettier-ignore
-	for (const url of ['/', '/week', '/keep', `/pages/${pg}`]) {
+	for (const url of ['/', '/week', '/notes', `/pages/${pg}`]) {
 		await page.goto(url);
 		await page.waitForLoadState('networkidle');
 		const r = await new AxeBuilder({ page })
@@ -1402,7 +1405,7 @@ test('#298 24 h region: month chip reads 14:00; visible labels are in the access
 test('checklist Tab with nothing to indent moves focus on, does not trap (#281)', async () => {
 	const items = ['a', 'b'].map((id) => ({ id, text: id, checked: false, parentId: null }));
 	const n = await api('POST', '/api/keep/notes', { type: 'checklist', title: 'Tab trap', items });
-	await page.goto(`/keep?note=${n.j.note.id}`);
+	await page.goto(`/notes?note=${n.j.note.id}`);
 	const grip = page.locator('.grip').first(); // desktop: not a Tab stop, hidden from screen readers (#285)
 	await expect(grip).toHaveAttribute('tabindex', '-1');
 	await expect(grip).toHaveAttribute('aria-hidden', 'true');
@@ -1420,7 +1423,7 @@ test('checklist Tab with nothing to indent moves focus on, does not trap (#281)'
 
 test('modals keep focus and Escape: share over note, palette, shortcuts, account menu (#279)', async () => {
 	const n = await api('POST', '/api/keep/notes', { type: 'text', title: 'Esc note', body: 'x' });
-	await page.goto(`/keep?note=${n.j.note.id}`);
+	await page.goto(`/notes?note=${n.j.note.id}`);
 	const inside = (sel: string) => page.evaluate((s) => !!document.activeElement?.closest(s), sel);
 	await expect(page.locator('.note[role=dialog]')).toBeVisible();
 	await page.getByRole('button', { name: 'Share…' }).click();
@@ -1520,7 +1523,7 @@ test('desktop hit targets are at least 24 px: repeat controls, new label, breadc
 		[],
 	);
 	const n = await api('POST', '/api/keep/notes', { type: 'text', title: 'Lbl', body: 'x' });
-	await page.goto(`/keep?note=${n.j.note.id}`);
+	await page.goto(`/notes?note=${n.j.note.id}`);
 	await expect(page.locator('.newl')).toBeVisible();
 	expect(await small('.newl')).toEqual([]);
 	const parent = (await api('POST', '/api/pages', { title: 'Parent' })).j.page.id;
@@ -1568,7 +1571,7 @@ test('tinted note stays readable in dark and a title-only card target is 24 px (
 	});
 	await api('POST', '/api/keep/notes', { type: 'text', title: 'Short', body: '' });
 	const dark = () => page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await dark();
 	await page.waitForTimeout(700); // theme transition
 	const list = await new AxeBuilder({ page })
@@ -1576,7 +1579,7 @@ test('tinted note stays readable in dark and a title-only card target is 24 px (
 		.withRules(['color-contrast', 'target-size'])
 		.analyze();
 	expect(list.violations.map((v) => `${v.id} ${v.nodes.map((x) => x.target.join(' ')).join(' | ')}`)).toEqual([]); // prettier-ignore
-	await page.goto(`/keep?note=${n.j.note.id}`);
+	await page.goto(`/notes?note=${n.j.note.id}`);
 	await dark();
 	await page.waitForTimeout(700);
 	const dlg = await new AxeBuilder({ page })
@@ -1704,7 +1707,7 @@ test('owner test pass 2026-11-16: chips, popups, Keep, Pages undo + dark, pins, 
 
 	// Keep: big dialog, no form history, N does nothing over a note, drag + Alt+arrow reorder (#65 #66 #67 #68)
 	const n = await api('POST', '/api/keep/notes', { type: 'checklist', title: 'Drag list', items: ['one', 'two', 'three'].map((text) => ({ text, checked: false, parentId: null })) }); // prettier-ignore
-	await page.goto(`/keep?note=${n.j.note.id}`);
+	await page.goto(`/notes?note=${n.j.note.id}`);
 	const note = page.getByRole('dialog', { name: 'Drag list' });
 	await expect(note).toBeVisible();
 	expect((await note.boundingBox())!.width).toBeGreaterThan(900);

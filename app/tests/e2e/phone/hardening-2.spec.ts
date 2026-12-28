@@ -71,7 +71,7 @@ test('a quick note waiting on the phone stays with its own account', async () =>
 	await sheet.getByRole('button', { name: 'Save note', exact: true }).click();
 	await expect(page).toHaveURL(/\/login/);
 	await signInOther(page);
-	await page.goto('/keep', { waitUntil: 'networkidle' });
+	await page.goto('/notes', { waitUntil: 'networkidle' });
 	await page.waitForTimeout(1500);
 	expect(await search(page, t)).toBe(0);
 	await expect(page.locator('body')).not.toContainText(t);
@@ -97,7 +97,7 @@ test('a draft in another tab goes with the sign-out', async () => {
 
 test('note text typed when the session ends is sent after sign-in', async () => {
 	const t = `pocket note ${stamp}`;
-	await page.goto('/keep?new', { waitUntil: 'networkidle' });
+	await page.goto('/notes?new', { waitUntil: 'networkidle' });
 	const body = page.locator('.note[role="dialog"] textarea.body');
 	await expect(body).toBeVisible();
 	page.once('dialog', (d) => void d.accept());

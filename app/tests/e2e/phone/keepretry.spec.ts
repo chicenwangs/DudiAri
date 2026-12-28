@@ -15,7 +15,7 @@ test('Retry after the server saved but the reply failed keeps one note', async (
 		await r.fetch(); // the server creates it ...
 		await r.fulfill({ status: 500, body: '{}' }); // ... the client never hears
 	});
-	await page.goto('/keep', { waitUntil: 'networkidle' });
+	await page.goto('/notes', { waitUntil: 'networkidle' });
 	await page.getByRole('button', { name: /New note/ }).click();
 	await page.getByRole('textbox', { name: /title/i }).fill(T);
 	await page.getByRole('button', { name: /Save failed/ }).click();

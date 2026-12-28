@@ -12,3 +12,6 @@ playwright-report
 *.db-shm
 tunnel.env
 .opencode/
+
+# local notes of the maintainer: addresses, paths, test logins
+/PRIVATE.md

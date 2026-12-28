@@ -20,7 +20,7 @@ import java.util.ArrayList;
 
 /**
  * window.Capacitor.Plugins.Speech.listen({ preferOffline }) -> { text } for app/src/lib/client/speech.ts (card 13).
- * Android's own speech recognizer does the listening: the audio never reaches Life Tracker, is never written to
+ * Android's own speech recognizer does the listening: the audio never reaches DudiAri, is never written to
  * disk and is never uploaded by us. Text only, nothing stored. A second listen() while one is running stops it and
  * keeps what arrived so far, so the one mic button can start and stop (BREAKDOWN line 102).
  */
@@ -61,7 +61,7 @@ public class Speech extends Plugin {
     @PermissionCallback
     private void onMicPermission(PluginCall call) {
         if (getPermissionState("microphone") != PermissionState.GRANTED) {
-            call.reject("Microphone is off for Life Tracker. Turn it on in Android settings.", "permission");
+            call.reject("Microphone is off for DudiAri. Turn it on in Android settings.", "permission");
             return;
         }
         boolean preferOffline = Boolean.TRUE.equals(call.getBoolean("preferOffline", false));
@@ -149,7 +149,7 @@ public class Speech extends Plugin {
             if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
                 finish(""); // nothing heard: the note stays as it was (C8)
             else if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
-                fail("Microphone is off for Life Tracker. Turn it on in Android settings.", "permission");
+                fail("Microphone is off for DudiAri. Turn it on in Android settings.", "permission");
             else fail("Speech failed. Try again.", "recognizer_error");
         }
 

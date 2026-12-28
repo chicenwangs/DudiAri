@@ -7,37 +7,40 @@
 	import { afterNavigate, goto } from '$app/navigation';
 	import QuickAdd from './QuickAdd.svelte';
 	import AppIcon from './AppIcon.svelte';
-	import Duck from './Duck.svelte';
-	import Wave from './Wave.svelte';
 	import CommandPalette from './CommandPalette.svelte';
 	import AccountSheet from './AccountSheet.svelte';
 	import { isPhone, finePointer } from '$lib/client/phone';
-	import { initTheme, lookState, setTheme, themeState } from '$lib/client/prefs.svelte';
+	import { initTheme, setTheme, themeState } from '$lib/client/prefs.svelte';
+	import { homeOf, resolveFeatures } from '$lib/features';
 
 	let { user }: { user: App.SafeUser } = $props();
-	const NAV = [
-		{ href: '/', label: 'Home', match: (p: string) => p === '/' },
-		{ href: '/week', label: 'Week', match: (p: string) => p.startsWith('/week') },
-		{ href: '/keep', label: 'Keep', match: (p: string) => p.startsWith('/keep') },
-		{
-			href: '/pages',
-			label: 'Pages',
-			match: (p: string) => p.startsWith('/pages'),
-		},
-	];
+	const features = $derived(resolveFeatures(user.features));
+	const NAV = $derived(
+		[
+			{ href: '/', label: 'Home', show: features.calendar, match: (p: string) => p === '/' },
+			{ href: '/week', label: 'Week', show: features.calendar, match: (p: string) => p.startsWith('/week') },
+			{ href: '/notes', label: 'Notes', show: features.notes, match: (p: string) => p.startsWith('/notes') },
+			{
+				href: '/pages',
+				label: 'Pages',
+				show: features.pages,
+				match: (p: string) => p.startsWith('/pages'),
+			},
+		].filter((n) => n.show),
+	);
 	let menu = $state(false);
 	let acct = $state(false); // phone: account sheet instead of the dropdown (#88)
 
 	// phone top bar (#89): tab screens = mark · search · avatar; deeper screens = Back + title (+ the same 2 actions)
-	const TAB_ROOTS = ['/', '/today', '/week', '/month', '/keep', '/pages']; // month = the Calendar tab's other view (#95)
+	const TAB_ROOTS = ['/', '/today', '/week', '/month', '/notes', '/pages']; // month = the Calendar tab's other view (#95)
 	const path = $derived(page.url.pathname);
 	const scope = $derived(page.url.searchParams.get('scope'));
 	const deep = $derived(!(TAB_ROOTS.includes(path) && !scope));
 	const title = $derived.by(() => {
 		if (page.error) return page.status === 404 ? 'Not found' : 'Error'; // the error screen has its own H1 (#286)
 		if (path.startsWith('/settings')) return SECTIONS.find((x) => x.href === path)?.label ?? 'Settings';
-		if (path === '/keep')
-			return scope === 'archive' ? 'Keep archive' : scope === 'shared' ? 'Shared notes' : 'Keep';
+		if (path === '/notes')
+			return scope === 'archive' ? 'Notes archive' : scope === 'shared' ? 'Shared notes' : 'Notes';
 		if (path === '/pages/shared') return 'Shared with me';
 		if (path === '/pages/archive') return 'Archive';
 		if (path === '/pages/trash') return 'Pages trash';
@@ -55,8 +58,8 @@
 			? '/settings'
 			: path.startsWith('/pages/')
 				? '/pages'
-				: path === '/keep'
-					? '/keep'
+				: path === '/notes'
+					? '/notes'
 					: path === '/month'
 						? '/week'
 						: '/today',
@@ -88,6 +91,7 @@
 	initTheme(user);
 	const dark = $derived(themeState.value === 'dark');
 	const auto = $derived(themeState.mode === 'auto');
+	const homeHref = $derived(homeOf(features));
 	const themeTip = $derived(
 		auto
 			? `Auto: ${dark ? `dark until ${themeState.light}` : `light until ${themeState.dark}`}. Click for ${dark ? 'light' : 'dark'}.`
@@ -96,10 +100,9 @@
 </script>
 
 <header class="hdr" class:deep>
-	<a class="mark" href="/" aria-label="Life Tracker home"
-		>{#if lookState.value === 'duck'}<Duck size={40} blink />{:else}<AppIcon size={30} label="" />{/if}</a
+	<a class="mark" href={homeHref} aria-label="DudiAri home"
+		><AppIcon size={24} label="" /><span class="wordmark">DudiAri</span></a
 	>
-	{#if lookState.value === 'duck'}<div class="wavewrap"><Wave /></div>{/if}
 	{#if deep}
 		<button class="pback" type="button" aria-label="Back" onclick={back}>
 			<svg
@@ -125,15 +128,17 @@
 			>
 		{/each}
 		<!-- pinned pages: no icon, a faint | before each (owner 2026-11-16) -->
-		{#each page.data.pins ?? [] as p (p.id)}
-			<span class="sep" aria-hidden="true">|</span>
-			<a
-				href="/pages/{p.id}"
-				class="pin"
-				class:on={page.url.pathname === `/pages/${p.id}`}
-				title={p.title || 'Untitled'}>{p.title || 'Untitled'}</a
-			>
-		{/each}
+		{#if features.pages}
+			{#each page.data.pins ?? [] as p (p.id)}
+				<span class="sep" aria-hidden="true">|</span>
+				<a
+					href="/pages/{p.id}"
+					class="pin"
+					class:on={page.url.pathname === `/pages/${p.id}`}
+					title={p.title || 'Untitled'}>{p.title || 'Untitled'}</a
+				>
+			{/each}
+		{/if}
 	</nav>
 	<div class="right">
 		<button
@@ -155,7 +160,7 @@
 			><span class="stext">Search</span>
 			{#if $finePointer}<kbd>{mod}+K</kbd>{/if}</button
 		>
-		<QuickAdd bind:this={qa} />
+		{#if features.calendar}<QuickAdd bind:this={qa} />{/if}
 		<button
 			class="theme"
 			type="button"
@@ -227,6 +232,7 @@
 					</div>
 					<a href="/settings/account" onclick={() => (menu = false)}>Account</a>
 					<a href="/settings/preferences" onclick={() => (menu = false)}>Preferences</a>
+					<a href="/settings/features" onclick={() => (menu = false)}>Features</a>
 					<a href="/settings/types" onclick={() => (menu = false)}>Item types</a>
 					<a href="/settings/sessions" onclick={() => (menu = false)}>Devices</a>
 					<a href="/settings/sharing" onclick={() => (menu = false)}>Sharing</a>
@@ -237,7 +243,7 @@
 		</div>
 	</div>
 </header>
-<CommandPalette bind:this={cmdk} onquickadd={() => qa?.show()} />
+<CommandPalette bind:this={cmdk} onquickadd={() => qa?.show()} onopen={() => qa?.hide()} />
 {#if acct}<AccountSheet {user} onclose={() => (acct = false)} />{/if}
 {#if help}
 	<div class="scrim" role="presentation" onclick={() => (help = false)}></div>
@@ -344,11 +350,21 @@
 		align-self: flex-end;
 	}
 	.mark {
-		display: flex;
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
 		color: var(--ink);
+		text-decoration: none;
+		white-space: nowrap;
+		flex: none;
 	}
-	.mark :global(svg rect:first-child) {
-		fill: var(--card);
+	.mark:hover {
+		text-decoration: none;
+	}
+	.wordmark {
+		font-weight: 700;
+		font-size: 16px;
+		letter-spacing: -0.01em;
 	}
 	.hdr {
 		min-height: 64px;
@@ -634,18 +650,14 @@
 			height: 48px;
 			margin-left: -9px;
 		}
+		.wordmark {
+			display: none;
+		}
 		.stext,
 		.search kbd,
 		.mode, /* theme lives in Settings on phone (#88) */
 		.right > [aria-label='Keyboard shortcuts'] {
 			display: none; /* no keyboard on a phone */
 		}
-	}
-	.wavewrap {
-		position: absolute;
-		left: 0;
-		right: 0;
-		top: 100%;
-		pointer-events: none;
 	}
 </style>

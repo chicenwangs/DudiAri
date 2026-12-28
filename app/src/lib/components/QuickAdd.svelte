@@ -62,7 +62,7 @@
 		await tick();
 		desk?.focus();
 	}
-	function hide() {
+	export function hide() {
 		if (!open) return;
 		stored = form.persist();
 		open = false;

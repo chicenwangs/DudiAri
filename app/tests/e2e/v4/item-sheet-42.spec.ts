@@ -384,6 +384,24 @@ for (const [name, rrule] of [
 	});
 }
 
+test('a link clicked while a save refreshes the page is still followed', async ({ page, context }) => {
+	await signIn(page);
+	const b = await mkBlock(page, { label: 'Leave 44', ...at('2031-09-26') });
+	await page.goto(`/item/${b.itemId}`);
+	// the save is answered, and refreshes, while the next page is still on its way
+	await context.route('**/week/__data.json**', async (r) => {
+		await new Promise((ok) => setTimeout(ok, 1500));
+		await r.continue().catch(() => {});
+	});
+	await field(page, 'Start').press('Home');
+	await field(page, 'Start').fill('08:30');
+	await page.getByRole('link', { name: 'Week', exact: true }).first().click();
+	await expect(page).toHaveURL(/\/week/);
+	await context.unroute('**/week/__data.json**');
+	await expect.poll(() => starts(page, b.itemId).then((s) => s[0])).toBe('2031-09-26T00:30:00Z');
+	await api(page, 'DELETE', `/api/items/${b.itemId}`);
+});
+
 test('a value typed by hand is saved when the sheet closes or the page is left', async ({ page }) => {
 	await signIn(page);
 	const b = await mkBlock(page, { label: 'Typed 42', ...at('2031-09-25') });

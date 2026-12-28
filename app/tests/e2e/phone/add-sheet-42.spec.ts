@@ -26,7 +26,7 @@ const done = async (name: string) => {
 };
 const more = () =>
 	sheet()
-		.getByRole('button', { name: /^Repeat, notes, page/ })
+		.getByRole('button', { name: /^Repeat, details, page/ })
 		.click();
 
 /** a clean sheet on a fixed quiet day */
@@ -254,7 +254,7 @@ test('Repeat, notes and page are saved', async () => {
 	await picker('Repeat').getByRole('button', { name: 'Daily' }).click();
 	await done('Repeat');
 	await expect(row('Repeat')).toContainText('Daily');
-	await sheet().getByLabel('Notes').fill('line one');
+	await sheet().getByLabel('Details').fill('line one');
 	await row('Page').click();
 	await picker('Page').getByLabel('Find a page').fill(pageTitle);
 	await picker('Page').getByRole('button', { name: pageTitle }).click();
@@ -314,7 +314,7 @@ test('the draft keeps every field over closing and a reload, and is gone after t
 	await picker('Type').getByRole('button', { name: 'Work' }).click();
 	await done('Type');
 	await more();
-	await sheet().getByLabel('Notes').fill('kept notes');
+	await sheet().getByLabel('Details').fill('kept notes');
 	await sheet().getByRole('button', { name: 'Close' }).click();
 	await expect(sheet()).toBeHidden();
 	await page.reload();
@@ -323,7 +323,7 @@ test('the draft keeps every field over closing and a reload, and is gone after t
 	await expect(title()).toHaveValue(name);
 	await expect(row('Time')).toContainText('09:00');
 	await expect(row('Type')).toContainText('Work');
-	await expect(sheet().getByLabel('Notes')).toHaveValue('kept notes');
+	await expect(sheet().getByLabel('Details')).toHaveValue('kept notes');
 	await add();
 	await sheet().getByRole('button', { name: 'Close' }).click();
 	await bottomBar(page).locator('button.add').click();
@@ -376,7 +376,7 @@ test('offline: queued as waiting; a refused add opens again with every field', a
 	const name = `refused ${run()}`;
 	await title().fill(`${name} 3pm /calendar`);
 	await more();
-	await sheet().getByLabel('Notes').fill('do not lose me');
+	await sheet().getByLabel('Details').fill('do not lose me');
 	await page.route('**/api/quickadd', (route) => route.abort('internetdisconnected'));
 	await submit().click();
 	await expect(page.locator('.toast')).toContainText('Waiting to sync');
@@ -393,7 +393,7 @@ test('offline: queued as waiting; a refused add opens again with every field', a
 	await expect(sheet()).toBeVisible({ timeout: 45_000 });
 	await expect(sheet().getByRole('alert')).toContainText('That type is gone.');
 	await expect(title()).toHaveValue(`${name} 3pm /calendar`);
-	await expect(sheet().getByLabel('Notes')).toHaveValue('do not lose me');
+	await expect(sheet().getByLabel('Details')).toHaveValue('do not lose me');
 	await page.unroute('**/api/quickadd');
 	await add();
 	expect(await count(name)).toMatchObject({ items: 1 });

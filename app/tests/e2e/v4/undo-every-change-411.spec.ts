@@ -9,6 +9,8 @@ async function signIn(page: Page) {
 	await page.goto('/');
 	if (page.url().endsWith('/setup')) {
 		await page.fill('#tk', 'e2e-setup-token-long-enough');
+		await page.fill('#u', 'jeremy');
+		await page.fill('#dn', 'Jeremy');
 		await page.fill('#p', PW);
 		await page.fill('#cp', PW);
 		await page.click('button[type=submit]');
@@ -68,7 +70,7 @@ test('bulk archive: one Undo in the message, or Ctrl+Z, brings every note back',
 	const s = stamp();
 	const titles = [`bulk1 ${s}`, `bulk2 ${s}`, `bulk3 ${s}`];
 	for (const title of titles) await note(page, { title });
-	await page.goto('/keep');
+	await page.goto('/notes');
 
 	await bulkArchive(page, titles);
 	await toastUndo(page);
@@ -84,7 +86,7 @@ test('Ctrl+Z in Keep undoes the Keep change, not an older planner change', async
 	const item = (await api(page, 'POST', '/api/items', { title: `older ${s}`, date: '2030-01-15' })).j.item;
 	const titles = [`keepz1 ${s}`, `keepz2 ${s}`];
 	for (const title of titles) await note(page, { title });
-	await page.goto('/keep');
+	await page.goto('/notes');
 
 	await bulkArchive(page, titles);
 	await ctrlZ(page);
@@ -98,7 +100,7 @@ for (const kind of ['label', 'binder'] as const) {
 		const name = `${kind} ${s}`;
 		const id = (await api(page, 'POST', `/api/keep/${kind}s`, { name })).j[kind].id as string;
 		const n = await note(page, { title: `has ${s}`, [`${kind}s`]: [id] });
-		await page.goto('/keep');
+		await page.goto('/notes');
 
 		await page.getByRole('button', { name: `Rename or delete ${kind} ${name}` }).click();
 		const dialog = page.getByRole('alertdialog');
@@ -237,7 +239,7 @@ const dialogOf = (page: Page) => page.locator('.note[role="dialog"]');
 test('write a new note, close, Ctrl+Z twice never touches an older planner item', async ({ page }) => {
 	const s = stamp();
 	const item = (await api(page, 'POST', '/api/items', { title: `keep me ${s}`, date: '2030-01-15' })).j.item;
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.getByRole('button', { name: 'New note' }).click();
 	const created = saved(page, 'POST');
 	await dialogOf(page).getByPlaceholder('Title').fill(`new ${s}`);
@@ -259,7 +261,7 @@ test('Ctrl+Z with the note open: the editor shows the old text and the next save
 }) => {
 	const title = `openundo ${stamp()}`;
 	const id = await note(page, { title, body: 'first' });
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await open(page, title);
 	const body = dialogOf(page).locator('textarea.body');
 	const typed = saved(page);
@@ -281,7 +283,7 @@ test('bulk skips a note with an edit waiting to sync and says so', async ({ page
 	const titles = [`sent ${s}`, `waits ${s}`];
 	await note(page, { title: titles[0] });
 	const id = await note(page, { title: titles[1] });
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.evaluate(
 		([noteId, title]) => {
 			const op = { key: noteId, noteId, revision: 1, failed: true, payload: { title } };
@@ -356,7 +358,7 @@ test('Ctrl+Z works with the focus on a tick box', async ({ page }) => {
 	const title = `tickz ${stamp()}`;
 	await note(page, { title });
 	await note(page, { title: `${title} other` });
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await bulkArchive(page, [`${title} other`]);
 	await page.getByRole('button', { name: 'Select notes' }).click();
 	const box = card(page, title).getByRole('checkbox');
@@ -394,7 +396,7 @@ test('typing while an Undo of the open note runs: neither text is lost', async (
 		title: `before ${s}`,
 		items: [{ text: 'first', checked: false, parentId: null }],
 	});
-	await page.goto(`/keep?note=${n}`);
+	await page.goto(`/notes?note=${n}`);
 	const dialog = page.getByRole('dialog');
 	const title = dialog.getByPlaceholder('Title');
 	await title.fill(`after ${s}`);

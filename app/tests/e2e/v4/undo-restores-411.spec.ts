@@ -9,6 +9,8 @@ async function signIn(page: Page) {
 	await page.goto('/');
 	if (page.url().endsWith('/setup')) {
 		await page.fill('#tk', 'e2e-setup-token-long-enough');
+		await page.fill('#u', 'jeremy');
+		await page.fill('#dn', 'Jeremy');
 		await page.fill('#p', PW);
 		await page.fill('#cp', PW);
 		await page.click('button[type=submit]');
@@ -113,7 +115,7 @@ test('shared note: Ctrl+Z on a tick undoes that tick, not an older change', asyn
 	const older = (await api(other, 'POST', '/api/items', { title: 'older', date: '2031-01-15' })).j.item.id;
 	const ticked = async () => (await api(other, 'GET', `/api/keep/notes/${note}`)).j.note.items[0].checked;
 
-	await other.goto(`/keep?scope=shared&note=${note}`);
+	await other.goto(`/notes?scope=shared&note=${note}`);
 	const box = other.locator('.note[role="dialog"]').getByRole('checkbox').first();
 	await box.check();
 	await expect.poll(ticked).toBe(true);

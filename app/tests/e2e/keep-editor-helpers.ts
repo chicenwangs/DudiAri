@@ -61,7 +61,7 @@ export async function findId(page: Page, t: string): Promise<string> {
 	return (found as Note).id;
 }
 export async function openNote(page: Page, id: string) {
-	await page.goto(`/keep?note=${id}`);
+	await page.goto(`/notes?note=${id}`);
 	await expect(editor(page)).toBeVisible();
 }
 export async function makeNote(page: Page, data: Record<string, unknown>): Promise<string> {
@@ -101,7 +101,7 @@ export async function start(page: Page) {
 	// offline, a lazy chunk's stylesheet cannot be preloaded: not the editor's doing
 	page.on('pageerror', (e) => e.message.startsWith('Unable to preload') || errors.push(e.message));
 	await signIn(page);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	return () => expect(errors).toEqual([]);
 }
 

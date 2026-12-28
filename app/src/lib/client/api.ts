@@ -1,5 +1,9 @@
 // Browser fetch helper. Same-origin JSON. Throws ApiError with server message.
 import { requestLimit, tooBigMessage } from '$lib/page-rules';
+/** for an answer without its own message */
+export const failedText = (status: number) =>
+	status >= 500 ? 'The server had a problem. Try again.' : `That did not work (${status}). Try again.`;
+
 export class ApiError extends Error {
 	constructor(
 		public status: number,
@@ -193,8 +197,15 @@ async function request<T>(
 	} catch {
 		if (typeof window !== 'undefined')
 			window.dispatchEvent(new CustomEvent('lt:net', { detail: { ok: false } }));
-		// no network: say so plainly, never pretend it worked (FEATURES §10)
-		throw new ApiError(0, 'offline', "You're offline. Not saved.");
+		const online = typeof navigator !== 'undefined' && navigator.onLine;
+		// keep code 'offline' so queueing callers still queue; report honestly when the device is online
+		throw new ApiError(
+			0,
+			'offline',
+			online
+				? 'No reply from the server. It may have saved — check before trying again.'
+				: "You're offline. Not saved.",
+		);
 	}
 	if (res.status === 401) {
 		// #205: signed out on the server: this device's offline copies go too (the offline queue stays for after sign-in)
@@ -211,7 +222,7 @@ async function request<T>(
 		throw new ApiError(
 			res.status,
 			err?.code ?? 'error',
-			err?.message ?? `Request failed (${res.status})`,
+			err?.message ?? failedText(res.status),
 			typeof err?.id === 'string' ? err.id : undefined,
 		);
 	}

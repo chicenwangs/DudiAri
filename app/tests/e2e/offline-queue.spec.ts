@@ -79,7 +79,7 @@ async function waitSW(p: Page) {
 test('#664: offline Keep edit of a note trashed elsewhere stays on device marked Couldnt sync and can be saved as new note', async () => {
 	const title = `PR869-664-${Date.now().toString(36)}`;
 	const precious = 'precious offline text 664';
-	await page.goto('/keep');
+	await page.goto('/notes');
 	const made = await page.evaluate(async (t) => {
 		const r = await fetch('/api/keep/notes', {
 			method: 'POST',
@@ -89,7 +89,7 @@ test('#664: offline Keep edit of a note trashed elsewhere stays on device marked
 		return ((await r.json()) as { note: { id: string; revision: number } }).note;
 	}, title);
 
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: title }).locator('button.open').click();
 	const dlg = page.getByRole('dialog');
 	await expect(dlg).toBeVisible();
@@ -129,7 +129,7 @@ test('#664: offline Keep edit of a note trashed elsewhere stays on device marked
 
 test('#664: closing a refused Couldnt sync note keeps failed=true without retrying, and Delete discards the local card', async () => {
 	const title = `PR869-664-del-${Date.now().toString(36)}`;
-	await page.goto('/keep');
+	await page.goto('/notes');
 	const made = await page.evaluate(async (t) => {
 		const r = await fetch('/api/keep/notes', {
 			method: 'POST',
@@ -139,7 +139,7 @@ test('#664: closing a refused Couldnt sync note keeps failed=true without retryi
 		return ((await r.json()) as { note: { id: string; revision: number } }).note;
 	}, title);
 
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.locator('article.note', { hasText: title }).locator('button.open').click();
 	const dlg = page.getByRole('dialog');
 	await expect(dlg).toBeVisible();
@@ -167,8 +167,8 @@ test('#664: closing a refused Couldnt sync note keeps failed=true without retryi
 	expect(qAfterClose[0]?.failed).toBe(true);
 	await expect(page.locator('.offline')).toBeHidden();
 
-	// Reopen the refused card from /keep: server-only buttons disabled, Delete discards the local failed entry
-	await page.goto('/keep');
+	// Reopen the refused card from /notes: server-only buttons disabled, Delete discards the local failed entry
+	await page.goto('/notes');
 	const card = page.locator('article.note', { hasText: title });
 	await expect(card).toContainText("Couldn't sync");
 	await card.locator('button.open').click();
@@ -184,7 +184,7 @@ test('#664: closing a refused Couldnt sync note keeps failed=true without retryi
 
 test('#739: Delete on a queued offline Keep note that synced while open moves it to Trash', async () => {
 	const title = `PR869-739-${Date.now().toString(36)}`;
-	await page.goto('/keep');
+	await page.goto('/notes');
 	await page.context().setOffline(true);
 
 	await page.getByRole('button', { name: /new note/i }).click();
@@ -361,7 +361,7 @@ test('#803: failed Markdown export shows an error toast and never downloads stal
 
 test('#818: queued edit on existing Keep note is shown after offline reload and further edits keep it', async () => {
 	const title = `PR869-818-${Date.now().toString(36)}`;
-	await page.goto('/keep');
+	await page.goto('/notes');
 	const made = await page.evaluate(async (t) => {
 		const r = await fetch('/api/keep/notes', {
 			method: 'POST',
@@ -372,7 +372,7 @@ test('#818: queued edit on existing Keep note is shown after offline reload and 
 	}, title);
 
 	await waitSW(page);
-	await page.goto('/keep');
+	await page.goto('/notes');
 	const card = page.locator('article.note', { hasText: title });
 	await expect(card).toBeVisible();
 	await card.locator('button.open').click();
@@ -383,7 +383,7 @@ test('#818: queued edit on existing Keep note is shown after offline reload and 
 	await expect(dlg.locator('.state')).toContainText('Offline');
 	await dlg.getByRole('button', { name: 'Close', exact: true }).click();
 
-	// reload /keep while offline -> card must show FIRST OFFLINE EDIT 818 and Waiting to sync
+	// reload /notes while offline -> card must show FIRST OFFLINE EDIT 818 and Waiting to sync
 	await page.reload();
 	const card2 = page.locator('article.note', { hasText: title });
 	await expect(card2).toContainText('FIRST OFFLINE EDIT 818');
@@ -409,7 +409,7 @@ test('#818: queued edit on existing Keep note is shown after offline reload and 
 });
 
 test('#843 & #577/#308: replaying a queued Keep PATCH and quickadd POST with the same X-Idempotency-Key never duplicates', async () => {
-	await page.goto('/keep');
+	await page.goto('/notes');
 	const suf = Date.now().toString(36);
 	const res = await page.evaluate(async (s) => {
 		const created = await (

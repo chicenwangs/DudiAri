@@ -2,6 +2,7 @@
 export const SECTIONS: { href: string; label: string; group: string; icon: string; admin?: true }[] = [
 	{ href: '/settings/account', label: 'Account', group: 'You', icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0' },
 	{ href: '/settings/preferences', label: 'Preferences', group: 'You', icon: 'M4 6h16M4 12h16M4 18h16M8 4v4M16 10v4M10 16v4' },
+	{ href: '/settings/features', label: 'Features', group: 'You', icon: 'M16 5H8a7 7 0 0 0 0 14h8a7 7 0 0 0 0-14zM16 15a3 3 0 1 1 0-6 3 3 0 0 1 0 6z' },
 	{ href: '/settings/types', label: 'Item types', group: 'Planner', icon: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z' },
 	{ href: '/settings/notifications', label: 'Notifications', group: 'Planner', icon: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4' },
 	{ href: '/settings/calendar-feed', label: 'Calendar feed', group: 'Planner', icon: 'M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1' },

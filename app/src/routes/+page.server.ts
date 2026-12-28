@@ -1,4 +1,6 @@
+import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
+import { homeOf } from '$lib/features';
 import { getCalendar } from '$lib/server/calendar';
 import * as itemsRepo from '$lib/server/repo/items';
 import { itemIdsOn, withDetails } from '$lib/server/repo/blocks';
@@ -8,6 +10,8 @@ import { itemSpans, planDay } from '$lib/planahead';
 
 export const load: PageServerLoad = ({ locals, url }) => {
 	const me = locals.user as App.SafeUser; // guard ensures
+	// opening the app with Calendar switched off; a link to a day (?d=) still opens and offers the switch
+	if (!me.features.calendar && !url.search) redirect(307, homeOf(me.features));
 	const today = todayLocal(me.timezone);
 	const d = url.searchParams.get('d');
 	let day = today;
