@@ -221,3 +221,15 @@ test('Markdown export returns reading order and desktop toast mentions columns',
 	await page.getByRole('menuitem', { name: 'Export Markdown' }).click();
 	await expect(page.locator('.toast')).toContainText(/reading order/i);
 });
+
+test('the PDF view keeps columns side by side', async ({ page }) => {
+	const col = (text: string) => ({ type: 'column', content: [p(text)] });
+	const id = await mkPage(page, `Pdf cols ${stamp()}`, [
+		{ type: 'columns', content: [col('Left text'), col('Right text')] },
+	]);
+	await page.goto(`/pages/${id}/print`);
+	const left = await page.getByText('Left text').boundingBox();
+	const right = await page.getByText('Right text').boundingBox();
+	expect(right?.y).toBe(left?.y);
+	expect(right?.x ?? 0).toBeGreaterThan((left?.x ?? 0) + 50);
+});

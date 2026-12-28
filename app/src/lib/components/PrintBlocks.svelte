@@ -219,6 +219,10 @@
 			{:else}
 				<p class="pt-muted">Database unavailable.</p>
 			{/if}
+		{:else if n.type === 'columns'}
+			<div class="pt-cols">
+				{#each n.content ?? [] as c, k (k)}<div>{@render renderBlocks(c.content)}</div>{/each}
+			</div>
 		{:else if n.type === 'toc'}
 			<!-- table of contents omitted in print view -->
 		{:else if n.content}
@@ -399,6 +403,14 @@
 	}
 	.pt-toggle-body {
 		padding-top: 6px;
+	}
+	.pt-cols {
+		display: grid;
+		grid-auto-flow: column;
+		grid-auto-columns: minmax(0, 1fr);
+		gap: 18px;
+		margin: 8px 0;
+		overflow-wrap: anywhere;
 	}
 	.pt-db {
 		margin: 12px 0;
