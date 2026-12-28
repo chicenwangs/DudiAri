@@ -6,7 +6,7 @@ Read this first. One page of truth; deeper docs at the end. Caveman style: short
 
 - Self-hosted Notion replacement for one household (owner + partner, 2–5 users). Calendar + day planner + notes (Keep) + wiki (Pages, databases, graph) + reminders + sharing.
 - Repo `github.com/chicenwangs/DudiAri` (public). Local: `C:\Users\jeremy josh\Desktop\life-tracker`. Branch `main`.
-- **Latest release = v4.2.1** (2026-12-28; data safety: table cells, offline, reminders, backups, hardening; no migration). `app/package.json` = 4.2.1. **A published release deploys itself to production, majors included** (`docs/DEPLOYMENT.md`).
+- **Latest release = v4.3.0** (2026-12-28; pages and Keep: columns, PDF, print choices, export and import, Keep to plan or page; no migration). `app/package.json` = 4.3.0. **A published release deploys itself to production, majors included** (`docs/DEPLOYMENT.md`).
 - Live = `https://planner.jeremyjosh.org` (homelab Docker Compose + Cloudflare Tunnel). The server installs each new release by itself within about 5 minutes. Never touch live data.
 - **A published release deploys itself to production, majors included** (within about 5 minutes, no approval on the server). What it needs: `docs/DEPLOYMENT.md` §What the updater needs.
 - Android app ships per release (`life-tracker-X.Y.Z.apk`), Capacitor 8 shell in `mobile/`.
@@ -60,12 +60,12 @@ Routes that exist (2026-11): `/`, `/today`, `/week`, `/month`, `/item/[id]`, `/k
 - Offline: service worker shell + offline badge; Keep edits and quick adds queue in `lib/client/offline.ts`; the Android app adds a real `offline.html` fallback.
 - Android extras: 6 widgets (Timeline, Keep, Now&Next, Quick, Countdown, Week), exact-alarm reminders (no FCM), in-app updater that polls GitHub Releases, theme-matched status bars, sign-out clears alarms/cache.
 
-## Current state (2026-12-28, v4.2.1)
+## Current state (2026-12-28, v4.3.0)
 
-- v4.2.1, v4.2.0 and v4.1.1: what changed per issue is in `docs/BUILD-NOTES.md`.
+- v4.3.0, v4.2.1, v4.2.0 and v4.1.1: what changed per issue is in `docs/BUILD-NOTES.md`.
 - v4.1.0 (tag `v4.1.0`, live 2026-12-11) shipped 77 QA-loop fixes plus partial progress on #542 and #544 across Keep/offline, Pages save/sync/undo, Databases conflict/retry/view merge, Undo journal coverage, Planner/repeats/reminders/print, Phone 48 dp sizing/320 px layout/Add draft persistence, Desktop header/tables, Ops backup/restore, and hardening. No database migration (last migration then: 0012).
-- Tests at v4.2.1: **2061 unit (1 skipped) · desktop e2e 1022 · phone e2e 541 + 467 landscape (74 skipped)**.
-- Next = milestone **4.3**, see `gh issue list --state open`. v2.1 backlog (`docs/v2/CHAT-HANDOFF.md`) and `docs/REVIEW.md` Open items are parked. One branch + PR per group of issues off `main`.
+- Tests at v4.3.0: **2190 unit (1 skipped) · desktop e2e 1086 · phone e2e 567 + 493 landscape (74 skipped)**.
+- Next = milestone **4.4**, see `gh issue list --state open`. v2.1 backlog (`docs/v2/CHAT-HANDOFF.md`) and `docs/REVIEW.md` Open items are parked. One branch + PR per group of issues off `main`.
 - Earlier v4.0.0 (2026-11-26, migrations **0011** and **0012**) shipped the planner + Keep + Pages overhaul, followed by owner review fixes (2026-12-01). Details: `docs/BUILD-NOTES.md`.
 - Android-only additions in v4: `RECORD_AUDIO` voice dictation (Keep composer; text only, no recording) and the digest exact alarm. The web app has no mic. The owner's real-phone dictation test is still outstanding (`NEEDS_REAL_PHONE`).
 - Docs drift: if a doc disagrees with code, code wins, then update the doc.
