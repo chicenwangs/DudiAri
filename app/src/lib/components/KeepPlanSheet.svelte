@@ -87,7 +87,7 @@
 			<h2>{title || 'Note'}</h2>
 			<p class="sub">The note's text becomes the item's notes.</p>
 		</div>
-		<button class="x" type="button" aria-label="Close" onclick={onclose}>×</button>
+		{#if !isPhone()}<button class="x" type="button" aria-label="Close" onclick={onclose}>×</button>{/if}
 	</div>
 
 	<form
@@ -314,6 +314,7 @@
 		overflow: hidden;
 	}
 	.sopt {
+		display: block;
 		background: var(--card);
 		cursor: pointer;
 	}
@@ -343,10 +344,6 @@
 		margin-top: 4px;
 	}
 	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
-		.x {
-			width: 48px;
-			height: 48px;
-		}
 		.chip,
 		.ctl,
 		.sopt span,

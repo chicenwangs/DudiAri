@@ -49,6 +49,11 @@ test('open note shows Plan this and Make page buttons (48 dp) and in ⋮ menu', 
 	await planBtn.click();
 	const sheet = page.getByRole('dialog', { name: `Plan ${title}` });
 	await expect(sheet).toBeVisible();
+	await expect(sheet.getByRole('button', { name: 'Close' })).toHaveCount(1);
+	// the chosen part of "Show on" is filled over its whole width
+	const part = sheet.locator('label', { hasText: 'Calendar' });
+	const [whole, filled] = [await part.boundingBox(), await part.locator('span').boundingBox()];
+	expect(Math.round(whole!.width - filled!.width)).toBe(0);
 	await expectTargets48(page);
 	await sheet.getByRole('button', { name: 'Tomorrow', exact: true }).click();
 	await sheet.getByRole('button', { name: /^Move to / }).click();
