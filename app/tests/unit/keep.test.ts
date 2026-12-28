@@ -222,4 +222,23 @@ describe('Keep', () => {
 		).toThrow(/changed somewhere else/i);
 		expect(keep.get(me, n.id).body).toBe('v2 from tab B');
 	});
+
+	it('QA #2: replayed create with existing client id refuses with 409 when revision > 1 or editedAt is stale', () => {
+		const id = 'kn_replaystale12';
+		const v1 = keep.create(me, { id, body: 'v1' });
+		expect(v1.revision).toBe(1);
+		// Stale editedAt even while still at revision 1 -> 409, no overwrite
+		expect(() => keep.create(me, { id, body: 'older', editedAt: '2000-01-01T00:00:00Z' })).toThrow(
+			/changed somewhere else/i,
+		);
+		expect(keep.get(me, id).body).toBe('v1');
+		// After another device updates to revision 2 -> 409 even without editedAt or with newer editedAt
+		keep.update(me, id, { body: 'v2 from device B', revision: 1 });
+		const future = new Date(Date.now() + 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+		expect(() => keep.create(me, { id, body: 'stale replay' })).toThrow(/changed somewhere else/i);
+		expect(() => keep.create(me, { id, body: 'stale replay', editedAt: future })).toThrow(
+			/changed somewhere else/i,
+		);
+		expect(keep.get(me, id).body).toBe('v2 from device B');
+	});
 });

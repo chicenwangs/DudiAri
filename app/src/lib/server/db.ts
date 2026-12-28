@@ -1,7 +1,16 @@
 import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
-import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
-import { chmodSync, mkdirSync, readFileSync } from 'node:fs';
+import { readMigrationFiles } from 'drizzle-orm/migrator';
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	unlinkSync,
+} from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import * as schema from './schema';
 
@@ -63,22 +72,31 @@ export function backupBeforeMigrate(h: Handle, folder: string, now = new Date())
 	const dir = resolve(dirname(resolve(path)), 'pre-migrate');
 	const stamp = now.toISOString().replace(/[:.]/g, '-');
 	const out = resolve(dir, `pre-migrate-${String(appliedMigrations(h)).padStart(4, '0')}-${stamp}.db`);
+	const tmp = `${out}.tmp`;
 	try {
 		mkdirSync(dir, { recursive: true });
-		h.sqlite.prepare('VACUUM INTO ?').run(out);
+		// halves left by a kill during an earlier copy
+		for (const f of readdirSync(dir)) if (f.endsWith('.db.tmp')) unlinkSync(resolve(dir, f));
+		h.sqlite.prepare('VACUUM INTO ?').run(tmp);
 		try {
-			chmodSync(out, 0o600);
+			chmodSync(tmp, 0o600);
 		} catch {
 			/* not ours to chmod: leave it */
 		}
-		const check = new Database(out, { readonly: true });
+		const check = new Database(tmp, { readonly: true });
 		try {
 			const ok = check.pragma('quick_check', { simple: true });
 			if (ok !== 'ok') throw new Error(`backup check said ${String(ok)}`);
 		} finally {
 			check.close();
 		}
+		renameSync(tmp, out);
 	} catch (e) {
+		try {
+			if (existsSync(tmp)) unlinkSync(tmp);
+		} catch {
+			/* best effort cleanup */
+		}
 		throw new Error(
 			`Refusing to migrate: could not write a backup to ${out} (${e instanceof Error ? e.message : String(e)}). ` +
 				'Free some disk space or fix the data folder permissions, then start again. Nothing was changed.',
@@ -91,14 +109,40 @@ export function backupBeforeMigrate(h: Handle, folder: string, now = new Date())
 
 /** Forward-only. Folder = ./drizzle relative to process cwd (app/ in dev, /app in Docker). */
 export function migrateDb(h: Handle, folder = resolve(process.cwd(), 'drizzle')): void {
-	backupBeforeMigrate(h, folder);
+	const copy = backupBeforeMigrate(h, folder);
+	const migrations = readMigrationFiles({ migrationsFolder: folder });
 	// Table rebuilds (DROP + RENAME) must run with FKs off, or dropping `items` fires ON DELETE SET NULL on
-	// blocks.item_id. The pragma is ignored inside a transaction, and drizzle wraps migrations in one, so set it here.
+	// blocks.item_id. The pragma is ignored inside a transaction, so toggle it outside and run all migrations
+	// plus foreign_key_check in a single transaction so a violation rolls back both DDL and __drizzle_migrations.
 	h.sqlite.pragma('foreign_keys = OFF');
 	try {
-		migrate(h.db, { migrationsFolder: folder });
-		const bad = h.sqlite.pragma('foreign_key_check') as unknown[];
-		if (bad.length) throw new Error(`migration left ${bad.length} foreign key violations`);
+		h.sqlite.transaction(() => {
+			h.sqlite.exec(`
+				CREATE TABLE IF NOT EXISTS "__drizzle_migrations" (
+					id SERIAL PRIMARY KEY,
+					hash text NOT NULL,
+					created_at numeric
+				)
+			`);
+			const lastDbMigration = h.sqlite
+				.prepare('SELECT id, hash, created_at FROM "__drizzle_migrations" ORDER BY created_at DESC LIMIT 1')
+				.get() as { id: number; hash: string; created_at: number } | undefined;
+			const record = h.sqlite.prepare(
+				'INSERT INTO "__drizzle_migrations" ("hash", "created_at") VALUES (?, ?)',
+			);
+			for (const migration of migrations) {
+				if (!lastDbMigration || Number(lastDbMigration.created_at) < migration.folderMillis) {
+					for (const stmt of migration.sql) h.sqlite.exec(stmt);
+					record.run(migration.hash, migration.folderMillis);
+				}
+			}
+			const bad = h.sqlite.pragma('foreign_key_check') as unknown[];
+			if (bad.length) throw new Error(`migration left ${bad.length} foreign key violations`);
+		})();
+	} catch (e) {
+		// rolled back: the file is as before, and a restart loop would fill the disk with copies of it
+		if (copy) rmSync(copy, { force: true });
+		throw e;
 	} finally {
 		h.sqlite.pragma('foreign_keys = ON');
 	}

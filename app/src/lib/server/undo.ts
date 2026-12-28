@@ -400,6 +400,8 @@ function mayUndo(userId: string, r: Snap, ref: Row | undefined, rows: Snap[]): v
 		}
 		case 'reminders':
 			if (!others) return;
+			if (ref?.source_type === 'database_record' && inEntry('database_records', String(ref.source_id)))
+				return;
 			if (ref?.source_type !== 'page_todo') notFound();
 			need('page', userId, String(ref?.source_id).split(':')[0] as string, 'edit');
 			return;
@@ -459,7 +461,7 @@ export function undo(userId: string, id?: string): { id: string; label: string }
 				) {
 					// retire refused entry so earlier undo entries remain reachable
 					stuck = a.id;
-					throw new ApiFail(409, 'cant_undo', `Can't undo safely: "${a.label}" was changed since.`);
+					throw new ApiFail(409, 'cant_undo', `Can't undo safely: "${a.label}" was changed since.`, { id: a.id });
 				}
 			}
 			const notes = rows.filter((r) => r.t === 'keep_notes' && r.before).map((r) => ({ r, cur: get(r.t, r.id) }));
@@ -525,7 +527,7 @@ export function undo(userId: string, id?: string): { id: string; label: string }
 				const apart = (col: string) => db().prepare(`SELECT 1 FROM blocks b JOIN items i ON i.id = b.item_id WHERE ${col} = ? AND b.deleted_at IS NULL AND i.deleted_at IS NOT NULL`);
 				if (rows.some((r) => (r.t === 'blocks' || r.t === 'items') && apart(r.t === 'items' ? 'i.id' : 'b.id').get(r.id))) {
 					stuck = a.id;
-					throw new ApiFail(409, 'cant_undo', `Can't undo safely: "${a.label}" was changed since. Look in Trash.`);
+					throw new ApiFail(409, 'cant_undo', `Can't undo safely: "${a.label}" was changed since. Look in Trash.`, { id: a.id });
 				}
 				// newest first puts everything back exactly, also a 4.1 row whose ticks never agreed
 				const newer = db().prepare(`SELECT 1 FROM undo_actions n JOIN undo_actions a ON a.id = ? WHERE n.user_id = a.user_id AND n.undone_at IS NULL AND (n.created_at, n.rowid) > (a.created_at, a.rowid)`).get(a.id);
@@ -544,7 +546,7 @@ export function undo(userId: string, id?: string): { id: string; label: string }
 				// #571: a unique key taken since (a type re-made with the old slug) = a clean refusal, not a 500
 				if ((e as { code?: string })?.code?.startsWith('SQLITE_CONSTRAINT')) {
 					stuck = a.id;
-					throw new ApiFail(409, 'cant_undo', `Can't undo: "${a.label}" conflicts with something added since.`);
+					throw new ApiFail(409, 'cant_undo', `Can't undo: "${a.label}" conflicts with something added since.`, { id: a.id });
 				}
 				throw e;
 			}
@@ -560,8 +562,11 @@ export function undo(userId: string, id?: string): { id: string; label: string }
 			stuck = broken.id;
 		}
 		// outside the rolled-back transaction: the refused entry is gone so the next Ctrl+Z reaches older ones
-		if (stuck) db().prepare(`UPDATE undo_actions SET undone_at = ? WHERE id = ?`).run(nowUtcIso(), stuck);
-		throw broken ? new ApiFail(409, 'cant_undo', `Can't undo "${broken.label}".`) : e;
+		if (stuck) {
+			db().prepare(`UPDATE undo_actions SET undone_at = ? WHERE id = ?`).run(nowUtcIso(), stuck);
+			if (e instanceof ApiFail && e.extra.id === undefined) e.extra = { ...e.extra, id: stuck };
+		}
+		throw broken ? new ApiFail(409, 'cant_undo', `Can't undo "${broken.label}".`, { id: broken.id }) : e;
 	}
 } // prettier-ignore
 

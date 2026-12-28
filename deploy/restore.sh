@@ -17,14 +17,30 @@ tmp=$(mktemp -d)
 stopped=0
 ts=$(date +%F-%H%M%S)
 old=""      # current DB moved aside: put back if anything fails after the swap (#206)
+old_up=""   # current uploads moved aside: put back if anything fails after the move
+up_started=0
 done_ok=0
 swapped=0   # the restored DB is in place: never start the old container on it (#561)
 cleanup() {
-  if [ "$done_ok" != 1 ] && [ -n "$old" ] && [ -f "$old" ]; then
-    rm -f data/app.db data/app.db-wal data/app.db-shm
-    mv "$old" data/app.db
-    swapped=0
-    echo "restore failed: old db put back" >&2
+  if [ "$done_ok" != 1 ]; then
+    if [ -n "$old" ] && [ -f "$old" ]; then
+      rm -f data/app.db data/app.db-wal data/app.db-shm
+      mv "$old" data/app.db
+      [ -f "$old-wal" ] && mv "$old-wal" data/app.db-wal
+      [ -f "$old-shm" ] && mv "$old-shm" data/app.db-shm
+      swapped=0
+      echo "restore failed: old db put back" >&2
+    fi
+    if [ "$up_started" = 1 ]; then
+      removed_up=0
+      if [ -e data/uploads ] || [ -L data/uploads ]; then rm -rf data/uploads; removed_up=1; fi
+      if [ -n "$old_up" ] && [ -d "$old_up" ]; then
+        mv "$old_up" data/uploads
+        echo "restore failed: old uploads put back" >&2
+      elif [ "$removed_up" = 1 ]; then
+        echo "restore failed: partial uploads removed" >&2
+      fi
+    fi
   fi
   rm -rf "$tmp"
   if [ "$stopped" = 1 ]; then
@@ -59,17 +75,30 @@ fi
 docker compose pull app || echo "warning: pull failed, using the local image" >&2
 docker compose stop app
 stopped=1
-if [ -f data/app.db ]; then old="data/app.db.pre-restore-$ts"; mv data/app.db "$old"; fi
+if [ -f data/app.db ]; then
+  old="data/app.db.pre-restore-$ts"
+  mv data/app.db "$old"
+  [ -f data/app.db-wal ] && mv data/app.db-wal "$old-wal"
+  [ -f data/app.db-shm ] && mv data/app.db-shm "$old-shm"
+fi
 rm -f data/app.db-wal data/app.db-shm
 swapped=1
 cp -T "$tmp/app.db" data/app.db
 chown -h 1000:1000 data/app.db
 chmod 600 data/app.db
 if [ -f "$up" ]; then
-  [ -d data/uploads ] && mv data/uploads "data/uploads.pre-restore-$ts"
+  if [ -d data/uploads ]; then
+    mv data/uploads "data/uploads.pre-restore-$ts"
+    old_up="data/uploads.pre-restore-$ts"
+  fi
+  up_started=1
   tar --no-same-owner --no-same-permissions -C data -xzf "$up" uploads
   chown -R 1000:1000 data/uploads
-  echo "uploads restored from $up (old ones kept as data/uploads.pre-restore-$ts)"
+  if [ -n "$old_up" ]; then
+    echo "uploads restored from $up (old ones kept as $old_up)"
+  else
+    echo "uploads restored from $up (no previous uploads directory)"
+  fi
 fi
 done_ok=1
 # #561: `start` restarted the OLD container; `up -d` recreates it from .env (APP_VERSION)

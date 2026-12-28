@@ -12,6 +12,7 @@
 		invalid = false,
 		readonly = false,
 		label,
+		onedit,
 		onsave,
 	}: {
 		prop: DbProp;
@@ -20,6 +21,8 @@
 		/** a view-only share: show the value, change nothing (D-V4-35) */
 		readonly?: boolean;
 		label: string;
+		/** typing starts: the save that follows is held to what was on screen now */
+		onedit?: () => void;
 		/** resolves with an error message, or null when saved */
 		onsave: (v: unknown) => Promise<string | null>;
 	} = $props();
@@ -27,6 +30,10 @@
 	let input: HTMLInputElement | undefined = $state();
 	let err = $state<string | null>(null);
 	let draft = $state<string | null>(null); // rejected text stays in the box
+	// what the box holds from the first key until its save is answered: a reply or a load never replaces it
+	let held = $state<string | null>(null);
+	let typing = false;
+	let saving = false;
 	let lastAttempt = $state<{ v: unknown; typed?: string } | null>(null);
 	// #666: keep local multi-select state while PATCHes are in flight so rapid clicks never drop the first pick
 	let pendingPicked = $state<string[] | null>(null);
@@ -42,19 +49,29 @@
 		prop.type === 'select' && value != null && !opts.some((o) => o.id === value) ? String(value) : null,
 	);
 	const REMOVED = 'Removed choice';
+	const CHANGED = 'Changed elsewhere';
 	// a removed choice leaves its id (the app makes 8 hex, starters o0, o1…); typed text left by a type change stays as is (D-19)
 	const staleText = $derived(
 		staleSelect && (/^([0-9a-f]{8}|o\d+)$/.test(staleSelect) ? REMOVED : `${staleSelect} (removed)`),
 	);
 
 	async function save(v: unknown, typed?: string): Promise<string | null> {
+		// a newer value sits under the refused text: typing on must not save over it, only Reload shows it
+		if (err === CHANGED && typed !== undefined) {
+			draft = typed;
+			held = null;
+			return err;
+		}
 		const seq = ++attemptSeq;
 		lastAttempt = { v, typed };
+		saving = true;
 		const msg = await onsave(v);
 		if (seq === attemptSeq) {
 			err = msg;
 			if (!msg) lastAttempt = null;
 			draft = msg && typed !== undefined ? typed : null;
+			saving = false;
+			if (!typing) held = null;
 		}
 		return msg;
 	}
@@ -162,10 +179,21 @@
 			aria-label={label}
 			aria-invalid={!!err || invalid}
 			placeholder={prop.type === 'title' ? 'Untitled' : ''}
-			value={shown}
-			onchange={(e) => save(e.currentTarget.value, e.currentTarget.value)}
+			value={held ?? shown}
+			data-typing={held === null ? undefined : ''}
+			oninput={(e) => {
+				if (!typing) onedit?.();
+				typing = true;
+				held = e.currentTarget.value;
+			}}
+			onchange={(e) => {
+				typing = false;
+				void save(e.currentTarget.value, e.currentTarget.value);
+			}}
 			onblur={() => {
-				if (err && err !== 'Changed elsewhere' && lastAttempt) void save(lastAttempt.v, lastAttempt.typed);
+				typing = false;
+				if (!saving) held = null;
+				if (err && err !== CHANGED && lastAttempt) void save(lastAttempt.v, lastAttempt.typed);
 			}}
 			onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
 		/>
@@ -186,11 +214,8 @@
 			></span
 		>{/if}
 	{#if err}<div class="err" role="alert" class:above={pickOpen}>
-			{#if err === 'Changed elsewhere'}Changed elsewhere · <button
-					type="button"
-					class="retry"
-					onclick={() => location.reload()}>Reload</button
-				>{:else}{err}
+			{#if err === CHANGED}{CHANGED} ·
+				<button type="button" class="retry" onclick={() => location.reload()}>Reload</button>{:else}{err}
 				{#if lastAttempt}<button type="button" class="retry" onclick={retry}>Retry</button>{/if}{/if}
 		</div>{/if}
 </div>

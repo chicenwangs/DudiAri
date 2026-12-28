@@ -5,7 +5,7 @@
 import { ApiError, get, getTabUser, ownKey, patch, post } from './api';
 import { offlineStore } from './native';
 import { uid } from './uid';
-import type { ChecklistItem, NoteDTO } from '$lib/types';
+import type { AttachmentDTO, ChecklistItem, NoteDTO } from '$lib/types';
 
 const KEY = 'lt_keep_queue';
 const ACT_KEY = 'lt_action_queue';
@@ -326,17 +326,76 @@ export function pendingPatch(path: string): Record<string, unknown> | undefined 
 	return all.length ? Object.assign({}, ...all.map((o) => o.payload)) : undefined;
 }
 
+/** resolve image IDs in a queued Keep op against meta.images and/or base server images */
+export function resolveQueuedImages(op: Op, base: AttachmentDTO[] = []): AttachmentDTO[] {
+	const p = op.payload as { images?: unknown };
+	const metaImgs = Array.isArray(op.meta?.images) ? (op.meta.images as AttachmentDTO[]) : [];
+	if (!Array.isArray(p.images)) return base;
+	const byId = new Map<string, AttachmentDTO>();
+	for (const img of base) if (img?.id) byId.set(img.id, img);
+	for (const img of metaImgs) if (img?.id) byId.set(img.id, img);
+	return p.images
+		.filter((id): id is string => typeof id === 'string' && id.length > 0)
+		.map(
+			(id) =>
+				byId.get(id) ?? {
+					id,
+					name: 'Image',
+					mime: '',
+					size: 0,
+					url: `/api/attachments/${id}`,
+				},
+		);
+}
+
+const sameIdSet = (a: unknown[], b: string[]): boolean => {
+	const sa = [...new Set(a.filter((x): x is string => typeof x === 'string'))].sort();
+	const sb = [...new Set(b)].sort();
+	return sa.length === sb.length && sa.every((x, i) => x === sb[i]);
+};
+
 /** #843 fallback when server restarted after commit: does the server note already match this queued edit? */
 function sameNoteContent(server: NoteDTO, payload: Record<string, unknown>): boolean {
 	if (typeof payload.title === 'string' && server.title !== payload.title) return false;
 	if (typeof payload.body === 'string' && server.body !== payload.body) return false;
 	if (typeof payload.type === 'string' && server.type !== payload.type) return false;
+	if ('color' in payload && payload.color !== undefined && (server.color ?? null) !== (payload.color ?? null))
+		return false;
+	if (typeof payload.pinned === 'boolean' && !!server.pinned !== payload.pinned) return false;
+	if (typeof payload.archived === 'boolean' && !!server.archived !== payload.archived) return false;
+	if (typeof payload.trashed === 'boolean' && !!server.trashed !== payload.trashed) return false;
+	if (Array.isArray(payload.labels) && !sameIdSet(payload.labels, server.labels ?? [])) return false;
+	if (Array.isArray(payload.binders) && !sameIdSet(payload.binders, server.binders ?? [])) return false;
+	if (
+		Array.isArray(payload.images) &&
+		!sameIdSet(
+			payload.images,
+			(server.images ?? []).map((img) => img.id),
+		)
+	)
+		return false;
 	if (Array.isArray(payload.items)) {
 		const a = payload.items as ChecklistItem[];
 		const b = server.items ?? [];
 		if (a.length !== b.length) return false;
+		const idxA = new Map<string, number>();
+		const idxB = new Map<string, number>();
+		for (let i = 0; i < a.length; i++) {
+			const ai = a[i];
+			const bi = b[i];
+			if (ai?.id) idxA.set(ai.id, i);
+			if (bi?.id) idxB.set(bi.id, i);
+		}
 		for (let i = 0; i < a.length; i++) {
 			if (a[i]?.text !== b[i]?.text || !!a[i]?.checked !== !!b[i]?.checked) return false;
+			const pa = a[i]?.parentId ?? null;
+			const pb = b[i]?.parentId ?? null;
+			if ((pa === null) !== (pb === null)) return false;
+			if (pa !== null && pb !== null) {
+				const pia = idxA.get(pa);
+				const pib = idxB.get(pb);
+				if (pia === undefined || pib === undefined || pia !== pib) return false;
+			}
 		}
 	}
 	return true;
@@ -368,7 +427,7 @@ const onTop =
 		return next;
 	};
 
-type Flushed = { sent: number; copies: number; copyFailed: number; planner: number };
+type Flushed = { sent: number; copies: number; copyFailed: number; planner: number; plannerFailed: number };
 let running: Promise<Flushed> | null = null;
 let again = false;
 export function flushQueue(): Promise<Flushed> {
@@ -382,7 +441,7 @@ async function flushAll(): Promise<Flushed> {
 	// #577: two tabs share one localStorage queue; the lock lets one flush at a time (the body re-reads the
 	// queue once it runs). No locks (http origin, old browser) = today's per-tab guard only.
 	const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
-	const total: Flushed = { sent: 0, copies: 0, copyFailed: 0, planner: 0 };
+	const total: Flushed = { sent: 0, copies: 0, copyFailed: 0, planner: 0, plannerFailed: 0 };
 	again = false;
 	for (let round = 0; round < 2 && (!round || again); round++) {
 		const r = await (locks ? locks.request('lt-flush', flushOnce) : flushOnce());
@@ -395,6 +454,7 @@ async function flushOnce(): Promise<Flushed> {
 	let copies = 0;
 	let copyFailed = 0;
 	let planner = 0;
+	let plannerFailed = 0;
 	for (const op of notes().filter((o) => !o.failed)) {
 		const idem = op.opId ? { 'x-idempotency-key': op.opId } : undefined;
 		const wasAttempted = !!op.attempted;
@@ -415,7 +475,10 @@ async function flushOnce(): Promise<Flushed> {
 			} else {
 				const r = await post<{ note?: { id: string; revision: number } }>(
 					'/api/keep/notes',
-					op.payload,
+					{
+						...op.payload,
+						...(op.editedAt ? { editedAt: op.editedAt } : {}),
+					},
 					idem,
 				);
 				if (r?.note?.id) saved = { id: r.note.id, revision: r.note.revision ?? 1 };
@@ -424,9 +487,23 @@ async function flushOnce(): Promise<Flushed> {
 			sent++;
 		} catch (e) {
 			if (keepForLater(e)) break; // offline / signed out / server down: keep the rest for next time (#181)
-			if (e instanceof ApiError && e.status === 409 && op.noteId) {
+			if (e instanceof ApiError && e.status === 409 && !op.noteId && typeof op.payload.id === 'string') {
+				try {
+					const latest = await get<{ note?: NoteDTO }>(`/api/keep/notes/${op.payload.id}`);
+					if (latest?.note && sameNoteContent(latest.note, op.payload)) {
+						syncedNotes.set(op.key, { id: latest.note.id, revision: latest.note.revision });
+						sent++;
+						write(settle(read(), op, undefined, onTop(latest.note)));
+						continue;
+					}
+				} catch {
+					/* fall through to failed local copy */
+				}
+			}
+			// a refused create too: queued under its id it would hide behind the server's note and be seen nowhere
+			if (e instanceof ApiError && e.status === 409 && (op.noteId || typeof op.payload.id === 'string')) {
 				// #843: on a replayed op (reply was lost / app force-stopped mid-flush), verify before creating a copy
-				if (wasAttempted) {
+				if (wasAttempted && op.noteId) {
 					try {
 						const latest = await get<{ note?: NoteDTO }>(`/api/keep/notes/${op.noteId}`);
 						if (latest?.note && sameNoteContent(latest.note, op.payload)) {
@@ -438,13 +515,14 @@ async function flushOnce(): Promise<Flushed> {
 						/* fall through to conflict copy */
 					}
 				}
-				const p = op.payload as { title?: string };
+				const p: Record<string, unknown> & { title?: string } = { ...op.payload };
+				delete p.id;
 				// #629: cap base title at 285 chars so appending " (offline copy)" never exceeds the 300-char schema limit
 				const base = (p.title ?? '').slice(0, 285).trimEnd();
 				const copyTitle = `${base} (offline copy)`.trim();
 				const copyIdem = op.opId ? { 'x-idempotency-key': `${op.opId}:copy` } : undefined;
 				try {
-					await post('/api/keep/notes', { ...op.payload, title: copyTitle }, copyIdem);
+					await post('/api/keep/notes', { ...p, title: copyTitle }, copyIdem);
 					copies++;
 				} catch (copyErr) {
 					// #629: do not drop the op or claim a copy was saved if the copy POST failed transiently
@@ -458,9 +536,12 @@ async function flushOnce(): Promise<Flushed> {
 						noteId: null,
 						editedAt: op.editedAt,
 						failed: true,
-						payload: { ...op.payload, title: copyTitle },
+						meta: op.meta,
+						payload: { ...p, title: copyTitle },
 					};
-					write([...settle(read(), op), failedOp]);
+					if (!closed && read().some((o) => sameEntry(o, op))) {
+						write([...settle(read(), op), failedOp]);
+					}
 					continue;
 				}
 			} else {
@@ -510,11 +591,12 @@ async function flushOnce(): Promise<Flushed> {
 				);
 				continue;
 			}
-			// 400/403/404: item was deleted or invalid; drop from queue
+			// 400/403/404/409: item was deleted, conflicted, or invalid; drop from queue and surface count
+			plannerFailed++;
 		}
 		writeActions(queuedBy ? follow(op, queuedBy, drop(op)) : drop(op));
 	}
-	return { sent, copies, copyFailed, planner };
+	return { sent, copies, copyFailed, planner, plannerFailed };
 }
 
 type QueuedInfo = { before: string; after: string; now?: string; own?: boolean };
@@ -606,7 +688,13 @@ export function dropPageDraft(id: string): void {
 // ---------- sign-out ----------
 /** the account of the latest signed-in page load: tabs of another account leave when it changes */
 export const LAST_USER_KEY = 'lt_last_user';
-const DRAFT_KEYS = ['lt_add_plan_draft', 'lt_add_plan_fields', 'lt_add_note_draft', 'lt_qa_draft'];
+const DRAFT_KEYS = [
+	'lt_add_plan_draft',
+	'lt_add_plan_fields',
+	'lt_add_note_draft',
+	'lt_qa_draft',
+	'lt_db_undo',
+];
 /** that account's unsent add drafts in this tab, nobody else's */
 export function dropDrafts(user: string | undefined): void {
 	try {

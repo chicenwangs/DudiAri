@@ -4,12 +4,12 @@ Caveman rules for Claude Code in this repo. Read `AGENTS.md` first (one page of 
 
 ## Now
 
-- **Latest release = v4.2.0** (2026-12-28; new Add, one item for calendar and planner, planner polish and hardening; migrations 0013 + 0014). `app/package.json` = 4.2.0. **A published release deploys itself to production, majors included** (`docs/DEPLOYMENT.md`).
+- **Latest release = v4.2.1** (2026-12-28; data safety: table cells, offline, reminders, backups, hardening; no migration). `app/package.json` = 4.2.1. **A published release deploys itself to production, majors included** (`docs/DEPLOYMENT.md`).
 - Earlier: v4.0.0 (2026-12-02, one release holding v3.2 + v3.3 + Pages overhaul, migrations 0011 + 0012) + owner review fixes (2026-12-01). See BUILD-NOTES.
 - Live = `https://planner.jeremyjosh.org` (homelab Docker Compose + Cloudflare Tunnel). The server installs each new release by itself within about 5 minutes. Never touch live data.
 - **A published release deploys itself to production, majors included** (within about 5 minutes, no approval on the server). What it needs: `docs/DEPLOYMENT.md` §What the updater needs.
 - Last migration = **0014** (`users.week_start`); 0013 gave every planner block an item and added `items.page_id`; 0012 (`pages.is_template`, `pages.cover_attachment_id`, `reminders.source_type` for `page_todo`); 0011 added `repeat_from_completion`, `ics_uid`, `types.on_calendar`, `users.digest_time`. No migration in v4.1.0 and v4.1.1.
-- Tests at v4.2.0: **2015 unit (1 skipped) · desktop e2e 1002 · phone e2e 541 + 467 landscape (74 skipped)**.
+- Tests at v4.2.1: **2061 unit (1 skipped) · desktop e2e 1022 · phone e2e 541 + 467 landscape (74 skipped)**.
 - Known bugs before you touch anything: `AGENTS.md` §Known issues. Next = milestone `4.3`; v2.1 backlog (`docs/v2/CHAT-HANDOFF.md`) + `docs/REVIEW.md` Open items are parked. One branch + PR per issue off `main`.
 
 ## Docs

@@ -16,11 +16,19 @@ export const init: ServerInit = async () => {
 	migrateDb(h);
 	setHandle(h);
 	purgeAll();
-	setInterval(() => purgeAll(), 3_600_000).unref();
+	const purgeTimer = setInterval(() => {
+		try {
+			purgeAll();
+		} catch (err) {
+			console.error('[purge]', err instanceof Error ? err.message : String(err));
+		}
+	}, 3_600_000);
+	purgeTimer.unref();
 	jobs.start(); // reminders (DESIGN §13)
 	// adapter-node emits this after SIGTERM/SIGINT once in-flight requests finish: close SQLite cleanly (WAL checkpoint)
-	process.once('sveltekit:shutdown' as NodeJS.Signals, () => {
-		jobs.stop(); // before the DB closes
+	process.once('sveltekit:shutdown' as NodeJS.Signals, async () => {
+		clearInterval(purgeTimer);
+		await jobs.stop(); // the running send finishes before the DB closes
 		try {
 			h.sqlite.close();
 			console.log('[shutdown] db closed');
