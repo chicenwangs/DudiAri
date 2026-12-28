@@ -380,7 +380,7 @@ describe('v4.1.0 export fixes', () => {
 		expect(content(back.doc)[0]!.content?.[0]?.text).toBe(code);
 	});
 
-	it('#603 two paragraphs in one table cell stay two lines', () => {
+	it('#603 two paragraphs in one table cell stay two paragraphs', () => {
 		const out = mdOf([
 			{
 				type: 'table',
@@ -390,14 +390,11 @@ describe('v4.1.0 export fixes', () => {
 				],
 			},
 		]);
-		expect(out).toContain('one<br>two');
+		expect(out).toContain('one<br><br>two');
 		const imported = importMarkdown(me, 'Table.md', out, null);
 		const back = pages.get(me, imported.pageIds[0]!, false);
 		const cell = content(back.doc).find((n) => n.type === 'table')?.content?.[1]?.content?.[0];
-		const text = (cell?.content?.[0]?.content ?? [])
-			.map((n) => (n.type === 'text' ? n.text : n.type === 'hardBreak' ? '<br>' : ''))
-			.join('');
-		expect(text).toBe('one<br>two');
+		expect(cell?.content).toEqual([p('one'), p('two')]);
 	});
 
 	it('#637 a paragraph starting with # stays a paragraph on re-import', () => {
