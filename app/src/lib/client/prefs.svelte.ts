@@ -20,24 +20,6 @@ let tick: ReturnType<typeof setInterval> | null = null;
 
 /** Page-base tokens from app.css (#114): browser bar and Android system bars match the active theme. */
 const THEME_COLOR = { light: '#e8d9e6', dark: '#0e0d2a' } as const;
-const DUCK_COLOR = { light: '#FFD21F', dark: '#221E18' } as const;
-
-/** #265 look, per device (cookie lt_look; hooks sets data-look server side so it never flashes). Default classic. */
-export type Look = 'classic' | 'duck';
-export const lookState = $state<{ value: Look }>({
-	value:
-		typeof document !== 'undefined' && document.documentElement.dataset.look === 'duck' ? 'duck' : 'classic',
-});
-export function setLook(l: Look) {
-	lookState.value = l;
-	document.cookie = `lt_look=${l}; Path=/; Max-Age=31536000; SameSite=Lax`;
-	// UX guide: no transitions while the look flips
-	const root = document.documentElement;
-	root.classList.add('lt-noanim');
-	root.dataset.look = l;
-	apply(themeState.value);
-	requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('lt-noanim')));
-}
 
 function apply(t: Theme) {
 	themeState.value = t;
@@ -46,7 +28,7 @@ function apply(t: Theme) {
 	document.cookie = `lt_theme=${t}; Path=/; Max-Age=31536000; SameSite=Lax`;
 	for (const m of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
 		m.removeAttribute('media');
-		m.content = (lookState.value === 'duck' ? DUCK_COLOR : THEME_COLOR)[t];
+		m.content = THEME_COLOR[t];
 	}
 	setSystemBarsDark(t === 'dark');
 }

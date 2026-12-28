@@ -284,8 +284,8 @@ h3 {
 	cursor: default !important;
 }
 /* phone rows (.lt-row) carry their text right on the stripes: tint away from the text colour, so a stripe never
-   costs contrast in any type colour or theme (#836). The top layer only shows on a near-white or near-black fill
-   (Duck Pond's Event), where that tint cannot be seen. An older WebView keeps the stripes above. */
+   costs contrast in any type colour or theme (#836). The top layer only shows on a near-white or near-black fill,
+   where that tint cannot be seen. An older WebView keeps the stripes above. */
 @supports (color: oklch(from red l c h)) {
 	.lt-theirs.lt-row {
 		background-image:
