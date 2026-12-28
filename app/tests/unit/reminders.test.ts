@@ -4,6 +4,9 @@ import { freshDb } from './helpers';
 import * as usersRepo from '../../src/lib/server/repo/users';
 import * as items from '../../src/lib/server/repo/items';
 import * as keep from '../../src/lib/server/repo/keep';
+import * as pages from '../../src/lib/server/repo/pages';
+import * as dbs from '../../src/lib/server/repo/databases';
+import { handle } from '../../src/lib/server/db';
 import * as rem from '../../src/lib/server/reminders';
 import { tick } from '../../src/lib/server/jobs';
 import { quickAdd } from '../../src/lib/server/quickadd-server';
@@ -189,5 +192,94 @@ describe('reminders', () => {
 		}).id;
 		expect(() => rem.add(other, 'planner_item', i.id, { offset: '1d' }, NOW)).toThrow(/Not found/);
 		expect(rem.list(other, 'planner_item', i.id)).toEqual([]);
+	});
+
+	it('database_record live follows the host DB page; hard deletes remove reminder rows', () => {
+		const remRows = (type: string, id: string) =>
+			handle()
+				.sqlite.prepare(
+					`SELECT id, status FROM reminders WHERE owner_id = ? AND source_type = ? AND source_id = ?`,
+				)
+				.all(me, type, id) as { id: string; status: string }[];
+
+		const dbPage = pages.create(me, pages.createSchema.parse({ title: 'DB Host' }));
+		const createdDb = dbs.create(me, { pageId: dbPage.id, title: 'Tasks' });
+		const recNoPage = dbs.addRecord(me, createdDb.id, {});
+		const recWithPage = dbs.addRecord(me, createdDb.id, {});
+		const recPageId = dbs.recordPage(me, recWithPage.id);
+
+		expect(rem.sourceInfo(me, 'database_record', recNoPage.id)?.live).toBe(true);
+		expect(rem.sourceInfo(me, 'database_record', recWithPage.id)?.live).toBe(true);
+
+		rem.add(me, 'database_record', recNoPage.id, { at: '2028-11-20T01:00:00Z' }, NOW);
+		rem.add(me, 'database_record', recWithPage.id, { at: '2028-11-20T02:00:00Z' }, NOW);
+
+		// The record stays in the table when only its own page is trashed: its reminder stays armed
+		pages.trash(me, recPageId);
+		expect(rem.sourceInfo(me, 'database_record', recWithPage.id)?.live).toBe(true);
+		// and it opens the table, not the trashed page
+		expect(rem.sourceInfo(me, 'database_record', recWithPage.id)?.route).toBe(`/pages/${dbPage.id}`);
+		expect(remRows('database_record', recWithPage.id)[0]?.status).toBe('scheduled');
+
+		// Trashing the host DB page marks both records not live
+		const dbBatch = pages.trash(me, dbPage.id).batch;
+		expect(rem.sourceInfo(me, 'database_record', recNoPage.id)?.live).toBe(false);
+		expect(rem.sourceInfo(me, 'database_record', recWithPage.id)?.live).toBe(false);
+		pages.restoreTrashed(me, dbBatch);
+		expect(rem.sourceInfo(me, 'database_record', recNoPage.id)?.live).toBe(true);
+
+		// Hard-deleting a record removes its reminder row immediately
+		dbs.deleteRecord(me, recNoPage.id);
+		expect(remRows('database_record', recNoPage.id)).toEqual([]);
+
+		// Hard-deleting a Keep note removes its reminder row immediately
+		const note = keep.create(me, { body: 'destroy me' });
+		rem.add(me, 'keep_note', note.id, { at: '2028-11-20T03:00:00Z' }, NOW);
+		keep.update(me, note.id, { trashed: true });
+		keep.destroy(me, note.id);
+		expect(remRows('keep_note', note.id)).toEqual([]);
+
+		// Purging a Keep note from Trash removes its reminder row too
+		const note2 = keep.create(me, { body: 'purge me' });
+		rem.add(me, 'keep_note', note2.id, { at: '2028-11-20T04:00:00Z' }, NOW);
+		keep.update(me, note2.id, { trashed: true });
+		keep.purgeTrash(Date.now() + 31 * 86_400_000);
+		expect(remRows('keep_note', note2.id)).toEqual([]);
+
+		// Purging a page removes its page_todo and database_record reminders (record page AND host DB page)
+		const todoPage = pages.create(me, pages.createSchema.parse({ title: 'Todo Page' }));
+		pages.update(me, todoPage.id, {
+			doc: {
+				type: 'doc',
+				content: [
+					{
+						type: 'taskList',
+						content: [
+							{
+								type: 'taskItem',
+								attrs: { id: 'todo0001', checked: false },
+								content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Call' }] }],
+							},
+						],
+					},
+				],
+			},
+		});
+		const todoSrc = `${todoPage.id}:todo0001`;
+		rem.add(me, 'page_todo', todoSrc, { at: '2028-11-20T05:00:00Z' }, NOW);
+		pages.trash(me, todoPage.id);
+
+		// recWithPage's own page (trashed above) is purged while the DB host page stays live: the record is still there
+		pages.purgeTrash(Date.now() + 31 * 86_400_000);
+		expect(remRows('page_todo', todoSrc)).toEqual([]);
+		expect(remRows('database_record', recWithPage.id)[0]?.status).toBe('scheduled');
+		expect(rem.sourceInfo(me, 'database_record', recWithPage.id)?.live).toBe(true);
+
+		// Also purge host DB page for a record with no page
+		const recNoPage2 = dbs.addRecord(me, createdDb.id, {});
+		rem.add(me, 'database_record', recNoPage2.id, { at: '2028-11-20T06:00:00Z' }, NOW);
+		pages.trash(me, dbPage.id);
+		pages.purgeTrash(Date.now() + 31 * 86_400_000);
+		expect(remRows('database_record', recNoPage2.id)).toEqual([]);
 	});
 });

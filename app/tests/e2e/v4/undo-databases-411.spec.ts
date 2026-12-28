@@ -387,3 +387,119 @@ test('a row renamed, its page opened and written in: two Ctrl+Z bring back the n
 	await page.goto(recordPage);
 	await expect(page.getByRole('textbox', { name: 'Page title' })).toHaveValue('Row1');
 });
+
+test('after leaving a database page and coming back (SPA nav), Ctrl+Z still undoes the last cell edit', async ({
+	page,
+}) => {
+	const t = await seeded(page);
+	// pre-create the record page so clicking "Open Row1 as page" adds no undo step of its own
+	await api(page, 'POST', `/api/database-records/${t.rec}/page`);
+	await page.goto(`/pages/${t.db.pageId}`);
+	await pick(page, 'Status of Row1', 'o2');
+	await page.getByRole('button', { name: 'Open Row1 as page' }).click();
+	await expect(page.getByRole('textbox', { name: 'Page title' })).toHaveValue('Row1');
+	await page.goBack();
+	await expect(page.getByLabel('Status of Row1')).toHaveValue('o2');
+	await blur(page);
+	await appUndo(page);
+	await expect(page.getByLabel('Status of Row1')).toHaveValue('o1');
+	expect((await values(page, t.rec))[t.statusId]).toBe('o1');
+});
+
+test('after leaving a database page via full reload and coming back, Ctrl+Z still undoes the last cell edit', async ({
+	page,
+}) => {
+	const t = await seeded(page);
+	await page.goto(`/pages/${t.db.pageId}`);
+	await pick(page, 'Status of Row1', 'o2');
+	await page.goto('/today');
+	await page.goto(`/pages/${t.db.pageId}`);
+	await expect(page.getByLabel('Status of Row1')).toHaveValue('o2');
+	await blur(page);
+	await appUndo(page);
+	await expect(page.getByLabel('Status of Row1')).toHaveValue('o1');
+	expect((await values(page, t.rec))[t.statusId]).toBe('o1');
+});
+
+test('a refused Undo of an unrelated change keeps the newest database step for the next Ctrl+Z', async ({
+	page,
+}) => {
+	const t = await seeded(page);
+	// create the unrelated page before the cell edit so only the icon undo sits above the cell edit
+	const pg = (
+		(await api(page, 'POST', '/api/pages', { title: `Other ${stamp()}` })).j as {
+			page: { id: string; revision: number };
+		}
+	).page;
+	createdPages.push(pg.id);
+	await page.goto(`/pages/${t.db.pageId}`);
+	await pick(page, 'Status of Row1', 'o2');
+	// make an unrelated page change, then alter the page so undoing it is refused (409)
+	const icon = await api(page, 'PATCH', `/api/pages/${pg.id}`, { icon: '🔥', revision: pg.revision });
+	expect(icon.s).toBe(200);
+	const iconRev = (icon.j as { page: { revision: number } }).page.revision;
+	const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'changed' }] }] };
+	expect((await api(page, 'PATCH', `/api/pages/${pg.id}`, { doc, revision: iconRev })).s).toBe(200);
+	// first Ctrl+Z refuses the icon edit (409), second Ctrl+Z MUST still undo the database cell
+	await blur(page);
+	const refusedRes = sent(page, 'POST', '/api/undo');
+	await page.keyboard.press('Control+z');
+	const refused = await refusedRes;
+	expect(refused.status()).toBe(409);
+	const refusedBody = (await refused.json()) as { error?: { id?: string } };
+	expect(refusedBody.error?.id).toBe((icon.j as { undo: { id: string } }).undo.id);
+	await expect(page.locator('.toast', { hasText: "Can't undo safely" })).toBeVisible();
+	await appUndo(page);
+	await expect(page.getByLabel('Status of Row1')).toHaveValue('o1');
+	expect((await values(page, t.rec))[t.statusId]).toBe('o1');
+});
+
+test('a row renamed in the table, its page opened: Ctrl+Z, then what is typed there saves', async ({
+	page,
+}) => {
+	const t = await seeded(page);
+	await api(page, 'POST', `/api/database-records/${t.rec}/page`);
+	await page.goto(`/pages/${t.db.pageId}`);
+	const name = page.getByLabel('Name of Row1');
+	const saved = sent(page, 'PATCH', '/api/database-records/');
+	await name.fill('Renamed');
+	await name.press('Enter');
+	await saved;
+	await page.getByRole('button', { name: 'Open Renamed as page' }).click();
+	const title = page.getByRole('textbox', { name: 'Page title' });
+	await expect(title).toHaveValue('Renamed');
+	const recordPage = new URL(page.url()).pathname;
+	await blur(page);
+	await appUndo(page);
+	await expect(title).toHaveValue('Row1');
+	const written = sent(page, 'PATCH', '/api/pages/');
+	await page.locator('.ProseMirror').click();
+	await page.keyboard.type('notes');
+	expect((await written).status()).toBe(200);
+	await expect(page.getByText('changed somewhere else')).toHaveCount(0);
+	await page.goto(recordPage);
+	await expect(page.locator('.ProseMirror')).toContainText('notes');
+});
+
+test('after a change on another screen, Ctrl+Z on a fresh page leaves both that change and the database', async ({
+	page,
+}) => {
+	const t = await seeded(page);
+	const other = ((await api(page, 'POST', '/api/pages', { title: `Other ${stamp()}` })).j as { page: { id: string } }).page; // prettier-ignore
+	createdPages.push(other.id);
+	await page.goto(`/pages/${t.db.pageId}`);
+	await pick(page, 'Status of Row1', 'o2');
+	await page.goto(`/pages/${other.id}`);
+	const title = page.getByRole('textbox', { name: 'Page title' });
+	const saved = sent(page, 'PATCH', '/api/pages/');
+	await title.fill('Kept name');
+	await title.press('Enter');
+	await saved;
+	await blur(page);
+	let undone = false;
+	page.on('request', (r) => (undone ||= r.url().endsWith('/api/undo')));
+	await page.keyboard.press('Control+z');
+	await page.waitForTimeout(1000);
+	expect(undone).toBe(false);
+	expect((await values(page, t.rec))[t.statusId]).toBe('o2');
+});

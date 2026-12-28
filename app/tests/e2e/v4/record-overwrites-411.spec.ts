@@ -52,7 +52,7 @@ async function mk(page: Page) {
 		const { view } = await api<{ view: { id: string } }>(page, 'POST', `${base}/views`, { name: 'Board', type: 'board' }); // prettier-ignore
 		await api(page, 'PATCH', `/api/database-views/${view.id}`, { config: { groupBy: status } });
 	};
-	return { dbPage: database.pageId, name, status, note, rec, recPage, board };
+	return { db: database.id, dbPage: database.pageId, name, status, note, rec, recPage, board };
 }
 type F = Awaited<ReturnType<typeof mk>>;
 const values = async (page: Page, f: F) =>
@@ -207,6 +207,92 @@ test('a table rename whose reply is lost ends in saved on Retry', async ({ page 
 	await expect(page.getByRole('button', { name: 'Retry' })).toHaveCount(0);
 	await expect(page.getByText('Changed elsewhere')).toHaveCount(0);
 	expect([(await values(page, f))[f.name], await pageTitle(page, f)]).toEqual(['Squat', 'Squat']);
+});
+
+/** the first save of the record lands at once; its reply waits for release() */
+async function holdFirstReply(page: Page, f: F) {
+	let release = () => {};
+	const held = new Promise<void>((r) => (release = r));
+	let landed = () => {};
+	const saved = new Promise<void>((r) => (landed = r));
+	let first = true;
+	await page.route(`**/api/database-records/${f.rec}`, async (route) => {
+		if (!first || route.request().method() !== 'PATCH') return route.continue();
+		first = false;
+		const response = await route.fetch();
+		landed();
+		await held;
+		await route.fulfill({ response });
+	});
+	return { release, saved };
+}
+const noteCell = (page: Page) => page.getByRole('textbox', { name: /^Note of / });
+
+test('text typed in a cell while its last save is answered stays and is saved', async ({ page }) => {
+	const f = await mk(page);
+	await open(page, `/pages/${f.dbPage}`);
+	const { release, saved } = await holdFirstReply(page, f);
+	await typeIn(page, noteCell(page), 'one');
+	await saved;
+	await noteCell(page).click();
+	await noteCell(page).press('End');
+	await page.keyboard.type(' two');
+	const answered = page.waitForResponse((r) => r.url().includes(f.rec));
+	release();
+	await answered;
+	await page.waitForTimeout(300);
+	await expect(noteCell(page)).toHaveValue('one two');
+	await page.keyboard.type(' three');
+	await noteCell(page).press('Tab');
+	await expect.poll(async () => (await values(page, f))[f.note]).toBe('one two three');
+	await expect(noteCell(page)).toHaveValue('one two three');
+	await expect(page.getByText('Changed elsewhere')).toHaveCount(0);
+});
+
+test('a rename waiting behind another save never passes over a rename loaded meanwhile', async ({ page }) => {
+	const f = await mk(page);
+	await f.board();
+	await open(page, `/pages/${f.dbPage}`);
+	const other = await page.context().newPage();
+	await other.goto('/');
+	const { release, saved } = await holdFirstReply(page, f);
+	await typeIn(page, noteCell(page), 'note');
+	await saved;
+	await typeIn(page, nameCell(page), 'Mine');
+	await renamePage(other, f, 'Theirs');
+	await page.getByRole('tab', { name: 'Board' }).click();
+	await expect(column(page, 'To do').locator('article.card')).toContainText('Theirs');
+	const second = page.waitForResponse((r) => r.url().includes(f.rec) && r.status() === 409);
+	release();
+	await second;
+	expect([(await values(other, f))[f.name], await pageTitle(other, f)]).toEqual(['Theirs', 'Theirs']);
+});
+
+test('a rename being typed while the table loads a newer name is refused, not saved over it', async ({
+	page,
+}) => {
+	const f = await mk(page);
+	const { database } = await api<{ database: { views: { id: string }[] } }>(page, 'GET', `/api/databases/${f.db}`); // prettier-ignore
+	await api(page, 'PATCH', `/api/database-views/${database.views[0]!.id}`, { config: { sort: { prop: f.note, dir: 'asc' } } }); // prettier-ignore
+	await open(page, `/pages/${f.dbPage}`);
+	const other = await page.context().newPage();
+	await other.goto('/');
+	const { release, saved } = await holdFirstReply(page, f);
+	await typeIn(page, noteCell(page), 'note');
+	await saved;
+	await nameCell(page).click();
+	await page.keyboard.press('Control+a');
+	await page.keyboard.type('Mi');
+	await renamePage(other, f, 'Theirs');
+	const loaded = page.waitForResponse((r) => r.url().includes(`/api/databases/${f.db}?`));
+	release();
+	await loaded;
+	await page.waitForTimeout(300);
+	await page.keyboard.type('ne');
+	await nameCell(page).press('Tab');
+	await expect(page.getByText('Changed elsewhere')).toBeVisible();
+	await expect(nameCell(page)).toHaveValue('Mine');
+	expect([(await values(other, f))[f.name], await pageTitle(other, f)]).toEqual(['Theirs', 'Theirs']);
 });
 
 test('keep checklist: delete a parent after outdenting its child, the note keeps saving', async ({

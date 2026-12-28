@@ -41,6 +41,10 @@ it('an upgrade writes one checked backup with the old rows; a current DB and a f
 	expect(backupsIn(dir)).toEqual([]); // that first install had no data before it migrated
 	old.sqlite.close();
 
+	// a kill during an earlier copy left half a file: it goes, a finished copy stays
+	mkdirSync(join(dir, 'pre-migrate'));
+	writeFileSync(join(dir, 'pre-migrate', 'pre-migrate-0011-2026-01-01T00-00-00-000Z.db.tmp'), 'half');
+
 	// v4: the new release boots on the same file
 	const h = openDb(file);
 	expect(pendingMigrations(h, SRC)).toBeGreaterThan(0);
