@@ -28,7 +28,7 @@ test('Calendar reopens on the week you left', async () => {
 	await expect(page).toHaveURL(/\/week\?w=/);
 	const week = page.url();
 	await tab('Notes').click();
-	await expect(page).toHaveURL(/\/keep/);
+	await expect(page).toHaveURL(/\/notes/);
 	await tab('Calendar').click();
 	await expect(page).toHaveURL(week);
 });

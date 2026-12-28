@@ -8,6 +8,8 @@ Newest first. Latest release = v4.3.0 (2026-12-28, pages and Keep, no migration;
 - Duck Pond look removed (#544 #572): Classic, light, dark or auto. The old `lt_look` cookie is deleted at the next visit. Two fonts fewer.
 - Search (#672 #673 #736 #765): Enter waits for the results of what is typed; the picked row always exists; Ctrl+K also from the Add box (its text is kept); a failed search says so with Retry.
 - Settings and sharing (#737 #793 #794 #797 #802 #805 #828 #854 #855 #857 #860 #861 #862): one submit at a time, with a busy word; "Copied" only when it was (`copyText`); a refused change goes back on screen; a lost reply looks at the server first; quick theme changes are saved in order.
+- Settings > Features: Calendar and Today, Notes, Pages, Graph on or off per account (`users.features_json`, **migration 0015**, NULL = all on; new accounts start with Graph off). Only hides: links still open and offer the switch, reminders and sharing go on. One of the first three stays on. The app opens on the first part that is on (`homeOf`).
+- `/setup` starts blank.
 - Keep is called **Notes** and lives at `/notes`. `/keep` (links, widgets, reminders, Android shares) redirects with its query, offline in `sw.js`. Code, database and `/api/keep` keep the old name. A plan's text field is called **Details**.
 - Open sign-up: asking for taken usernames is limited like wrong codes.
 - Name and logo: DudiAri, one word, everywhere people read it (app, manifest, offline page, Android app, widgets, messages). Package id, image name, file names, cookies and database stay `lifetracker`/`lt_`. Logo files and the icon script are in `/brand`. People who used the old name see one note, once per device; whoever takes the welcome tour does not.

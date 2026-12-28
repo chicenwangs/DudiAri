@@ -27,7 +27,7 @@ test('old /keep links open Notes, online and offline', async ({ page, context })
 		)
 		.toContain('from a share');
 	await page.goto(`/keep?note=${id}`);
-	await expect(page.getByRole('dialog').getByLabel('Title')).toHaveValue('Old link 44');
+	await expect(page.getByRole('dialog').getByPlaceholder('Title')).toHaveValue('Old link 44');
 	// the offline copies were saved under the new address
 	await page.goto('/notes');
 	await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
