@@ -1,40 +1,47 @@
 <!-- Keep note editor (FEATURES §5 K-NOTE, K-CHECK, K-IMG, K-LABEL, K-BINDER, K-PIN). Autosave ~600 ms + on close.
      A new note is only created once it has content; an empty one is simply dropped on close. -->
 <script module lang="ts">
-	import type { ChecklistItem as Item, NoteDTO } from '$lib/types';
-	type Deleted = { rows: Item[]; above: string | undefined; at: number; undo: () => void; saved?: NoteDTO };
+	import type { DeletedRows } from './keep/keepNoteHelpers';
 	/** the editors on screen: an Undo from one that was closed since hands its rows to the same note here */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing renders from it
-	const editors = new Set<{ key: () => string; takeBack: (d: Deleted) => boolean }>();
+	const editors = new Set<{ key: () => string; takeBack: (d: DeletedRows) => boolean }>();
 </script>
 
 <script lang="ts">
-	const OFFLINE = "Offline: will save when you're back"; // one line: tests match it whole
 	import { askConfirm } from '$lib/client/dialog.svelte';
 	import { modal } from '$lib/client/modal';
 	import Reminders from './Reminders.svelte';
 	import ShareDialog from './ShareDialog.svelte';
-	import ActionSheet from './ActionSheet.svelte';
-	import BottomSheet from './BottomSheet.svelte';
+	import KeepNoteBody from './keep/KeepNoteBody.svelte';
+	import KeepNoteChecklist from './keep/KeepNoteChecklist.svelte';
+	import KeepNoteImages from './keep/KeepNoteImages.svelte';
+	import KeepNoteBar from './keep/KeepNoteBar.svelte';
+	import KeepNoteSheets from './keep/KeepNoteSheets.svelte';
+	import KeepNoteTags from './keep/KeepNoteTags.svelte';
+	import {
+		groupedRows,
+		hasNoteContent,
+		indentRows,
+		isAllowedImageName,
+		isRefusedStatus,
+		moveRows,
+		resolveInitialNewNoteId,
+		type ChecklistRow,
+		type NoteSeed,
+		type SaveState,
+		type SheetKind,
+	} from './keep/keepNoteHelpers';
 	import { page } from '$app/state';
 	import { prettyDay, prettyInstant } from '$lib/time';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { apiFetch, ApiError, onSignedOut, get, patch, post, apiRaw } from '$lib/client/api';
 	import { isPhone } from '$lib/client/phone';
 	import { dropQueued, enqueue, isOffline, noteQueued, queuedOp, syncedNote } from '$lib/client/offline';
-	import {
-		canDictate,
-		dictate,
-		isPermissionError,
-		markRationale,
-		needsRationale,
-		stopDictation,
-	} from '$lib/client/speech';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { openEditors, undoLast } from '$lib/client/undo.svelte';
-	import type { BinderDTO, ChecklistItem, LabelDTO, UndoRef } from '$lib/types';
+	import type { BinderDTO, ChecklistItem, LabelDTO, NoteDTO, UndoRef } from '$lib/types';
 	import { uid } from '$lib/client/uid';
-	import { BODY_MAX, putBack, regroup, ROWS_MAX, textToRows, toLine } from '$lib/keep-rows';
+	import { BODY_MAX, putBack, ROWS_MAX, textToRows, toLine } from '$lib/keep-rows';
 
 	let {
 		note,
@@ -51,7 +58,7 @@
 		/** null = new note */
 		note: NoteDTO | null;
 		/** initial title/body when opened from Android / PWA Share Target (#117); id + done: from the app's inbox */
-		seed?: { title: string; body: string; id?: string; done?: () => void };
+		seed?: NoteSeed;
 		labels: LabelDTO[];
 		binders: BinderDTO[];
 		colors: readonly string[];
@@ -66,14 +73,12 @@
 	} = $props();
 	let sharing = $state(false);
 	// phone (#107): top bar Back · Pin · bell · ⋮, bottom + · colour; the rest in sheets
-	let sheet = $state<'add' | 'more' | 'colour' | 'labels' | 'remind' | 'speak' | null>(null);
+	let sheet = $state<SheetKind>(null);
 	let fileInput: HTMLInputElement | undefined = $state();
-	// voice note (card 13): app only, own text notes
+	let bodyComp: ReturnType<typeof KeepNoteBody> | undefined = $state();
 	let canSpeak = $state(false);
-	let listening = $state(false);
-	let denied = $state(false);
-	let bodyEl: HTMLTextAreaElement | undefined = $state();
 	let noteEl: HTMLDivElement | undefined = $state();
+	let gone = false;
 
 	// svelte-ignore state_referenced_locally
 	const start = note;
@@ -106,12 +111,9 @@
 		initPayload.color !== undefined ? ((initPayload.color as string | null) ?? null) : (start?.color ?? null),
 	);
 	let pinned = $state(initPayload.pinned !== undefined ? !!initPayload.pinned : (start?.pinned ?? false));
-	const grouped = (list: ChecklistItem[]) => {
-		const own: (ChecklistItem & { open?: boolean })[] = list.map((i) => ({ ...i }));
-		regroup(own);
-		return own;
-	};
-	let items = $state(grouped(Array.isArray(initPayload.items) ? initPayload.items : (start?.items ?? [])));
+	let items = $state(
+		groupedRows(Array.isArray(initPayload.items) ? initPayload.items : (start?.items ?? [])),
+	);
 	let noteLabels = $state<string[]>(
 		Array.isArray(initPayload.labels) ? initPayload.labels : (start?.labels ?? []),
 	);
@@ -119,15 +121,11 @@
 		Array.isArray(initPayload.binders) ? initPayload.binders : (start?.binders ?? []),
 	);
 	let images = $state(start?.images ?? []);
-	let brokenImgs = $state<string[]>([]); // previews that failed to load: filename card (#312)
-	let saveState = $state<'idle' | 'saving' | 'saved' | 'failed' | 'offline'>(
+	let saveState = $state<SaveState>(
 		initialOp ? (initialOp.failed ? 'failed' : 'offline') : initialQueuedKey ? 'offline' : 'idle',
 	);
 	const localKey = initialQueuedKey ?? `new_${Math.random().toString(36).slice(2)}`; // a note made offline has no id yet
-	const newNoteId =
-		isQueuedNew && start?.id && /^kn_[0-9a-z]{8,40}$/.test(start.id)
-			? start.id
-			: `kn_${initialSeed?.id ?? uid().replaceAll('-', '').slice(0, 26)}`; // same id on every create attempt: no duplicate (#308 #309)
+	const newNoteId = resolveInitialNewNoteId(isQueuedNew, start?.id, initialSeed?.id, uid);
 	let queuedFailed = $state(!!initialOp?.failed);
 	let lastSaveStatus = $state(0);
 	const unsyncedLabel = $derived(queuedFailed ? "Couldn't sync" : 'Waiting to sync');
@@ -151,8 +149,7 @@
 	const remember = (sent: string[], saved: ChecklistItem[]) =>
 		sent.forEach((row, i) => saved[i] && (serverIds[row] = saved[i].id));
 
-	const hasContent = () =>
-		!!(title.trim() || body.trim() || items.some((i) => i.text.trim()) || images.length);
+	const hasContent = () => hasNoteContent({ title, body, items, images });
 	const payload = () => sharedAs ? { type, title, body, items: rows() } : ({
 		type,
 		title,
@@ -241,7 +238,7 @@
 			body = n.body;
 			color = n.color;
 			pinned = n.pinned;
-			items = grouped(n.items);
+			items = groupedRows(n.items);
 			serverIds = Object.fromEntries(items.map((i) => [i.id, i.id]));
 			images = n.images;
 			if (!shared) {
@@ -360,10 +357,7 @@
 			if (dirty || saving || saveState === 'failed')
 				closing = flush().then(() => {
 					if (deleted || saveState !== 'failed') return;
-					// a clear no from the server stays on the device as "Couldn't sync"; 409 goes on to keep both copies
-					const refused =
-						queuedFailed ||
-						(lastSaveStatus >= 400 && lastSaveStatus < 500 && ![401, 408, 409, 429].includes(lastSaveStatus));
+					const refused = queuedFailed || isRefusedStatus(lastSaveStatus);
 					enqueue({
 						key: id ?? localKey,
 						noteId: id,
@@ -382,33 +376,7 @@
 		};
 	});
 
-	// ---------- checklist ----------
-	const depthOf = (i: number): number => {
-		let d = 1;
-		let p = items[i]?.parentId;
-		while (p) {
-			d++;
-			p = items.find((x) => x.id === p)?.parentId ?? null;
-		}
-		return d;
-	};
-	const hiddenBy = (i: number): boolean => {
-		let p = items[i]?.parentId;
-		while (p) {
-			const par = items.find((x) => x.id === p);
-			if (par?.open === false) return true;
-			p = par?.parentId ?? null;
-		}
-		return false;
-	};
-	const hasKids = (id: string) => items.some((x) => x.parentId === id);
-	/** the item plus everything under it */
-	const subtree = (i: number) => {
-		let j = i + 1;
-		const d = depthOf(i);
-		while (j < items.length && depthOf(j) > d) j++;
-		return [i, j] as const;
-	};
+	// ---------- checklist limits, undo, and phone row sheet ----------
 	/** true = over the server's limit: say so, and the caller changes nothing (`undo` = still on offer) */
 	const tooManyRows = (count: number, undo?: () => void) => {
 		if (count <= ROWS_MAX) return false;
@@ -416,7 +384,7 @@
 		return true;
 	};
 	/** `putBack`, with the refusal said out loud */
-	function fit(note: Parameters<typeof putBack<Item>>[0], d: Deleted) {
+	function fit(note: Parameters<typeof putBack<ChecklistItem>>[0], d: DeletedRows) {
 		const r = putBack(note, d.rows, d.above, d.at);
 		if (r === 'rows') tooManyRows(ROWS_MAX + 1, d.undo);
 		else if (r === 'long') tooLong(' '.repeat(BODY_MAX + 1), d.undo);
@@ -431,66 +399,39 @@
 		);
 		return true;
 	};
-	async function addItem(after = items.length - 1) {
-		if (tooManyRows(items.length + 1)) return;
-		const parentId = after >= 0 ? (items[after]?.parentId ?? null) : null;
-		const at = after >= 0 ? subtree(after)[1] : items.length;
-		items.splice(at, 0, { id: uid(), text: '', checked: false, parentId }); // unique: a queued note reopens with its rows
-		changed();
-		await tick();
-		(document.getElementById(`ci-${at}`) as HTMLInputElement | null)?.focus();
-	}
-	function indent(i: number, dir: 1 | -1) {
-		const it = items[i];
-		if (!it) return false;
-		if (dir === 1) {
-			// becomes a child of the item above at the same level
-			let k = i - 1;
-			while (k >= 0 && depthOf(k) > depthOf(i)) k--;
-			if (k < 0 || depthOf(k) !== depthOf(i)) return false;
-			let maxSub = 0;
-			for (let j = i; j < subtree(i)[1]; j++) maxSub = Math.max(maxSub, depthOf(j) - depthOf(i) + 1);
-			if (depthOf(i) + maxSub > 4)
-				return (showToast('Checklists nest 4 levels deep at most.', { kind: 'error' }), true);
-			it.parentId = items[k]?.id ?? null;
-		} else {
-			if (!it.parentId) return false;
-			it.parentId = items.find((x) => x.id === it.parentId)?.parentId ?? null;
-			regroup(items);
-		}
-		changed();
-		return true; // false = nothing to indent: Tab moves focus on instead of trapping it (#281)
-	}
-	function moveItem(i: number, dir: -1 | 1) {
-		const [a, b] = subtree(i);
-		const block = items.slice(a, b);
-		const d = depthOf(i);
-		// sibling to swap with
-		let k = dir === -1 ? a - 1 : b;
-		if (dir === -1) while (k >= 0 && depthOf(k) > d) k--;
-		if (k < 0 || k >= items.length || depthOf(k) !== d || items[k]?.parentId !== items[i]?.parentId) return;
-		const [ka, kb] = subtree(k);
-		const other = items.slice(ka, kb);
-		const lo = Math.min(a, ka);
-		items.splice(
-			lo,
-			block.length + other.length,
-			...(dir === -1 ? [...block, ...other] : [...other, ...block]),
-		);
-		changed();
-	}
-	async function moveFocus(i: number, dir: -1 | 1) {
-		const id = items[i]?.id;
-		moveItem(i, dir);
-		await tick();
-		const at = items.findIndex((x) => x.id === id);
-		(document.getElementById(`ci-${at}`) as HTMLInputElement | null)?.focus();
-	}
-
-	// ---------- drag a row by its handle (mouse + touch, Keep-style) ----------
-	// up/down = reorder among its siblings, sideways ≥ 40 px = indent / outdent. Keys: Alt+↑/↓, Tab/Shift+Tab.
-	let drag = $state<{ id: string; x0: number; y0: number } | null>(null);
 	let phone = $state(false); // desktop keeps the grip out of the Tab order and the a11y tree (#281); after mount so hydration agrees
+	let moving = $state<string | null>(null); // row id whose Move / Indent sheet is open (phone tap path, #285)
+	// closures over the plain id: the sheet clears `moving` before run() fires (#324)
+	const rowActions = (rowId: string) => {
+		const at = () => items.findIndex((x) => x.id === rowId);
+		const runMove = (dir: -1 | 1) => {
+			if (moveRows(items, at(), dir)) changed();
+		};
+		const runIndent = (dir: 1 | -1) => {
+			const res = indentRows(items, at(), dir);
+			if (res === 'max-depth') showToast('Checklists nest 4 levels deep at most.', { kind: 'error' });
+			else if (res === 'moved') changed();
+		};
+		return [
+			{ label: 'Move up', run: () => runMove(-1) },
+			{ label: 'Move down', run: () => runMove(1) },
+			{ label: 'Indent', run: () => runIndent(1) },
+			{ label: 'Outdent', run: () => runIndent(-1) },
+		];
+	};
+	function handleRowRemoved(removed: ChecklistRow[], above: string | undefined, at: number) {
+		// #616: offer Undo when deleting a non-empty checklist item
+		if (removed.some((x) => x.text.trim())) {
+			let used = false; // a second press adds nothing; a refused one stays on offer
+			const undo = async () => {
+				if (used) return;
+				used = true;
+				const d = { rows: removed, above, at, undo };
+				used = gone ? await takeBackClosed(d) : takeBack(d);
+			};
+			showToast('Item removed', { undo });
+		}
+	}
 	// #618: publish the composer's real bottom-control height so UndoToast sits 8 px above Speak / the bottom bar
 	function syncKeepBot() {
 		if (typeof document === 'undefined' || !noteEl) return;
@@ -512,7 +453,6 @@
 		const me = { key: noteKey, takeBack };
 		editors.add(me);
 		phone = isPhone();
-		canSpeak = canDictate(); // C4: a browser has no plugin, so no mic
 		const syncFailed = () => {
 			const curOp = queuedOp(id ?? localKey);
 			queuedFailed = !!curOp?.failed;
@@ -553,91 +493,18 @@
 	});
 	onDestroy(() => {
 		gone = true;
-		if (listening) stopDictation(); // C5: closing the note takes the microphone with it
 	});
-	let dragged = false; // a real drag must not also count as a tap on the grip
-	let moving = $state<string | null>(null); // row id whose Move / Indent sheet is open (phone tap path, #285)
-	// closures over the plain id: the sheet clears `moving` before run() fires (#324)
-	const rowActions = (id: string) => {
-		const at = () => items.findIndex((x) => x.id === id);
-		return [
-			{ label: 'Move up', run: () => moveItem(at(), -1) },
-			{ label: 'Move down', run: () => moveItem(at(), 1) },
-			{ label: 'Indent', run: () => indent(at(), 1) },
-			{ label: 'Outdent', run: () => indent(at(), -1) },
-		];
-	};
-	function gripTap(id: string) {
-		if (dragged) dragged = false;
-		else if (phone) moving = id;
-	}
-	function grab(e: PointerEvent, i: number) {
-		const id = items[i]?.id;
-		if (!id) return;
-		dragged = false;
-		e.preventDefault();
-		(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-		drag = { id, x0: e.clientX, y0: e.clientY };
-	}
-	function dragMove(e: PointerEvent) {
-		if (!drag) return;
-		if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > 8) dragged = true;
-		const i = items.findIndex((x) => x.id === drag?.id);
-		const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
-		const over = el?.closest<HTMLElement>('li[data-i]');
-		const j = over ? Number(over.dataset.i) : i;
-		if (i < 0 || j === i) return;
-		moveItem(i, j < i ? -1 : 1);
-		drag.y0 = e.clientY; // a swap resets the vertical part, so a sideways flick after it still indents
-	}
-	function drop(e: PointerEvent) {
-		if (!drag) return;
-		const i = items.findIndex((x) => x.id === drag?.id);
-		const dx = e.clientX - drag.x0;
-		if (i >= 0 && Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(e.clientY - drag.y0))
-			indent(i, dx > 0 ? 1 : -1);
-		drag = null;
-	}
 
-	function removeItem(i: number) {
-		const [a, b] = subtree(i);
-		const above = items[a - 1]?.id;
-		// the caret moves before the row goes: end of the row above, else start of the one below
-		const fields = [...(noteEl?.querySelectorAll<HTMLInputElement>('.items input.it') ?? [])];
-		const row = (el: HTMLElement) => Number(el.closest('li')?.dataset.i);
-		const prev = fields.findLast((el) => row(el) < a);
-		const field = prev ?? fields.find((el) => row(el) >= b);
-		// phone: only from the keyboard itself, a tap on × must not raise it
-		if (field && (!phone || document.activeElement?.matches('.items input.it'))) {
-			const caret = prev ? prev.value.length : 0;
-			field.focus();
-			field.setSelectionRange(caret, caret);
-		}
-		if (!field) noteEl?.querySelector<HTMLElement>('.items + button')?.focus();
-		const removed = items.splice(a, b - a);
-		changed();
-		// #616: offer Undo when deleting a non-empty checklist item
-		if (removed.some((x) => x.text.trim())) {
-			let used = false; // a second press adds nothing; a refused one stays on offer
-			const undo = async () => {
-				if (used) return;
-				used = true;
-				const d = { rows: removed, above, at: a, undo };
-				used = gone ? await takeBackClosed(d) : takeBack(d);
-			};
-			showToast('Item removed', { undo });
-		}
-	}
 	/** opened while the closed editor's save was on its way: untouched here, so take what that save stored */
 	function catchUp(n: NoteDTO) {
 		if (n.id !== id || n.revision <= revision || (saveState !== 'idle' && saveState !== 'saved')) return;
 		({ type, title, body, color, revision, images } = n);
 		pinned = !!n.pinned;
-		items = grouped(n.items);
+		items = groupedRows(n.items);
 		noteLabels = n.labels;
 		noteBinders = n.binders;
 	}
-	function takeBack(d: Deleted) {
+	function takeBack(d: DeletedRows) {
 		if (d.saved) catchUp(d.saved);
 		const r = fit({ type, items, body }, d);
 		if (!r) return false;
@@ -651,11 +518,11 @@
 	 * Undo after this editor was closed. What it holds is old, so it never saves that: the rows go into the editor
 	 * that has the note open now, else into the queued draft, else into the server's copy.
 	 */
-	async function takeBackClosed(d: Deleted): Promise<boolean> {
+	async function takeBackClosed(d: DeletedRows): Promise<boolean> {
 		await closing;
 		await saving;
 		// another editor knows the rows only by what the server calls them
-		const theirs: Deleted = {
+		const theirs: DeletedRows = {
 			...d,
 			saved: lastSaved,
 			above: d.above && serverId(d.above),
@@ -732,8 +599,7 @@
 			.then((r) => r.json())
 			.catch(() => null); // offline: skip the size pre-check, the upload below reports it (#311)
 		for (const f of Array.from(files)) {
-			const ext = (/\.([a-z0-9]+)$/i.exec(f.name)?.[1] ?? '').toLowerCase();
-			if (!['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) {
+			if (!isAllowedImageName(f.name)) {
 				showToast(`${f.name}: pick a png, jpg, gif or webp image.`, { kind: 'error' });
 				continue;
 			}
@@ -763,65 +629,6 @@
 		}
 	}
 
-	// ---------- voice note (card 13, app only) ----------
-	let gone = false; // the note closed while the phone was still finishing
-	let seq = 0; // taps can overlap: only the newest sets the button state back to idle
-	async function dictateTap() {
-		if (needsRationale()) {
-			markRationale(); // C6/C7: first tap of a session, before Android's own dialog, never again after a denial
-			sheet = 'speak';
-			return;
-		}
-		const mine = ++seq;
-		listening = !listening; // a second tap stops: the plugin resolves with whatever arrived
-		try {
-			const text = await dictate();
-			if (!text.trim()) return; // nothing heard: the note stays as it was (C8)
-			insertSpeech(text);
-			denied = false;
-		} catch (e) {
-			if (isPermissionError(e)) denied = true; // C7: greyed, never disabled — the next tap still calls listen()
-		} finally {
-			if (mine === seq) listening = false;
-		}
-	}
-	function startDictation() {
-		sheet = null;
-		void dictateTap();
-	}
-	/** the words go in at the caret; nothing around them changes (C8) */
-	function insertSpeech(text: string) {
-		if (gone) return;
-		const el = bodyEl;
-		const at = el?.selectionStart ?? body.length;
-		const words = text.slice(0, Math.max(0, BODY_MAX - body.length));
-		if (!words) return;
-		el?.focus();
-		el?.setSelectionRange(at, at); // collapse: dictation never replaces the selected text
-		// C11: execCommand inserts as a real edit, so the textarea's own Ctrl+Z removes the dictated words
-		if (!el || !document.execCommand('insertText', false, words)) {
-			body = body.slice(0, at) + words + body.slice(at); // fallback: no editing command (old WebView)
-			changed();
-			void tick().then(() => el?.setSelectionRange(at + words.length, at + words.length));
-		}
-	}
-
-	const toggle = (list: string[], v: string) =>
-		list.includes(v) ? list.filter((x) => x !== v) : [...list, v];
-	let newLabel = $state('');
-	async function addLabel() {
-		const name = newLabel.trim();
-		if (!name) return;
-		try {
-			const r = await post<{ label: LabelDTO }>('/api/keep/labels', { name });
-			labels = [...labels, r.label];
-			noteLabels = [...noteLabels, r.label.id];
-			newLabel = '';
-			changed();
-		} catch (e) {
-			showError(e);
-		}
-	}
 	async function act(p: { archived?: boolean; trashed?: boolean }, msg: string) {
 		// #664: deleting a refused ("Couldn't sync") note discards the local failed entry instead of hitting 404/403
 		if (p.trashed && (!id || queuedFailed)) {
@@ -919,40 +726,22 @@
 			showError(e);
 		}
 	}
+	const tz = $derived(page.data.user?.timezone ?? 'Asia/Kuala_Lumpur');
 </script>
 
 {#snippet tags()}
-	<div class="chips" aria-label="Labels">
-		{#each labels as l (l.id)}
-			<button
-				type="button"
-				class="chip"
-				aria-pressed={noteLabels.includes(l.id)}
-				onclick={() => ((noteLabels = toggle(noteLabels, l.id)), changed())}>#{l.name}</button
-			>
-		{/each}
-		<input
-			class="newl"
-			autocomplete="off"
-			placeholder="+ label"
-			bind:value={newLabel}
-			maxlength="60"
-			onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), addLabel())}
-			aria-label="New label"
-		/>
-	</div>
-	{#if binders.length}
-		<div class="chips" aria-label="Binders">
-			{#each binders as b (b.id)}
-				<button
-					type="button"
-					class="chip bd"
-					aria-pressed={noteBinders.includes(b.id)}
-					onclick={() => ((noteBinders = toggle(noteBinders, b.id)), changed())}>▣ {b.name}</button
-				>
-			{/each}
-		</div>
-	{/if}
+	<KeepNoteTags
+		{labels}
+		{binders}
+		bind:noteLabels
+		bind:noteBinders
+		onchange={changed}
+		onlabelcreated={(label) => {
+			labels = [...labels, label];
+			noteLabels = [...noteLabels, label.id];
+			changed();
+		}}
+	/>
 {/snippet}
 <div class="scrim" role="presentation" onclick={close}></div>
 <div
@@ -1024,272 +813,67 @@
 			autofocus={!start}
 		/>
 		{#if type === 'text'}
-			<div class="composer">
-				<textarea
-					class="body"
-					placeholder={listening ? 'Listening…' : 'Note'}
-					bind:value={body}
-					bind:this={bodyEl}
-					oninput={changed}
-					maxlength={BODY_MAX}
-					rows="6"></textarea>
-				{#if canSpeak && shared !== 'view'}
-					<button
-						class="mic"
-						class:listening
-						class:denied
-						type="button"
-						aria-label="Speak note"
-						aria-pressed={listening}
-						onclick={dictateTap}
-						><svg
-							width="22"
-							height="22"
-							viewBox="0 0 24 24"
-							fill={listening ? 'currentColor' : 'none'}
-							stroke="currentColor"
-							stroke-width="2"
-							aria-hidden="true"
-							><rect x="9" y="3" width="6" height="11" rx="3" /><path
-								d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"
-							/></svg
-						></button
-					>
-				{/if}
-			</div>
+			<KeepNoteBody
+				bind:this={bodyComp}
+				bind:body
+				readonly={shared === 'view'}
+				onchange={changed}
+				onrationale={() => (sheet = 'speak')}
+				oncanspeak={(can) => (canSpeak = can)}
+			/>
 		{:else}
-			<ul class="items" class:nested={items.some((x) => hasKids(x.id))} aria-label="Checklist">
-				{#each items as it, i (it.id)}
-					{#if !hiddenBy(i)}
-						<li
-							data-i={i}
-							style:padding-left="{(depthOf(i) - 1) * 22}px"
-							class:done={it.checked}
-							class:dragging={drag?.id === it.id}
-						>
-							<button
-								class="grip"
-								type="button"
-								aria-label="Move or indent {it.text || 'item'}"
-								tabindex={phone ? 0 : -1}
-								aria-hidden={phone ? undefined : 'true'}
-								title="Drag to move · sideways to indent"
-								onclick={() => gripTap(it.id)}
-								onpointerdown={(e) => grab(e, i)}
-								onpointermove={dragMove}
-								onpointerup={drop}
-								onpointercancel={() => (drag = null)}>⋮⋮</button
-							>
-							{#if hasKids(it.id)}
-								<button
-									class="mini"
-									type="button"
-									aria-label="{it.open === false ? 'Expand' : 'Collapse'} {it.text}"
-									aria-expanded={it.open !== false}
-									onclick={() => (it.open = it.open === false)}>{it.open === false ? '▸' : '▾'}</button
-								>
-							{:else}<span class="sp"></span>{/if}
-							<label class="tick"
-								><input
-									type="checkbox"
-									data-undo
-									bind:checked={it.checked}
-									onchange={changed}
-									aria-label="Done: {it.text || 'item'}"
-								/></label
-							>
-							<input
-								id="ci-{i}"
-								class="it"
-								autocomplete="off"
-								bind:value={it.text}
-								oninput={changed}
-								maxlength="1000"
-								placeholder="List item"
-								onkeydown={(e) => {
-									if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-										e.preventDefault();
-										void moveFocus(i, e.key === 'ArrowUp' ? -1 : 1);
-									} else if (e.key === 'Enter') {
-										e.preventDefault();
-										addItem(i);
-									} else if (e.key === 'Tab') {
-										if (indent(i, e.shiftKey ? -1 : 1)) e.preventDefault();
-									} else if (e.key === 'Backspace' && !it.text && items.length > 1) {
-										e.preventDefault();
-										removeItem(i);
-									}
-								}}
-							/>
-							<span class="ops">
-								<button
-									class="mini mv"
-									type="button"
-									aria-label="Move {it.text} up (Alt+↑)"
-									onclick={() => moveItem(i, -1)}>↑</button
-								>
-								<button
-									class="mini mv"
-									type="button"
-									aria-label="Move {it.text} down (Alt+↓)"
-									onclick={() => moveItem(i, 1)}>↓</button
-								>
-								<button
-									class="mini mv ind"
-									type="button"
-									aria-label="Indent {it.text}"
-									onclick={() => indent(i, 1)}>→</button
-								>
-								<button
-									class="mini mv ind"
-									type="button"
-									aria-label="Outdent {it.text}"
-									onclick={() => indent(i, -1)}>←</button
-								>
-								<button class="mini" type="button" aria-label="Delete {it.text}" onclick={() => removeItem(i)}
-									>×</button
-								>
-							</span>
-						</li>
-					{/if}
-				{/each}
-			</ul>
-			<button class="btn sm ghost" type="button" onclick={() => addItem()}>+ List item</button>
+			<KeepNoteChecklist
+				bind:items
+				{phone}
+				onchange={changed}
+				onremoved={handleRowRemoved}
+				onmovemenu={(rowId) => (moving = rowId)}
+				toomany={(count) => tooManyRows(count)}
+			/>
 		{/if}
 	</fieldset>
 
-	{#if images.length || uploading}
-		<div class="imgs">
-			{#each images as im (im.id)}
-				<figure>
-					{#if brokenImgs.includes(im.id)}
-						<span class="gone" title="Image unavailable">{im.name} · unavailable</span>
-					{:else}
-						<a href={im.url} target="_blank" rel="noopener"
-							><img
-								src={im.url}
-								alt={im.name}
-								loading="lazy"
-								onerror={() => (brokenImgs = [...brokenImgs, im.id])}
-							/></a
-						>
-					{/if}
-					{#if !shared}<button
-							class="mini"
-							type="button"
-							aria-label="Remove {im.name}"
-							onclick={() => ((images = images.filter((x) => x.id !== im.id)), changed())}>×</button
-						>{/if}
-				</figure>
-			{/each}
-			{#if uploading}<span class="hint">Uploading {uploading}…</span>{/if}
-		</div>
-	{/if}
+	<KeepNoteImages
+		{images}
+		{uploading}
+		readonly={!!shared}
+		onremove={(imgId) => ((images = images.filter((x) => x.id !== imgId)), changed())}
+	/>
 
 	{#if !shared}<div class="desk">{@render tags()}</div>{/if}
-	<div class="bar">
-		{#if !shared}
-			<div class="colors" role="radiogroup" aria-label="Colour">
-				<button
-					type="button"
-					role="radio"
-					class="sw"
-					aria-checked={color === null}
-					aria-label="No colour"
-					style:background="var(--card)"
-					onclick={() => ((color = null), changed())}
-				></button>
-				{#each colors as c (c)}
-					<button
-						type="button"
-						role="radio"
-						class="sw"
-						aria-checked={color === c}
-						aria-label="Colour {c}"
-						style:background={c}
-						onclick={() => ((color = c), changed())}
-					></button>
-				{/each}
-			</div>
-			<button
-				class="mini wide"
-				type="button"
-				aria-pressed={pinned}
-				onclick={() => ((pinned = !pinned), changed())}>{pinned ? 'Pinned' : 'Pin'}</button
-			>
-		{/if}
-		{#if shared !== 'view'}<button class="mini wide" type="button" onclick={toChecklist}
-				>{type === 'checklist' ? 'Plain text' : 'Checklist'}</button
-			>{/if}
-		{#if !shared}
-			<label class="mini wide file"
-				>Image<input
-					type="file"
-					bind:this={fileInput}
-					accept="image/png,image/jpeg,image/gif,image/webp"
-					multiple
-					onchange={(e) => addImages(e.currentTarget.files)}
-				/></label
-			>
-			{#if start}
-				<button
-					class="mini wide"
-					type="button"
-					disabled={!id || queuedFailed}
-					title={!id || queuedFailed ? unsyncedLabel : undefined}
-					onclick={() => (sharing = true)}>Share…</button
-				>
-				<button
-					class="mini wide"
-					type="button"
-					disabled={!id || queuedFailed}
-					title={!id || queuedFailed ? unsyncedLabel : undefined}
-					onclick={duplicate}>Duplicate</button
-				>
-				<button
-					class="mini wide"
-					type="button"
-					disabled={!id || queuedFailed}
-					title={!id || queuedFailed ? unsyncedLabel : undefined}
-					onclick={() => act({ archived: !start.archived }, start.archived ? 'Unarchived' : 'Note archived')}
-					>{start.archived ? 'Unarchive' : 'Archive'}</button
-				>
-				<button class="mini wide" type="button" onclick={() => act({ trashed: true }, 'Moved to Trash')}
-					>Delete</button
-				>
-			{/if}
-		{/if}
-		<span class="state" role="status">
-			{#if saveState === 'saving'}Saving…{:else if saveState === 'saved'}Saved{:else if saveState === 'offline'}{OFFLINE}{:else if queuedFailed}<span
-					>Couldn't sync</span
-				>
-				<button class="mini wide" type="button" onclick={saveAsNewNote}>Save as new note</button
-				>{:else if saveState === 'failed'}<button
-					class="mini wide"
-					type="button"
-					onclick={() => ((dirty = true), flush())}>Save failed · Retry</button
-				>
-				{#if lastSaveStatus === 409}<button class="mini wide" type="button" onclick={saveAsNewNote}
-						>Save as new note</button
-					>{/if}{/if}
-		</span>
-		<button class="btn sm" type="button" onclick={close} title="Esc">Close</button>
-	</div>
+	<KeepNoteBar
+		{shared}
+		{start}
+		{id}
+		{color}
+		{colors}
+		{pinned}
+		{type}
+		{saveState}
+		{queuedFailed}
+		{unsyncedLabel}
+		{lastSaveStatus}
+		bind:fileInput
+		oncolor={(c) => ((color = c), changed())}
+		onpin={() => ((pinned = !pinned), changed())}
+		ontogglechecklist={toChecklist}
+		onaddimages={addImages}
+		onshare={() => (sharing = true)}
+		onduplicate={duplicate}
+		onact={act}
+		onsaveasnew={saveAsNewNote}
+		onretry={() => ((dirty = true), flush())}
+		onclose={close}
+	/>
 	{#if sharing && id}<ShareDialog kind="note" {id} name={title} onclose={() => (sharing = false)} />{/if}
 	{#if id && !shared}<div class="desk">
-			<Reminders
-				source="keep_note"
-				sourceId={id}
-				tz={page.data.user?.timezone ?? 'Asia/Kuala_Lumpur'}
-				relative={false}
-			/>
+			<Reminders source="keep_note" sourceId={id} {tz} relative={false} />
 		</div>{/if}
 	{#if start}<span class="hint meta"
-			>Edited {prettyInstant(
-				start.updatedAt,
-				page.data.user?.timezone ?? 'Asia/Kuala_Lumpur',
-				page.data.user?.region === 'us',
-			)} · Created {prettyDay(start.createdAt, page.data.user?.timezone ?? 'Asia/Kuala_Lumpur')}</span
+			>Edited {prettyInstant(start.updatedAt, tz, page.data.user?.region === 'us')} · Created {prettyDay(
+				start.createdAt,
+				tz,
+			)}</span
 		>{/if}
 	{#if shared !== 'view'}
 		<div class="pbot" role="toolbar" aria-label="Note tools">
@@ -1310,96 +894,34 @@
 		</div>
 	{/if}
 </div>
-{#if moving}
-	<ActionSheet
-		title={items.find((x) => x.id === moving)?.text || 'item'}
-		actions={rowActions(moving)}
-		onclose={() => (moving = null)}
-	/>
-{/if}
-{#if sheet === 'add'}
-	<ActionSheet
-		title="Add"
-		actions={[
-			{ label: type === 'checklist' ? 'Plain text' : 'Checklist', run: toChecklist },
-			...(shared ? [] : [{ label: 'Image', run: () => fileInput?.click() }]),
-		]}
-		onclose={() => (sheet = null)}
-	/>
-{:else if sheet === 'more'}
-	<ActionSheet
-		title={title || 'Note'}
-		actions={[
-			{ label: 'Labels and binders', run: () => (sheet = 'labels') },
-			...(start
-				? [
-						{
-							label: 'Share…',
-							disabled: !id || queuedFailed,
-							hint: !id || queuedFailed ? unsyncedLabel : undefined,
-							run: () => (sharing = true),
-						},
-						{
-							label: 'Duplicate',
-							disabled: !id || queuedFailed,
-							hint: !id || queuedFailed ? unsyncedLabel : undefined,
-							run: duplicate,
-						},
-						{
-							label: start.archived ? 'Unarchive' : 'Archive',
-							disabled: !id || queuedFailed,
-							hint: !id || queuedFailed ? unsyncedLabel : undefined,
-							run: () => act({ archived: !start.archived }, start.archived ? 'Unarchived' : 'Note archived'),
-						},
-						{ label: 'Delete', danger: true, run: () => act({ trashed: true }, 'Moved to Trash') },
-					]
-				: []),
-		]}
-		onclose={() => sheet === 'more' && (sheet = null)}
-	/>
-{:else if sheet === 'colour'}
-	<BottomSheet label="Colour" onclose={() => (sheet = null)}>
-		<h2 class="sh">Colour</h2>
-		<div class="colors big" role="radiogroup" aria-label="Colour">
-			{#each [null, ...colors] as c (c)}
-				<button
-					type="button"
-					role="radio"
-					class="sw"
-					aria-checked={color === c}
-					aria-label={c ? `Colour ${c}` : 'No colour'}
-					style:background={c ?? 'var(--card)'}
-					onclick={() => ((color = c), changed(), (sheet = null))}
-				></button>
-			{/each}
-		</div>
-	</BottomSheet>
-{:else if sheet === 'labels'}
-	<BottomSheet label="Labels and binders" onclose={() => (sheet = null)}>
-		<h2 class="sh">Labels and binders</h2>
-		{@render tags()}
-	</BottomSheet>
-{:else if sheet === 'remind' && id}
-	<BottomSheet label="Reminders" onclose={() => (sheet = null)}>
-		<Reminders
-			source="keep_note"
-			sourceId={id}
-			tz={page.data.user?.timezone ?? 'Asia/Kuala_Lumpur'}
-			relative={false}
-			quick
-		/>
-	</BottomSheet>
-{:else if sheet === 'speak'}
-	<BottomSheet label="Use the microphone?" onclose={() => (sheet = null)}>
-		<h2 class="sh">Use the microphone?</h2>
-		<p class="micnote">Life Tracker only listens while this button is on.</p>
-		<p class="micnote">Speech is turned into text by Android's speech service, on your phone when it can.</p>
-		<div class="microw">
-			<button class="btn ghost" type="button" onclick={() => (sheet = null)}>Not now</button>
-			<button class="btn primary" type="button" onclick={startDictation}>Continue</button>
-		</div>
-	</BottomSheet>
-{/if}
+<KeepNoteSheets
+	bind:sheet
+	{moving}
+	movingTitle={items.find((x) => x.id === moving)?.text || 'item'}
+	movingActions={moving ? rowActions(moving) : []}
+	onclosemoving={() => (moving = null)}
+	{shared}
+	{start}
+	{id}
+	{title}
+	{type}
+	{color}
+	{colors}
+	{tz}
+	{queuedFailed}
+	{unsyncedLabel}
+	{tags}
+	ontogglechecklist={toChecklist}
+	onpickimage={() => fileInput?.click()}
+	onshare={() => (sharing = true)}
+	onduplicate={duplicate}
+	onact={act}
+	oncolor={(c) => ((color = c), changed())}
+	onstartdictation={() => {
+		sheet = null;
+		bodyComp?.startDictation();
+	}}
+/>
 <svelte:window onbeforeunload={(e) => (dirty || saving) && e.preventDefault()} />
 
 <style>
@@ -1441,178 +963,14 @@
 		--quiet: #43436b;
 		--card: rgb(255 255 255 / 0.6);
 	}
-	.title,
-	.body,
-	.it,
-	.newl {
+	.title {
 		font: inherit;
 		border: 0;
 		background: transparent;
 		color: inherit;
 		outline-offset: 2px;
-	}
-	.title {
 		font-size: 18px;
 		font-weight: 600;
-	}
-	.body {
-		resize: vertical;
-		overscroll-behavior: contain;
-		min-height: 120px;
-		font-size: 14px;
-		line-height: 1.5;
-	}
-	/* card 13: the body keeps the full width whether or not the app shows a mic beside it */
-	.composer {
-		display: flex;
-		gap: 8px;
-		align-items: flex-end;
-	}
-	.composer .body {
-		flex: 1;
-		min-width: 0;
-	}
-	.mic {
-		flex: none;
-		width: 48px;
-		height: 48px;
-		border-radius: 50%;
-		border: 1.5px solid var(--rule);
-		background: var(--card);
-		color: inherit;
-		display: grid;
-		place-items: center;
-		cursor: pointer;
-	}
-	.mic.listening {
-		background: var(--ink);
-		border-color: var(--ink);
-		color: var(--card);
-		animation: mic-listen 1.2s ease-out infinite;
-	}
-	.mic.denied {
-		opacity: 0.45;
-	}
-	@keyframes mic-listen {
-		from {
-			box-shadow: 0 0 0 0 color-mix(in srgb, var(--ink) 50%, transparent);
-		}
-		to {
-			box-shadow: 0 0 0 12px transparent;
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.mic.listening {
-			animation: none;
-		}
-	}
-	.micnote {
-		margin: 0 4px;
-		font-size: 14px;
-		color: var(--quiet);
-	}
-	.microw {
-		display: flex;
-		gap: 10px;
-		justify-content: flex-end;
-		padding: 4px 4px 0;
-	}
-	.items {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-	}
-	.items li {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-	}
-	.items li.done .it {
-		text-decoration: line-through;
-		opacity: 0.7;
-	}
-	.it {
-		flex: 1;
-		min-width: 0;
-		font-size: 14px;
-	}
-	.sp {
-		flex: none;
-		width: 24px;
-	}
-	.ops {
-		display: flex;
-		gap: 2px;
-		opacity: 0;
-		pointer-events: none;
-	}
-	li:hover .ops,
-	li:focus-within .ops {
-		opacity: 1;
-		pointer-events: auto;
-	}
-	.grip {
-		border: 0;
-		background: none;
-		color: inherit;
-		padding: 0;
-		font-family: inherit;
-		flex: none;
-		width: 24px;
-		min-height: 28px;
-		display: grid;
-		place-items: center;
-		font-size: 12px;
-		letter-spacing: -3px;
-		opacity: 0.35;
-		cursor: grab;
-		touch-action: none; /* the finger drags the row, not the page */
-		user-select: none;
-	}
-	li:hover .grip,
-	li.dragging .grip {
-		opacity: 0.8;
-	}
-	li.dragging {
-		background: color-mix(in srgb, currentColor 8%, transparent);
-		border-radius: 6px;
-	}
-	/* touch: rows are just text (Keep-style); drag the handle to move/indent, × on the row being edited (#616 #617) */
-	@media (hover: none) {
-		.sp {
-			display: none;
-		}
-		.items.nested .sp {
-			display: inline-block;
-			width: 48px;
-		}
-		.ops {
-			display: none;
-		}
-		.ops .mv {
-			display: none;
-		}
-		li:focus-within .ops {
-			display: flex;
-			opacity: 1;
-			pointer-events: auto;
-		}
-		.grip {
-			opacity: 0.6;
-			width: 48px;
-			min-height: 48px;
-		}
-		.tick {
-			display: grid;
-			place-items: center;
-			min-width: 48px;
-		}
-		.it {
-			font-size: 16px;
-		}
 	}
 	/* desktop: a big writing area (owner 2026-11-16: was small in the middle) */
 	@media (min-width: 700px) and (not (pointer: coarse)), (min-width: 700px) and (min-height: 501px) {
@@ -1625,125 +983,6 @@
 		.title {
 			font-size: 22px;
 		}
-		.body {
-			min-height: 45vh;
-			font-size: 17px;
-		}
-		.it {
-			font-size: 16px;
-		}
-	}
-	.mini {
-		min-width: 24px;
-		min-height: 24px;
-		border: 1px solid var(--rule);
-		border-radius: 6px;
-		background: transparent;
-		color: inherit;
-		cursor: pointer;
-		font: inherit;
-		font-size: 12px;
-	}
-	.mini.wide {
-		padding: 0 8px;
-	}
-	.mini[aria-pressed='true'] {
-		background: var(--ink);
-		color: var(--card);
-	}
-	.mini:disabled {
-		opacity: 0.45;
-		cursor: not-allowed;
-	}
-	.chips {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px;
-		align-items: center;
-	}
-	.chip {
-		min-height: 24px;
-		padding: 0 10px;
-		border-radius: 999px;
-		border: 1px solid #6b6b8f;
-		background: transparent;
-		color: inherit;
-		font: inherit;
-		font-size: 12px;
-		cursor: pointer;
-	}
-	.chip[aria-pressed='true'] {
-		background: var(--ink);
-		color: var(--card);
-		border-color: var(--ink);
-	}
-	.newl {
-		font-size: 12px;
-		width: 90px;
-		min-height: 24px;
-	}
-	.bar {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px;
-		align-items: center;
-	}
-	.colors {
-		display: flex;
-		gap: 4px;
-	}
-	.sw {
-		width: 24px;
-		height: 24px;
-		border-radius: 50%;
-		border: 1.5px solid var(--rule);
-		cursor: pointer;
-	}
-	.sw[aria-checked='true'] {
-		outline: 2px solid var(--ink);
-		outline-offset: 1px;
-	}
-	.file input {
-		display: none;
-	}
-	.file {
-		display: inline-flex;
-		align-items: center;
-	}
-	.state {
-		margin-left: auto;
-		font-size: 12px;
-		color: var(--muted);
-	}
-	.imgs {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 8px;
-	}
-	figure {
-		margin: 0;
-		position: relative;
-	}
-	figure .gone {
-		display: block;
-		max-width: 180px;
-		padding: 12px 36px 12px 12px;
-		border: 1.5px dashed var(--rule);
-		border-radius: 8px;
-		font-size: 13px;
-		overflow-wrap: anywhere;
-	}
-	figure img {
-		max-width: 180px;
-		max-height: 140px;
-		border-radius: 8px;
-		display: block;
-	}
-	figure .mini {
-		position: absolute;
-		top: 4px;
-		right: 4px;
-		background: var(--card);
 	}
 	.ptop,
 	.pbot {
@@ -1772,18 +1011,6 @@
 		border-radius: 50%;
 		border: 1.5px solid var(--border);
 	}
-	.sh {
-		margin: 0 4px 8px;
-		font-size: 16px;
-	}
-	.colors.big {
-		flex-wrap: wrap;
-		gap: 8px;
-	}
-	.colors.big .sw {
-		width: 48px;
-		height: 48px;
-	}
 	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
 		.ptop,
 		.pbot {
@@ -1801,11 +1028,7 @@
 			margin: 0 -10px -10px;
 		}
 		/* desktop tools: on phone they live in the bars and sheets above */
-		.desk,
-		.bar > :not(.state) {
-			display: none;
-		}
-		.bar:not(:has(.state:not(:empty))) {
+		.desk {
 			display: none;
 		}
 		.note {
@@ -1818,28 +1041,6 @@
 			border-radius: 0;
 			padding: calc(18px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right))
 				calc(18px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left));
-		}
-		/* phone: the text fills the screen and the tools sit at the bottom, under the thumb (was all packed at the top) */
-		.body {
-			flex: 1 1 auto;
-			resize: none;
-		}
-		.composer {
-			flex: 1 1 auto;
-			min-height: 0;
-		}
-		.composer .body {
-			align-self: stretch;
-		}
-		.bar {
-			margin-top: auto;
-		}
-	}
-	/* labels and binders: 48 dp (#285) */
-	@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
-		.chip,
-		.newl {
-			min-height: 48px;
 		}
 	}
 </style>
