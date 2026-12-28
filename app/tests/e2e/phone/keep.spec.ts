@@ -38,7 +38,7 @@ test('phone: no Select button, no visible ↑ ↓ (still there for TalkBack)', a
 
 test('swipe a card = archive, Undo brings it back', async () => {
 	await swipe(page, card(`K two ${P}`), 'left');
-	await expect(page.locator('.toast')).toContainText('Archived');
+	await expect(page.locator('.toast')).toContainText('Note archived');
 	await expect(card(`K two ${P}`)).toBeHidden();
 	await page.locator('.toast').getByRole('button', { name: 'Undo' }).click();
 	await expect(card(`K two ${P}`)).toBeVisible();

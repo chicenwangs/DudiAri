@@ -83,6 +83,23 @@ test('#678: label and body saved inside a note show immediately on close without
 	await api(page, 'DELETE', `/api/keep/notes/${id}`);
 });
 
+test('SHELL-7: archiving a pinned note says that the pin goes; Undo brings both back', async ({ page }) => {
+	await signIn(page);
+	const title = `Pin7 ${Date.now().toString(36)}`;
+	const id = (await api(page, 'POST', '/api/keep/notes', { title, pinned: true })).j.note.id as string;
+	const card = page.locator(`article.note[data-id="${id}"]`);
+	await page.goto('/notes');
+	await card.hover();
+	await card.getByRole('button', { name: 'Archive', exact: true }).click();
+	const toast = page.locator('.toast');
+	await expect(toast).toContainText('Note archived and unpinned');
+	await toast.getByRole('button', { name: 'Undo' }).click();
+	await card.hover();
+	await expect(card.getByRole('button', { name: 'Unpin', exact: true })).toBeVisible();
+	await api(page, 'PATCH', `/api/keep/notes/${id}`, { trashed: true });
+	await api(page, 'DELETE', `/api/keep/notes/${id}`);
+});
+
 test('#679: note archived before trashing restores into active list', async ({ page }) => {
 	await signIn(page);
 	const title = `Restore679 ${Date.now().toString(36)}`;

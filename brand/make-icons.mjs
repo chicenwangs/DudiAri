@@ -28,4 +28,16 @@ for (const [density, k] of [['mdpi', 1], ['hdpi', 1.5], ['xhdpi', 2], ['xxhdpi',
 		await page.screenshot({ path: join(res, `mipmap-${density}`, name + '.png'), omitBackground: true });
 		await page.close();
 	}
+// Android start picture: the logo in the middle, on the brand's dark blue
+const splash = [['drawable', 480, 320]];
+for (const [density, w, h] of [['mdpi', 480, 320], ['hdpi', 800, 480], ['xhdpi', 1280, 720], ['xxhdpi', 1600, 960], ['xxxhdpi', 1920, 1280]])
+	splash.push([`drawable-land-${density}`, w, h], [`drawable-port-${density}`, h, w]);
+for (const [dir, w, h] of splash) {
+	const page = await browser.newPage({ viewport: { width: w, height: h } });
+	await page.goto(pathToFileURL(join(here, 'README.md')).href);
+	await page.setContent(`<body style="margin:0;height:100vh;display:grid;place-items:center;background:#00003d"><img src="${pathToFileURL(join(here, 'logo.svg'))}" width="${Math.round(Math.min(w, h) * 0.3)}">`);
+	await page.locator('img').evaluate((i) => i.decode());
+	await page.screenshot({ path: join(res, dir, 'splash.png') });
+	await page.close();
+}
 await browser.close();

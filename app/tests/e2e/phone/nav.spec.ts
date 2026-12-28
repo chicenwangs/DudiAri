@@ -34,6 +34,12 @@ test('four tabs + Add, each one tap away, active tab marked', async () => {
 	}
 });
 
+test('SHELL-20: Trash opened by its address lights no tab', async () => {
+	await page.goto('/trash');
+	await expect(bottomBar(page)).toBeVisible();
+	await expect(bottomBar(page).locator('[aria-current="page"]')).toHaveCount(0);
+});
+
 test('Month and screens outside the tabs keep a tab lit', async () => {
 	const bar = bottomBar(page);
 	await page.goto('/week');

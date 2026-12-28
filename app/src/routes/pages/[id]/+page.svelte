@@ -8,7 +8,18 @@
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { askConfirm } from '$lib/client/dialog.svelte';
 	import { invalidateAll, refreshing } from '$lib/client/refresh';
-	import { del, get, patch, post, apiFetch, ApiError, NO_UNDO, onSignedOut, apiRaw } from '$lib/client/api';
+	import {
+		del,
+		get,
+		patch,
+		post,
+		apiFetch,
+		ApiError,
+		failedText,
+		NO_UNDO,
+		onSignedOut,
+		apiRaw,
+	} from '$lib/client/api';
 	import { dropPageDraft, pageDraft } from '$lib/client/offline';
 	import { takeFocusTitle, takeStarterHint } from '$lib/client/newPage';
 	import { copyText } from '$lib/client/clipboard';
@@ -421,7 +432,7 @@
 				throw new ApiError(
 					res.status,
 					data.error?.code ?? 'error',
-					data.error?.message ?? `Request failed (${res.status})`,
+					data.error?.message ?? failedText(res.status),
 				);
 			}
 			const hasCols = res.headers?.get?.('x-export-columns') === '1';

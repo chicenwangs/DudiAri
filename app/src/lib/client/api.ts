@@ -1,5 +1,9 @@
 // Browser fetch helper. Same-origin JSON. Throws ApiError with server message.
 import { requestLimit, tooBigMessage } from '$lib/page-rules';
+/** for an answer without its own message */
+export const failedText = (status: number) =>
+	status >= 500 ? 'The server had a problem. Try again.' : `That did not work (${status}). Try again.`;
+
 export class ApiError extends Error {
 	constructor(
 		public status: number,
@@ -218,7 +222,7 @@ async function request<T>(
 		throw new ApiError(
 			res.status,
 			err?.code ?? 'error',
-			err?.message ?? `Request failed (${res.status})`,
+			err?.message ?? failedText(res.status),
 			typeof err?.id === 'string' ? err.id : undefined,
 		);
 	}

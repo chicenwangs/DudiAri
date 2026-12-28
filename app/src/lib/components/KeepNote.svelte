@@ -1471,8 +1471,11 @@
 					type="button"
 					disabled={!id || queuedFailed}
 					title={!id || queuedFailed ? unsyncedLabel : undefined}
-					onclick={() => act({ archived: !start.archived }, start.archived ? 'Unarchived' : 'Note archived')}
-					>{start.archived ? 'Unarchive' : 'Archive'}</button
+					onclick={() =>
+						act(
+							{ archived: !start.archived },
+							start.archived ? 'Unarchived' : start.pinned ? 'Note archived and unpinned' : 'Note archived',
+						)}>{start.archived ? 'Unarchive' : 'Archive'}</button
 				>
 				<button class="mini wide" type="button" onclick={() => act({ trashed: true }, 'Moved to Trash')}
 					>Delete</button
@@ -1594,7 +1597,15 @@
 							label: start.archived ? 'Unarchive' : 'Archive',
 							disabled: !id || queuedFailed,
 							hint: !id || queuedFailed ? unsyncedLabel : undefined,
-							run: () => act({ archived: !start.archived }, start.archived ? 'Unarchived' : 'Note archived'),
+							run: () =>
+								act(
+									{ archived: !start.archived },
+									start.archived
+										? 'Unarchived'
+										: start.pinned
+											? 'Note archived and unpinned'
+											: 'Note archived',
+								),
 						},
 						{ label: 'Delete', danger: true, run: () => act({ trashed: true }, 'Moved to Trash') },
 					]

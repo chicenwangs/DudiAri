@@ -10,6 +10,7 @@ Newest first. Latest release = v4.4.0 (2026-12-29, DudiAri, Notes, feature switc
 - Settings and sharing (#737 #793 #794 #797 #802 #805 #828 #854 #855 #857 #860 #861 #862): one submit at a time, with a busy word; "Copied" only when it was (`copyText`); a refused change goes back on screen; a lost reply looks at the server first; quick theme changes are saved in order.
 - Settings > Features: Calendar and Today, Notes, Pages, Graph on or off per account (`users.features_json`, **migration 0015**, NULL = all on; new accounts start with Graph off). Only hides: links still open and offer the switch, reminders and sharing go on. One of the first three stays on. The app opens on the first part that is on (`homeOf`).
 - `/setup` starts blank.
+- Android start picture has the new logo. Archiving a pinned note says the pin goes. A server error reads "The server had a problem. Try again." No phone tab is lit before one was opened.
 - Fields show the same solid focus ring as buttons. The tour's first step says what Calendar, Notes and Pages are for.
 - Releases publish the Docker image as `dudiari` too; the live server keeps pulling `lifetracker`, so never drop that name.
 - Keep is called **Notes** and lives at `/notes`. `/keep` (links, widgets, reminders, Android shares) redirects with its query, offline in `sw.js`. Code, database and `/api/keep` keep the old name. A plan's text field is called **Details**.

@@ -504,7 +504,7 @@ test.describe('C12 loading and error states', () => {
 		await page.route('**/api/pages/find*', (r) => r.fulfill({ status: 500, body: '{}' }));
 		await page.keyboard.type('x');
 		await failed;
-		await expect(page.locator('.toast')).toContainText('Request failed (500)');
+		await expect(page.locator('.toast')).toContainText('The server had a problem. Try again.');
 		await expect(menu(page).locator('.alert, [role=alert]')).toHaveCount(0); // no inline alert or Retry in the picker
 		await expect(menu(page)).toBeVisible();
 		// the page rows stay as they were; the create row follows the visible "[[Delayx", never "Delay"

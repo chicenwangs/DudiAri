@@ -51,7 +51,7 @@
 				: null,
 		].filter((x) => x !== null),
 	);
-	let last = $state('/today');
+	let last = $state(''); // no tab was open yet = none lit
 	const current = $derived(
 		TABS.find((t): t is Exclude<typeof t, 'add'> => t !== 'add' && t.match(page.url.pathname))?.href,
 	);

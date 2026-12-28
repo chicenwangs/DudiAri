@@ -5,7 +5,7 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { ApiError, del, apiRaw, onSignedOut } from '$lib/client/api';
+	import { ApiError, del, failedText, apiRaw, onSignedOut } from '$lib/client/api';
 	import { backCloses, leave, STAY } from '$lib/client/layers';
 	import { modal } from '$lib/client/modal';
 	import { isPhone } from '$lib/client/phone';
@@ -156,13 +156,13 @@ Rules:
 		// a cut-off answer, or a proxy's error page: the server may have done it all the same
 		if (!data || (res.status >= 500 && !data.error)) {
 			if (res.ok || res.status >= 500) throw noReply(mode);
-			throw new ApiError(res.status, 'error', `Request failed (${res.status})`);
+			throw new ApiError(res.status, 'error', failedText(res.status));
 		}
 		if (!res.ok)
 			throw new ApiError(
 				res.status,
 				data.error?.code ?? 'error',
-				data.error?.message ?? `Request failed (${res.status})`,
+				data.error?.message ?? failedText(res.status),
 			);
 		return data;
 	}

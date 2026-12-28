@@ -266,6 +266,7 @@
 		}
 	}
 
+	const archivedText = (n: NoteDTO) => (n.pinned ? 'Note archived and unpinned' : 'Note archived');
 	async function quick(n: NoteDTO, p: Record<string, unknown>, msg: string, undo: Record<string, unknown>) {
 		try {
 			const r = await patch<{ note: NoteDTO; undo?: UndoRef }>(`/api/keep/notes/${n.id}`, p);
@@ -327,7 +328,7 @@
 			picked = [n.id];
 		};
 		if (data.scope !== 'active') return { hold }; // #684: Archive and Trash select too, no swipe or drag
-		const archive = () => quick(n, { archived: true }, 'Archived', { archived: false });
+		const archive = () => quick(n, { archived: true }, archivedText(n), { archived: false });
 		return {
 			done: archive,
 			remove: archive,
@@ -638,7 +639,7 @@
 								class="mini wide"
 								type="button"
 								onclick={() =>
-									quick(n, { archived: !n.archived }, n.archived ? 'Unarchived' : 'Note archived', {
+									quick(n, { archived: !n.archived }, n.archived ? 'Unarchived' : archivedText(n), {
 										archived: n.archived,
 									})}>{n.archived ? 'Unarchive' : 'Archive'}</button
 							>
