@@ -20,6 +20,7 @@
 	import ShareDialog from '$lib/components/ShareDialog.svelte';
 	import IconPicker from '$lib/components/IconPicker.svelte';
 	import LocalGraph from '$lib/components/LocalGraph.svelte';
+	import { resolveFeatures } from '$lib/features';
 	import MarkdownImport from '$lib/components/MarkdownImport.svelte';
 	import PagePdfDialog from '$lib/components/PagePdfDialog.svelte';
 	import BottomSheet from '$lib/components/BottomSheet.svelte';
@@ -889,9 +890,11 @@
 						>{pg.isTemplate ? 'Turn back into a page' : 'Save as template'}</button
 					>
 				{/if}
-				<button role="menuitem" type="button" onclick={() => ((localOpen = true), (menu = false))}
-					>Show links around this page</button
-				>
+				{#if resolveFeatures(data.user?.features).graph}
+					<button role="menuitem" type="button" onclick={() => ((localOpen = true), (menu = false))}
+						>Show links around this page</button
+					>
+				{/if}
 				<button
 					role="menuitem"
 					type="button"

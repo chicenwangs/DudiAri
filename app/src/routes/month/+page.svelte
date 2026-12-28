@@ -17,6 +17,7 @@
 	import MoveSheet from '$lib/components/MoveSheet.svelte';
 	import { openAdd } from '$lib/client/mobile.svelte';
 	import { shortDay } from '$lib/item-sheet';
+	import FeatureOffBanner from '$lib/components/FeatureOffBanner.svelte';
 	import ActionSheet from '$lib/components/ActionSheet.svelte';
 	import { invalidateAll } from '$lib/client/refresh';
 	import { calendarBus } from '$lib/client/bus.svelte';
@@ -106,6 +107,7 @@
 
 <svelte:head><title>Month · DudiAri</title></svelte:head>
 
+<FeatureOffBanner feature="calendar" />
 <main class="pm">
 	<CalSwitch on="month" week="/week?w={sel}" month="/month?m={data.ym}" />
 	<OverlapToggle />

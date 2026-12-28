@@ -11,18 +11,23 @@
 	import AccountSheet from './AccountSheet.svelte';
 	import { isPhone, finePointer } from '$lib/client/phone';
 	import { initTheme, setTheme, themeState } from '$lib/client/prefs.svelte';
+	import { resolveFeatures } from '$lib/features';
 
 	let { user }: { user: App.SafeUser } = $props();
-	const NAV = [
-		{ href: '/', label: 'Home', match: (p: string) => p === '/' },
-		{ href: '/week', label: 'Week', match: (p: string) => p.startsWith('/week') },
-		{ href: '/notes', label: 'Notes', match: (p: string) => p.startsWith('/notes') },
-		{
-			href: '/pages',
-			label: 'Pages',
-			match: (p: string) => p.startsWith('/pages'),
-		},
-	];
+	const features = $derived(resolveFeatures(user.features));
+	const NAV = $derived(
+		[
+			{ href: '/', label: 'Home', show: features.calendar, match: (p: string) => p === '/' },
+			{ href: '/week', label: 'Week', show: features.calendar, match: (p: string) => p.startsWith('/week') },
+			{ href: '/notes', label: 'Notes', show: features.notes, match: (p: string) => p.startsWith('/notes') },
+			{
+				href: '/pages',
+				label: 'Pages',
+				show: features.pages,
+				match: (p: string) => p.startsWith('/pages'),
+			},
+		].filter((n) => n.show),
+	);
 	let menu = $state(false);
 	let acct = $state(false); // phone: account sheet instead of the dropdown (#88)
 
@@ -86,6 +91,7 @@
 	initTheme(user);
 	const dark = $derived(themeState.value === 'dark');
 	const auto = $derived(themeState.mode === 'auto');
+	const homeHref = $derived(features.calendar ? '/' : features.notes ? '/keep' : '/pages');
 	const themeTip = $derived(
 		auto
 			? `Auto: ${dark ? `dark until ${themeState.light}` : `light until ${themeState.dark}`}. Click for ${dark ? 'light' : 'dark'}.`
@@ -94,7 +100,7 @@
 </script>
 
 <header class="hdr" class:deep>
-	<a class="mark" href="/" aria-label="DudiAri home"
+	<a class="mark" href={homeHref} aria-label="DudiAri home"
 		><AppIcon size={24} label="" /><span class="wordmark">DudiAri</span></a
 	>
 	{#if deep}
@@ -122,15 +128,17 @@
 			>
 		{/each}
 		<!-- pinned pages: no icon, a faint | before each (owner 2026-11-16) -->
-		{#each page.data.pins ?? [] as p (p.id)}
-			<span class="sep" aria-hidden="true">|</span>
-			<a
-				href="/pages/{p.id}"
-				class="pin"
-				class:on={page.url.pathname === `/pages/${p.id}`}
-				title={p.title || 'Untitled'}>{p.title || 'Untitled'}</a
-			>
-		{/each}
+		{#if features.pages}
+			{#each page.data.pins ?? [] as p (p.id)}
+				<span class="sep" aria-hidden="true">|</span>
+				<a
+					href="/pages/{p.id}"
+					class="pin"
+					class:on={page.url.pathname === `/pages/${p.id}`}
+					title={p.title || 'Untitled'}>{p.title || 'Untitled'}</a
+				>
+			{/each}
+		{/if}
 	</nav>
 	<div class="right">
 		<button
@@ -152,7 +160,7 @@
 			><span class="stext">Search</span>
 			{#if $finePointer}<kbd>{mod}+K</kbd>{/if}</button
 		>
-		<QuickAdd bind:this={qa} />
+		{#if features.calendar}<QuickAdd bind:this={qa} />{/if}
 		<button
 			class="theme"
 			type="button"
@@ -224,6 +232,7 @@
 					</div>
 					<a href="/settings/account" onclick={() => (menu = false)}>Account</a>
 					<a href="/settings/preferences" onclick={() => (menu = false)}>Preferences</a>
+					<a href="/settings/features" onclick={() => (menu = false)}>Features</a>
 					<a href="/settings/types" onclick={() => (menu = false)}>Item types</a>
 					<a href="/settings/sessions" onclick={() => (menu = false)}>Devices</a>
 					<a href="/settings/sharing" onclick={() => (menu = false)}>Sharing</a>

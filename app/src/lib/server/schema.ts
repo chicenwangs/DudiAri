@@ -92,6 +92,8 @@ export const users = sqliteTable(
 		digestTime: text('digest_time'),
 		/** 4.2 "Week starts on", NULL = from region. Its CHECK is in drizzle/0014 SQL. */
 		weekStart: text('week_start', { enum: ['mon', 'sun'] }),
+		/** 4.4 Settings › Features: NULL = existing account (all on); new accounts store graph:false. CHECK is in drizzle/0015 SQL. */
+		featuresJson: text('features_json'),
 	},
 	// v2 column CHECKs (theme_mode, tour_state, region, qa_target, block_min, hidden_types) are in drizzle/0003 SQL:
 	// adding them here makes drizzle-kit rebuild `users` and drop the hand-patched COLLATE NOCASE. Same for digest_time (0011).

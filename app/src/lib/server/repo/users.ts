@@ -6,6 +6,7 @@ import { nowUtcIso } from '$lib/time';
 import { USER_COLORS } from '$lib/colors';
 import { seedFor } from './itemtypes';
 import { resolveTheme } from '$lib/theme';
+import { NEW_USER_FEATURES, resolveFeatures } from '$lib/features';
 
 export type UserRow = typeof users.$inferSelect;
 
@@ -37,6 +38,7 @@ export function safe(u: UserRow): App.SafeUser {
 		/** card 12: local HH:MM of the daily digest, null = off */
 		digestTime: u.digestTime ?? null,
 		weekStart: u.weekStart ?? null,
+		features: resolveFeatures(u.featuresJson),
 	};
 }
 
@@ -83,6 +85,7 @@ export function createWithCalendar(input: {
 			role: input.role,
 			color: input.color ?? USER_COLORS[0],
 			createdAt: now,
+			featuresJson: JSON.stringify(NEW_USER_FEATURES),
 		})
 		.run();
 	db()
@@ -128,7 +131,7 @@ export type Prefs = Partial<
 		UserRow,
 		| 'overlapOn' | 'displayName' | 'color' | 'theme' | 'themeMode' | 'themeLightStart' | 'themeDarkStart'
 		| 'planMode' | 'tourState' | 'timezone' | 'region' | 'qaTarget' | 'blockMin' | 'visibleHours' | 'hiddenTypes' | 'hintsSeen' | 'defaultReminder'
-		| 'notifyPlanner' | 'notifyKeep' | 'notifyPages' | 'digestTime' | 'weekStart'
+		| 'notifyPlanner' | 'notifyKeep' | 'notifyPages' | 'digestTime' | 'weekStart' | 'featuresJson'
 	>
 >; // prettier-ignore
 export function setPrefs(id: string, prefs: Prefs): void {

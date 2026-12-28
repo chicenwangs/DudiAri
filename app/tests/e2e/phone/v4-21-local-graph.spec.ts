@@ -69,6 +69,11 @@ async function settledDots(page: Page, canvas: Locator, min: number) {
 
 test.beforeEach(async ({ page }) => {
 	await signIn(page);
+	expect((await api(page, 'PATCH', '/api/me/prefs', { features: { graph: true } })).s).toBe(200);
+});
+
+test.afterEach(async ({ page }) => {
+	await api(page, 'PATCH', '/api/me/prefs', { features: { graph: false } }).catch(() => {});
 });
 
 test('C2 C10 the sheet is full-screen with 48 dp controls and one tap on a node opens its page', async ({

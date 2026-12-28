@@ -191,7 +191,7 @@ function expectOnlyNewThings(before: Record<string, Row[]>, after: Record<string
 			const expected = { ...old };
 			if (table === 'blocks' && LOOSE.includes(old.id as string)) expected.item_id = `itm_${suffix(old.id as string)}`; // prettier-ignore
 			if (table === 'items') expected.page_id = null;
-			if (table === 'users') expected.week_start = null; // 0014
+			if (table === 'users') Object.assign(expected, { week_start: null, features_json: null }); // 0014, 0015
 			expect(cur, `${table} row ${i}`).toEqual(expected);
 		});
 	}
@@ -379,9 +379,10 @@ function views() {
 describe('nothing looks different', () => {
 	it('owner and partner get the same answers before and after', () => {
 		const { h } = oldDb('views');
-		// the new code needs the new column to read at all: add it alone, then take the answers
+		// the new code needs the new columns to read at all: add them alone, then take the answers
 		h.sqlite.exec('ALTER TABLE items ADD page_id text REFERENCES pages(id) ON DELETE SET NULL');
 		h.sqlite.exec('ALTER TABLE users ADD week_start text'); // and 0014's
+		h.sqlite.exec('ALTER TABLE users ADD features_json text DEFAULT NULL');
 		const grant = (hidden: string, types: string) => h.sqlite.prepare('UPDATE grants SET hidden_as = ?, visible_types = ?').run(hidden, types); // prettier-ignore
 		const modes: [string, string][] = [
 			['busy', '["Work","Hobby","Blocks"]'],
@@ -394,6 +395,7 @@ describe('nothing looks different', () => {
 		const before = take();
 		h.sqlite.exec('ALTER TABLE items DROP COLUMN page_id');
 		h.sqlite.exec('ALTER TABLE users DROP COLUMN week_start');
+		h.sqlite.exec('ALTER TABLE users DROP COLUMN features_json');
 		migrateDb(h);
 		expect(h.sqlite.prepare('SELECT count(*) AS n FROM blocks WHERE item_id IS NULL').get()).toEqual({
 			n: 0,

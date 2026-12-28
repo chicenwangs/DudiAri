@@ -20,6 +20,7 @@
 	import { openItem } from '$lib/client/peek.svelte';
 	import { removeItem } from '$lib/client/remove';
 	import { cycleRow } from '$lib/client/rowOps';
+	import FeatureOffBanner from '$lib/components/FeatureOffBanner.svelte';
 
 	let { data } = $props();
 	let planner: DayPlanner | undefined = $state();
@@ -129,6 +130,7 @@
 
 <svelte:head><title>Home · DudiAri</title></svelte:head>
 
+<FeatureOffBanner feature="calendar" />
 <main class="home">
 	<div class="left">
 		<MonthCalendar

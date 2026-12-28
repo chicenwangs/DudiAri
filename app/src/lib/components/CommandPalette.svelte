@@ -9,8 +9,11 @@
 	import { tick } from 'svelte';
 	import { prettyDate } from '$lib/time';
 	import { isPhone, finePointer } from '$lib/client/phone';
+	import { page } from '$app/state';
+	import { resolveFeatures } from '$lib/features';
 
 	let { onquickadd, onopen }: { onquickadd?: () => void; onopen?: () => void } = $props();
+	const features = $derived(resolveFeatures(page.data.user?.features));
 
 	interface Row {
 		group: 'Actions' | 'Pages' | 'Notes' | 'Planner' | 'Recent';
@@ -35,18 +38,20 @@
 	const safeSel = $derived(clampSel(sel, results.length));
 	const activeId = $derived(results.length > 0 ? `cmdk-${safeSel}` : undefined);
 
-	const ACTIONS: Row[] = [
-		{ group: 'Actions', label: 'Quick add', sub: 'N', run: () => onquickadd?.() },
-		{ group: 'Actions', label: 'New note', run: () => goto('/notes?new=1') },
-		{ group: 'Actions', label: 'New page', run: async () => { const r = await post<{ page: { id: string } }>('/api/pages', { parentId: null }); await goto(`/pages/${r.page.id}`); } },
-		{ group: 'Actions', label: 'Go to Home', run: () => goto('/') },
-		{ group: 'Actions', label: 'Go to Week', run: () => goto('/week') },
-		{ group: 'Actions', label: 'Go to Notes', run: () => goto('/notes') },
-		{ group: 'Actions', label: 'Go to Pages', run: () => goto('/pages') },
-		{ group: 'Actions', label: 'Pages archive', run: () => goto('/pages/archive') },
-		{ group: 'Actions', label: 'Knowledge graph', run: () => goto('/pages/graph') },
-		{ group: 'Actions', label: 'Settings', run: () => goto('/settings/preferences') },
-	]; // prettier-ignore
+	const ACTIONS = $derived(
+		[
+			{ group: 'Actions' as const, label: 'Quick add', sub: 'N', show: features.calendar, run: () => onquickadd?.() },
+			{ group: 'Actions' as const, label: 'New note', show: features.notes, run: () => goto('/notes?new=1') },
+			{ group: 'Actions' as const, label: 'New page', show: features.pages, run: async () => { const r = await post<{ page: { id: string } }>('/api/pages', { parentId: null }); await goto(`/pages/${r.page.id}`); } },
+			{ group: 'Actions' as const, label: 'Go to Home', show: features.calendar, run: () => goto('/') },
+			{ group: 'Actions' as const, label: 'Go to Week', show: features.calendar, run: () => goto('/week') },
+			{ group: 'Actions' as const, label: 'Go to Notes', show: features.notes, run: () => goto('/notes') },
+			{ group: 'Actions' as const, label: 'Go to Pages', show: features.pages, run: () => goto('/pages') },
+			{ group: 'Actions' as const, label: 'Pages archive', show: features.pages, run: () => goto('/pages/archive') },
+			{ group: 'Actions' as const, label: 'Knowledge graph', show: features.pages && features.graph, run: () => goto('/pages/graph') },
+			{ group: 'Actions' as const, label: 'Settings', show: true, run: () => goto('/settings/preferences') },
+		].filter((a) => a.show),
+	); // prettier-ignore
 
 	// phone (#99): full screen, no desktop actions or key hints; empty box = recent results, then
 	// Planner · Keep · Pages
@@ -57,16 +62,27 @@
 		...r,
 		run: () => (r.go?.item ? openItem(r.go.item) : goto(r.go?.to ?? '/')),
 	});
-	function recent(): Row[] {
+	const visibleRecent = (r: Saved) =>
+		r.go?.item
+			? features.calendar
+			: r.go?.to?.startsWith('/pages')
+				? features.pages
+				: r.go?.to?.startsWith('/notes')
+					? features.notes
+					: true;
+	function readRecent(): Saved[] {
 		try {
-			return (JSON.parse(localStorage.getItem(RECENT) ?? '[]') as Saved[]).map(revive);
+			return JSON.parse(localStorage.getItem(RECENT) ?? '[]') as Saved[];
 		} catch {
 			return [];
 		}
 	}
+	function recent(): Row[] {
+		return readRecent().filter(visibleRecent).map(revive);
+	}
 	function remember(r: Row) {
 		try {
-			const keep = recent().filter((x) => x.label !== r.label || x.group !== r.group);
+			const keep = readRecent().filter((x) => x.label !== r.label || x.group !== r.group);
 			const out = [r, ...keep].slice(0, 8).map(({ group, label, sub, go }) => ({ group, label, sub, go }));
 			localStorage.setItem(RECENT, JSON.stringify(out));
 		} catch {
