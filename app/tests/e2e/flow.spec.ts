@@ -749,6 +749,8 @@ test('month: double-click a day opens the add box; N palette covers the whole sc
 	await palette.getByRole('option', { name: /Quick add/ }).click();
 	await expect(page.getByRole('dialog', { name: 'Quick add' })).toBeVisible();
 	await page.keyboard.press('Escape');
+	// closed, or its step back in history cuts off the next test's goto
+	await expect(page.getByRole('dialog', { name: 'Quick add' })).toHaveCount(0);
 });
 
 test('theme: new account = Auto (D-07); sun/moon = fixed choice; Auto schedule recalculates at once', async () => {

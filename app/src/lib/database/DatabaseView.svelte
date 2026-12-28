@@ -99,6 +99,14 @@
 	const staleDate = $derived(!!cfg.dateProp && !dateCols.some((p) => p.id === cfg.dateProp));
 
 	let loadSeq = 0;
+	// new rows can move the row being typed in: its box would lose the focus and the rest of the text
+	let loadLater = false;
+	const typing = () => !!root?.querySelector('input[data-typing]:focus');
+	function onLeave() {
+		if (!loadLater || typing()) return;
+		loadLater = false;
+		void load();
+	}
 	async function load(viewId: string | undefined = d?.viewId) {
 		const seq = ++loadSeq;
 		const q = viewId ? `&view=${viewId}` : '';
@@ -116,6 +124,7 @@
 				next = (await get<{ database: DatabaseDTO }>(`/api/databases/${databaseId}?limit=500${q}`)).database;
 				if (seq !== loadSeq) return;
 			}
+			if (typing()) return void (loadLater = true);
 			// keep any live row whose revision is already newer than a delayed snapshot
 			if (d && next.id === d.id) {
 				const liveRows = new SvelteMap(d.rows.map((r) => [r.id, r]));
@@ -126,8 +135,12 @@
 						: r;
 				});
 			}
+			const at = root?.querySelector<HTMLElement>('td :focus');
 			d = next;
 			loadingMore = false;
+			// a row that moved lets go of the focus: give it back, or the next keys go nowhere
+			if (at)
+				void tick().then(() => document.activeElement === document.body && at.isConnected && at.focus());
 			// preserve optimistic view edits still in flight so a concurrent load never flashes stale state (#764)
 			const active = d.views.find((v) => v.id === d?.viewId);
 			if (active && viewOps.get(active.id)?.length) recomputeViewPreview(active.id);
@@ -765,7 +778,13 @@
 		</div>
 	{/if}
 {:else}
-	<section class="dbv" aria-label="Database {d.title || 'Untitled'}" data-db={d.id} bind:this={root}>
+	<section
+		class="dbv"
+		aria-label="Database {d.title || 'Untitled'}"
+		data-db={d.id}
+		bind:this={root}
+		onfocusout={onLeave}
+	>
 		{#if owner}
 			<input
 				class="dbtitle"
