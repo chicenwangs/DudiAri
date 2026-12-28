@@ -191,7 +191,7 @@ export function get(
 	const view = vs.find((v) => v.id === o.viewId) ?? vs[0];
 	// card 25: the record page's icon + cover ride along, so a gallery card needs no page fetch of its own
 	const recs = db()
-		.prepare(`SELECT r.id, r.page_id, r.revision, p.icon, p.cover_attachment_id AS coverId FROM database_records r LEFT JOIN pages p ON p.id = r.page_id AND p.deleted_at IS NULL WHERE r.database_id = ? ORDER BY r.position LIMIT ?`)
+		.prepare(`SELECT r.id, p.id AS page_id, r.revision, p.icon, p.cover_attachment_id AS coverId FROM database_records r LEFT JOIN pages p ON p.id = r.page_id AND p.deleted_at IS NULL WHERE r.database_id = ? ORDER BY r.position LIMIT ?`)
 		.all(id, MAX_RECORDS) as {
 		id: string;
 		page_id: string | null;
@@ -439,15 +439,27 @@ export function setValues(
 }
 
 /** the record's page: same identity every time, made on first open (DESIGN §5), under the database's page */
-export function recordPage(ownerId: string, recordId: string, mayCreate: () => unknown = () => {}): string {
+export function recordPage(
+	ownerId: string,
+	recordId: string,
+	mayCreate: () => unknown = () => {},
+	actor = ownerId,
+): string {
 	return txImmediate(() => {
 		const r = recordOf(ownerId, recordId);
 		if (r.page_id) {
-			const live = db().prepare(`SELECT 1 FROM pages WHERE id = ? AND deleted_at IS NULL`).get(r.page_id);
-			if (live) return r.page_id;
+			const pg = db().prepare(`SELECT deleted_at FROM pages WHERE id = ?`).get(r.page_id) as { deleted_at: string | null } | undefined; // prettier-ignore
+			if (pg && !pg.deleted_at) return r.page_id;
 		}
 		mayCreate(); // making the page writes to the owner's account: a viewer may open it, not create it
 		const d = own(ownerId, r.database_id);
+		if (r.page_id && pages.pageInTrashTargets(ownerId, r.page_id).length) {
+			// #674: the same page comes back, never a second one. Trash is the owner's, so only they take it out
+			if (actor !== ownerId)
+				throw new ApiFail(409, 'trashed', "This row's page is in the owner's Trash. Ask them to restore it.");
+			pages.restoreOneTrashed(ownerId, r.page_id, d.page_id);
+			return r.page_id;
+		}
 		const title = db().prepare(`SELECT v.value_json FROM database_values v JOIN database_properties p ON p.id = v.property_id WHERE v.record_id = ? AND p.property_type = 'title'`).get(recordId) as { value_json: string } | undefined; // prettier-ignore
 		const pg = pages.create(ownerId, {
 			parentId: d.page_id,
@@ -456,6 +468,12 @@ export function recordPage(ownerId: string, recordId: string, mayCreate: () => u
 		db().prepare(`UPDATE database_records SET page_id = ? WHERE id = ?`).run(pg.id, recordId);
 		return pg.id;
 	});
+}
+
+/** #674: the rows opening this record would take out of Trash */
+export function trashedPageTargets(ownerId: string, recordId: string): Target[] {
+	const { page_id } = recordOf(ownerId, recordId);
+	return page_id ? pages.pageInTrashTargets(ownerId, page_id) : [];
 }
 
 /** #542: rows touched by deleting a record (record + raw stored values + its live page subtree) */
@@ -638,7 +656,7 @@ export function getRecord(ownerId: string, recordId: string): { props: DbProp[];
 		props: ps,
 		row: {
 			id: r.id,
-			pageId: r.page_id,
+			pageId: pg ? r.page_id : null,
 			revision: r.revision,
 			icon: pg?.icon ?? null,
 			coverId: pg?.coverId ?? null,
