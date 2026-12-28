@@ -8,6 +8,13 @@ Newest first. Latest release = v4.2.1 (2026-12-28, data safety, no migration; v4
 - Trash and Archive (#674 #719): pages come back as they were, tree kept, also after Trash then Archive. Opening a table row whose page is in Trash restores that page with its subpages (owner only, one Undo; others are told to ask the owner).
 - Keep (#678 #679 #683 #684 #685 #695 #705 #727 #730): lists stay true after Back and after label or binder delete; restore from Trash goes to Notes; label and binder counts leave out archived notes; a group action on a note that is gone changes nothing and says so; hold selects in Archive and Trash; a `?note=` link opens a note that is not in the list; Shared has no search or filter.
 - Pictures and files (#686 #776 #852): a Keep picture opens over the page (Close, Back, Escape, tap beside it); a file link on a page downloads, or shows the picture; a refused or offline tap says so; a pasted picture attaches to my own note (a paste with text stays text). `HEAD /api/attachments/<id>` = same access and headers as GET.
+- Markdown export then import gives the same page: each line is written plain, read back with the importer, and escaped or tagged only when it would read differently.
+- Private marks in the file, hidden or dropped by other apps: `<md-x>` (exact text), `<md-cell>` (blocks or spans in a table cell), `<!--md:p-->` empty paragraph, `<!--md:toc-->`, `<!--md:h1-->` + `<!--md:page-->` (level 1 heading in a body: only marked `#` lines start a page), `md-ws=` (code tabs inside lists and quotes).
+- Not the same after a round trip: toggle closes, underline is dropped, a database becomes heading + table, a link to a page the viewer cannot open becomes words, two pages with one title link to the first, image pixel size is dropped.
+- Import: own uploaded picture alone on a line is an image block again; `- [ ]` with no text is an empty to-do; nested `<details>` close in the right place; empty lines at the end of a code block stay.
+- Hardening: import.
+- Import window: Importing… and no closing while it runs; only the newest file's preview shows; second-tree note also for archived and template pages; a lost reply is asked for once more under the same key, so pages are not doubled.
+- Export: Exporting… when slow; a lost reply is not called offline.
 
 ## v4.2.1 (2026-12-28, data safety, no migration)
 

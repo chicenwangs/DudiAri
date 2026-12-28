@@ -110,3 +110,27 @@ test('C10 offline disables the row with the helper', async () => {
 	await page.context().setOffline(false);
 	await expect(exportRow()).toBeEnabled();
 });
+
+test('#800 phone export shows Exporting… status while the export is in flight', async () => {
+	await openActions();
+	await page.evaluate(() => {
+		const real = window.fetch.bind(window);
+		let done!: () => void;
+		(window as unknown as { __releaseExport?: () => void }).__releaseExport = () => done?.();
+		window.fetch = async (input, init) => {
+			const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+			if (url.includes('/export')) {
+				const resp = await real(input, init);
+				await new Promise<void>((r) => (done = r));
+				return resp;
+			}
+			return real(input, init);
+		};
+	});
+	await exportRow().click();
+	await expect(page.getByRole('status').filter({ hasText: 'Exporting…' })).toBeVisible();
+	await page.evaluate(() => (window as unknown as { __releaseExport?: () => void }).__releaseExport?.());
+	await expect(sheet()).toBeVisible();
+	await expect(sheet().locator('.mdtext')).toContainText('Phone export body');
+	await expect(page.getByRole('status').filter({ hasText: 'Exporting…' })).toHaveCount(0);
+});

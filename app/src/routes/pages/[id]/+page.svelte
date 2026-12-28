@@ -11,7 +11,7 @@
 	import { del, get, patch, post, apiFetch, ApiError, NO_UNDO, onSignedOut, apiRaw } from '$lib/client/api';
 	import { dropPageDraft, pageDraft } from '$lib/client/offline';
 	import { takeFocusTitle, takeStarterHint } from '$lib/client/newPage';
-	import { showError, showToast } from '$lib/client/toast.svelte';
+	import { closeToast, showError, showToast, toast } from '$lib/client/toast.svelte';
 	import { openEditors, undoLast } from '$lib/client/undo.svelte';
 	import { saveLine, type SaveLine } from '$lib/client/page-saves';
 	import PageEditor from '$lib/editor/PageEditor.svelte';
@@ -381,6 +381,16 @@
 		if (exporting || !online) return;
 		exporting = true;
 		menu = false;
+		// #800: the menu closes at once; a slow export says it is still working (a quick one leaves any Undo toast)
+		let busyToast: number | undefined;
+		const slow = setTimeout(() => {
+			showToast('Exporting…', { ms: 60_000 });
+			busyToast = toast.current?.id;
+		}, 300);
+		const done = () => {
+			clearTimeout(slow);
+			if (busyToast !== undefined && toast.current?.id === busyToast) closeToast();
+		};
 		try {
 			const res = await apiRaw(`/api/pages/${pg.id}/export${hasChildren ? '?tree=1' : ''}`, {
 				credentials: 'same-origin',
@@ -396,6 +406,7 @@
 				);
 			}
 			const body = await res.text();
+			done();
 			if (phone) {
 				mdExport = body; // the phone shows it in a BottomSheet with Copy
 				return;
@@ -414,7 +425,12 @@
 			a.remove();
 			setTimeout(() => URL.revokeObjectURL(url), 1000);
 		} catch (e) {
-			showError(!navigator.onLine ? new ApiError(0, 'offline', "You're offline. Not saved.") : e);
+			done();
+			// fetch throws a TypeError when no answer (or only part of one) arrives
+			if (!navigator.onLine) showError(new ApiError(0, 'offline', "You're offline. Could not export."));
+			else if (e instanceof TypeError)
+				showError(new ApiError(0, 'no_reply', 'No reply from the server. Could not export. Try again.'));
+			else showError(e);
 		} finally {
 			exporting = false;
 		}
