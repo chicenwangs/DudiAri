@@ -1969,32 +1969,32 @@
 		pointer-events: none;
 	}
 	/* 4.3: side-by-side columns (max 3), stacked vertically under 700 px */
-	.doc :global(.cols) {
+	.doc :global([data-columns]) {
 		display: grid;
 		grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr));
 		gap: 14px;
 		margin: 8px 0;
 		min-width: 0;
 	}
-	.doc :global(.cols[data-count='3']) {
+	.doc :global([data-columns][data-count='3']) {
 		grid-template-columns: repeat(3, minmax(0, 1fr));
 	}
-	.doc :global(.col) {
+	.doc :global([data-column]) {
 		min-width: 0;
 		overflow-wrap: anywhere;
 		border: 1.5px dashed var(--rule);
 		border-radius: 8px;
 		padding: 10px 12px;
 	}
-	.doc :global(.col > :first-child) {
+	.doc :global([data-column] > :first-child) {
 		margin-top: 0;
 	}
-	.doc :global(.col > :last-child) {
+	.doc :global([data-column] > :last-child) {
 		margin-bottom: 0;
 	}
 	@media (max-width: 699px) {
-		.doc :global(.cols),
-		.doc :global(.cols[data-count='3']) {
+		.doc :global([data-columns]),
+		.doc :global([data-columns][data-count='3']) {
 			grid-template-columns: 1fr;
 			gap: 10px;
 		}
