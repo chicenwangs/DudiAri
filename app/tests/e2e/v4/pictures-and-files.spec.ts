@@ -279,6 +279,18 @@ test.describe('pictures and files · desktop', () => {
 		expect(saved!.images.length).toBe(1);
 	});
 
+	test('#852 a pasted picture with no file extension still attaches', async () => {
+		await page.goto('/keep');
+		await page.getByRole('button', { name: 'New note' }).click();
+		await page.locator('textarea.body').evaluate((el, b64) => {
+			const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+			const dt = new DataTransfer();
+			dt.items.add(new File([bytes], 'blob', { type: 'image/png' }));
+			el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+		}, PNG_B64);
+		await expect(page.locator('figure img')).toHaveCount(1, { timeout: 8000 });
+	});
+
 	test('#852 a pasted picture of a type notes cannot hold says so', async () => {
 		await page.goto('/keep');
 		await page.getByRole('button', { name: 'New note' }).click();
