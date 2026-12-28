@@ -711,7 +711,13 @@
 			const r = await apiRaw(url, { method: 'HEAD' });
 			if (!r.ok) return showToast("Couldn't open file.", { kind: 'error' });
 			if (r.headers.get('content-disposition')?.startsWith('inline')) viewing = { src: url, alt };
-			else location.href = url; // the app's download listener takes it from here
+			else {
+				// a download, not a page change: text still being saved must not raise "Leave site?"
+				const a = document.createElement('a');
+				a.href = url;
+				a.download = '';
+				a.click();
+			}
 		} catch (e) {
 			if (e instanceof TypeError) showToast("Couldn't open file: no connection.", { kind: 'error' });
 			else showError(e);
