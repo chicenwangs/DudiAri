@@ -89,6 +89,42 @@ test('phone Block sheet splits a block into 2 columns and removes columns (stack
 	await expect(page.locator('.pm')).toContainText('SplitMe');
 });
 
+test('phone: Backspace of an on-screen keyboard after columns keeps them', async () => {
+	const cols = {
+		type: 'columns',
+		content: [
+			{ type: 'column', content: [p('AAA')] },
+			{ type: 'column', content: [p('BBB')] },
+		],
+	};
+	const cdp = await page.context().newCDPSession(page);
+	// Android keyboards name no key (229); the browser just deletes
+	const softBackspace = async () => {
+		const key = { windowsVirtualKeyCode: 229, key: 'Unidentified' };
+		await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key, commands: ['deleteBackward'] });
+		await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+		await page.waitForTimeout(120);
+	};
+	await mkPage(`Phone soft key ${stamp()}`, [cols, p('after')]);
+	const line = page.locator('.pm > p').first();
+	await line.click();
+	await page.keyboard.press('Home');
+	for (let i = 0; i < 4; i++) await softBackspace();
+	await expect(page.locator('.pm [data-column]')).toHaveText(['AAA', 'BBB']);
+	await expect(line).toHaveText('after');
+	// ordinary letters go, and so does a line that is empty
+	await page.keyboard.press('End');
+	await softBackspace();
+	await expect(line).toHaveText('afte');
+
+	await mkPage(`Phone soft key empty ${stamp()}`, [cols, { type: 'paragraph' }, p('last')]);
+	await expect(page.locator('.pm > p')).toHaveCount(2);
+	await page.locator('.pm > p').first().click();
+	await softBackspace();
+	await expect(page.locator('.pm > p')).toHaveText(['last']);
+	await expect(page.locator('.pm [data-column]')).toHaveText(['AAA', 'BBB']);
+});
+
 test('phone: Backspace at the start of the line after columns keeps them; the sheet says it acts on the columns', async () => {
 	const id = await mkPage(`Phone keep cols ${stamp()}`, [
 		{

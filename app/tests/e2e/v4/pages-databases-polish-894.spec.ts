@@ -105,53 +105,58 @@ test('#697 table at 500-row cap: + New then Load more shows every record once wi
 	}
 });
 
-test('#593 table: retrying New record after a lost reply does not duplicate, next click adds a second', async ({
-	page,
-}) => {
-	const { database } = await apiPost<{ database: { id: string; pageId: string } }>(page, '/api/databases', {
-		title: `LostReplyTable ${Date.now()}`,
-	});
-	const total = async () =>
-		(await apiGet<{ database: { total: number } }>(page, `/api/databases/${database.id}?limit=100`)).database
-			.total;
-
-	let faulted = false;
-	await page.route(`**/api/databases/${database.id}/records`, async (route) => {
-		if (route.request().method() !== 'POST') return route.fallback();
-		if (!faulted) {
-			faulted = true;
-			await route.fetch(); // server commits
-			return route.abort(); // reply lost
-		}
-		return route.fallback();
-	});
-
-	try {
-		await page.goto(`/pages/${database.pageId}`);
-		const newBtn = page.getByRole('button', { name: 'New record' });
-		await expect(newBtn).toBeVisible();
-
-		await newBtn.click();
-		await expect(page.locator('.toast').filter({ hasText: 'No reply from the server' })).toBeVisible();
-		expect(await total()).toBe(1);
-
-		// Retry after lost reply -> must still be 1 record!
-		await newBtn.click();
-		await page.waitForTimeout(600);
-		expect(await total()).toBe(1);
-		await expect(page.locator('tbody tr td.ttl')).toHaveCount(1);
-
-		// A fresh third click after the retry succeeded -> now 2 records
-		await newBtn.click();
-		await expect(page.locator('tbody tr td.ttl')).toHaveCount(2);
-		expect(await total()).toBe(2);
-	} finally {
-		await page.unroute(`**/api/databases/${database.id}/records`);
-		await page.request.delete(`/api/pages/${database.pageId}`, {
-			headers: { Origin: new URL(page.url()).origin },
+for (const drops of [false, true])
+	test(`#593 table: retrying New record after a lost reply does not duplicate, next click adds a second${drops ? ' (connection gone)' : ''}`, async ({
+		page,
+	}) => {
+		const { database } = await apiPost<{ database: { id: string; pageId: string } }>(page, '/api/databases', {
+			title: `LostReplyTable ${Date.now()}`,
 		});
-	}
-});
+		const total = async () =>
+			(await apiGet<{ database: { total: number } }>(page, `/api/databases/${database.id}?limit=100`))
+				.database.total;
+
+		let faulted = false;
+		await page.route(`**/api/databases/${database.id}/records`, async (route) => {
+			if (route.request().method() !== 'POST') return route.fallback();
+			if (!faulted) {
+				faulted = true;
+				await route.fetch(); // server commits
+				if (drops) await page.context().setOffline(true);
+				return route.abort(); // reply lost
+			}
+			return route.fallback();
+		});
+
+		try {
+			await page.goto(`/pages/${database.pageId}`);
+			const newBtn = page.getByRole('button', { name: 'New record' });
+			await expect(newBtn).toBeVisible();
+
+			await newBtn.click();
+			await expect(
+				page.locator('.toast').filter({ hasText: drops ? 'offline' : 'No reply from the server' }),
+			).toBeVisible();
+			await page.context().setOffline(false);
+			expect(await total()).toBe(1);
+
+			// Retry after lost reply -> must still be 1 record!
+			await newBtn.click();
+			await page.waitForTimeout(600);
+			expect(await total()).toBe(1);
+			await expect(page.locator('tbody tr td.ttl')).toHaveCount(1);
+
+			// A fresh third click after the retry succeeded -> now 2 records
+			await newBtn.click();
+			await expect(page.locator('tbody tr td.ttl')).toHaveCount(2);
+			expect(await total()).toBe(2);
+		} finally {
+			await page.unroute(`**/api/databases/${database.id}/records`);
+			await page.request.delete(`/api/pages/${database.pageId}`, {
+				headers: { Origin: new URL(page.url()).origin },
+			});
+		}
+	});
 
 test('#593 board and calendar: retrying add after a lost reply does not duplicate', async ({ page }) => {
 	const { database } = await apiPost<{ database: { id: string; pageId: string } }>(page, '/api/databases', {

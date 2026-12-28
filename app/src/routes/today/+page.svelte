@@ -60,7 +60,7 @@
 			now = Date.now();
 			// left open past midnight: show the new day, unless another day was chosen
 			if (rolling || document.visibilityState === 'hidden' || page.url.searchParams.get('d')) return;
-			if (todayLocal(tz, now) === data.today) return;
+			if (!navigator.onLine || todayLocal(tz, now) === data.today) return;
 			rolling = true;
 			void invalidateAll().finally(() => (rolling = false));
 		};

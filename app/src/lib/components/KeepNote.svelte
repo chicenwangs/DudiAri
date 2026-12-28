@@ -4,8 +4,13 @@
 	import type { ChecklistItem as Item, NoteDTO } from '$lib/types';
 	type Deleted = { rows: Item[]; above: string | undefined; at: number; undo: () => void; saved?: NoteDTO };
 	type Sent = Omit<Partial<NoteDTO>, 'images' | 'items'> & { items: Pick<Item, 'id'>[] };
-	type Running = { payload: Sent; images: NoteDTO['images']; end: Promise<NoteDTO | undefined> };
-	/** saves still running by note id, also of a note closed since */
+	type Running = {
+		payload: Sent;
+		images: NoteDTO['images'];
+		/** all its saving is over: its revision, and what the server calls the rows of `payload` now */
+		end: Promise<{ revision: number; rows: Pick<Item, 'id'>[] }>;
+	};
+	/** closed notes that are still being saved, by note id */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing renders from it
 	const onTheWay = new Map<string, Running>();
 	/** the editors on screen: an Undo from one that was closed since hands its rows to the same note here */
@@ -177,18 +182,16 @@
 			parentId: parentId ? serverId(parentId) : parentId,
 		}));
 	/** the reply lists the rows in the order they were SENT, whatever is on screen by now */
-	const remember = (sent: string[], saved: ChecklistItem[]) =>
+	const remember = (sent: string[], saved: Pick<ChecklistItem, 'id'>[]) =>
 		sent.forEach((row, i) => saved[i] && (serverIds[row] = saved[i].id));
 
-	/** the earlier save has ended: go on from what it stored */
+	/** the closed editor has saved, or queued, all it had: go on from there */
 	const caughtUp = before?.end.then((n) => {
-		if (n && n.revision > revision) {
-			revision = n.revision;
-			remember(
-				before.payload.items.map((i) => i.id),
-				n.items,
-			);
-		}
+		revision = n.revision; // not a newer one from the list: this text never saw that
+		remember(
+			before.payload.items.map((i) => i.id),
+			n.rows,
+		);
 	});
 
 	const hasContent = () =>
@@ -227,18 +230,6 @@
 		}
 		changed();
 	}
-	async function track(noteId: string) {
-		const sent = payload();
-		const run = patch<{ note: NoteDTO }>(`/api/keep/notes/${noteId}`, { ...sent, revision });
-		const end = run.then(
-			(r) => r.note,
-			() => undefined,
-		);
-		const mine: Running = { payload: sent, images: [...images], end };
-		onTheWay.set(noteId, mine);
-		void end.then(() => onTheWay.get(noteId) === mine && onTheWay.delete(noteId));
-		return run;
-	}
 	async function flush(): Promise<void> {
 		if (timer) clearTimeout(timer);
 		timer = null;
@@ -256,7 +247,7 @@
 			try {
 				const sent = items.map((i) => i.id);
 				const r = id
-					? await track(id)
+					? await patch<{ note: NoteDTO }>(`/api/keep/notes/${id}`, { ...payload(), revision })
 					: await post<{ note: NoteDTO }>('/api/keep/notes', { ...payload(), id: newNoteId });
 				id = r.note.id;
 				revision = r.note.revision;
@@ -301,6 +292,7 @@
 	let reloadSeq = 0;
 	async function reload() {
 		if (!id || gone || deleted || saveState === 'failed' || saveState === 'offline') return;
+		if (caughtUp) await caughtUp;
 		const reqId = id;
 		const seq = ++reloadSeq;
 		try {
@@ -425,6 +417,8 @@
 	}
 	let closing: Promise<void> | null = null; // the last save of a closed editor, or its queueing
 	function keepClosed() {
+		const noteId = noteKey();
+		const sent = payload();
 		closing = flush().then(() => {
 			if (deleted || saveState !== 'failed') return;
 			// a clear no from the server stays on the device as "Couldn't sync"; 409 goes on to keep both copies
@@ -447,6 +441,13 @@
 				refused ? { kind: 'error' } : undefined,
 			);
 		});
+		const mine: Running = {
+			payload: sent,
+			images: [...images],
+			end: closing.then(() => ({ revision, rows: rows() })),
+		};
+		onTheWay.set(noteId, mine);
+		void mine.end.then(() => onTheWay.get(noteId) === mine && onTheWay.delete(noteId));
 	}
 	// Shared text / link (#117): opens filled in, saved when you close it (Back too) or type, like any new note.
 	// Not on open: a link to /keep?text=… must not plant a note nobody looked at.

@@ -465,6 +465,18 @@ export const PageDoc = Node.create({
 	content: '(block | columns)+',
 });
 
+/** the caret is at the edge of a line with columns right next to it: deleting there would eat into them */
+function besideColumns(editor: Editor, back: boolean): boolean {
+	// a caret that moved a moment ago: read it from the page first, or the browser joins the lines by itself
+	(editor.view as unknown as { domObserver: { flush(): void } }).domObserver.flush();
+	const { empty, $from: at } = editor.state.selection;
+	if (!empty || !at.parent.isTextblock || at.depth < 1) return false;
+	if (at.pos !== (back ? at.start() : at.end())) return false;
+	for (let d = at.depth - 1; d > 0; d--)
+		if (at.index(d) !== (back ? 0 : at.node(d).childCount - 1)) return false;
+	return at.node(0).maybeChild(at.index(0) + (back ? -1 : 1))?.type.name === 'columns';
+}
+
 /** side-by-side columns container (4.3, max 3): top-level only, 2–3 `column` children */
 export const Columns = Node.create({
 	name: 'columns',
@@ -477,15 +489,7 @@ export const Columns = Node.create({
 	priority: 10, // asked last: joining lines and removing an empty line stay as they are
 	addKeyboardShortcuts() {
 		// at the edge of columns the keys do nothing; left alone, the browser would merge the text itself
-		const stop = (back: boolean) => () => {
-			const { empty, $from: at } = this.editor.state.selection;
-			if (!empty || !at.parent.isTextblock || at.depth < 1) return false;
-			if (at.pos !== (back ? at.start() : at.end())) return false;
-			for (let d = at.depth - 1; d > 0; d--)
-				if (at.index(d) !== (back ? 0 : at.node(d).childCount - 1)) return false;
-			const doc = at.node(0);
-			return doc.maybeChild(at.index(0) + (back ? -1 : 1))?.type.name === 'columns';
-		};
+		const stop = (back: boolean) => () => besideColumns(this.editor, back);
 		return {
 			Backspace: stop(true),
 			'Mod-Backspace': stop(true),
@@ -494,6 +498,25 @@ export const Columns = Node.create({
 			'Mod-Delete': stop(false),
 			'Alt-Delete': stop(false),
 		};
+	},
+	// on-screen keyboards name no key and the browser would delete by itself: do what the key does
+	addProseMirrorPlugins() {
+		return [
+			new Plugin({
+				props: {
+					handleDOMEvents: {
+						beforeinput: (view, e) => {
+							const way = /^delete.*(Backward|Forward)$/.exec(e.inputType)?.[1];
+							if (!way || !besideColumns(this.editor, way === 'Backward')) return false;
+							const key = new KeyboardEvent('keydown', { key: way === 'Backward' ? 'Backspace' : 'Delete' });
+							view.someProp('handleKeyDown', (f) => f(view, key)); // an empty line still goes
+							e.preventDefault();
+							return true;
+						},
+					},
+				},
+			}),
+		];
 	},
 	parseHTML: () => [{ tag: 'div[data-columns]' }],
 	renderHTML: ({ node, HTMLAttributes }) => [

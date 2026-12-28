@@ -281,6 +281,62 @@ describe('sw.js offline matching (#2)', () => {
 	});
 });
 
+describe('sw.js offline: what a link opens is not what a page loads', () => {
+	const down = async () => {
+		throw new TypeError('Failed to fetch');
+	};
+	const offline = { '/offline.html': freshRes('offline', 'text/html') };
+	const open = async (cached: Record<string, string>, path: string) => {
+		const sw = loadSw({
+			fetch: down,
+			shellEntries: { '/offline.html': freshRes('offline', 'text/html') },
+			dataEntries: Object.fromEntries(Object.entries(cached).map(([k, v]) => [k, freshRes(v, 'text/html')])),
+		});
+		await sw.seed();
+		return (await sw.dispatchFetch(path, 'navigate')).response?.text();
+	};
+	const day = (add: number) => {
+		const d = new Date();
+		d.setDate(d.getDate() + add);
+		return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+	};
+
+	it.each(['new=1', 'new', 'note=kn_1', 'share=1', 'text=milk&title=Shop&url=https%3A%2F%2Fa.example'])(
+		'/keep?%s opens the saved notes',
+		async (q) => {
+			expect(await open({ '/keep': 'notes' }, `/keep?${q}`)).toBe('notes');
+			expect(await open({ '/keep?scope=trash': 'trash' }, `/keep?${q}`)).toBe('offline');
+			expect(await open({ '/keep?scope=trash': 'trash' }, `/keep?scope=trash&${q}`)).toBe('trash');
+		},
+	);
+
+	it('a picked day of the month opens the saved month, another month does not', async () => {
+		expect(await open({ '/month': 'this month' }, '/month?d=2026-12-05')).toBe('this month');
+		expect(await open({ '/month': 'this month' }, '/month?m=2027-01')).toBe('offline');
+		expect(await open({ '/month?m=2027-01': 'jan' }, '/month?m=2027-01&d=2027-01-05')).toBe('jan');
+	});
+
+	it('data requests ignore the same parts', async () => {
+		const sw = loadSw({
+			fetch: down,
+			shellEntries: offline,
+			dataEntries: { '/keep/__data.json?x-sveltekit-invalidated=01': freshRes('notes', 'application/json') },
+		});
+		await sw.seed();
+		const r = await sw.dispatchFetch('/keep/__data.json?new=1&x-sveltekit-invalidated=11');
+		expect(await r.response?.text()).toBe('notes');
+	});
+
+	it.each(['/', '/today'])('%s never shows today for another day or month', async (path) => {
+		const saved = { '/today': 'today' };
+		expect(await open(saved, `${path}?d=${day(3)}`)).toBe('offline');
+		expect(await open(saved, `${path}?m=2031-03`)).toBe('offline');
+		expect(await open(saved, `${path}?d=${day(0)}`)).toBe('today'); // a reminder's link
+		expect(await open(saved, `${path}?item=it_1`)).toBe('today');
+		expect(await open(saved, `${path}?add=1`)).toBe('today');
+	});
+});
+
 describe('sw.js push notification action failures (#4)', () => {
 	it('closes notification synchronously and stays quiet on 200 OK', async () => {
 		const close = vi.fn();

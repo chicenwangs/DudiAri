@@ -6,7 +6,7 @@
 	import { menu as menuLayer } from '$lib/client/modal';
 	import { onDestroy, onMount } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
-	import { del, post, ApiError, isNoReply, NO_REPLY } from '$lib/client/api';
+	import { del, post, ApiError, isNoReply, mayHaveLanded, NO_REPLY } from '$lib/client/api';
 	import { isPhone } from '$lib/client/phone';
 	import { showError, showToast } from '$lib/client/toast.svelte';
 	import { uid } from '$lib/client/uid';
@@ -167,7 +167,7 @@
 			await onreload(); // #593: the POST may have landed with its reply lost: show what the server has
 			if (isNoReply(e)) showToast(NO_REPLY, { kind: 'error' });
 			else {
-				pendingAddKeys.delete(attemptKey);
+				if (!mayHaveLanded(e)) pendingAddKeys.delete(attemptKey);
 				showError(e);
 			}
 		} finally {

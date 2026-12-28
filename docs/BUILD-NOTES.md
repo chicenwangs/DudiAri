@@ -18,13 +18,14 @@ Newest first. Latest release = v4.3.0 (2026-12-28, pages and Keep, no migration;
 - Keep "Plan this" and "Make page" (`repo/keep-move.ts`, `POST /api/keep/notes/<id>/plan` and `/page`): moves the note, never copies. Text, ticks, pictures go along; labels, binders, colour, shares do not. One Undo puts the note back (shares never come back). Owner only, not from Trash, not with unsaved or queued text. A shared note asks first and names who loses it. The note's own reminder goes; the message says so unless the plan has a new one.
 - Database: empty text and empty choice lists sort last both ways; a number is digits with optional sign, commas in threes, decimals (`.5` too) or an exponent, no hex. A filter whose value does not fit its column is refused; the app drops the same ones (`filterError`).
 - Search keeps combining marks inside a word.
-- Page columns: `/columns` or the block menu, 2 or 3, top level only, stacked under 700 px, Alt+Shift+Left/Right moves a block between them; Markdown writes them in reading order. A columns block is never selected as a whole: Delete or Backspace next to it does nothing. A tab older than 4.3 cannot save over a page with columns (409; new clients send `columns: true` with the text).
+- Page columns: `/columns` or the block menu, 2 or 3, top level only, stacked under 700 px, Alt+Shift+Left/Right moves a block between them; Markdown writes them in reading order. A columns block is never selected as a whole: Delete or Backspace next to it does nothing. On-screen keyboards name no key, so `beforeinput` runs the same code. A tab older than 4.3 cannot save over a page with columns (409; new clients send `columns: true` with the text).
 - Save as PDF: page menu → `/pages/<id>/print`, with or without subpages; the phone gets its own print sheet. Unsaved text is saved first. No table of contents in it.
 - Print a week or days: time frame, paper, what shows. Done items print as before.
 - Pages, databases and graph polish (#549 #550 #554 #555 #690 #697 #778): toggles open when a block goes in, titles take 300 characters with emoji, plain words for page limits, table and graph buttons and names.
-- Keep: a note opened again while it is being saved starts from that text (`onTheWay` in `KeepNote.svelte`).
+- New record: the retry key is kept after any lost or broken reply (`mayHaveLanded`), also when the connection is gone.
+- Keep: a note opened again while it is being saved starts from all the closed editor still had (`onTheWay`, set in `keepClosed`), and saves only after that one is done.
 - Files: a file and its row are removed together or not at all; a lost file is a 404; an upload that ran out of time leaves nothing behind. Trash clean-up is all or nothing.
-- Offline: a saved copy is only shown for the same address (week, filter); a reminder button that failed says so.
+- Offline: a saved copy is only shown for the same address (week, filter); parts of a link that only open something (`OPENS` in `sw.js`: note, new, shared text) do not count; a reminder button that failed says so.
 - Android: signing out in the background keeps changes that still wait; signing out by hand clears them.
 - Calendar import: quoted names with `;`, an event that ends at midnight stays on its day.
 - Today, left open past midnight, shows the new day.
