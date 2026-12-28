@@ -761,7 +761,8 @@
 			flex: 1;
 		}
 		.seg-row > div {
-			flex: 1 1 140px;
+			/* both groups side by side only where "Landscape" fits in one piece */
+			flex: 1 1 200px;
 		}
 		.pactions .btn {
 			flex: 1 1 120px;
