@@ -75,19 +75,19 @@ mkdir -p data && sudo chown -R 1000:1000 data && sudo chmod 700 data   # contain
 
 Configure `.env` (all values are validated at boot by [`app/src/lib/server/env.ts`](app/src/lib/server/env.ts)):
 
-| Variable           | Required               | Notes                                                                                                       |
-| ------------------ | ---------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `APP_VERSION`      | Yes                    | Release tag without `v`, e.g. `4.4.0`.                                                                      |
-| `ORIGIN`           | Yes                    | Exact browser origin (scheme + host + optional port), lowercase, **no trailing slash** or path.             |
-| `APP_SECRET`       | Yes                    | 32+ random characters. Generate with `openssl rand -base64 48`.                                             |
-| `SETUP_TOKEN`      | First run only         | 20+ random characters to unlock `/setup`. Remove and restart after creating the first account.              |
-| `TZ`               | No                     | Default timezone, e.g. `UTC` or `Asia/Kuala_Lumpur`.                                                        |
-| `ADDRESS_HEADER`   | Yes for prod `https://`| Client IP header from your reverse proxy/tunnel (e.g. `CF-Connecting-IP`). Leave empty for plain HTTP LAN.  |
-| `VAPID_*`          | No                     | Optional Web Push (`VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` must be set together, plus `VAPID_SUBJECT`).  |
-| `UPLOAD_DIR`       | No                     | Defaults to `uploads/` next to `DATABASE_PATH`.                                                             |
-| `MAX_UPLOAD_BYTES` | No                     | Per-file upload limit in bytes (default 25 MiB).                                                            |
-| `UPLOAD_QUOTA_BYTES` | No                   | Per-user upload quota in bytes (default 2 GiB).                                                             |
-| `JOBS_ENABLED`     | No                     | `true` (default) or `false` to disable the in-process reminder scheduler.                                   |
+| Variable             | Required                | Notes                                                                                                      |
+| -------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `APP_VERSION`        | Yes                     | Release tag without `v`, e.g. `4.4.0`.                                                                     |
+| `ORIGIN`             | Yes                     | Exact browser origin (scheme + host + optional port), lowercase, **no trailing slash** or path.            |
+| `APP_SECRET`         | Yes                     | 32+ random characters. Generate with `openssl rand -base64 48`.                                            |
+| `SETUP_TOKEN`        | First run only          | 20+ random characters to unlock `/setup`. Remove and restart after creating the first account.             |
+| `TZ`                 | No                      | Default timezone, e.g. `UTC` or `Asia/Kuala_Lumpur`.                                                       |
+| `ADDRESS_HEADER`     | Yes for prod `https://` | Client IP header from your reverse proxy/tunnel (e.g. `CF-Connecting-IP`). Leave empty for plain HTTP LAN. |
+| `VAPID_*`            | No                      | Optional Web Push (`VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` must be set together, plus `VAPID_SUBJECT`). |
+| `UPLOAD_DIR`         | No                      | Defaults to `uploads/` next to `DATABASE_PATH`.                                                            |
+| `MAX_UPLOAD_BYTES`   | No                      | Per-file upload limit in bytes (default 25 MiB).                                                           |
+| `UPLOAD_QUOTA_BYTES` | No                      | Per-user upload quota in bytes (default 2 GiB).                                                            |
+| `JOBS_ENABLED`       | No                      | `true` (default) or `false` to disable the in-process reminder scheduler.                                  |
 
 - **Local network test (HTTP):** leave `ADDRESS_HEADER` empty, set `ORIGIN=http://<server-ip>:3000`, uncomment the `ports:` section in `compose.yaml`, and run `docker compose up -d`.
 - **Behind Cloudflare Tunnel (HTTPS):** keep `ports:` commented, set `ADDRESS_HEADER=CF-Connecting-IP`, create `tunnel.env` (`cp tunnel.env.example tunnel.env && chmod 600 tunnel.env`) with your `TUNNEL_TOKEN`, and run:
@@ -133,21 +133,21 @@ Open `http://localhost:5173`. Database migrations run automatically on boot. To 
 
 ### Common commands (from `app/`)
 
-| Command                  | What it does                                                |
-| ------------------------ | ----------------------------------------------------------- |
-| `npm run dev`            | Start the Vite dev server (`http://localhost:5173`)         |
-| `npm run build`          | Build the production SvelteKit Node server                  |
-| `npm run start`          | Run the built server (`node --env-file=.env build`)         |
-| `npm run check`          | Run `svelte-kit sync` and `svelte-check` TypeScript checks  |
-| `npm run lint`           | Check formatting and linting (`prettier --check` + `eslint`)|
-| `npm run format`         | Format code with Prettier                                   |
-| `npm run db:generate`    | Generate a new Drizzle SQL migration                        |
-| `npm run db:seed`        | Import seed data (`-- --owner <username> [--dir <path>]`)   |
-| `npm run db:seed:phone`  | Seed sample data into a fresh `../data/phone-dev.db`        |
-| `npm run reset-password` | Reset a user password from the CLI                          |
-| `npm run test:unit`      | Run Vitest unit tests                                       |
-| `npm run test:e2e`       | Run Playwright desktop end-to-end tests                     |
-| `npm run test:e2e:phone` | Run Playwright phone and landscape end-to-end tests         |
+| Command                  | What it does                                                 |
+| ------------------------ | ------------------------------------------------------------ |
+| `npm run dev`            | Start the Vite dev server (`http://localhost:5173`)          |
+| `npm run build`          | Build the production SvelteKit Node server                   |
+| `npm run start`          | Run the built server (`node --env-file=.env build`)          |
+| `npm run check`          | Run `svelte-kit sync` and `svelte-check` TypeScript checks   |
+| `npm run lint`           | Check formatting and linting (`prettier --check` + `eslint`) |
+| `npm run format`         | Format code with Prettier                                    |
+| `npm run db:generate`    | Generate a new Drizzle SQL migration                         |
+| `npm run db:seed`        | Import seed data (`-- --owner <username> [--dir <path>]`)    |
+| `npm run db:seed:phone`  | Seed sample data into a fresh `../data/phone-dev.db`         |
+| `npm run reset-password` | Reset a user password from the CLI                           |
+| `npm run test:unit`      | Run Vitest unit tests                                        |
+| `npm run test:e2e`       | Run Playwright desktop end-to-end tests                      |
+| `npm run test:e2e:phone` | Run Playwright phone and landscape end-to-end tests          |
 
 ### Android shell (optional)
 
@@ -166,14 +166,14 @@ See [`mobile/README.md`](mobile/README.md) for signing, release, and emulator in
 
 ## Project layout
 
-| Path                 | What it contains                                                                                |
-| -------------------- | ----------------------------------------------------------------------------------------------- |
-| `app/`               | SvelteKit app: calendar, planner, quick add, notes, pages, databases, reminders, sharing, PWA.  |
-| `mobile/`            | Capacitor 8 Android shell: widgets, exact-alarm reminders, system-bar theming, and updater.     |
-| `deploy/`            | Production Docker Compose file, `.env.example`, `backup.sh`, and `restore.sh`.                  |
-| `docs/`              | Guides, architecture decisions, release notes, and historical specs ([docs map](docs/README.md)).|
-| `scripts/`           | Helper scripts (e.g. raw Notion export transformation).                                         |
-| `.github/workflows/` | CI (`ci.yml`) and tagged release pipeline (`release.yml`).                                      |
+| Path                 | What it contains                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------------------- |
+| `app/`               | SvelteKit app: calendar, planner, quick add, notes, pages, databases, reminders, sharing, PWA.    |
+| `mobile/`            | Capacitor 8 Android shell: widgets, exact-alarm reminders, system-bar theming, and updater.       |
+| `deploy/`            | Production Docker Compose file, `.env.example`, `backup.sh`, and `restore.sh`.                    |
+| `docs/`              | Guides, architecture decisions, release notes, and historical specs ([docs map](docs/README.md)). |
+| `scripts/`           | Helper scripts (e.g. raw Notion export transformation).                                           |
+| `.github/workflows/` | CI (`ci.yml`) and tagged release pipeline (`release.yml`).                                        |
 
 All user data lives under `data/`, which is gitignored. Never commit it.
 

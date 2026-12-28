@@ -12,6 +12,7 @@ Two readers, two texts. Never mix them.
 
 | Version | Date | Database | What it was |
 |---|---|---|---|
+| v4.4.0 | 2026-12-29 | 0015 | DudiAri, Notes, feature switches ([notes](v4.4.0.md)) |
 | v4.3.0 | 2026-12-28 | 0014 | Better pages and Keep ([notes](v4.3.0.md)) |
 | v4.2.1 | 2026-12-28 | 0014 | Data safety ([notes](v4.2.1.md)) |
 | v4.2.0 | 2026-12-28 | **0014** | New Add, one item for calendar and planner ([notes](v4.2.0.md)) |

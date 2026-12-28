@@ -4,6 +4,7 @@ All notable releases of DudiAri (formerly Life Tracker). Dates are UTC publish d
 
 People-facing release pages live in [`docs/releases/`](docs/releases/README.md). Every line links to its release page.
 
+- **[v4.4.0](docs/releases/v4.4.0.md)** (2026-12-29) — New name and logo, Keep becomes Notes, parts of the app can be switched off (one new column).
 - **[v4.3.0](docs/releases/v4.3.0.md)** (2026-12-28) — Better pages and notes: columns, save as PDF, turn a note into a plan or page (no database change).
 - **[v4.2.1](docs/releases/v4.2.1.md)** (2026-12-28) — Data safety in tables, offline work and backups (no database change).
 - **[v4.2.0](docs/releases/v4.2.0.md)** (2026-12-28) — New Add, one item for calendar and planner (database change).
