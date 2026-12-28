@@ -9,7 +9,7 @@ Caveman rules for Claude Code in this repo. Read `AGENTS.md` first (one page of 
 - Live = `https://planner.jeremyjosh.org` (homelab Docker Compose + Cloudflare Tunnel). The server installs each new release by itself within about 5 minutes. Never touch live data.
 - **A published release deploys itself to production, majors included** (within about 5 minutes, no approval on the server). What it needs: `docs/DEPLOYMENT.md` §What the updater needs.
 - Last migration = **0014** (`users.week_start`); 0013 gave every planner block an item and added `items.page_id`; 0012 (`pages.is_template`, `pages.cover_attachment_id`, `reminders.source_type` for `page_todo`); 0011 added `repeat_from_completion`, `ics_uid`, `types.on_calendar`, `users.digest_time`. No migration in v4.1.0 and v4.1.1.
-- Tests at v4.2.1: **2061 unit (1 skipped) · desktop e2e 1019 · phone e2e 541 + 467 landscape (74 skipped)**.
+- Tests at v4.2.1: **2061 unit (1 skipped) · desktop e2e 1021 · phone e2e 541 + 467 landscape (74 skipped)**.
 - Known bugs before you touch anything: `AGENTS.md` §Known issues. Next = milestone `4.3`; v2.1 backlog (`docs/v2/CHAT-HANDOFF.md`) + `docs/REVIEW.md` Open items are parked. One branch + PR per issue off `main`.
 
 ## Docs

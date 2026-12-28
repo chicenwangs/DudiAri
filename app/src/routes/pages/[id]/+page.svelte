@@ -202,9 +202,9 @@
 	// between two /pages/[id] record pages never writes a queued edit into the newly opened row.
 	const recRevs: Record<string, number> = {};
 	const recChains: Record<string, Promise<unknown>> = {};
-	// the value a cell showed when typing began, and the last one saved from here
+	// the value a cell showed when typing began, and those saved from here (a slow reload may show an older one)
 	const typedOver: Record<string, { was: unknown } | undefined> = {};
-	const savedHere: Record<string, unknown> = {};
+	const savedHere: Record<string, unknown[]> = {};
 	const cellNow = (propId: string) => rec?.row.values[propId] ?? null;
 	function setValue(propId: string, v: unknown): Promise<string | null> {
 		const row = rec;
@@ -214,7 +214,7 @@
 		const over = typedOver[key];
 		typedOver[key] = undefined;
 		// loaded while typing hid it: not seen, so not to be overwritten
-		if (over && cellNow(propId) !== over.was && cellNow(propId) !== savedHere[key])
+		if (over && cellNow(propId) !== over.was && !savedHere[key]?.includes(cellNow(propId)))
 			return Promise.resolve('Changed elsewhere');
 		const next = (recChains[id] ?? Promise.resolve()).then(() => setValueNow(row, propId, v));
 		recChains[id] = next.catch(() => null);
@@ -236,7 +236,7 @@
 					...(rev !== undefined ? { revision: rev } : {}),
 				},
 			);
-			savedHere[`${id} ${propId}`] = out.values[propId] ?? null;
+			(savedHere[`${id} ${propId}`] ??= []).push(out.values[propId] ?? null);
 			if (out.revision !== undefined) recRevs[id] = Math.max(recRevs[id] ?? 0, out.revision);
 			if (rec?.recordId === id) await invalidateAll();
 			return null;

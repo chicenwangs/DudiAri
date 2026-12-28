@@ -49,12 +49,19 @@
 		prop.type === 'select' && value != null && !opts.some((o) => o.id === value) ? String(value) : null,
 	);
 	const REMOVED = 'Removed choice';
+	const CHANGED = 'Changed elsewhere';
 	// a removed choice leaves its id (the app makes 8 hex, starters o0, o1…); typed text left by a type change stays as is (D-19)
 	const staleText = $derived(
 		staleSelect && (/^([0-9a-f]{8}|o\d+)$/.test(staleSelect) ? REMOVED : `${staleSelect} (removed)`),
 	);
 
 	async function save(v: unknown, typed?: string): Promise<string | null> {
+		// a newer value sits under the refused text: typing on must not save over it, only Reload shows it
+		if (err === CHANGED && typed !== undefined) {
+			draft = typed;
+			held = null;
+			return err;
+		}
 		const seq = ++attemptSeq;
 		lastAttempt = { v, typed };
 		saving = true;
@@ -186,7 +193,7 @@
 			onblur={() => {
 				typing = false;
 				if (!saving) held = null;
-				if (err && err !== 'Changed elsewhere' && lastAttempt) void save(lastAttempt.v, lastAttempt.typed);
+				if (err && err !== CHANGED && lastAttempt) void save(lastAttempt.v, lastAttempt.typed);
 			}}
 			onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
 		/>
@@ -207,11 +214,8 @@
 			></span
 		>{/if}
 	{#if err}<div class="err" role="alert" class:above={pickOpen}>
-			{#if err === 'Changed elsewhere'}Changed elsewhere · <button
-					type="button"
-					class="retry"
-					onclick={() => location.reload()}>Reload</button
-				>{:else}{err}
+			{#if err === CHANGED}{CHANGED} ·
+				<button type="button" class="retry" onclick={() => location.reload()}>Reload</button>{:else}{err}
 				{#if lastAttempt}<button type="button" class="retry" onclick={retry}>Retry</button>{/if}{/if}
 		</div>{/if}
 </div>

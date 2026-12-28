@@ -135,8 +135,12 @@
 						: r;
 				});
 			}
+			const at = root?.querySelector<HTMLElement>('td :focus');
 			d = next;
 			loadingMore = false;
+			// a row that moved lets go of the focus: give it back, or the next keys go nowhere
+			if (at)
+				void tick().then(() => document.activeElement === document.body && at.isConnected && at.focus());
 			// preserve optimistic view edits still in flight so a concurrent load never flashes stale state (#764)
 			const active = d.views.find((v) => v.id === d?.viewId);
 			if (active && viewOps.get(active.id)?.length) recomputeViewPreview(active.id);
