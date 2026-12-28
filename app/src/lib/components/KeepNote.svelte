@@ -1166,7 +1166,8 @@
 	{#if shared}<p class="hint">
 			Shared with you · {shared === 'edit' ? 'you can edit the text' : 'view only'}
 		</p>{/if}
-	<fieldset class="plain" disabled={shared === 'view'}>
+	<!-- while the note is becoming something else, new text would land nowhere -->
+	<fieldset class="plain" disabled={shared === 'view' || movingOut}>
 		<!-- svelte-ignore a11y_autofocus -->
 		<input
 			class="title"

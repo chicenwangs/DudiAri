@@ -353,12 +353,30 @@ describe('round trip, one case per problem', () => {
 			'<details><summary>a</summary>b</details>\n',
 			'<details></details>',
 			'<details><!--</details>',
+			'<details><summary>a',
+			'<details><summary>a</details>\n',
 		]) {
 			const at = performance.now();
 			parseMarkdown('T.md', one.repeat(1_000_000 / one.length));
 			expect(performance.now() - at, one).toBeLessThan(5000);
 		}
 	}, 120_000);
+
+	it('a toggle title may talk about a toggle', () => {
+		for (const title of [
+			'About the `<details>` tag',
+			'About the <details> tag',
+			'End with `</details>` here',
+		]) {
+			const doc = parseMarkdown('T.md', `<details><summary>${title}</summary>\n\nbody\n\n</details>`).pages[0]
+				?.doc;
+			const [toggle, ...more] = doc?.content as N[];
+			expect(more, title).toEqual([]);
+			expect(toggle?.type).toBe('toggle');
+			expect(JSON.stringify(toggle?.content?.[0]), title).toContain(title.split(' ')[0]);
+			expect(toggle?.content?.length, title).toBe(2);
+		}
+	});
 
 	it('a line break next to a mark stays, in text and in a toggle title', () => {
 		const text = (source: string) => {

@@ -78,6 +78,31 @@ test('Make page moves note to a top-level page and Undo restores it', async ({ p
 	expect(restored.j.note.color).toBe('#FAEDB8');
 });
 
+test('Make page takes no typing while the page is being made', async ({ page }) => {
+	await signIn(page);
+	const title = `Slow page ${Date.now()}`;
+	expect((await api(page, 'POST', '/api/keep/notes', { title, body: 'first' })).s).toBe(201);
+	await page.goto('/keep');
+	await page.locator('article.note', { hasText: title }).getByText(title).click();
+	const dlg = page.getByRole('dialog', { name: title, exact: true });
+	let go = () => {};
+	const held = new Promise<void>((r) => (go = r));
+	let asked = false;
+	await page.route('**/api/keep/notes/*/page', async (route) => {
+		const res = await route.fetch();
+		asked = true;
+		await held;
+		await route.fulfill({ response: res });
+	});
+	await dlg.getByRole('button', { name: 'Make page', exact: true }).click();
+	await expect.poll(() => asked).toBe(true);
+	// text typed now would be in neither the page nor the note
+	await expect(dlg.getByPlaceholder('Title')).toBeDisabled();
+	await expect(dlg.locator('fieldset.plain textarea').first()).toBeDisabled();
+	go();
+	await expect(page).toHaveURL(/\/pages\/pg_/);
+});
+
 test('Plan this opens sheet, moves note with checklist tick boxes, and Undo restores it', async ({
 	page,
 }) => {
