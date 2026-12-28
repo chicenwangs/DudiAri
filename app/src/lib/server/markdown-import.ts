@@ -404,10 +404,15 @@ function detailsParts(html: string): {
 	const next = after.search(/<\/?details\b/i);
 	const head = next < 0 ? after : after.slice(0, next);
 	const s = head.match(/<summary\b[^<>]*>/i);
-	// the title itself may name a toggle tag, so it ends at its own end tag; a missing one is not looked for forever
-	const from = s && reread > 0 ? after.slice((s.index ?? 0) + s[0].length) : '';
-	const end = from.match(/<\/summary>/i);
-	if (!end) reread -= from.length;
+	let from = s ? head.slice((s.index ?? 0) + s[0].length) : '';
+	let end = from.match(/<\/summary>/i);
+	if (s && !end && reread > 0) {
+		// the title itself may name a toggle tag: it goes on to its end tag, unless another title starts first
+		from = after.slice((s.index ?? 0) + s[0].length);
+		const tag = from.match(/<(\/?)summary\b[^<>]*>/i);
+		if (tag?.[1]) end = tag;
+		else if (!tag) reread -= from.length;
+	}
 	const summaryRaw = end ? from.slice(0, end.index ?? 0) : '';
 	const rest =
 		s && end ? after.slice((s.index ?? 0) + s[0].length + (end.index ?? 0) + end[0].length) : after;

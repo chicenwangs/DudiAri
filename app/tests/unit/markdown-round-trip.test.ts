@@ -378,6 +378,29 @@ describe('round trip, one case per problem', () => {
 		}
 	});
 
+	it('a toggle whose title never ends does not take the title of the next one', () => {
+		const titles = (source: string) => {
+			const out: string[] = [];
+			const walk = (n: N) => {
+				if (n.type === 'toggle')
+					out.push((n.content?.[0]?.content ?? []).map((c: N) => c.text ?? '').join(''));
+				n.content?.forEach(walk);
+			};
+			(parseMarkdown('T.md', source).pages[0]?.doc.content as N[]).forEach(walk);
+			return out;
+		};
+		expect(titles('<details><summary>bad</details>\n<details><summary>good</summary>x</details>')).toEqual([
+			'',
+			'good',
+		]);
+		expect(
+			titles('<details><summary>outer\n<details><summary>inner</summary>x</details>\n</details>'),
+		).toEqual(['', 'inner']);
+		// a big file before it changes nothing
+		const many = '<details><summary>a</summary>b</details>t\n'.repeat(20_000);
+		expect(titles(`${many}\n<details><summary>LATE</summary>z</details>`).at(-1)).toBe('LATE');
+	}, 60_000);
+
 	it('a line break next to a mark stays, in text and in a toggle title', () => {
 		const text = (source: string) => {
 			const all = (n: N): string =>
